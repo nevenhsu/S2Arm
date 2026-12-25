@@ -780,7 +780,6 @@
   "install.restore.action": "Restore",
   "install.container.note": "The S2Arm app uses just 1 free app slot. Saves from games installed separately don’t move over",
   "input.sheet.title": "Controls",
-  "input.sheet.subtitle": "Save your changes; they apply at the next launch",
   "input.save.count": "Save {0} changes",
   "input.save.count.one": "Save {0} change",
   "input.key.title": "{0} button",

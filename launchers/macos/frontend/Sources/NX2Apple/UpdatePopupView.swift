@@ -99,7 +99,7 @@ struct UpdatePopupView: View {
         }
     }
 
-    private static let iconSide: CGFloat = 48
+    private static let iconSide: CGFloat = 40
     /// 标题、说明、提醒和报错共用的左缘：图标右边
     private static let indent = iconSide + LauncherTheme.Space.large
 
@@ -107,17 +107,17 @@ struct UpdatePopupView: View {
     private func header(_ title: String, subtitle: String, link: Bool = true, rule: Bool = true, @ViewBuilder mark: () -> some View) -> some View {
         HStack(spacing: LauncherTheme.Space.large) {
             Image(nsImage: BrandArt.mark).resizable().interpolation(.high).scaledToFit().frame(width: Self.iconSide, height: Self.iconSide).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: LauncherTheme.Space.medium) {
-                    Text(title).font(LauncherTheme.TypeStyle.title).launcherWrap().accessibilityAddTraits(.isHeader)
+                    Text(title).font(LauncherTheme.TypeStyle.panelTitle).launcherWrap().accessibilityAddTraits(.isHeader)
                     mark()
                     Spacer(minLength: 0)
                     if link { fullLogLink.fixedSize() }
                 }
-                if !subtitle.isEmpty { Text(subtitle).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap() }
+                if !subtitle.isEmpty { Text(subtitle).font(LauncherTheme.TypeStyle.sheetNote).foregroundStyle(.secondary).launcherWrap() }
             }
         }
-        .launcherSheetHeader(rule: rule)
+        .launcherSheetHeader(.note, rule: rule)
     }
 
     private var restartNotice: some View {

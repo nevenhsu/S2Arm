@@ -780,7 +780,6 @@
   "install.restore.action": "Restaurar",
   "install.container.note": "La app S2Arm ocupa solo 1 espacio gratuito. Las partidas de juegos instalados por separado no se trasladan",
   "input.sheet.title": "Controles",
-  "input.sheet.subtitle": "Guarda los cambios; se aplican en el próximo inicio",
   "input.save.count": "Guardar {0} cambios",
   "input.save.count.one": "Guardar {0} cambio",
   "input.key.title": "Botón {0}",

@@ -82,7 +82,7 @@ struct ImportChecklist: View {
         return HStack(spacing: LauncherTheme.Space.medium) {
             VStack(alignment: .leading, spacing: LauncherTheme.Space.info) {
                 Text(check.fileName).font(LauncherTheme.TypeStyle.section).lineLimit(1).truncationMode(.middle).help(check.fileName)
-                Text(detail).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary).lineLimit(1).help(detail)
+                Text(detail).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true).help(detail)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Group {

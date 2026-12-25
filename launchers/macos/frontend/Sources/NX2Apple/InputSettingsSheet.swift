@@ -174,8 +174,8 @@ struct InputSettingsSheet: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
-            LauncherSheetHeading(loc.t("input.sheet.title"), subtitle: (game?.name ?? gameID) + " · " + loc.t("input.sheet.subtitle"))
+        VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+            LauncherSheetHeading(loc.t("input.sheet.title"), game: game?.name ?? gameID)
             // 玩家选择（本地最多 4 位玩家）：每位玩家一份键位、各自保存；切玩家不丢没保存的改动
                 LauncherTabs(options: (1...4).map { (value: String($0), label: t("player\($0)")) },
                                   selection: String(player), idPrefix: "input.player.", choose: { value in
@@ -194,7 +194,7 @@ struct InputSettingsSheet: View {
                     .accessibilityIdentifier("input.source")
             }
         }
-        .launcherSheetHeader()
+        .launcherSheetHeader(.tabs)
     }
 
     // ---- 选中的那个键 ----
@@ -503,31 +503,49 @@ struct InputSettingsSheet: View {
                 if let failure {
                     Text(failure).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherPalette.danger).launcherWrap()
                 }
-                HStack(spacing: LauncherTheme.Space.medium) {
-                    Button(t("restoreDefault")) { config = restoreTarget; if player == 1 { pendingDefault = false }; recording = nil; failure = nil }
-                        .controllerButtonStyle(LauncherSecondaryButtonStyle()).disabled(saving).controllerShortcut(.secondary)
-                        .controllerID("input.restoreDefault")
-                    LauncherDropdown(options: InputConfig.Preset.allCases.map { ($0.rawValue, t("preset." + $0.rawValue)) },
-                                     selection: "", label: t("preset"), title: t("preset")) { value in
-                        if let p = InputConfig.Preset(rawValue: value) { config = .preset(p); failure = nil }
-                        recording = nil
+                ViewThatFits(in: .horizontal) {   // 译文长、和按钮放不进一行时，这句挪到按钮下面，按钮不压缩
+                    footerRow { footerStatus }
+                    VStack(alignment: .trailing, spacing: LauncherTheme.Space.xSmall) {
+                        footerRow { EmptyView() }
+                        footerStatus
                     }
-                    .disabled(saving).launcherTooltip(t("preset.help"))
-                    if saving {
-                        LauncherSpinner()
-                        Text(t("saving")).font(LauncherTheme.TypeStyle.caption).launcherProcessing().lineLimit(1)
-                    } else if savedNow && config == baseline && !pendingHere {
-                        Text(t("saved")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                    Button(t("cancel")) { cancel() }
-                        .controllerButtonStyle(LauncherSecondaryButtonStyle()).disabled(saving).controllerShortcut(.back)
-                    let changed = changes(all: false)
-                    Button(changed > 0 ? count("input.save.count", changed) : t("save")) { save() }
-                        .controllerButtonStyle(LauncherPrimaryButtonStyle()).keyboardShortcut(.defaultAction).disabled(!canSave).controllerShortcut(.rightTrigger)
-                        .controllerID("input.save")
                 }
             }
+        }
+    }
+
+    /// 什么时候生效，或保存到哪一步了；挨着「取消 / 保存」靠右
+    @ViewBuilder private var footerStatus: some View {
+        if saving {
+            HStack(spacing: LauncherTheme.Space.small) {
+                LauncherSpinner()
+                Text(t("saving")).font(LauncherTheme.TypeStyle.caption).launcherProcessing().lineLimit(1)
+            }
+        } else {
+            Text(savedNow && config == baseline && !pendingHere ? t("saved") : BackendText.launcherText("display.hint", language: language))
+                .font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+
+    private func footerRow(@ViewBuilder status: () -> some View) -> some View {
+        HStack(spacing: LauncherTheme.Space.medium) {
+            Button(t("restoreDefault")) { config = restoreTarget; if player == 1 { pendingDefault = false }; recording = nil; failure = nil }
+                .controllerButtonStyle(LauncherSecondaryButtonStyle()).disabled(saving).controllerShortcut(.secondary)
+                .controllerID("input.restoreDefault")
+            LauncherDropdown(options: InputConfig.Preset.allCases.map { ($0.rawValue, t("preset." + $0.rawValue)) },
+                             selection: "", label: t("preset"), title: t("preset")) { value in
+                if let p = InputConfig.Preset(rawValue: value) { config = .preset(p); failure = nil }
+                recording = nil
+            }
+            .disabled(saving).launcherTooltip(t("preset.help"))
+            Spacer(minLength: 0)
+            status()
+            Button(t("cancel")) { cancel() }
+                .controllerButtonStyle(LauncherSecondaryButtonStyle()).disabled(saving).controllerShortcut(.back)
+            let changed = changes(all: false)
+            Button(changed > 0 ? count("input.save.count", changed) : t("save")) { save() }
+                .controllerButtonStyle(LauncherPrimaryButtonStyle()).keyboardShortcut(.defaultAction).disabled(!canSave).controllerShortcut(.rightTrigger)
+                .controllerID("input.save")
         }
     }
 

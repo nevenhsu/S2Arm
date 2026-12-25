@@ -195,7 +195,7 @@ struct LaunchSettingsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            LauncherSheetHeading(t("display.title"), subtitle: gameName).launcherSheetHeader()
+            LauncherSheetHeading(t("display.title"), game: gameName).launcherSheetHeader()
             if let failure {
                 Label { Text(loc.backend(failure)).launcherWrap() } icon: { Image(systemName: "exclamationmark.triangle") }
                     .font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherPalette.danger)

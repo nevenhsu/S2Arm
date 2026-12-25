@@ -2310,7 +2310,7 @@ import S2ArmAppleAdapter
             XCTAssertTrue(Set(actions.map(\.id)).isSuperset(of: ["sgrade.upgrade.row.alpha", "sgrade.upgrade.row.beta", "sgrade.upgrade.selectAll", "sgrade.upgrade.close"]), "每款「升级」、全选、关闭都在")
             let button = try XCTUnwrap(actions.first { $0.id == "sgrade.upgrade.close" })   // 关闭紧挨在主按钮左边，都靠右（主按钮没勾选时停用，不在可操作的列表里）
             print("upgrade-footer \(language.code): bottom=\(button.frame.minY - bounds.minY), left=\(button.frame.minX - bounds.minX)")
-            XCTAssertEqual(button.frame.minY - bounds.minY, 16, accuracy: 1, "升级弹窗应使用与设置页一致的 16 pt 底边距")
+            XCTAssertEqual(button.frame.minY - bounds.minY, 8, accuracy: 1, "升级弹窗应使用与设置页一致的 8 pt 底边距")
             XCTAssertGreaterThan(button.frame.minX - bounds.minX, bounds.width / 2, "动作都在底栏右边")
             let document = try XCTUnwrap(scrollViews(in: host).first?.documentView)
             let bitmap = try XCTUnwrap(TestPixels.render(document))
@@ -2407,7 +2407,7 @@ import S2ArmAppleAdapter
                     let last = try XCTUnwrap(kind == .keys ? navigation.controlTargets(in: window).first { $0.id == "import.keys.submit" } : cancel)
                     XCTAssertEqual(bounds.maxX - last.frame.maxX, 32, accuracy: 1)
                     XCTAssertEqual(last.frame.midY, cancel.frame.midY, accuracy: 1)
-                    XCTAssertEqual(cancel.frame.minY - bounds.minY, 16, accuracy: 1, "取消按钮与其他弹窗共用 16 pt 底边距")
+                    XCTAssertEqual(cancel.frame.minY - bounds.minY, 8, accuracy: 1, "取消按钮与其他弹窗共用 8 pt 底边距")
                     XCTAssertEqual(cancel.frame.height, 36, accuracy: 1, "普通弹窗仍使用普通控件高度")
                     XCTAssertTrue(bounds.contains(cancel.frame))
                     try snapshot(host, "import-footer-\(language.code)-\(kind)-\(connected ? "connected" : "disconnected")")

@@ -783,7 +783,6 @@
   "install.restore.action": "裝回",
   "install.container.note": "通用 S2Arm 只佔 1 個免費 App 額度，以前單獨安裝的存檔不會搬過來",
   "input.sheet.title": "手把與操作",
-  "input.sheet.subtitle": "修改後需按「儲存」，下次啟動遊戲時生效",
   "input.save.count": "儲存 {0} 項",
   "input.save.count.one": "儲存 {0} 項",
   "input.key.title": "{0} 鍵",

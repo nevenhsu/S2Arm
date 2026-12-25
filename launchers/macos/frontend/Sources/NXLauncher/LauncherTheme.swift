@@ -211,7 +211,9 @@ package enum LauncherTheme {
         /// 单独成段、要照着做的说明
         package static let detail = Font.manrope(13)
         package static let detailStrong = Font.manrope(13, .semibold)
-        /// 弹窗副标题、行名下面的说明、附注
+        /// 弹窗标题下面的一句说明（比 `caption` 小一档，和 18 的标题成比例）
+        package static let sheetNote = Font.manrope(11)
+        /// 行名下面的说明、附注
         package static let caption = Font.manrope(12)
         package static let captionStrong = Font.manrope(12, .semibold)
         /// 日志；要抄写或念给别人听的代码
@@ -456,28 +458,45 @@ package struct LauncherHeadingLine<Title: View, Subtitle: View>: View {
 
 package struct LauncherSheetHeading: View {
     let title: String
+    let game: String
     let subtitle: String
-    /// 标题下最多一句；其余说明放到底栏左侧（LauncherSheetNote）或它说的那块内容旁边
-    package init(_ title: String, subtitle: String = "") {
-        self.title = title; self.subtitle = subtitle
+    let badge: AnyView?
+    /// `game`：这个弹窗说的是哪一款，跟在标题右边同一行，太长截尾巴。
+    /// `subtitle`：真正的说明才放标题下面，最多一句；其余放到底栏左侧（LauncherSheetNote）或它说的那块内容旁边
+    package init(_ title: String, game: String = "", subtitle: String = "", badge: AnyView? = nil) {
+        self.title = title; self.game = game; self.subtitle = subtitle; self.badge = badge
     }
     package var body: some View {
-        VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {   // 副标题贴着标题、小得多：两行是一件事
-            Text(title).font(LauncherTheme.TypeStyle.title).launcherWrap().accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 2) {   // 副标题贴着标题、小得多：两行是一件事
+            HStack(spacing: LauncherTheme.Space.medium) {   // 字号不同的中文按基线对会一高一低，这里上下居中
+                Text(title).font(LauncherTheme.TypeStyle.panelTitle).launcherWrap().layoutPriority(1).accessibilityAddTraits(.isHeader)
+                badge
+                if !game.isEmpty {
+                    Text(game).font(LauncherTheme.TypeStyle.body).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).help(game)
+                }
+            }
             if !subtitle.isEmpty {   // 自成一行、放不下就折行：不和标题抢宽度，也不截断
-                Text(subtitle).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
+                Text(subtitle).font(LauncherTheme.TypeStyle.sheetNote).foregroundStyle(.secondary).launcherWrap()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
+/// 弹窗页头里有什么，决定上下留多少：尽量矮，高度留给内容
+package enum LauncherSheetHeaderKind {
+    /// 只有一行标题；标题下还有一句说明；标题下还有切换条（两行之间用 `Space.xSmall`）
+    case title, note, tabs
+    var top: CGFloat { self == .note ? LauncherTheme.Space.medium : LauncherTheme.Space.large }
+    var bottom: CGFloat { self == .title ? LauncherTheme.Space.large : self == .note ? LauncherTheme.Space.medium : LauncherTheme.Space.small }
+}
+
 package extension View {
     /// 弹窗页头（标题、说明、切换条）：统一边距，下边一条和底栏相同的细线；固定不滚。
     /// 下面直接就是底栏时 `rule: false`，免得两条线叠成一条粗线
-    func launcherSheetHeader(rule: Bool = true) -> some View {
+    func launcherSheetHeader(_ kind: LauncherSheetHeaderKind = .title, rule: Bool = true) -> some View {
         frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, LauncherTheme.Space.page).padding(.top, LauncherTheme.Space.section).padding(.bottom, LauncherTheme.Space.large)
+            .padding(.horizontal, LauncherTheme.Space.page).padding(.top, kind.top).padding(.bottom, kind.bottom)
             .overlay(alignment: .bottom) { if rule { LauncherSheetRule() } }
     }
 
@@ -531,7 +550,7 @@ package struct LauncherSheetFooter<Content: View>: View {
     package init(@ViewBuilder _ content: () -> Content) { self.content = content() }
     package var body: some View {
         HStack(spacing: LauncherTheme.Space.medium) { content }
-            .padding(.horizontal, LauncherTheme.Space.page).padding(.vertical, LauncherTheme.Space.large)
+            .padding(.horizontal, LauncherTheme.Space.page).padding(.vertical, LauncherTheme.Space.small)
             .frame(maxWidth: .infinity)
             .overlay(alignment: .top) { LauncherSheetRule() }
     }

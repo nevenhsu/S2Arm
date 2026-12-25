@@ -79,7 +79,7 @@ struct SaveManageSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // #2066：这一页只管这台 Mac 上的存档；推到过 iPhone / iPad 的这款，下面指一句去设备上导入的路
-            LauncherSheetHeading(t("save.title"), subtitle: gameName).launcherSheetHeader()
+            LauncherSheetHeading(t("save.title"), game: gameName).launcherSheetHeader()
             feedback
             LauncherSheetScroll {
                 VStack(alignment: .leading, spacing: LauncherTheme.Space.section) {
@@ -119,7 +119,7 @@ struct SaveManageSheet: View {
         .onAppear { refresh(); if let source, !blocked { inspect(source) } }
         .onDisappear { state.stop() }
         .interactiveDismissDisabled(state.running == .restore)
-        .launcherSheet(.form, height: 526)
+        .launcherSheet(.form, height: 476)
     }
 
     private var hasNotes: Bool {

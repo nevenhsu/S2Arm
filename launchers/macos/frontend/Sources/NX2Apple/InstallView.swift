@@ -19,7 +19,7 @@ struct InstallView: View {
 
     /// 只有这款的装法时矮一点；在装、装完、清单还有事要做时高一点
     private var height: CGFloat {
-        exportJob != nil || installJob != nil || model.installDone == gameID || model.inlineFailure != nil || model.installReadiness?.items.contains { !$0.ok } == true ? 600 : game?.iphoneRestorable == true ? 588 : 522
+        exportJob != nil || installJob != nil || model.installDone == gameID || model.inlineFailure != nil || model.installReadiness?.items.contains { !$0.ok } == true ? 550 : game?.iphoneRestorable == true ? 538 : 472
     }
 
     private var game: GameSummary? { model.games.first { $0.id == gameID } }
@@ -27,9 +27,9 @@ struct InstallView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack {
                 // 导出自签包时标题照导出写，不写「推到 iPhone」。
-                LauncherSheetHeading(exportJob != nil ? text("library.hero.selfSign") : loc.t(model.installKey("s2arm.install.title")), subtitle: game?.name ?? "")
+                LauncherSheetHeading(exportJob != nil ? text("library.hero.selfSign") : loc.t(model.installKey("s2arm.install.title")), game: game?.name ?? "")
                 if model.installChecking { LauncherSpinner() }
             }
             .launcherSheetHeader()

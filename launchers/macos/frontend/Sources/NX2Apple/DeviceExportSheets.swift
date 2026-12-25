@@ -31,7 +31,7 @@ private struct DeviceSheetFrame<Badge: View, Content: View, Footer: View>: View 
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var loc: Localizer
     let title: String
-    /// 标题下面的游戏名；nil = 写在内容里
+    /// 标题右边的游戏名；nil = 写在内容里
     var game: String? = nil
     /// 底栏左下角的按钮
     var leading: AnyView? = nil
@@ -40,13 +40,7 @@ private struct DeviceSheetFrame<Badge: View, Content: View, Footer: View>: View 
     @ViewBuilder let footer: Footer
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
-                HStack(spacing: LauncherTheme.Space.small) {
-                    Text(title).font(LauncherTheme.TypeStyle.title).accessibilityAddTraits(.isHeader)
-                    badge
-                }
-                if let game { Text(game).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(game) }
-            }
+            LauncherSheetHeading(title, game: game ?? "", badge: AnyView(badge))
             .launcherSheetHeader()
             LauncherSheetScroll { content }
             LauncherSheetFooter {

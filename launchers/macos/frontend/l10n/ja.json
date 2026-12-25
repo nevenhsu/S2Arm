@@ -780,7 +780,6 @@
   "install.restore.action": "戻す",
   "install.container.note": "S2Arm アプリは無料アプリ枠を 1 つだけ使います。以前に個別に入れたゲームのセーブは移りません",
   "input.sheet.title": "操作設定",
-  "input.sheet.subtitle": "変更後に「保存」を押すと次回起動時に反映",
   "input.save.count": "{0} 件を保存",
   "input.save.count.one": "{0} 件を保存",
   "input.key.title": "{0} ボタン",

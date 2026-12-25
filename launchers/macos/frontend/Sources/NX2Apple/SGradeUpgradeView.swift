@@ -87,15 +87,15 @@ struct SGradeUpgradeBody: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: LauncherTheme.Space.medium) {   // S 对着标题加说明上下居中，说明和标题的字对齐（同 SGradeHeading）
                 Image(nsImage: sImage).resizable().interpolation(.high).aspectRatio(contentMode: .fit).frame(width: LauncherTheme.IconSize.status, height: LauncherTheme.IconSize.status)
-                VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
-                    Text(x("title")).font(LauncherTheme.TypeStyle.title)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(x("title")).font(LauncherTheme.TypeStyle.panelTitle)
                         .foregroundStyle(LinearGradient(colors: [SGradeCardView.goldHi, SGradeCardView.gold, SGradeCardView.rose], startPoint: .leading, endPoint: .trailing))
                     if !upgrades.isEmpty {   // 整页的说明跟着标题走，正文从列表开始
-                        Text(LauncherCopy.note(x("macNote"))).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).launcherWrap()
+                        Text(LauncherCopy.note(x("macNote"))).font(LauncherTheme.TypeStyle.sheetNote).foregroundStyle(.secondary).launcherWrap()
                     }
                 }
             }
-            .launcherSheetHeader()
+            .launcherSheetHeader(upgrades.isEmpty ? .title : .note)
             VStack(alignment: .leading, spacing: LauncherTheme.Space.large) { content }.launcherSheetBody()
             if games != nil || failure != nil {
                 LauncherSheetFooter {

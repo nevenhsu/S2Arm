@@ -41,14 +41,14 @@ struct EnvironmentView: View {
         let failing = model.checks.filter { !$0.ok }
         let passed = model.checks.filter(\.ok)
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
             HStack(alignment: .center, spacing: LauncherTheme.Space.large) {
                 LauncherSheetHeading(s("nav.settings"))
                 if model.checking { LauncherSpinner() }
             }
             tabBar(failing: failing)
             }
-            .launcherSheetHeader()
+            .launcherSheetHeader(.tabs)
             if let error = model.environmentError ?? (model.inlineFailure?.kind == .keys ? model.inlineFailure?.message : nil) {
                 Text(loc.backend(error)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.danger)
                     .launcherWrap()

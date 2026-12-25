@@ -780,7 +780,6 @@
   "install.restore.action": "Restaurer",
   "install.container.note": "L’app S2Arm n’utilise qu’un emplacement gratuit. Les sauvegardes des jeux installés séparément ne sont pas reprises",
   "input.sheet.title": "Commandes",
-  "input.sheet.subtitle": "Enregistrez ; appliqué au prochain lancement",
   "input.save.count": "Enregistrer {0} modifications",
   "input.save.count.one": "Enregistrer {0} modification",
   "input.key.title": "Bouton {0}",

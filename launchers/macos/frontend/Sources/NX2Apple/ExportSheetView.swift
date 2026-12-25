@@ -86,7 +86,7 @@ struct ExportSheetView: View {
         .onChange(of: model.installMode) { _ in seed() }
         .onExitCommand { dismiss() }
         .appleLoginSheet(model, host: "exportSheet")   // ① 选了 Apple ID 还没登录：就地登录，不离开这页
-        .launcherSheet(.form, height: showsResults && flow?.folder == false ? min(520, 280 + CGFloat(flow?.rows.count ?? 1) * 80) : LauncherTheme.Metrics.settingsHeight)   // 结果只有几张卡，不留半屏空白
+        .launcherSheet(.form, height: showsResults && flow?.folder == false ? min(520, 250 + CGFloat(flow?.rows.count ?? 1) * 80) : LauncherTheme.Metrics.settingsHeight)   // 结果只有几张卡，不留半屏空白
         .font(LauncherTheme.TypeStyle.detail)
         .preferredColorScheme(.dark)
         .tint(LauncherPalette.cream)

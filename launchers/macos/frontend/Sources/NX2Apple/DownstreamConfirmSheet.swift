@@ -23,7 +23,7 @@ struct DownstreamConfirmSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let game, let offer = game.downstream, let text = offer.text(lang) {
-                LauncherSheetHeading(text.title, subtitle: game.name).launcherSheetHeader()
+                LauncherSheetHeading(text.title, game: game.name).launcherSheetHeader()
                 VStack(alignment: .leading, spacing: LauncherTheme.Space.section) {
                 LauncherReadingPane {
                     VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {

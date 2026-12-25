@@ -12,7 +12,7 @@ enum LaunchLayer: String { case cheats, patches }
 
 /// 子弹窗的外壳：标题、（可选的分页）、内容、底栏一句说明加「关闭」。`fill`：高度固定，内容自己滚；否则跟着内容高
 struct LaunchLayerPanel<Header: View, Content: View>: View {
-    let title: String, subtitle: String, note: String, closeTitle: String, id: String
+    let title: String, game: String, note: String, closeTitle: String, id: String
     var fill = true
     let close: () -> Void
     @ViewBuilder var header: () -> Header
@@ -31,11 +31,11 @@ struct LaunchLayerPanel<Header: View, Content: View>: View {
                     })
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
-                    VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
-                        LauncherSheetHeading(title, subtitle: subtitle)
+                    VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+                        LauncherSheetHeading(title, game: game)
                         header()
                     }
-                    .launcherSheetHeader()
+                    .launcherSheetHeader(Header.self == EmptyView.self ? .title : .tabs)
                     content()
                     LauncherSheetFooter {
                         LauncherSheetNote(note)
@@ -122,7 +122,7 @@ struct LaunchCheatSheet: View {
     }
 
     var body: some View {
-        LaunchLayerPanel(title: t("title"), subtitle: gameName, note: t("live"),
+        LaunchLayerPanel(title: t("title"), game: gameName, note: t("live"),
                          closeTitle: loc.t("action.close"), id: "launch.cheats", close: close) {
             LauncherTabs(options: [("all", n("tab.all", cheats.count)), ("on", n("tab.on", cheats.filter(isOn).count))],
                          selection: onlyEnabled ? "on" : "all", idPrefix: "launch.cheats.tab.") { page in
@@ -200,7 +200,7 @@ struct LaunchPatchSheet: View {
     let toggle: (String, Bool) -> Void
     let close: () -> Void
     var body: some View {
-        LaunchLayerPanel(title: BackendText.launcherText("sgrade.cpatch.detail", language: loc.lang.sharedCode), subtitle: gameName, note: loc.t("launch.patches.note"),
+        LaunchLayerPanel(title: BackendText.launcherText("sgrade.cpatch.detail", language: loc.lang.sharedCode), game: gameName, note: loc.t("launch.patches.note"),
                          closeTitle: loc.t("action.close"), id: "launch.patches", fill: false, close: close) { EmptyView() } content: {
             VStack(spacing: 0) {
                 ForEach(patches) { p in

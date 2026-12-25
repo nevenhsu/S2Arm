@@ -26,11 +26,11 @@ struct FreeSpaceView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
-            HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+            HStack {
                 // 总览不针对某一款；单款页的游戏名跟在标题后。
-                LauncherSheetHeading(storage("sheet"),   // 两页同一个标题、都有副标题：换页时上面不跳
-                                     subtitle: overviewMode ? loc.t("home.group.all") : game?.name ?? space?.name ?? gameID)
+                LauncherSheetHeading(storage("sheet"),   // 两页同一个标题，右边写哪一款或「全部游戏」
+                                     game: overviewMode ? loc.t("home.group.all") : game?.name ?? space?.name ?? gameID)
                 Spacer(minLength: 12)
                 if model.spaceFreeing, let note = model.lockWaitNote { Text(loc.backend(note)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary) }
                 if model.spaceLoading || model.spaceFreeing || model.overviewLoading { LauncherSpinner() }
@@ -39,7 +39,7 @@ struct FreeSpaceView: View {
             LauncherTabs(options: [("game", loc.t("s2arm.space.title")), ("overview", storage("title"))],
                               selection: overviewMode ? "overview" : "game", idPrefix: "space.mode.", symbols: ["game": "trash", "overview": "internaldrive"]) { overviewMode = $0 == "overview" }
             }
-            .launcherSheetHeader()
+            .launcherSheetHeader(.tabs)
             if let error = model.spaceError {
                 Text(loc.backend(error)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.danger)
                     .launcherWrap()

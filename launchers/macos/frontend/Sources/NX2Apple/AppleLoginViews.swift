@@ -30,7 +30,7 @@ struct AppleLoginSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            LauncherSheetHeading(heading.title, subtitle: heading.note).launcherSheetHeader()
+            LauncherSheetHeading(heading.title, subtitle: heading.note).launcherSheetHeader(heading.note.isEmpty ? .title : .note)
             LauncherSheetScroll {
             VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
             if let a = model.appleAccount, a.signedIn, !isDone, !isCode, !expired {

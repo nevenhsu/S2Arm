@@ -61,7 +61,7 @@ struct ImportSheet: View {
             footer
                 .layoutPriority(1)
         }
-        .launcherSheet(.form, height: showsList ? nil : 434)
+        .launcherSheet(.form, height: showsList ? nil : 404)
         .onExitCommand { cancel() }
     }
 
