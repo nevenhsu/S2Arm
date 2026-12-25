@@ -567,6 +567,7 @@ struct AndroidGlyph: View {
                 }
             }.stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
         }
+        .offset(x: -1.5, y: -1.4)   // 图形画在 x 1…21、y 0.8…14，挪回外框正中
         .frame(width: 19, height: 12)
     }
 }
