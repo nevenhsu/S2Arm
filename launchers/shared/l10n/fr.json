@@ -457,7 +457,7 @@
   "update.popup.restartNow": "Redémarrer",
   "update.popup.retryNow": "Réessayer",
   "update.popup.autoRestart": "Redémarrer automatiquement après le téléchargement",
-  "update.popup.autoRestart.tip": "S2Arm ne redémarre pas pendant une partie ou un export",
+  "update.popup.autoRestart.tip": "Pas de redémarrage pendant une partie ou un export",
   "update.popup.kicker": "Nouvelle version",
   "update.popup.meta": "Votre Bibliothèque, Sauvegardes et paquets exportés ne sont pas affectés",
   "update.popup.noNotes": "Cette version n’a pas de notes",
