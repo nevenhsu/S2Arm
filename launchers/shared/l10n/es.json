@@ -457,7 +457,7 @@
   "update.popup.restartNow": "Reiniciar ahora",
   "update.popup.retryNow": "Reintentar",
   "update.popup.autoRestart": "Reiniciar automáticamente al descargar",
-  "update.popup.autoRestart.tip": "No se reinicia durante una partida o exportación",
+  "update.popup.autoRestart.tip": "No se reinicia automáticamente durante una partida o exportación",
   "update.popup.kicker": "Nueva versión",
   "update.popup.meta": "Tu biblioteca, partidas guardadas y paquetes exportados no se ven afectados",
   "update.popup.noNotes": "Esta versión no tiene notas",

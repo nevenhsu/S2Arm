@@ -1451,7 +1451,7 @@
       {"id": "update.popup.restartNow", "zh-Hans": "立即重启", "en": "Restart now"},
       {"id": "update.popup.retryNow", "zh-Hans": "重试", "en": "Retry"},
       {"id": "update.popup.autoRestart", "zh-Hans": "下载完自动重启", "en": "Restart automatically when downloaded"},
-      {"id": "update.popup.autoRestart.tip", "zh-Hans": "玩游戏或出包时不重启", "en": "Won’t restart while playing or exporting"},
+      {"id": "update.popup.autoRestart.tip", "zh-Hans": "玩游戏或出包时不会自动重启", "en": "Won’t restart automatically while playing or exporting"},
       {"id": "update.popup.kicker", "zh-Hans": "有新版", "en": "New version"},
       {"id": "update.popup.meta", "zh-Hans": "你的游戏库、存档和出好的包都不受影响", "en": "Your library, saves and exported packages are not affected"},
       {"id": "update.popup.noNotes", "zh-Hans": "这一版没有附更新说明", "en": "This version has no release notes"},

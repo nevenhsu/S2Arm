@@ -457,7 +457,7 @@
   "update.popup.restartNow": "今すぐ再起動",
   "update.popup.retryNow": "再試行",
   "update.popup.autoRestart": "ダウンロード後に自動で再起動",
-  "update.popup.autoRestart.tip": "プレイ中や書き出し中は再起動しません",
+  "update.popup.autoRestart.tip": "プレイ中や書き出し中は自動で再起動しません",
   "update.popup.kicker": "新しいバージョン",
   "update.popup.meta": "ライブラリ、セーブデータ、エクスポート済みパッケージは影響を受けません",
   "update.popup.noNotes": "このバージョンにはリリースノートがありません",
