@@ -3,6 +3,7 @@
 import Foundation
 import AppKit
 import XCTest
+import NXCore
 @testable import NX2AppleUI
 import S2ArmAppleAdapter
 
@@ -87,8 +88,9 @@ import S2ArmAppleAdapter
         model.importGames([a, b], partialResults: true)
         await waitForImport()
         XCTAssertEqual(ImportSheet(model: model, kind: .keys).page, .results)
-        model.backFromImportResults()
+        model.waitForNewKeys()   // 「换密钥」
         XCTAssertEqual(ImportSheet(model: model, kind: .keys).page, .keys)
+        XCTAssertEqual(model.pendingImport, [b], "已经收进游戏库的不再读")
         runner.response = { _ in ("succeeded", ["sources": [self.row("b", b, "failed")]]) }
         model.importKeys(URL(fileURLWithPath: "/fixture.keys"))
         await waitForImport()
@@ -97,9 +99,14 @@ import S2ArmAppleAdapter
         XCTAssertFalse(model.showAddGames)
         XCTAssertEqual(ImportSheet(model: model, kind: .keys).page, .results)
         XCTAssertEqual(model.importedSourceCount, 1)
+        XCTAssertTrue(model.importFromKeys)
+        model.finishImport()   // 「导入密钥」：有问题的不要了
+        XCTAssertFalse(model.showKeys)
+        XCTAssertTrue(model.pendingImport.isEmpty)
+        XCTAssertTrue(model.importSources.isEmpty)
     }
 
-    func testBackForKeylessSourcesReturnsToSelectionAndCopyIsComplete() async throws {
+    func testCopiedErrorsAreComplete() async throws {
         let source = URL(fileURLWithPath: "/sample.nup")
         let text = "First line\n" + String(repeating: "synthetic [REDACTED]\n", count: 300) + "Last line"
         runner.response = { _ in ("succeeded", ["sources": [self.row("a", source, "failed", needsKeys: false, diagnostic: text)]]) }
@@ -108,11 +115,9 @@ import S2ArmAppleAdapter
         await waitForImport()
         // 内存剪贴板：不碰系统剪贴板（门禁机无图形会话时拿不到剪贴板服务；有图形会话时会盖掉使用者的剪贴板）
         let clipboard = MemoryClipboard()
-        XCTAssertTrue(ImportSheet.copyDiagnostic(try XCTUnwrap(model.pendingSources.first), to: clipboard))
-        XCTAssertEqual(clipboard.text, text)
-        model.backFromImportResults()
-        XCTAssertEqual(ImportSheet(model: model, kind: .games).page, .selection)
-        XCTAssertTrue(model.pendingImport.isEmpty)
+        XCTAssertTrue(ImportSheet.copyErrors(model.importChecks, loc: Localizer(.zh), to: clipboard))
+        XCTAssertEqual(clipboard.text, "sample.nup\n游戏文件不完整 · content_truncated\n" + text)
+        XCTAssertFalse(model.importFromKeys)
     }
 
     func testRetryReplacesDirectoryPlaceholderWithExpandedSources() async {

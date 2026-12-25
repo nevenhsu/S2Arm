@@ -232,7 +232,7 @@ struct EnvironmentView: View {
     /// 运行环境现在怎样：放在这一页底栏左边，滚到哪里都看得到
     private func environmentStatus(fine: Bool) -> some View {
         let unknown = model.environmentState == .unknown
-        return Label(LauncherCopy.note(summary), systemImage: unknown ? "clock" : fine ? "checkmark.circle" : "exclamationmark.triangle")
+        return Label(LauncherCopy.note(summary), systemImage: unknown ? "clock" : fine ? "checkmark" : "exclamationmark.triangle")
             .font(LauncherTheme.TypeStyle.detail).foregroundStyle(unknown ? LauncherTheme.Colors.secondary : fine ? LauncherPalette.ready : LauncherPalette.warning)
             .launcherWrap().frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("env.status")

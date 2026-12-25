@@ -17,13 +17,9 @@ struct ImportSheet: View {
     let kind: Kind
     @State private var targeted = false
     @State private var dropHint: String?
-    @State var detail: ImportSource?
     @State private var copyFeedback: UUID?
-    /// 选好的密钥文件，按「导入密钥」才导入；submittedKey 是上一次导入的那份
+    /// 选好的密钥文件，按「导入密钥」才导入
     @State var keyFile: URL?
-    @State private var submittedKey: URL?
-    @State private var showUnreadable = false
-    @FocusState private var focusedSource: String?
 
     var page: S2ArmLauncherModel.ImportPage { model.importPage ?? (kind == .games ? .selection : .keys) }
     private var language: String { loc.lang.sharedCode }
@@ -42,38 +38,25 @@ struct ImportSheet: View {
         return f.message
     }
 
+    /// 正在逐个检查，或检查完有问题：同一页换内容，不另开弹窗
+    private var checking: Bool { job != nil && !model.importChecks.isEmpty }
+    private var showsList: Bool { checking || page == .results }
+    /// 放密钥引起的检查，标题和按钮照放密钥的来
+    private var forKeys: Bool { model.importFromKeys || (page == .keys && !model.pendingImport.isEmpty) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                if page == .results {
-                    ZStack(alignment: .topLeading) {
-                        results
-                            .opacity(detail == nil ? 1 : 0)
-                            .accessibilityHidden(detail != nil)
-                            .allowsHitTesting(detail == nil)
-                            .disabled(detail != nil)
-                        if let detail { sourceDetails(detail) }
-                    }
-                } else {
-                    picker
-                }
-                Spacer(minLength: page == .results ? 16 : LauncherTheme.Space.section)
+            if showsList {
+                checklist
+            } else {
+                picker
+                Spacer(minLength: LauncherTheme.Space.section)
             }
             footer
                 .layoutPriority(1)
         }
-        .launcherSheet(.form, height: page == .results ? resultsHeight : 434)
-        .onExitCommand {
-            if let detail { backFromDetails(detail) }
-            else if page == .results { model.cancelImport() }
-            else { cancel() }
-        }
-        .sheet(isPresented: $showUnreadable) { UnreadableGamesSheet(files: unreadable) { showUnreadable = false }.environmentObject(loc) }
-    }
-
-    /// 结果页跟着文件数长高，看详情、正在重试、有错误时用最高的那一档
-    private var resultsHeight: CGFloat {
-        detail != nil ? 445 : job != nil || model.importBatchFailure != nil ? 560 : min(560, 212 + CGFloat(max(1, model.pendingSources.count)) * 65)
+        .launcherSheet(.form, height: showsList ? nil : 434)
+        .onExitCommand { cancel() }
     }
 
     private func resultText(_ id: String, count: Int? = nil) -> String {
@@ -81,180 +64,131 @@ struct ImportSheet: View {
         return count.map { text.replacingOccurrences(of: "{0}", with: String($0)) } ?? text
     }
 
-    private func reason(_ source: ImportSource) -> String {
-        if source.status == .unprocessed { return resultText("unprocessed") }
-        // content_truncated 按码取共享规格的标题（「游戏文件不完整」，各格式通用；剃刀 M14：原先这里按扩展名另换一句）
-        return source.code.flatMap { BackendText.errorTitle($0, language: language) } ??
-            (source.reason.isEmpty ? resultText("unreadable") : loc.backend(source.reason))
+    private func counted(_ id: String, _ values: Int...) -> String {
+        values.enumerated().reduce(loc.t(id)) { $0.replacingOccurrences(of: "{\($1.offset)}", with: "\($1.element)") }
     }
 
-    private var results: some View {
+    private var checklist: some View {
         VStack(alignment: .leading, spacing: 0) {
-            let count = model.importedSourceCount
-            let remaining = model.pendingSources.count
-            LauncherSheetHeading(resultText(count == 0 ? "none" : count == 1 ? "one" : "many", count: count),
-                                 subtitle: resultText(remaining == 1 ? "pendingOne" : "pendingMany", count: remaining) +
-                                     (count == 0 ? "" : loc.t("import.result.join") + resultText("inLibrary")))
-                .launcherSheetHeader()
-            VStack(alignment: .leading, spacing: 0) {
-            LauncherScroll {
-                LazyVStack(spacing: 0) {
-                    ForEach(model.pendingSources) { source in
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(source.name).font(LauncherTheme.TypeStyle.section).lineLimit(1).truncationMode(.middle)
-                                Text(reason(source)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).lineLimit(1).help(reason(source))
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            Button(resultText("view")) { detail = source }
-                                .controllerButtonStyle(LauncherSecondaryButtonStyle())
-                                .disabled(model.busy)
-                                .accessibilityIdentifier("import.details." + source.id)
-                                .focused($focusedSource, equals: source.id)
-                        }
-                        .padding(.vertical, 12)
-                        if source.id != model.pendingSources.last?.id { CardDivider() }
-                    }
-                }
+            LauncherSheetHeading(BackendText.launcherText(forKeys ? "welcome.sheet.keys.title" : "welcome.sheet.games.title", language: language)).launcherSheetHeader()
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
+                if checking { checkingHead } else { resultHead }
+                ImportChecklist(checks: model.importChecks, checking: checking)
             }
-            .scrollIndicators(.automatic)
-            // Let long lists use the available space above the fixed footer.
-            .frame(height: min(CGFloat(remaining) * 65, job != nil || model.importBatchFailure != nil ? 266 : 330))
-            .padding(.top, LauncherTheme.Space.small)
-            if let job { InlineProgress(session: job).padding(.top, 12) }
-            if let message = model.importBatchFailure {
-                Text(loc.backend(message)).foregroundStyle(LauncherPalette.danger)
-                    .lineLimit(3).padding(.top, 12)
-            }
-            }
-            .padding(.horizontal, LauncherTheme.Space.page)
+            .padding(.horizontal, LauncherTheme.Space.page).padding(.top, LauncherTheme.Space.xLarge).padding(.bottom, LauncherTheme.Space.section)
         }
+    }
+
+    private var checkingHead: some View {
+        let total = model.importChecks.count
+        let current = model.importChecks.firstIndex { $0.state == .checking }
+        return VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
+            Text(counted(total == 1 ? "s2arm.import.checkingOne" : "s2arm.import.checkingMany", total)).font(LauncherTheme.TypeStyle.panelTitle)
+            // 只有一个文件时没有「第几个」可算，用这个文件自己的读取进度
+            LauncherProgressBar(value: total > 1 ? Double(current ?? 0) / Double(total) : job?.progress.fraction)
+            if total > 1 {
+                Text(counted("s2arm.import.position", (current ?? 0) + 1, total)).font(LauncherTheme.TypeStyle.detail).monospacedDigit().launcherProcessing()
+            }
+        }
+    }
+
+    private var resultHead: some View {
+        HStack(spacing: LauncherTheme.Space.medium) {
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+                Text(loc.t("s2arm.import.checked")).font(LauncherTheme.TypeStyle.panelTitle)
+                Text(resultSummary).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherTheme.Colors.secondary).lineLimit(1).truncationMode(.middle).help(resultSummary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button { if Self.copyErrors(problems, loc: loc) { copyFeedback = UUID() } } label: {
+                Label(copyFeedback == nil ? loc.t("s2arm.import.copyErrors") : resultText("copied"), systemImage: copyFeedback == nil ? "doc.on.doc" : "checkmark")
+            }
+            .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("import.copyErrors")
+            .task(id: copyFeedback) {
+                guard copyFeedback != nil else { return }
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled else { return }
+                copyFeedback = nil
+            }
+            if forKeys {
+                Button { changeKeys() } label: { Label(loc.t("s2arm.keys.change"), systemImage: "key") }
+                    .controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.cream)).controllerID("import.keys.change")
+            } else {
+                Button { model.retryImport() } label: { Label(resultText("retry"), systemImage: "arrow.clockwise") }
+                    .controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.cream)).controllerID("import.retry")
+            }
+        }
+    }
+
+    private var problems: [ImportCheck] { model.importChecks.filter { $0.state == .failed } }
+
+    private var resultSummary: String {
+        if forKeys {
+            guard let keyFile else { return loc.t("s2arm.env.keys.done") }
+            return keyFile.lastPathComponent + " · " + folder(keyFile)
+        }
+        let count = model.importedSourceCount
+        return resultText(count == 0 ? "none" : count == 1 ? "one" : "many", count: count)
+    }
+
+    private func folder(_ file: URL) -> String { (file.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath }
+
+    /// 这份密钥一款都读不了：先换密钥，没有东西可以导入
+    private var nothingReadable: Bool { model.importedSourceCount == 0 && model.keysRejected }
+
+    private var resultNotice: String {
+        if let message = model.importBatchFailure { return loc.backend(message) }
+        let count = model.pendingSources.count, one = count == 1
+        if forKeys, nothingReadable { return one ? loc.t("s2arm.keys.unusable") : counted("s2arm.keys.unusable.many", count) }
+        if forKeys { return counted(one ? "s2arm.import.skipOne" : "s2arm.import.skipMany", count) }
+        return counted(one ? "s2arm.import.skippedOne" : "s2arm.import.skippedMany", count)
+    }
+
+    /// 回报用：每个有问题的文件写文件名、错误名称和代码、诊断原文
+    static func copyErrors(_ checks: [ImportCheck], loc: Localizer, to clipboard: ClipboardWriting = SystemClipboard()) -> Bool {
+        clipboard.write(checks.map { check in
+            [check.fileName, check.problem(loc) + (check.code.map { " · " + $0 } ?? ""), check.diagnostic].filter { !$0.isEmpty }.joined(separator: "\n")
+        }.joined(separator: "\n\n"))
     }
 
     private var footer: some View {
         LauncherSheetFooter {
-            if page == .keys, !keysNotice.isEmpty {   // 整个弹窗的提醒放左下角，按钮在右边
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: LauncherTheme.Space.small) {
-                        Text(keysNotice[0]).lineLimit(keysNotice.count > 1 ? 1 : nil).truncationMode(.middle).help(unreadable.first?.fileName ?? "")
-                        if keysRejected, dropHint == nil, unreadable.count > 1 {
-                            Button { showUnreadable = true } label: { Text(loc.t("s2arm.keys.list")).underline().fixedSize() }
-                                .controllerButtonStyle(.plain).foregroundStyle(LauncherTheme.Colors.text).controllerID("import.keys.list")
-                        }
-                    }
-                    ForEach(keysNotice.dropFirst(), id: \.self) { Text($0) }
-                }
-                .font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherPalette.danger).launcherWrap()
-                .accessibilityIdentifier("import.keys.notice")
+            if let notice {   // 整个弹窗的提醒放左下角，按钮在右边
+                Text(notice.text).font(LauncherTheme.TypeStyle.detail).foregroundStyle(notice.color).lineLimit(3).launcherWrap()
+                    .accessibilityIdentifier("import.notice")
             }
             Spacer(minLength: 0)
-            if let detail, page == .results {
-                Button(resultText("back")) { backFromDetails(detail) }
-                    .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerShortcut(.back)
-            } else if page == .results {
-                Button(resultText("back")) { model.backFromImportResults() }
-                    .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerShortcut(.back)
-                    .disabled(model.busy)
-                Button(resultText("retry")) { model.retryImport() }
-                .controllerButtonStyle(LauncherPrimaryButtonStyle()).controllerShortcut(.rightTrigger)
-                .disabled(model.busy)
+            if !checking, page == .results, !forKeys {   // 读得了的已经收进游戏库，没有东西可以取消
+                Button(loc.t("free.done")) { model.finishImport() }
+                    .controllerButtonStyle(LauncherPrimaryButtonStyle()).controllerID("import.done").controllerShortcut(.rightTrigger, .back)
+                    .keyboardShortcut(.defaultAction)
             } else {
                 Button(common("cancel")) { cancel() }
                     .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerShortcut(.back)
                     .disabled(job?.phase == .stopping)
-                if page == .keys {
-                    Button(loc.t("s2arm.welcome.keysAction")) { importKey() }
+                if !checking, forKeys || page == .keys {
+                    Button(loc.t("s2arm.welcome.keysAction")) { if page == .results { model.finishImport() } else { importKey() } }
                         .controllerButtonStyle(LauncherPrimaryButtonStyle()).controllerID("import.keys.submit").controllerShortcut(.rightTrigger)
-                        .keyboardShortcut(.defaultAction).disabled(keyFile == nil || keysRejected || model.busy)
+                        .keyboardShortcut(.defaultAction).disabled(page == .results ? nothingReadable : keyFile == nil || model.busy)
                 }
             }
         }
     }
 
-    /// 上一份密钥读不了，还没换成别的
-    private var keysRejected: Bool { model.keysRejected && keyFile == submittedKey }
-    /// 这份密钥读不了的那几个文件：读不出来就没有游戏名，写文件名
-    private var unreadable: [ImportSource] { model.pendingSources.filter { $0.code == "keys_outdated" } }
-
-    private var keysNotice: [String] {
-        guard job == nil else { return [] }
-        if let dropHint { return [dropHint] }
-        guard keysRejected else { return [] }
-        let names = unreadable
-        let which = names.isEmpty ? loc.t("s2arm.keys.unusable") : loc.t(names.count == 1 ? "s2arm.keys.unusable.one" : "s2arm.keys.unusable.many")
-            .replacingOccurrences(of: "{0}", with: names.count == 1 ? short(names[0].fileName) : "\(names.count)")
-        return [which, loc.t("s2arm.keys.unusable.fix")]
-    }
-
-    /// 文件名太长时留开头：认得出是哪一款
-    private func short(_ name: String) -> String {
-        var width = 0   // 中日文一个字占两格
-        let head = name.prefix { width += $0.isASCII ? 1 : 2; return width <= 24 }
-        return head.count < name.count ? head + "…" : name
+    private var notice: (text: String, color: Color)? {
+        guard job == nil else { return nil }
+        if page == .results { return (resultNotice, model.importBatchFailure == nil ? LauncherPalette.warning : LauncherPalette.danger) }
+        return page == .keys ? dropHint.map { ($0, LauncherPalette.danger) } : nil
     }
 
     private func importKey() {
         guard let keyFile, !model.busy else { return }
-        submittedKey = keyFile
         model.importKeys(keyFile)
     }
 
-    private func sourceDetails(_ source: ImportSource) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            LauncherSheetHeading(common("games.title")).launcherSheetHeader()
-            VStack(alignment: .leading, spacing: 0) {
-            Text(resultText("fileName")).launcherLabel().padding(.top, LauncherTheme.Space.xLarge)
-            Text(source.fileName).font(LauncherTheme.TypeStyle.body)
-                .textSelection(.enabled).launcherWrap().padding(.top, LauncherTheme.Space.small)
-            HStack {
-                Text(resultText("details")).launcherLabel()
-                Spacer()
-                Button {
-                    if Self.copyDiagnostic(source) { copyFeedback = UUID() }
-                } label: {
-                    HStack(spacing: LauncherTheme.Space.small) {   // 复制成了：勾和「已复制」直接写出来，1.5 秒后变回图标
-                        Image(systemName: copyFeedback == nil ? "document.on.document" : "checkmark")
-                            .font(.system(size: LauncherTheme.IconSize.button, weight: .medium))
-                            .foregroundStyle(copyFeedback == nil ? LauncherTheme.Colors.text : LauncherPalette.ready)
-                        if copyFeedback != nil { Text(resultText("copied")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary) }
-                    }
-                    .frame(height: 20).contentShape(Rectangle())
-                }
-                .controllerButtonStyle(.plain)
-                .disabled(source.diagnostic.isEmpty)
-                .accessibilityLabel(resultText("copy"))
-                .accessibilityValue(copyFeedback == nil ? "" : resultText("copied"))
-                .help(resultText(copyFeedback == nil ? "copy" : "copied"))
-                .task(id: copyFeedback) {
-                    guard copyFeedback != nil else { return }
-                    try? await Task.sleep(for: .seconds(1.5))
-                    guard !Task.isCancelled else { return }
-                    copyFeedback = nil
-                }
-            }
-            .padding(.top, LauncherTheme.Space.section)
-            ImportDiagnosticView(text: source.diagnostic.contains(reason(source)) ? source.diagnostic : [reason(source), source.diagnostic].filter { !$0.isEmpty }.joined(separator: "\n")) {
-                backFromDetails(source)
-            }
-                .padding(LauncherTheme.Space.xSmall).frame(height: 160)
-                .launcherTile().padding(.top, LauncherTheme.Space.small)
-            }
-            .padding(.horizontal, LauncherTheme.Space.page)
-        }
-    }
-
-    private func backFromDetails(_ source: ImportSource) {
-        guard detail?.id == source.id else { return }
-        detail = nil
-        copyFeedback = nil
-        Task { @MainActor in
-            await Task.yield()
-            focusedSource = source.id
-        }
-    }
-
-    static func copyDiagnostic(_ source: ImportSource, to clipboard: ClipboardWriting = SystemClipboard()) -> Bool {
-        clipboard.write(source.diagnostic)
+    private func changeKeys() {
+        guard let file = pick(title: BackendText.launcherText("welcome.sheet.keys.browse", language: language), folders: false).first else { return }
+        model.waitForNewKeys()
+        keyFile = file
     }
 
     private var picker: some View {
@@ -332,7 +266,7 @@ struct ImportSheet: View {
             else { browseButton.controllerButtonStyle(LauncherPrimaryButtonStyle()).controllerShortcut(.rightTrigger) }
         }
         .disabled(model.busy)
-        let what = Text(file.map { ($0.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath } ?? w("what"))
+        let what = Text(file.map(folder) ?? w("what"))
             .font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).multilineTextAlignment(.center).lineLimit(file == nil ? nil : 1).truncationMode(.middle).launcherWrap()
         return ViewThatFits(in: .vertical) {
             VStack(spacing: LauncherTheme.Space.large) {
@@ -363,94 +297,23 @@ struct ImportSheet: View {
     }
 
     private func browse() {
+        let urls = pick(title: w("browse"), folders: page == .selection)
+        if !urls.isEmpty { accept(urls) }
+    }
+
+    private func pick(title: String, folders: Bool) -> [URL] {
         let panel = NSOpenPanel()
-        panel.title = w("browse")
+        panel.title = title
         panel.canChooseFiles = true
-        panel.canChooseDirectories = page == .selection
-        panel.allowsMultipleSelection = page == .selection
-        if LauncherWindowPresenter.current.runPanel(panel) == .OK { accept(panel.urls) }
+        panel.canChooseDirectories = folders
+        panel.allowsMultipleSelection = folders
+        return LauncherWindowPresenter.current.runPanel(panel) == .OK ? panel.urls : []
     }
 
     private func cancel() {
         if job != nil { model.stop(); return }
         dropHint = nil
         model.cancelImport()
-    }
-}
-
-/// 「查看清单」：这份密钥读不了的每个文件
-struct UnreadableGamesSheet: View {
-    let files: [ImportSource]
-    let close: () -> Void
-    @EnvironmentObject var loc: Localizer
-    private static let row: CGFloat = 59
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            LauncherSheetHeading(loc.t("s2arm.keys.list.title")).launcherSheetHeader()
-            LauncherScroll {
-                LazyVStack(spacing: 0) {
-                    ForEach(files) { file in
-                        VStack(alignment: .leading, spacing: LauncherTheme.Space.info) {
-                            Text(file.fileName).font(LauncherTheme.TypeStyle.section).lineLimit(1).truncationMode(.middle).help(file.fileName)
-                            Text(detail(file)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary).lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading).frame(height: Self.row - 1)
-                        if file.id != files.last?.id { CardDivider(full: true) }
-                    }
-                }
-                .padding(.vertical, LauncherTheme.Space.large).launcherScrollContent()
-            }
-            .launcherScrollGutter().padding(.horizontal, LauncherTheme.Space.page)
-            .frame(height: CGFloat(min(files.count, 6)) * Self.row + 2 * LauncherTheme.Space.large)
-            LauncherSheetFooter {
-                Spacer()
-                Button(loc.t("action.close"), action: close).controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerShortcut(.back)
-            }
-        }
-        .launcherSheet(.form, height: nil)
-        .onExitCommand(perform: close)
-    }
-
-    private func detail(_ file: ImportSource) -> String {
-        let url = URL(fileURLWithPath: file.path)
-        let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init) ?? 0
-        return [url.pathExtension.uppercased(), bytes > 0 ? ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) : ""].filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-}
-
-private struct ImportDiagnosticView: NSViewRepresentable {
-    final class TextView: NSTextView {
-        var onExit: (() -> Void)?
-        override func cancelOperation(_ sender: Any?) { onExit?() }
-    }
-
-    let text: String
-    let onExit: () -> Void
-
-    func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.scrollerStyle = .legacy
-        scroll.autohidesScrollers = true
-        let editor = TextView()
-        editor.isEditable = false
-        editor.isSelectable = true
-        editor.drawsBackground = false
-        editor.isVerticallyResizable = true
-        editor.autoresizingMask = [.width]
-        editor.textContainer?.widthTracksTextView = true
-        editor.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        editor.textContainerInset = NSSize(width: 7, height: 6)
-        scroll.documentView = editor
-        return scroll
-    }
-
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
-        guard let editor = scroll.documentView as? TextView else { return }
-        editor.onExit = onExit
-        if editor.string != text { editor.string = text }
     }
 }
 

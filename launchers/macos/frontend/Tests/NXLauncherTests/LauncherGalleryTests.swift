@@ -412,19 +412,37 @@ import SaveSync
         try await show("R07-01-games", fixture) { AnyView(ImportSheet(model: m, kind: .games)) }
         try await show("R07-02-keys", fixture) { AnyView(ImportSheet(model: m, kind: .keys)) }
         try await show("R07-X03-keys-chosen", fixture) { AnyView(ImportSheet(model: m, kind: .keys, keyFile: URL(fileURLWithPath: NSHomeDirectory() + "/Downloads/prod.keys"))) }
-        let unreadable = try ["示例冒险 特别长的完整名称 年度完整收藏版 [0100AAAA00000000][v0].nsp", "示例赛车.xci", "示例农场.nsp"].map { name in
-            let url = fixture.root.appendingPathComponent(name)
-            try Data(count: 1 << 20).write(to: url)
-            return try JSONDecoder().decode(ImportSource.self, from: JSONSerialization.data(withJSONObject: [
-                "id": name, "path": url.path, "name": name, "fileName": name, "needsKeys": true, "status": "failed", "code": "keys_outdated", "reason": "", "diagnostic": ""]))
+        // 检查清单：放密钥、添加游戏共用；几款和很多款，检查中和有问题的结果
+        func sources(_ count: Int, _ status: (Int) -> (String, String?)) throws -> [[String: Any]] {
+            try (0..<count).map { i in
+                let name = i == 0 ? "示例冒险 特别长的完整名称 年度完整收藏版 [0100AAAA00000000][v0].nsp" : "示例游戏 \(i + 1)." + (i % 3 == 1 ? "xci" : "nsp"), (state, code) = status(i)
+                let url = fixture.root.appendingPathComponent(name)
+                try Data(count: 1 << 20).write(to: url)
+                return ["id": name, "path": url.path, "name": name, "fileName": name, "needsKeys": true, "status": state, "code": code as Any? ?? NSNull(),
+                        "reason": code == "keys_outdated" ? "现有 prod.keys 缺少读取此文件所需的密钥。" : "", "diagnostic": ""]
+            }
         }
-        m.importPage = .keys; m.keysRejected = true
-        m.importSources = [unreadable[0]]
-        try await show("R07-X02-unreadable-one", fixture) { AnyView(ImportSheet(model: m, kind: .keys)) }
-        m.importSources = unreadable
-        try await show("R07-X02-unreadable", fixture) { AnyView(ImportSheet(model: m, kind: .keys)) }
-        try await show("R07-X04-list", fixture) { AnyView(UnreadableGamesSheet(files: unreadable) {}) }
-        m.importPage = nil; m.keysRejected = false; m.importSources = []
+        let key = URL(fileURLWithPath: NSHomeDirectory() + "/Downloads/prod.keys")
+        for (suffix, count, at) in [("", 3, 1), ("-many", 24, 11)] {
+            for (name, keys) in [("R07-X05-keys-checking", true), ("R07-X08-games-checking", false)] {
+                m.importFromKeys = keys
+                let rows = try sources(count) { $0 < at ? ("imported", nil) : ("unprocessed", nil) }
+                m.session = JobSession(kind: .importGames, gameID: nil, name: "")
+                m.ingest(EngineEvent(ev: "log", t: 0, code: nil, severity: .info, fields: ["importSources": rows, "importAll": true, "importCurrent": rows[at]["id"] as Any]))
+                try await show(name + suffix, fixture) { AnyView(ImportSheet(model: m, kind: keys ? .keys : .games, keyFile: key)) }
+            }
+            m.session = nil
+            m.importPage = .results
+            m.importSources = ImportSource.rows(in: ["sources": try sources(count) { $0 == 1 ? ("failed", "keys_outdated") : $0 == 2 ? ("failed", "content_truncated") : ("imported", nil) }])
+            for (name, keys) in [("R07-X02-keys-problems", true), ("R07-03-games-problems", false)] {
+                m.importFromKeys = keys
+                try await show(name + suffix, fixture) { AnyView(ImportSheet(model: m, kind: keys ? .keys : .games, keyFile: key)) }
+            }
+        }
+        m.importFromKeys = true; m.keysRejected = true
+        m.importSources = ImportSource.rows(in: ["sources": try sources(1) { _ in ("failed", "keys_outdated") }])
+        try await show("R07-X02-keys-none", fixture) { AnyView(ImportSheet(model: m, kind: .keys, keyFile: key)) }
+        m.importPage = nil; m.importFromKeys = false; m.keysRejected = false; m.importSources = []
         try await show("R07-04-install", fixture) { AnyView(InstallView(model: m, gameID: "fixture")) }
         try await show("R07-05-cert", fixture) { AnyView(DevCertSheet(model: m)) }
         try await show("R07-06-report", fixture) { AnyView(UploadDiagnosticsSheet(model: m, gameID: nil, operations: nil, fallback: "") {}) }
@@ -448,11 +466,6 @@ import SaveSync
         let status = DevCertStatus(result: ["imported": true, "active": true, "needsChoice": true, "chosen": "b", "certs": [
             entry("a", ["installedHere": true]), entry("b", ["teamName": "Another Example Studio With A Long Name", "bundleId": "org.example.other"]), entry("c", ["deviceListed": false])]])
         try await show("R12-04-certs", fixture) { AnyView(DevCertChooseSheet(model: m, choice: DevCertChoice(udid: "u", name: "Example iPhone", status: status))) }
-        let failed = try JSONDecoder().decode(ImportSource.self, from: JSONSerialization.data(withJSONObject: [
-            "id": "x", "path": "/Users/me/Games/示例冒险.nsp", "name": "示例冒险", "fileName": "示例冒险 特别长的完整名称 年度完整收藏版 [0100AAAA00000000][v0].nsp", "needsKeys": false, "status": "failed", "code": "import_failed", "reason": "文件不完整", "diagnostic": "import_failed\nread 1048576 / 4194304"]))
-        m.importSources = [failed]; m.importPage = .results
-        try await show("R13-02-results", fixture) { AnyView(ImportSheet(model: m, kind: .games)) }
-        try await show("R13-03-details", fixture) { AnyView(ImportSheet(model: m, kind: .games, detail: failed)) }
         let outcome = SGradeOutcome(["cheats": 5, "applied": [["cat": "fps", "name": "60 FPS"], ["cat": "gfx", "name": "1080p"]], "failed": [["cat": "gfx", "name": "Shadow quality", "why": "result.why.mismatch"]]])
         try await show("R13-04-sgrade", fixture) { AnyView(InLanguage { lang in SGradeResultView(results: [SGradeGameResult(name: "Mac", outcome: outcome)], text: { BackendText.launcherText($0, language: lang) }).frame(width: 720).padding(24) }) }
         try await show("R13-06-mods", fixture) { AnyView(InLoc { ModHelpText(loc: $0).frame(width: 440).background(LauncherWindowMaterial(raised: true)).launcherText() }) }

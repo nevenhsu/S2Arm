@@ -958,7 +958,13 @@ public final class S2ArmLauncherModel: ObservableObject {
 
     enum ImportPage { case selection, keys, results }
     @Published var importPage: ImportPage?
-    @Published var importSources: [ImportSource] = []
+    @Published var importSources: [ImportSource] = [] {
+        didSet { importChecks = (importSources.filter { !$0.succeeded } + importSources.filter(\.succeeded)).map { ImportCheck($0) } }   // 有问题的排最上面
+    }
+    /// 弹窗里的逐个文件清单：检查中跟着作业事件走，结束后照 importSources
+    @Published private(set) var importChecks: [ImportCheck] = []
+    /// 这次检查是放密钥引起的：结果留在「放入密钥」弹窗里
+    @Published var importFromKeys = false
     @Published private(set) var importBatchFailure: String?
     /// #797：刚添加的款只有更新 / DLC、缺本体（游戏名）：添加窗口不自动关，黄字说缺本体，玩家可以当场把本体拖进来
     @Published private(set) var importNoBase: [String] = []
@@ -976,6 +982,7 @@ public final class S2ArmLauncherModel: ObservableObject {
             if !showKeys { urls = pendingImport.filter { !urls.contains($0) } + urls }   // 还在等密钥的几款跟新选的一起读，不丢掉
             importSources = []
             importPage = nil
+            importFromKeys = false
             pendingImport = []
             if !showKeys { showAddGames = true }
         }
@@ -984,6 +991,7 @@ public final class S2ArmLauncherModel: ObservableObject {
 
     private func submitImport(_ urls: [URL], partialResults: Bool) {
         guard let first = urls.first, !busy else { return }
+        if partialResults { importChecks = urls.map { ImportCheck(waiting: $0) } }
         importUsesResults = partialResults
         importBatchFailure = nil
         importNoBase = []
@@ -1060,16 +1068,19 @@ public final class S2ArmLauncherModel: ObservableObject {
         // A failed folder scan may expand to child sources on retry.
         let submittedPaths = Set(submitted.map(\.path))
         let returnedIDs = Set(rows.map(\.id))
-        importSources.removeAll { !$0.succeeded && submittedPaths.contains($0.path) && !returnedIDs.contains($0.id) }
-        var positions = Dictionary(uniqueKeysWithValues: importSources.enumerated().map { ($0.element.id, $0.offset) })
+        var merged = importSources
+        merged.removeAll { !$0.succeeded && submittedPaths.contains($0.path) && !returnedIDs.contains($0.id) }
+        var positions = Dictionary(uniqueKeysWithValues: merged.enumerated().map { ($0.element.id, $0.offset) })
         for row in rows {
             if let index = positions[row.id] {
-                if !importSources[index].succeeded { importSources[index] = row }
+                if !merged[index].succeeded { merged[index] = row }
             } else {
-                positions[row.id] = importSources.count
-                importSources.append(row)
+                positions[row.id] = merged.count
+                merged.append(row)
             }
         }
+        importSources = merged
+        keysRejected = merged.contains { $0.code == "keys_outdated" }
         if !pendingSources.isEmpty { importPage = .results }
     }
 
@@ -1077,22 +1088,34 @@ public final class S2ArmLauncherModel: ObservableObject {
         submitImport(pendingImportURLs, partialResults: true)
     }
 
-    func backFromImportResults() {
+    /// 「换密钥」：有问题的几款等新密钥，已经收进游戏库的不再读
+    func waitForNewKeys() {
         guard !busy else { return }
-        if pendingSources.contains(where: \.needsKeys) {
-            pendingImport = pendingImportURLs
-            keysRejected = pendingSources.contains { $0.code == "keys_outdated" }
-            importPage = .keys
-        } else {
-            importPage = .selection
-        }
+        pendingImport = pendingImportURLs
+        importPage = .keys
+    }
+
+    /// 结果看完了：有问题的不要了，读得了的已经在游戏库里
+    func finishImport() {
+        guard !busy else { return }
+        closeImport()
+        clearInlineFailure()
+    }
+
+    private func updateImportChecks(_ event: EngineEvent) {
+        guard let current = event.fields["importCurrent"] as? String else { return }
+        let rows = ImportSource.rows(in: ["sources": event.fields["importSources"] ?? []])
+        var list = event.fields["importAll"] as? Bool == true ? rows.map { ImportCheck($0) } : importChecks
+        for row in rows { if let i = list.firstIndex(where: { $0.id == row.id }) { list[i] = ImportCheck(row) } }
+        if let i = list.firstIndex(where: { $0.id == current }) { list[i].state = .checking }
+        importChecks = list
     }
 
     func cancelImport() {
         if let session, [.importGames, .keys].contains(session.kind) { stop() }
-        let waiting = pendingImport
+        let waiting = pendingImport.isEmpty && importFromKeys ? pendingImportURLs : pendingImport, rejected = keysRejected
         closeImport()
-        if showsWelcome || games.isEmpty { pendingImport = waiting }   // 关掉密钥弹窗不丢掉已经选好的游戏
+        if !waiting.isEmpty, showsWelcome || games.isEmpty { pendingImport = waiting; keysRejected = rejected }   // 关掉密钥弹窗不丢掉已经选好的游戏
         clearInlineFailure()
     }
 
@@ -1104,6 +1127,7 @@ public final class S2ArmLauncherModel: ObservableObject {
         pendingImport = []
         importBatchFailure = nil
         importNoBase = []
+        importFromKeys = false
         keysRejected = false
     }
 
@@ -1800,6 +1824,7 @@ public final class S2ArmLauncherModel: ObservableObject {
         inlineFailure = nil
         keysRejected = false
         if !showAddGames { showKeys = true }
+        importChecks = pendingImport.map { ImportCheck(waiting: $0) }   // 有等着的游戏：放好密钥接着检查，清单先列出来
         start(.keys, game: nil, name: file.lastPathComponent) { [weak self] sink in
             _ = try await self?.provider.importKeys(file, events: sink)
             return nil
@@ -2199,6 +2224,7 @@ public final class S2ArmLauncherModel: ObservableObject {
             AddrShortBanner.show(title: BackendText.launcherText("play.addrShort.title", language: playLanguage),
                                  body: BackendText.launcherText("play.addrShort.body", language: playLanguage))
         }
+        if session.kind == .importGames { updateImportChecks(event) }
         session.progress.ingest(event)
         if !event.message.isEmpty {
             session.message = event.message
@@ -2288,8 +2314,13 @@ public final class S2ArmLauncherModel: ObservableObject {
             } else {
                 let urls = pendingImport
                 pendingImport = []
+                importFromKeys = true
                 submitImport(urls, partialResults: true)
             }
+        }
+        if state == .cancelled, session.kind == .importGames, importFromKeys, showKeys || showAddGames {   // 检查到一半取消：没读完的接着等密钥
+            pendingImport = importChecks.filter { $0.state != .ready }.map { URL(fileURLWithPath: $0.path) }
+            importPage = .keys
         }
         if state == .completed && session.kind == .importGames && importUsesResults &&
             pendingImport.isEmpty && pendingSources.isEmpty && importNoBase.isEmpty {

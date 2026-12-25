@@ -144,11 +144,11 @@ struct SaveManageSheet: View {
         if let op = state.running {
             SaveProgressLine(title: t("save.working." + op.rawValue), progress: state.progress).launcherSheetBanner()
         } else if let failure = state.failure {
-            Label { Text(failure).launcherWrap() } icon: { Image(systemName: "exclamationmark.circle") }
+            Label { Text(failure).launcherWrap() } icon: { Image(systemName: "exclamationmark.triangle") }
                 .font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherPalette.danger).launcherSheetBanner()
         } else if let result = state.result {
             Label { Text(result.text).launcherWrap() } icon: {
-                Image(systemName: result.warns ? "exclamationmark.triangle" : "checkmark.circle")
+                Image(systemName: result.warns ? "exclamationmark.triangle" : "checkmark")
             }
             .font(LauncherTheme.TypeStyle.detailStrong).foregroundStyle(result.warns ? LauncherPalette.warning : LauncherPalette.ready).launcherSheetBanner()
         }

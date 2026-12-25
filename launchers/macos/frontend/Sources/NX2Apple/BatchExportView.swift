@@ -195,7 +195,7 @@ struct BatchExportView: View {
         return HStack(spacing: LauncherTheme.Space.small) {
             Group {
                 if state == "running" { LauncherSpinner(size: LauncherTheme.IconSize.button) } else {
-                    Image(systemName: unsent ? "exclamationmark.triangle" : state == "completed" ? "checkmark.circle" : state == "failed" ? "xmark" : state == "cancelled" ? "minus.circle" : "clock")
+                    Image(systemName: unsent ? "exclamationmark.triangle" : state == "completed" ? "checkmark" : state == "failed" ? "xmark" : state == "cancelled" ? "minus" : "clock")
                         .font(.system(size: LauncherTheme.IconSize.button)).foregroundStyle(color)
                 }
             }.frame(width: LauncherTheme.IconSize.row).accessibilityHidden(true)

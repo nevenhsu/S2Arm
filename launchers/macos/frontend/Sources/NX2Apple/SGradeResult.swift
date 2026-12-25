@@ -41,13 +41,13 @@ struct SGradeResultView: View {
                     VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
                         if shown.count > 1 { Text(r.name).font(LauncherTheme.TypeStyle.section) }
                         if !r.outcome.error.isEmpty {
-                            row("xmark.circle", LauncherPalette.warning, text("sgrade.result.error"))
+                            row("xmark", LauncherPalette.warning, text("sgrade.result.error"))
                         }
                         if !r.outcome.applied.isEmpty {
-                            row("checkmark.circle", SGradeCardView.gold, text("sgrade.result.applied") + r.outcome.applied.map { "\(cat($0.cat)) · \($0.name)" }.joined(separator: text("sgrade.result.applied").contains("：") ? "、" : ", "))
+                            row("checkmark", SGradeCardView.gold, text("sgrade.result.applied") + r.outcome.applied.map { "\(cat($0.cat)) · \($0.name)" }.joined(separator: text("sgrade.result.applied").contains("：") ? "、" : ", "))
                         }
                         if r.outcome.cheats > 0 {
-                            row("checkmark.circle", SGradeCardView.gold, text("export.sgrade.hit.cheat").replacingOccurrences(of: "{0}", with: "\(r.outcome.cheats)"))
+                            row("checkmark", SGradeCardView.gold, text("export.sgrade.hit.cheat").replacingOccurrences(of: "{0}", with: "\(r.outcome.cheats)"))
                         }
                         ForEach(Array(r.outcome.failed.enumerated()), id: \.offset) { _, f in
                             row("exclamationmark.triangle", LauncherPalette.warning, text("sgrade.result.failed")

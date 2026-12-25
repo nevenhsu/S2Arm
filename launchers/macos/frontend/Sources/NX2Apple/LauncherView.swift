@@ -725,7 +725,7 @@ struct LauncherView: View {
         if let session = model.session, session.export != nil, model.sessionHidden || model.playVisible {   // 被一局的页面压着也给入口
             Button { model.sessionHidden = false; model.playHidden = true } label: {
                 HStack(spacing: 6) {
-                    if model.mainBusy { LauncherSpinner(size: 12) } else { Image(systemName: "checkmark.circle").foregroundStyle(LauncherPalette.ready) }
+                    if model.mainBusy { LauncherSpinner(size: 12) } else { Image(systemName: "checkmark").foregroundStyle(LauncherPalette.ready) }
                     Text(txt(model.mainBusy ? "export.pill.running" : "export.pill.done").replacingOccurrences(of: "{0}", with: session.name)).lineLimit(1)
                     if !model.exportQueue.isEmpty {
                         Text(txt("export.pill.queue").replacingOccurrences(of: "{0}", with: "\(model.exportQueue.count)")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -752,7 +752,7 @@ struct LauncherView: View {
             } else if let r = model.phoneResult {
                 Button { openPhoneResult(r.gameID) } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: r.ok ? "checkmark.circle" : "exclamationmark.triangle").foregroundStyle(r.ok ? LauncherPalette.ready : LauncherPalette.danger)
+                        Image(systemName: r.ok ? "checkmark" : "exclamationmark.triangle").foregroundStyle(r.ok ? LauncherPalette.ready : LauncherPalette.danger)
                         Text(txt(!r.ok ? (model.selfSigning ? "install.pill.exportFailed" : "install.pill.failed") : (model.phoneOutcome?.exportFolder ?? "").isEmpty ? "install.pill.done" : "install.pill.exported").replacingOccurrences(of: "{0}", with: r.name)
                              .replacingOccurrences(of: "{1}", with: r.ok && !model.installedTo.isEmpty ? model.installedTo : model.installTargetLabel)).lineLimit(1)
                     }

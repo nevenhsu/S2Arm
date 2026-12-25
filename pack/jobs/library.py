@@ -2064,6 +2064,7 @@ def import_games(c):
     verified = False
     extract_paths = set(extracts)
     total = len(paths) * 2
+    changed = list(sources.values())   # 前端的逐个文件清单：第一次给全部，之后只给有结果的那一行；诊断原文留给最后的作业结果
     for idx, source in enumerate(paths):
         c.last_log = None
         c.last_rc = None
@@ -2074,6 +2075,9 @@ def import_games(c):
         diagnostics_before = len(c.job["diagnostics"])
         try:
             c.begin("读取游戏信息", idx * 2 + 1, total)
+            if partial:
+                c.emit(importSources=[r | dict(diagnostic="") for r in changed], importAll=idx == 0, importCurrent=row["id"])
+                changed = [row]
             with tempfile.TemporaryDirectory(prefix="icons-", dir=c.private) as icons:
                 if extracted:
                     packages = extract_inspect(c, source, icons)

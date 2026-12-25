@@ -206,8 +206,8 @@ extension LauncherView {
         if model.queuedDeletes[game.id] != nil || model.exportQueue.contains(where: { $0.game.id == game.id }) { return "clock" }
         switch game.location.state {
         case "offline": return "externaldrive"
-        case "missing": return "xmark.circle"
-        default: return game.playable || game.iphoneReady ? "checkmark.circle" : "circle.dashed"
+        case "missing": return "xmark"
+        default: return game.playable || game.iphoneReady ? "checkmark" : "circle.dashed"
         }
     }
 
@@ -390,7 +390,7 @@ struct HeroUpdateButton: View {
                     .controllerID("hero.update").accessibilityIdentifier("hero.update")
                     .modifier(LauncherFocusTooltip(text: model.entryBlockKey(game) == nil ? txt("update.hint.button") + "\n" + HeroUpdateHint.reasons(model, game, txt) : "", id: "hero.update"))   // 按钮上是短名 / 图标，先说全名再说原因
             } else {
-                Button {} label: { HeroFitLabel(title: txt("update.hint.upToDate"), symbol: "checkmark.circle") }
+                Button {} label: { HeroFitLabel(title: txt("update.hint.upToDate"), symbol: "checkmark") }
                     .controllerButtonStyle(ConsolePillButtonStyle()).layoutPriority(1).disabled(true)
                     .modifier(HeroIconTooltip(title: txt("update.hint.upToDate"))).accessibilityLabel(txt("update.hint.upToDate"))
                     .controllerID("hero.update").accessibilityIdentifier("hero.update.upToDate")
@@ -439,7 +439,7 @@ struct HeroUpdateLines: View {
                         .font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.warning).launcherWrap()
                 }
                 if let run, !run.running, run.relinked {
-                    Label(LauncherCopy.note(txt("update.relink.done")), systemImage: "checkmark.circle")
+                    Label(LauncherCopy.note(txt("update.relink.done")), systemImage: "checkmark")
                         .font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
                 }
                 // #1961：原料和原件都不在 → 就在黄字下补原件（选错了作业层拒、不改记录）；找回后给建议重新出包，不自动排

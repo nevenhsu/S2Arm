@@ -249,6 +249,23 @@ class PartialImportTests(JobCase):
         self.assertIn("Check keys", first["diagnostic"])
         self.assertNotIn("synthetic-bearer", first["diagnostic"])
 
+    def test_progress_says_which_file_and_what_became_of_the_ones_before(self):
+        # 前端的逐个文件清单：每换一个文件报一次；第一次给全部，之后只带刚有结果的那一行，不带诊断原文
+        a = self.source("a.nsp", b"unreadable fixture")
+        b = self.source("b.nsp", b"complete fixture")
+        for options, expected in ((dict(partialResults=True), 2), ({}, 0)):
+            result, _ = self.worker("import", paths=[a, b], **options)
+            steps = [e for e in map(json.loads, result.stdout.splitlines()) if "importCurrent" in e]
+            self.assertEqual(len(steps), expected)
+            if not expected:
+                continue
+            first, second = steps
+            self.assertEqual([(r["path"], r["status"]) for r in first["importSources"]], [(a, "unprocessed"), (b, "unprocessed")])
+            self.assertEqual((first["importAll"], first["importCurrent"]), (True, first["importSources"][0]["id"]))
+            self.assertEqual([(r["path"], r["status"], r["code"], r["diagnostic"]) for r in second["importSources"]],
+                             [(a, "failed", "content_unreadable", "")])
+            self.assertEqual((second["importAll"], second["importCurrent"]), (False, first["importSources"][1]["id"]))
+
     def test_scan_errors_are_per_source_and_all_failed_leaves_keys_unverified(self):
         a = self.source("a.nsp", b"truncated fixture")
         b = str((self.root / "b.nsp").resolve())

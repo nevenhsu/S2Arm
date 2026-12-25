@@ -42,6 +42,7 @@ Use this skill whenever editing SwiftUI views in `launchers/macos/frontend/Sourc
 - 置灰的按钮：游标换成「禁止」（共用控件已带），不要自己画底、不走 `controllerButtonStyle`。
 - 悬停提示只写按钮的名字，最多再加一句短的；说明长到要换两行，就该写在它打开的那一页里。
 - 滚动区一律用 `LauncherScroll`（弹窗正文用 `LauncherSheetScroll`），不直接写 `ScrollView`：哪一边还有内容，那一边渐变淡出，不把一行或一颗按钮从中间切断；滚到头恢复完整。
+- 小字（13 pt 以下）旁边的状态图标不用带圆框的（`checkmark.circle`、`xmark.circle`、`exclamationmark.circle`、`minus.circle`）：圆框占掉大小，里面的符号太小看不清。用 `checkmark`、`xmark`、`exclamationmark.triangle`、`minus`。例外：可以点的 ⓘ、？说明按钮，步骤圆圈和大图标。
 - 按钮文字只写动作，尽量 2～4 个字（「换密钥」，不写「换一个密钥文件」）；对象在标题或同一行已经写了，就不再重复。
 - 一组里不是标准行的内容（输入框、说明）也套 `launcherRow()`，不然会和标题、分隔线错开。
 - 下拉选单是「套用一组设置」这种动作时，按钮上写固定的名称（`LauncherDropdown(title:)`），补充说明放悬停提示；不要把名称塞成选单的第一项，还打着勾。

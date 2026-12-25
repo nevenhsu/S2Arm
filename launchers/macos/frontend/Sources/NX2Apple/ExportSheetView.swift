@@ -265,9 +265,9 @@ struct ExportSheetView: View {
                 switch row.state {
                 case .queued: Image(systemName: "clock").foregroundStyle(.secondary)
                 case .running: LauncherSpinner()
-                case .done: Image(systemName: "checkmark.circle").foregroundStyle(LauncherPalette.ready)
+                case .done: Image(systemName: "checkmark").foregroundStyle(LauncherPalette.ready)
                 case .failed: Image(systemName: "exclamationmark.triangle").foregroundStyle(LauncherPalette.danger)
-                case .cancelled: Image(systemName: "minus.circle").foregroundStyle(.secondary)
+                case .cancelled: Image(systemName: "minus").foregroundStyle(.secondary)
                 }
             }.font(.system(size: LauncherTheme.IconSize.button)).frame(width: 16, height: 21)   // 和设备名第一行居中
             VStack(alignment: .leading, spacing: 4) {
