@@ -31,7 +31,8 @@ private struct DeviceSheetFrame<Badge: View, Content: View, Footer: View>: View 
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var loc: Localizer
     let title: String
-    let game: String
+    /// 标题下面的游戏名；nil = 写在内容里
+    var game: String? = nil
     /// 底栏左下角的按钮
     var leading: AnyView? = nil
     @ViewBuilder let badge: Badge
@@ -44,7 +45,7 @@ private struct DeviceSheetFrame<Badge: View, Content: View, Footer: View>: View 
                     Text(title).font(LauncherTheme.TypeStyle.title).accessibilityAddTraits(.isHeader)
                     badge
                 }
-                Text(game).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(game)
+                if let game { Text(game).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(game) }
             }
             .launcherSheetHeader()
             LauncherSheetScroll { content }
@@ -69,9 +70,20 @@ extension S2ArmLauncherModel.AndroidGameState {
     func look(_ loc: Localizer) -> (text: String, symbol: String, color: Color) {
         switch self {
         case .same: return (loc.t("console.android.same"), "checkmark", LauncherPalette.ready)
+        case .old: return (loc.t("console.android.old"), "", LauncherTheme.Colors.secondary)
         case .changed: return (loc.t("console.android.changed"), "exclamationmark.triangle", LauncherPalette.warning)
         case .present: return (BackendText.launcherText("console.game.present", language: loc.lang.sharedCode), "checkmark", LauncherPalette.ready)
         case .notSent: return (loc.t("console.android.notSent"), "", LauncherTheme.Colors.secondary)
+        }
+    }
+    /// 手机选单里跟在手机名后面的短说法
+    func short(_ loc: Localizer) -> String {
+        switch self {
+        case .same: return loc.t("androidsheet.latest")
+        case .old: return loc.t("androidsheet.state.old")
+        case .changed: return loc.t("androidsheet.state.changed")
+        case .present: return look(loc).text
+        case .notSent: return loc.t("androidsheet.state.none")
         }
     }
 }
@@ -86,12 +98,18 @@ private struct AndroidExportSheet: View {
     @State private var send: Bool?
     @State private var toFolder: Bool?
     @State private var folder = ExportFolder.chosen
+    /// nil = 玩家没动过：现有的包还是最新就沿用，有变动就重新出
+    @State private var keep: Bool?
 
     private var game: GameSummary? { model.games.first { $0.id == id } }
-    /// 这台手机上的这款；没出过包、还没读到装了什么 → nil，不写
+    /// 选了下游深度方案：走方案自己的出包，不用游戏库里留着的那份，没有沿用可选
+    private var scheme: Bool { game?.downstream.map { !($0.choice ?? "").isEmpty && $0.targets.contains("android") } ?? false }
+    private var choosesPackage: Bool { game?.androidReady == true && !scheme }
+    private var keeps: Bool { keep ?? (stale == nil) }
+    /// 这台手机上的这款；还没读到装了什么 → nil，不写
     private func state(_ row: [String: Any]) -> S2ArmLauncherModel.AndroidGameState? {
-        guard game?.androidReady == true, S2ArmLauncherModel.androidUsable(row) else { return nil }
-        return S2ArmLauncherModel.androidGameState(id, installed: S2ArmLauncherModel.androidInstalled(row))
+        guard let game, S2ArmLauncherModel.androidUsable(row) else { return nil }
+        return model.androidState(game, installed: S2ArmLauncherModel.androidInstalled(row))
     }
     /// 选单每一行：名称 · 状态
     private var phones: [(value: String, label: String)] {
@@ -99,7 +117,7 @@ private struct AndroidExportSheet: View {
             guard let serial = d["serial"] as? String else { return nil }
             let name = S2ArmLauncherModel.androidPhoneName(d)
             guard S2ArmLauncherModel.androidUsable(d) else { return (serial, loc.t("export.phone.unauthorized").replacingOccurrences(of: "{0}", with: name)) }
-            return (serial, state(d).map { name + " · " + $0.look(loc).text } ?? name)
+            return (serial, state(d).map { name + " · " + $0.short(loc) } ?? name)
         }
     }
     private var row: [String: Any]? { model.androidPhones.first { $0["serial"] as? String == phone } }
@@ -120,11 +138,14 @@ private struct AndroidExportSheet: View {
     }
 
     var body: some View {
-        DeviceSheetFrame(title: loc.t("androidsheet.title"), game: game?.name ?? "", leading: package) {
+        DeviceSheetFrame(title: loc.t("androidsheet.title"), leading: package) {
             LauncherBadge.beta(LauncherTheme.Colors.secondary)
         } content: {
             VStack(alignment: .leading, spacing: 0) {
-                Text(loc.t("androidsheet.to")).font(LauncherTheme.TypeStyle.card).accessibilityAddTraits(.isHeader).padding(.bottom, LauncherTheme.Space.small)
+                packageRow.padding(.bottom, LauncherTheme.Space.medium)
+                CardDivider(full: true)
+                Text(loc.t("androidsheet.to")).font(LauncherTheme.TypeStyle.card).accessibilityAddTraits(.isHeader)
+                    .padding(.top, LauncherTheme.Space.medium).padding(.bottom, LauncherTheme.Space.small)
                 ExportCheckRow(title: loc.t("androidsheet.phone"), on: sends, enabled: !phones.isEmpty, id: "androidsheet.phone", toggle: { send = !sends }) {
                     phoneNote
                 } trailing: {
@@ -135,7 +156,7 @@ private struct AndroidExportSheet: View {
                 }
                 CardDivider(full: true)
                 ExportFolderRow(on: exports, folder: $folder, home: packages,
-                                warning: phones.isEmpty ? stale : nil, info: loc.t("androidsheet.folder.info"), id: "androidsheet.folder") { toFolder = $0 }
+                                info: scheme ? nil : loc.t("androidsheet.folder.info"), id: "androidsheet.folder") { toFolder = $0 }
             }
         } footer: {
             Button { start() } label: { Label(loc.t("exportsheet.go"), systemImage: "square.and.arrow.up") }
@@ -145,12 +166,31 @@ private struct AndroidExportSheet: View {
         .onAppear { if refreshOnAppear { model.loadAndroidPhonesThenGames() } }
     }
 
-    /// 只写一行：没接手机 > 会重新出包 > 这台手机上的状态 > 平常的说明
+    /// 游戏名、现有的包是不是最新，右边选沿用还是重新出（传到手机和导出到文件夹都按它）
+    private var packageRow: some View {
+        HStack(spacing: LauncherTheme.Space.medium) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(game?.name ?? "").font(LauncherTheme.TypeStyle.card).lineLimit(1).truncationMode(.middle).help(game?.name ?? "").accessibilityAddTraits(.isHeader)
+                Group {
+                    if !choosesPackage { Text(loc.t(scheme ? "androidsheet.scheme" : "androidsheet.never")).foregroundStyle(.secondary).launcherWrap() }
+                    else if let stale { ExportStatusLine(text: stale, symbol: "exclamationmark.triangle", color: LauncherPalette.warning) }
+                    else { ExportStatusLine(text: loc.t("androidsheet.latest"), symbol: "checkmark", color: LauncherPalette.ready) }
+                }
+                .font(LauncherTheme.TypeStyle.caption)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if choosesPackage {
+                LauncherSegmented(options: [("keep", loc.t("androidsheet.keep")), ("rebuild", loc.t("androidsheet.rebuild"))],
+                                  selection: keeps ? "keep" : "rebuild", idPrefix: "androidsheet.use.") { keep = $0 == "keep" }
+                    .fixedSize()
+            }
+        }
+    }
+
+    /// 只写一行：没接手机 > 这台手机上的状态 > 平常的说明
     @ViewBuilder private var phoneNote: some View {
         if phones.isEmpty {
             Text(loc.t("androidsheet.phone.none")).launcherWrap()
-        } else if let stale {
-            ExportStatusLine(text: stale, symbol: "exclamationmark.triangle", color: LauncherPalette.warning)
         } else if let look = row.flatMap(state)?.look(loc) {
             ExportStatusLine(text: look.text, symbol: look.symbol, color: look.color)
         } else {
@@ -161,8 +201,8 @@ private struct AndroidExportSheet: View {
     private func start() {
         // 一台都没选定时点下还会现读一次列表（exportAndroid）；玩家关掉「传到手机」就只出文件
         if sends { model.androidPhoneChoice = phone }
-        let send = sends || phones.isEmpty, folder = exports ? folder : nil
-        Task { await model.exportAndroid(id, send: send, folder: folder) }
+        let send = sends || phones.isEmpty, folder = exports ? folder : nil, keep = choosesPackage ? keeps : nil
+        Task { await model.exportAndroid(id, send: send, folder: folder, keep: keep) }
         dismiss()
     }
 }

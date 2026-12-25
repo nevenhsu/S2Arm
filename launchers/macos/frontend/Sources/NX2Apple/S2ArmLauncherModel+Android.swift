@@ -43,11 +43,11 @@ extension S2ArmLauncherModel {
     /// 只出这几款的安卓包（导出确认页「出安卓包」、总控台「推到这台安卓手机」）：不看出包页勾的平台，一款一单按出包队列排；
     ///   serial = 出好推到哪台（nil = 只出两个文件；作业层判两件套没变就只推不重出）。返回每款挡住的原因（没挡的不列）
     @discardableResult
-    func exportAndroidOnly(_ ids: [String], serial: String?) -> [String: ExportBlocker] {
+    func exportAndroidOnly(_ ids: [String], serial: String?, keep: Bool? = nil) -> [String: ExportBlocker] {
         var blocked: [String: ExportBlocker] = [:]
         for id in ids {
             guard let game = games.first(where: { $0.id.uppercased() == id.uppercased() }) else { continue }
-            if let b = export(game, platforms: [.android], androidSerial: serial ?? "") { blocked[game.id] = b }
+            if let b = export(game, platforms: [.android], androidSerial: serial ?? "", androidKeep: keep) { blocked[game.id] = b }
         }
         return blocked
     }
@@ -82,8 +82,13 @@ extension S2ArmLauncherModel {
     static func androidPhoneName(_ row: [String: Any]) -> String {
         (row["model"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? row["serial"] as? String ?? ""
     }
-    /// 安卓总控台一款的状态：和游戏库一致 / 不一致 / 装着但不知道一不一致 / 还没传；nil = 读不到这台装了什么（不写，不猜）
-    enum AndroidGameState { case same, changed, present, notSent }
+    /// 一款游戏在这台手机上的状态。作业层比的是手机上的包和游戏库里留着的那份：same = 同一份，old = 同一份但那份已经过时（androidState），
+    ///   changed = 不是同一份（分不出哪个新），present = 装着但游戏库里没有可比的，notSent = 没装；nil = 读不到这台装了什么（不写，不猜）
+    enum AndroidGameState { case same, old, changed, present, notSent }
+    func androidState(_ game: GameSummary, installed: [AndroidInstalledGame]?) -> AndroidGameState? {
+        let state = Self.androidGameState(game.id, installed: installed)
+        return state == .same && androidStale(game) != nil ? .old : state
+    }
     static func androidGameState(_ gameID: String, installed: [AndroidInstalledGame]?) -> AndroidGameState? {
         guard let installed else { return nil }
         guard let g = installed.first(where: { $0.gameId == gameID.uppercased() }) else { return .notSent }
@@ -134,7 +139,7 @@ extension S2ArmLauncherModel {
     /// android.update 的原因码里写给玩家看的那一项（只写第一项；文案键 home.android.tip.* / androidsheet.stale.*）；不认识的码不写句子
     static func androidStaleCode(_ codes: [String]) -> String? { codes.first { ["game", "launcher", "engine"].contains($0) } }
 
-    /// 这次导出会不会重新出包、为什么：游戏或 S2Arm 变了按上面的码；都没变、但 S 级优化开关或横图和上次出包时不同 → settings；nil = 沿用现成的包
+    /// 现有的包是不是该重新出、为什么：游戏或 S2Arm 变了按上面的码；都没变、但 S 级优化开关或横图和上次出包时不同 → settings；nil = 还是最新
     func androidStale(_ game: GameSummary) -> String? {
         guard game.androidReady else { return nil }
         if !game.androidUpdate.isEmpty { return Self.androidStaleCode(game.androidUpdate) }
@@ -154,15 +159,16 @@ extension S2ArmLauncherModel {
     /// 出这款的安卓包、有手机就推过去：导出弹窗、控制口 /android-update 都走这一个（不各写一份）。
     ///   推不推按点下时现读的手机列表定（不读已装游戏，秒回）：不先读的话，刚打开启动器、开机那次带已装游戏的读取还没回来时点，
     ///   列表是空的，只出包不推（12-05 实测）。推给哪台照旧按 androidPhone（出包页选过就按选的，选「不装」就只出包）。
-    ///   send = false：玩家在导出弹窗里没勾「传到手机」；folder：出好的两个文件再放一份到这个文件夹。
+    ///   send = false：玩家在导出弹窗里没勾「传到手机」；folder：出好的两个文件再放一份到这个文件夹；
+    ///   keep：弹窗里选的沿用现有 / 重新出包，nil = 没变就沿用。
     ///   现读期间这款的按钮置灰（androidUpdating），回这次推给哪台（nil = 没连手机 / 选了不装，只出包）
     @discardableResult
-    func exportAndroid(_ id: String, send: Bool = true, folder: String? = nil) async -> String? {
+    func exportAndroid(_ id: String, send: Bool = true, folder: String? = nil, keep: Bool? = nil) async -> String? {
         androidUpdating.insert(id); defer { androidUpdating.remove(id) }
         await refreshAndroidPhones()
         let serial = send ? androidPhone : nil
         androidFolders[id.uppercased()] = folder   // 出好后再放一份到这里（endPlatform）
-        exportAndroidOnly([id], serial: serial)
+        exportAndroidOnly([id], serial: serial, keep: keep)
         return serial
     }
 }

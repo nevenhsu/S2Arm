@@ -229,7 +229,8 @@ import SaveSync
         connect()
         try await library(fixture, [Self.game("fixture", "示例冒险", ["appleTvReady": true, "androidReady": false])])
         try await show("R03-X03-android", fixture, act: { window in
-            XCTAssertFalse(fixture.navigation.controlTargets(in: window).contains { $0.id == "androidsheet.package" }, "没出过包：不放打开文件夹的按钮")
+            XCTAssertFalse(fixture.navigation.controlTargets(in: window).contains { $0.id == "androidsheet.package" || $0.id.hasPrefix("androidsheet.use.") },
+                           "没出过包：不放打开文件夹的按钮，也没有沿用可选")
         }) { AnyView(DeviceExportSheet(model: m, request: .init(kind: .android, gameID: "fixture"), refreshOnAppear: false)) }
         try await show("R03-X05-appletv", fixture) { AnyView(DeviceExportSheet(model: m, request: .init(kind: .appleTV, gameID: "fixture"), refreshOnAppear: false)) }
         // 出过包：已是最新 / 有更新 / 没接手机又有更新
@@ -271,6 +272,12 @@ import SaveSync
         m.androidPhoneChoice = nil
         try await packed(["game"])
         try await show("R03-X10-android-stale", fixture, android)
+        try await show("R03-X13-android-stale-keep", fixture, act: { window in
+            let navigation = fixture.navigation
+            navigation.focus("androidsheet.phone.pick"); navigation.handle(.up)
+            XCTAssertTrue(navigation.focusedID?.hasPrefix("androidsheet.use.") == true, "手柄往上走得到「沿用现有／重新出包」：\(navigation.focusedID ?? "nil")")
+            navigation.focus("androidsheet.use.keep"); navigation.handle(.confirm)
+        }, android)
         m.androidPhones = []
         try await show("R03-X10-android-stale-none", fixture, android)
         try await packed([])

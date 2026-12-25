@@ -104,6 +104,35 @@ import TestPixels
         XCTAssertNil(model.androidStale(try XCTUnwrap(GameSummary(catalog: Self.neverPacked(Self.b, "Beta")))), "没出过")
     }
 
+    /// 手机上的和游戏库里留着的是同一份：那份还是最新 → same，已经过时 → old；不是同一份、没装、读不到不受影响
+    func testPhoneStateKnowsOldPackage() async throws {
+        let model = try await launch([Self.packed(Self.a, "Alpha", update: []), Self.packed(Self.b, "Beta", update: ["game"])])
+        let state = { (id: String, same: Bool?) in
+            model.androidState(model.games.first { $0.id == id }!, installed: [.init(gameId: id, name: "", packedBy: "", matchesLibrary: same)])
+        }
+        XCTAssertEqual(state(Self.a, true), .same)
+        XCTAssertEqual(state(Self.b, true), .old)
+        XCTAssertEqual(state(Self.b, false), .changed)
+        let beta = try XCTUnwrap(model.games.first { $0.id == Self.b })
+        XCTAssertEqual(model.androidState(beta, installed: []), .notSent)
+        XCTAssertNil(model.androidState(beta, installed: nil))
+    }
+
+    /// 导出弹窗选的沿用现有 / 重新出包写进计划；没选不带，作业层自己判
+    func testPackageChoiceReachesPlan() async throws {
+        for (keep, want) in [(true, "keep"), (false, "rebuild"), (nil, nil)] as [(Bool?, String?)] {
+            let runner = AndroidShotRunner()
+            runner.games = [Self.packed(Self.a, "Alpha", update: ["game"])]
+            let model = S2ArmLauncherModel(client: JobClient(environment: JobEnvironment(
+                privateRoot: root, resources: root, library: root.appendingPathComponent("lib").path, libraryId: "android-choice"), runner: runner))
+            model.refresh()
+            for _ in 0..<300 where model.games.count != 1 { try? await Task.sleep(for: .milliseconds(10)) }
+            await model.exportAndroid(try XCTUnwrap(model.games.first).id, keep: keep)
+            for _ in 0..<500 where runner.plans.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(try XCTUnwrap(runner.plans.first)["androidPackage"] as? String, want)
+        }
+    }
+
     /// 导出弹窗读手机：先只列手机，再带 games: true 补每台装了什么
     func testSheetReadsPhonesThenGames() async throws {
         let runner = AndroidShotRunner()
@@ -155,7 +184,7 @@ import TestPixels
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("frontend/Sources/NX2Apple")
         let sheet = try String(contentsOf: dir.appendingPathComponent("DeviceExportSheets.swift"), encoding: .utf8)
-        XCTAssertTrue(sheet.contains("await model.exportAndroid(id, send: send, folder: folder)"), "安卓导出弹窗没走 exportAndroid")
+        XCTAssertTrue(sheet.contains("await model.exportAndroid(id, send: send, folder: folder, keep: keep)"), "安卓导出弹窗没走 exportAndroid")
         var direct: [String] = []
         for name in try FileManager.default.contentsOfDirectory(atPath: dir.path) where name.hasSuffix(".swift") {
             let text = try String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8)

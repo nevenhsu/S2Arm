@@ -518,7 +518,7 @@ extension LauncherView {
                 consoleRow {
                     consoleTick(game.id.uppercased(), $model.consoleAndroidSelection)
                     consoleGameTitle(game)
-                    if let state = S2ArmLauncherModel.androidGameState(game.id, installed: installed) { consoleAndroidState(state).font(LauncherTheme.TypeStyle.captionStrong) }
+                    if let state = model.androidState(game, installed: installed) { consoleAndroidState(state).font(LauncherTheme.TypeStyle.captionStrong) }
                 }
                 .accessibilityElement(children: .combine).accessibilityIdentifier("console.android.game." + game.id.uppercased())
             }

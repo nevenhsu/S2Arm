@@ -969,6 +969,10 @@ def build_job(c):
     if scheme and downstream.target(scheme, "android"):
         return _build_downstream(c, scheme)
     from pack.targets.android import adapter
+    choice = c.r.get("androidPackage")   # 玩家在导出弹窗选的：keep = 沿用现有的包，变了也不重出；rebuild = 一定重出；没给 = 对得上就沿用
+    kept = kept_package(c, c.r.get("gameId") or "") if choice == "keep" else None
+    if kept:
+        return _hand_over(c, kept[1], "玩家选了沿用现有的包")  # 非玩家句
     extra = {}
     engine = engine_dir(c)
     if engine:
@@ -986,15 +990,9 @@ def build_job(c):
     import milestones as ms
     gid = c.r.get("gameId") or ""
     size_gb = _size_gb(c, gid)
-    done = reusable(c, inputs)   # 上次出的两件套还在、和游戏库这一款现在的输入对得上：不整单重出（12-04）
+    done = None if choice == "rebuild" else reusable(c, inputs)   # 上次出的两件套还在、和游戏库这一款现在的输入对得上：不整单重出（12-04）
     if done:
-        print(f"[s2a] 两件套和上次出包时的输入一致、文件没动过，不重出：{done['s2arm']}", file=sys.stderr, flush=True)  # 非玩家句
-        if serial:
-            ms.plan(c, size_gb, "android_repush")
-            ms.enter(c, "push")
-            _push(c, serial, done)
-            ms.record(c, size_gb, gameId=gid)
-        return dict(done, installedSerial=serial, reused=True)   # 不推：文件现成，没有哪一步要计时
+        return _hand_over(c, done, "两件套和上次出包时的输入一致、文件没动过")  # 非玩家句
     ms.plan(c, size_gb, "android_push" if serial else "android_dual")
     ms.enter(c, "unpack")
     lines = ms.OneclickLines(c, Path(c.library) / "Android" / gid / "roots", "android")   # 一键出包逐行输出 → 里程碑（同打 iPhone 包；产物根在交付文件夹的 roots/）
@@ -1008,6 +1006,20 @@ def build_job(c):
         _push(c, serial, result)
     ms.record(c, size_gb, gameId=gid)
     return dict(result, installedSerial=serial)
+
+
+def _hand_over(c, done, why):
+    """不重出，直接交出现成的两件套；请求带 installSerial 就推到那台手机"""
+    import milestones as ms
+    print(f"[s2a] {why}，不重出：{done['s2arm']}", file=sys.stderr, flush=True)  # 非玩家句
+    serial, gid = c.r.get("installSerial") or None, c.r.get("gameId") or ""
+    if serial:   # 不推：文件现成，没有哪一步要计时
+        size_gb = _size_gb(c, gid)
+        ms.plan(c, size_gb, "android_repush")
+        ms.enter(c, "push")
+        _push(c, serial, done)
+        ms.record(c, size_gb, gameId=gid)
+    return dict(done, installedSerial=serial, reused=True)
 
 
 def _build_downstream(c, scheme):
@@ -1145,22 +1157,27 @@ def remember(result, inputs):
         print(f"[s2a] 出包记录没写成（下次推送会重出）：{type(error).__name__}: {error}", file=sys.stderr, flush=True)  # 非玩家句
 
 
-def reusable(c, inputs):
-    """上次出的两件套能不能直接推：记录在、输入逐项相同（出包版本不比，旧记录按 _comparable 换算）、两个文件都在且大小 / 修改时间没变
-    → 作业结果（同 adapter.build 的字段）；否则 None"""
-    if inputs is None:
-        return None
+def kept_package(c, gid):
+    """游戏库里留着的那两件套：记录在、两个文件都在且大小 / 修改时间没变 → (记录, 作业结果（同 adapter.build 的字段）)；否则 None。
+    不看和现在的输入对不对得上"""
     try:
         import json
-        folder = Path(c.library) / "Android" / inputs["gameId"]
+        folder = Path(c.library) / "Android" / gid.upper()
         rec = json.loads((folder / RECEIPT).read_text(encoding="utf-8"))
-        if _comparable(rec.get("inputs"), shared_inputs(c)) != _comparable(inputs, None):
-            return None
         s2arm, img = Path(rec["s2arm"][0]), Path(rec["img"][0])
         if s2arm.parent != folder or img.parent != folder or _stamp(s2arm) != rec["s2arm"] or _stamp(img) != rec["img"]:
             return None
-        return dict(target="android", s2arm=str(s2arm), img=str(img), folder=str(folder),
-                    outputBytes=s2arm.stat().st_size + img.stat().st_size)
+        return rec, dict(target="android", s2arm=str(s2arm), img=str(img), folder=str(folder),
+                         outputBytes=s2arm.stat().st_size + img.stat().st_size)
+    except Exception:
+        return None
+
+
+def reusable(c, inputs):
+    """上次出的两件套能不能直接推：留着的那份没动过，输入也逐项相同（出包版本不比，旧记录按 _comparable 换算）→ 作业结果；否则 None"""
+    kept = kept_package(c, inputs["gameId"]) if inputs else None
+    try:
+        return kept[1] if kept and _comparable(kept[0].get("inputs"), shared_inputs(c)) == _comparable(inputs, None) else None
     except Exception:
         return None
 
@@ -1173,16 +1190,11 @@ def catalog_status(c, game, shared):
     shared 是 shared_inputs(c)（读库时各款共用，只算一次）；取不到 → 不判 launcher / engine。
     S 级优化开关、商店横图不进 update：前者是玩家每次出包时选的，后者不影响能不能玩。但复用按 export_inputs 全量比，这两样变了下次导出会重出，
     所以另给 sgrade（上次出包时开没开，记录里没有 → None）和 bannerChanged，界面在导出前说明"""
-    try:
-        import json
-        folder = Path(c.library) / "Android" / game["id"].upper()
-        rec = json.loads((folder / RECEIPT).read_text(encoding="utf-8"))
-        s2arm, img = Path(rec["s2arm"][0]), Path(rec["img"][0])
-        if s2arm.parent != folder or img.parent != folder or _stamp(s2arm) != rec["s2arm"] or _stamp(img) != rec["img"]:
-            return None
-        inputs = rec.get("inputs") or {}
-    except Exception:
+    kept = kept_package(c, game["id"])
+    if not kept:
         return None
+    rec, files = kept
+    inputs = rec.get("inputs") or {}
     update = []
     if inputs.get("packages") != _packages(game):
         update.append("game")
@@ -1191,7 +1203,7 @@ def catalog_status(c, game, shared):
         update.append("launcher")
     if shared and old.get("engine") != shared["engine"]:
         update.append("engine")
-    return dict(s2arm=str(s2arm), img=str(img), folder=str(folder), packedBy=inputs.get("packedBy") or {},
+    return dict(s2arm=files["s2arm"], img=files["img"], folder=files["folder"], packedBy=inputs.get("packedBy") or {},
                 at=rec["s2arm"][2] // 1_000_000_000, update=update, sgrade=inputs.get("sgrade"),
                 bannerChanged="banner" in inputs and _banner_now(c, game["id"]) != inputs["banner"])
 

@@ -1485,13 +1485,15 @@ class ReuseTests(unittest.TestCase):
         (out / "N.img").write_bytes(b"img %d" % self.builds)
         return dict(target="android", s2arm=str(out / "N.s2arm"), img=str(out / "N.img"), folder=str(out), outputBytes=1)
 
-    def job(self, serial="SER1", sgrade=None, packed=("1.0", "abc"), fmt=None):
+    def job(self, serial="SER1", sgrade=None, packed=("1.0", "abc"), fmt=None, package=None):
         from pack.targets.android import adapter
         r = dict(gameId=self.GID)
         if serial:
             r["installSerial"] = serial
         if sgrade is not None:
             r["sgrade"] = sgrade
+        if package:
+            r["androidPackage"] = package
         c = types.SimpleNamespace(r=r, engine=ROOT, library=self.lib, begin=lambda *_: None, catalog=lambda: {"games": [self.game]},
                                   **job_attrs(self))
         with mock.patch.dict(os.environ, {"S2A_ANDROID_EXPORT": "1"}), mock.patch.object(adapter, "build", side_effect=self.fake_build), \
@@ -1525,6 +1527,24 @@ class ReuseTests(unittest.TestCase):
         self.game["packages"][1]["version"] = 131072
         r, _ = self.job(serial=None)
         self.assertEqual((self.builds, r.get("reused")), (2, None))
+
+    def test_player_choice(self):
+        """导出弹窗选的：keep = 变了也交现有的包（推不推都行，记录不改）；包不在了照常出；rebuild = 没变也重出"""
+        first, _ = self.job()
+        self.game["packages"][1]["version"] = 131072
+        kept, push = self.job(package="keep")
+        self.assertEqual((self.builds, kept.get("reused"), kept["img"]), (1, True, first["img"]))
+        push.assert_called_once()
+        folder, push = self.job(serial=None, package="keep")
+        self.assertEqual((self.builds, folder.get("reused"), folder["installedSerial"]), (1, True, None))
+        push.assert_not_called()
+        r, _ = self.job()
+        self.assertEqual((self.builds, r.get("reused")), (2, None), "沿用过一次不能把旧包记成最新")
+        r, _ = self.job(package="rebuild")
+        self.assertEqual((self.builds, r.get("reused")), (3, None))
+        (self.lib / "Android" / self.GID / "N.img").unlink()
+        r, _ = self.job(package="keep")
+        self.assertEqual((self.builds, r.get("reused")), (4, None), "现有的包不在了：照常出")
 
     def test_negative_controls_rebuild(self):
         """每一项变了都要重出（同一判据：builds 加 1、没有 reused）"""

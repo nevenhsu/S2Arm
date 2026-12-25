@@ -124,18 +124,13 @@ struct ExportFolderRow: View {
     @Binding var folder: String?
     /// 没选过时放哪：作业层写成品的那个文件夹
     let home: String
-    /// 路径下面再写一行提醒（没接手机时，「会重新出包」写在这里）
-    var warning: String? = nil
     var info: String? = nil
     let id: String
     let set: (Bool) -> Void
 
     var body: some View {
         ExportCheckRow(title: loc.t(titleKey), on: on, info: info, id: id, toggle: { set(!on) }) {
-            VStack(alignment: .leading, spacing: 2) {
-                ShortPath(ShortPath.parts(folder ?? home, cloud: loc.t("s2arm.path.icloud")))
-                if let warning { ExportStatusLine(text: warning, symbol: "exclamationmark.triangle", color: LauncherPalette.warning) }
-            }
+            ShortPath(ShortPath.parts(folder ?? home, cloud: loc.t("s2arm.path.icloud")))
         } trailing: {
             Button(loc.t("exportsheet.folder.choose")) {
                 if let path = ExportFolder.pick(from: folder ?? home, prompt: loc.t("exportsheet.folder.panel")) { folder = path; set(true) }

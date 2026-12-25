@@ -565,9 +565,9 @@ struct ExportSessionView: View {
     /// 只出安卓、包也好了，只差推到手机：页标题直接写这件事，不写笼统的「失败」
     private var onlyPushFailed: Bool { run.platforms == [.android] && run.outcomes[.android]?.code == AndroidResult.pushFailedCode }
 
-    /// 照原请求再出一次、推到同一台手机（facts.serial；没给就按出包页当前选的那台）
+    /// 包已经出好：沿用那份再推到同一台手机（facts.serial；没给就按出包页当前选的那台）
     private func repushButton(_ outcome: ExportRun.Outcome) -> some View {
-        Button { if let game { model.export(game, platforms: [.android], androidSerial: outcome.installSerial) } } label: { Label(x("fail.android.repush"), systemImage: "arrow.clockwise") }
+        Button { if let game { model.export(game, platforms: [.android], androidSerial: outcome.installSerial, androidKeep: true) } } label: { Label(x("fail.android.repush"), systemImage: "arrow.clockwise") }
             .controllerShortcut(.rightTrigger, focused: !onlyPushFailed).controllerID("result.android.repush")
     }
 

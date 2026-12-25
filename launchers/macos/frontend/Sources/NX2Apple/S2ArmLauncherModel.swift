@@ -163,6 +163,8 @@ struct QueuedExport {
     var mode: String? = nil
     /// 安卓出好装到哪台（adb 序列号）：控制口显式给的；"" = 不装（控制口没给 serial）；nil = 界面上选的那台（androidPhone）
     var androidSerial: String? = nil
+    /// 安卓用哪个包：true = 沿用游戏库里现有的，false = 重新出，nil = 没变就沿用（作业层判）
+    var androidKeep: Bool? = nil
 }
 
 /// 这次出包要占多少、盘上还有多少（只取游戏库所在的卷）。
@@ -249,7 +251,7 @@ public final class S2ArmLauncherModel: ObservableObject {
     @Published var previousSavePrompt: PreviousSavePrompt?
     /// 刚回到上一份存档的那一款：提示一次「可以随时换回来」
     @Published var previousSaveSwitched: String?
-    var downstreamPending: (platforms: [ExportPlatform]?, deviceTarget: [String: Any]?, spaceOverride: Bool, location: String?)?
+    var downstreamPending: (platforms: [ExportPlatform]?, deviceTarget: [String: Any]?, spaceOverride: Bool, location: String?, androidSerial: String?, androidKeep: Bool?)?
     /// 存放位置（游戏库结构 v3）：出包页下拉框的各项、上次用的位置号
     @Published var locations: [StorageLocation] = []
     @Published var lastLocation = ""
@@ -1176,17 +1178,18 @@ public final class S2ArmLauncherModel: ObservableObject {
     /// platforms 不给 = 出包页勾的；本机控制口（AI 操作）按命令给一个平台，deviceTarget 只用于 iPhone 出包（提示地址窗口）。
     @discardableResult
     func export(_ game: GameSummary, platforms chosen: [ExportPlatform]? = nil, deviceTarget: [String: Any]? = nil, spaceOverride: Bool = false, location: String? = nil,
-                mode: String? = nil, androidSerial: String? = nil) -> ExportBlocker? {
+                mode: String? = nil, androidSerial: String? = nil, androidKeep: Bool? = nil) -> ExportBlocker? {
         if let blocker = exportBlocker(game, platforms: chosen), blocker.stopsStart { return blocker }
         // 这款有下游深度方案、玩家还没选过、这次要出 iPhone：先问一次（选完 chooseDownstream 接着导出）。选过就照选的走，作业层按记下的选择分流
-        if game.downstream != nil, game.downstream?.choice == nil,
+        // 明确沿用现有的包：不出包，不用问
+        if androidKeep != true, game.downstream != nil, game.downstream?.choice == nil,
            let d = game.downstream, (chosen ?? exportTargets).contains(where: { d.targets.contains($0.rawValue) }) {
-            downstreamPending = (chosen, deviceTarget, spaceOverride, location)
+            downstreamPending = (chosen, deviceTarget, spaceOverride, location, androidSerial, androidKeep)
             downstreamPromptFor = game.id
             return nil
         }
         let item = QueuedExport(game: game, platforms: chosen ?? exportTargets, target: deviceTarget ?? currentDeviceTarget, spaceOverride: spaceOverride, location: location, mode: mode,
-                                androidSerial: androidSerial)
+                                androidSerial: androidSerial, androidKeep: androidKeep)
         exportFor = nil
         welcomeGameIDs = []
         if mainBusy || batchRunning || phoneHolds(game.id) {   // 正在出别的 / 一批正在出 / 这款正在装到手机（装机读它的程序件）：排队，出完 / 装完接着出（11-08 维护者：出好一个接着出下一个）
@@ -1209,7 +1212,8 @@ public final class S2ArmLauncherModel: ObservableObject {
             catch { self.failAction(error.localizedDescription, game: gameID); return }
             self.refresh { [weak self] in
                 guard let self, let p = pending, let g = self.games.first(where: { $0.id == gameID }) else { return }
-                _ = self.export(g, platforms: p.platforms, deviceTarget: p.deviceTarget, spaceOverride: p.spaceOverride, location: p.location)
+                _ = self.export(g, platforms: p.platforms, deviceTarget: p.deviceTarget, spaceOverride: p.spaceOverride, location: p.location,
+                                androidSerial: p.androidSerial, androidKeep: p.androidKeep)
             }
         }
     }
@@ -1242,6 +1246,7 @@ public final class S2ArmLauncherModel: ObservableObject {
         if !sgradeOn(game.id) { plan["sgrade"] = false }   // 出包页取消「S 级优化（Beta）」：这次不带社区补丁与金手指（pack/jobs/patches.py prepare）
         // 出好接着装到这台安卓手机（export_plan → installSerial）：控制口给的 > 界面选的；"" = 明确不装
         if platforms.contains(.android), let serial = item.androidSerial ?? androidPhone, !serial.isEmpty { plan["androidSerial"] = serial }
+        if let keep = item.androidKeep { plan["androidPackage"] = keep ? "keep" : "rebuild" }
         start(session) { [weak self] sink in
             guard let self else { return nil }
             do { _ = try await self.provider.export(plan: plan, hasIPhone: platforms.contains(.ios), mode: item.mode, events: self.exportSink(sink)) }
