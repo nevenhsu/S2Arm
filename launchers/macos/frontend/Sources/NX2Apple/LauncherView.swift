@@ -204,14 +204,14 @@ struct LauncherView: View {
             if updatePopupIsFeature {   // 大版本首次打开的新功能大窗（docs/site/feature.json，updater.py feature_spotlight）
                 FeatureSpotlightView(model: model, language: uiLanguage)
             } else {
-                UpdatePopupView(model: model, language: uiLanguage)
+                UpdatePopupView(model: model, language: uiLanguage).environmentObject(loc)
             }
         }
         // 关窗淡出时 updatePopup 已清空：沿用最后一次的种类，不在淡出时换成另一种弹窗
         .onReceive(model.$updatePopup) { if let next = $0 { updatePopupIsFeature = next["kind"] as? String == "feature" } }
         .alert(txt("update.gate.confirm.title"), isPresented: Binding(get: { model.updateGate != nil && model.updatePopup == nil }, set: { if !$0 { model.updateGate = nil } })) {
-            // 认得出的风险说清后让玩家选（11-18 维护者）：默认焦点在「取消」，「仍然重启」照样换版
-            Button(txt("update.gate.confirm.cancel"), role: .cancel) { model.updateGate = nil }.keyboardShortcut(.defaultAction)
+            // 认得出的风险说清后让玩家选（11-18 维护者）：默认焦点在「先不重启」，「仍然重启」照样换版
+            Button(loc.t("update.gate.notNow"), role: .cancel) { model.updateGate = nil }.keyboardShortcut(.defaultAction)
             Button(txt("update.gate.confirm.restart"), role: .destructive) { model.restartToUpdate(confirmed: true) }
         } message: { Text(model.updateRestartImpactText(txt)) }
         .sheet(isPresented: Binding(get: { model.showKeys && !model.showEnvironment }, set: { model.showKeys = $0 })) {

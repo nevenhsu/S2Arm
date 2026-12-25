@@ -1889,6 +1889,7 @@
   "update.pillHelp": "查看这个版本更新了什么，并下载",
   "update.readOnlyHint": "这个副本所在的位置无法自我更新。把 NX2Apple.app 移到「应用程序」文件夹后再更新",
   "update.title": "有新版本可用",
+  "update.gate.notNow": "先不重启",
   "s2arm.env.cloud.group": "iCloud 存档",
   "s2arm.env.cloud.title": "iCloud 存档同步",
   "s2arm.env.cloud.off": "打开后选一个文件夹，存档自动互通",

@@ -48,6 +48,7 @@ private func releasePage(_ version: String) -> URL? { URL(string: "https://githu
 
 struct UpdatePopupView: View {
     @ObservedObject var model: S2ArmLauncherModel
+    @EnvironmentObject private var loc: Localizer
     let language: String
 
     /// 关窗时 model.updatePopup 先清空、弹窗还在淡出：留住最后一份内容，免得淡出那一下闪成「有新版」的版面
@@ -220,9 +221,9 @@ struct UpdatePopupView: View {
         LauncherSheetFooter {
             Spacer()
             Button(t("update.gate.confirm.restart")) { model.restartToUpdate(confirmed: true) }
-                .controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.danger))   // 会退出正在玩的游戏：和「取消」分得开
+                .controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.danger))   // 会退出正在玩的游戏：和「先不重启」分得开
                 .accessibilityIdentifier("update.gate.restart").controllerID("update.gate.restart")
-            Button(t("update.gate.confirm.cancel")) { model.updateGate = nil }
+            Button(loc.t("update.gate.notNow")) { model.updateGate = nil }
                 .controllerButtonStyle(LauncherPrimaryButtonStyle())
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("update.gate.cancel").controllerID("update.gate.cancel").controllerShortcut(.back)

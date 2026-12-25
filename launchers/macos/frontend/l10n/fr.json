@@ -1888,6 +1888,7 @@
   "update.pillHelp": "Consultez les changements de cette version et téléchargez-la.",
   "update.readOnlyHint": "Cette copie ne peut pas se mettre à jour à son emplacement actuel. Déplacez NX2Apple.app dans Applications d'abord.",
   "update.title": "Une nouvelle version est disponible",
+  "update.gate.notNow": "Pas maintenant",
   "s2arm.env.cloud.group": "Sauvegardes iCloud",
   "s2arm.env.cloud.title": "Synchronisation des sauvegardes iCloud",
   "s2arm.env.cloud.off": "Activez et choisissez un dossier pour partager vos sauvegardes",

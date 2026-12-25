@@ -1888,6 +1888,7 @@
   "update.pillHelp": "このバージョンの変更点を確認してダウンロードします。",
   "update.readOnlyHint": "現在の場所ではアップデートできません。先に NX2Apple.app をアプリケーションフォルダに移動してください。",
   "update.title": "新しいバージョンがあります",
+  "update.gate.notNow": "今はしない",
   "s2arm.env.cloud.group": "iCloud セーブデータ",
   "s2arm.env.cloud.title": "iCloud セーブデータ同期",
   "s2arm.env.cloud.off": "オンにしてフォルダを選ぶと、セーブデータを共有します",

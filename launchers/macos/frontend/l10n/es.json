@@ -1888,6 +1888,7 @@
   "update.pillHelp": "Ve qué cambió en esta versión y descárgala.",
   "update.readOnlyHint": "Esta copia no puede actualizarse donde está. Mueve NX2Apple.app a Aplicaciones primero.",
   "update.title": "Hay una nueva versión disponible",
+  "update.gate.notNow": "Ahora no",
   "s2arm.env.cloud.group": "Partidas guardadas de iCloud",
   "s2arm.env.cloud.title": "Sincronización de partidas guardadas de iCloud",
   "s2arm.env.cloud.off": "Actívala y elige una carpeta para compartir partidas",
