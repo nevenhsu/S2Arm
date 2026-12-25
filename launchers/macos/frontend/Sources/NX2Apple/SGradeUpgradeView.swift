@@ -294,11 +294,8 @@ struct SGradeUpgradeBar: View {
                 if let p = progress {
                     Capsule(style: .circular).fill(SGradeCardView.gold).frame(width: max(4, g.size.width * p)).animation(.easeOut(duration: 0.3), value: p)
                 } else {
-                    LauncherTimeline { time in
-                        let x = time?.turn(1.4) ?? 0.5
-                        Capsule(style: .circular).fill(SGradeCardView.gold).frame(width: g.size.width * 0.3).offset(x: (g.size.width * 1.3) * x - g.size.width * 0.3)
-                    }
-                    .clipShape(Capsule(style: .circular))
+                    LauncherLoop(image: LauncherLoop.band(SGradeCardView.gold, solid: true), motion: .slide(band: 0.3, rests: true), period: 1.4, decorative: false)
+                        .clipShape(Capsule(style: .circular))
                 }
             }
         }

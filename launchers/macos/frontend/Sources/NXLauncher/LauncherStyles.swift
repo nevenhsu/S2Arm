@@ -220,15 +220,23 @@ package struct LauncherSpinner: View {
     package var body: some View {
         let line = max(1.5, size / 8)
         Circle().stroke(LauncherTheme.Colors.borderStrong, lineWidth: line)
-            .overlay {
-                LauncherTimeline { time in
-                    Circle().trim(from: 0, to: 0.3).stroke(color, style: StrokeStyle(lineWidth: line, lineCap: .round))
-                        .rotationEffect(.degrees((time?.turn(0.9) ?? 0) * 360))
-                }
-            }
             .padding(line / 2).frame(width: size, height: size)
+            .overlay { LauncherLoop(image: Self.arc(size, line, color), motion: .spin(from: 0), period: 0.9, decorative: false) }
             .accessibilityHidden(true)
     }
+    /// 会转的那一段弧。`LauncherLoop` 把图放大 1.5 倍铺，四周先留出这么多空
+    @MainActor private static func arc(_ size: CGFloat, _ line: CGFloat, _ color: Color) -> CGImage? {
+        let key = Arc(size: size, color: color)
+        if let made = arcs[key] { return made }
+        let renderer = ImageRenderer(content: Circle().trim(from: 0, to: 0.3).stroke(color, style: StrokeStyle(lineWidth: line, lineCap: .round))
+            .padding(line / 2).frame(width: size, height: size).frame(width: size * 1.5, height: size * 1.5))
+        renderer.scale = 3
+        let made = renderer.cgImage
+        arcs[key] = made
+        return made
+    }
+    private struct Arc: Hashable { let size: CGFloat, color: Color }
+    @MainActor private static var arcs: [Arc: CGImage] = [:]
 }
 
 package struct LauncherRadioRow<Label: View>: View {

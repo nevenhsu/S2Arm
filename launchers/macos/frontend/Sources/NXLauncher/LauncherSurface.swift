@@ -166,7 +166,7 @@ package struct LauncherFocusRing: View {
             LauncherEdgeLight(image: LauncherEdgeLight.glow, start: 0).padding(-Self.reach).mask {
                 ZStack {   // 贴着边的一道细光，一圈比一圈淡；只画在外面，不照进控件里
                     ForEach(Array([0.20, 0.14, 0.08, 0.04, 0.015].enumerated()), id: \.offset) { k, strength in
-                        shape.inset(by: -CGFloat(k + 1)).strokeBorder(.white.opacity(strength), lineWidth: 1)
+                        shape.inset(by: -CGFloat(k + 1)).strokeBorder(.black.opacity(strength), lineWidth: 1)
                     }
                 }
             }
@@ -176,37 +176,60 @@ package struct LauncherFocusRing: View {
     }
 }
 
-/// 一张图循环地转或横着扫过。动作由系统的动画进程做，界面的主线程一格都不参与；窗口不在前面、有游戏在跑时停住
+/// 一张图循环地转或横着扫过。动作由系统的动画进程做，界面的主线程一格都不参与。
+/// 装饰的光（缺省）：窗口不在前面、有游戏在跑时停住。`decorative: false`（「正在做」）：停住会像卡死，所以不停，有游戏在跑时降到一秒 4 格
 package struct LauncherLoop: View {
-    package enum Motion: Equatable { case spin(from: Double), sweep }   // spin：从几度开始顺时针转；sweep：从左边外面扫到右边外面
-    private let image: CGImage?, motion: Motion, period: Double, start: Double?
+    package enum Motion: Equatable { case spin(from: Double), sweep, slide(band: CGFloat, least: CGFloat = 0, rests: Bool = false) }
+    // spin：从几度开始顺时针转；sweep：一道斜光从左边外面扫到右边外面；
+    // slide：一段光贴着左边外面进来、从右边外面出去，宽是整条的 `band` 倍、不窄于 `least`；`rests`：开着「减弱动态效果」时停在正中，不然不画
+    private let image: CGImage?, motion: Motion, period: Double, start: Double?, decorative: Bool
     @ObservedObject private var activity = LauncherActivity.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var windowState
-    package init(image: CGImage?, motion: Motion, period: Double, start: Double? = 0) { self.image = image; self.motion = motion; self.period = period; self.start = start }
+    package init(image: CGImage?, motion: Motion, period: Double, start: Double? = 0, decorative: Bool = true) {
+        self.image = image; self.motion = motion; self.period = period; self.start = start; self.decorative = decorative
+    }
     package var body: some View {
         if let image {
             if reduceMotion || LauncherMotion.still || start == nil {
                 if case .spin(let from) = motion {   // 正方形铺满再放大：转到哪个角度都盖得住四个角
                     Color.clear.overlay { Image(decorative: image, scale: 1).resizable().aspectRatio(1, contentMode: .fill).scaleEffect(1.5).rotationEffect(.degrees(from)) }
+                } else if case .slide(let band, let least, true) = motion {
+                    GeometryReader { g in Image(decorative: image, scale: 1).resizable().frame(width: max(least, g.size.width * band)).frame(maxWidth: .infinity) }
                 }
-            } else { LoopLayer(image: image, motion: motion, period: period, start: start ?? 0, paused: activity.gameRunning || windowState == .inactive) }
+            } else {
+                LoopLayer(image: image, motion: motion, period: period, start: start ?? 0,
+                          paused: decorative && (activity.gameRunning || windowState == .inactive), coarse: !decorative && activity.gameRunning)
+            }
         }
     }
+
+    /// `slide` 用的一段光：中间是 `color`，两头化开到没有；`solid`：整段一样亮
+    @MainActor package static func band(_ color: Color, solid: Bool = false) -> CGImage? {
+        let key = solid ? [color] : [color, color.opacity(0)]
+        if let made = bands[key] { return made }
+        let light = LinearGradient(colors: solid ? [color, color] : [color.opacity(0), color, color.opacity(0)], startPoint: .leading, endPoint: .trailing)
+        let made = ImageRenderer(content: light.frame(width: 256, height: 4)).cgImage
+        bands[key] = made
+        return made
+    }
+    @MainActor private static var bands: [[Color]: CGImage] = [:]
 }
 private struct LoopLayer: NSViewRepresentable {
-    let image: CGImage, motion: LauncherLoop.Motion, period: Double, start: Double, paused: Bool
+    let image: CGImage, motion: LauncherLoop.Motion, period: Double, start: Double, paused: Bool, coarse: Bool
     func makeNSView(context: Context) -> Host { Host(self) }
-    func updateNSView(_ view: Host, context: Context) { view.paused = paused }
+    func updateNSView(_ view: Host, context: Context) { view.show(image); view.paused = paused; view.coarse = coarse }
     final class Host: NSView {
         private let spec: LoopLayer, picture = CALayer()
-        private var drawn = CGSize.zero
+        private var drawn = CGSize.zero, shown: CGImage?
         var paused = false { didSet { if paused != oldValue { hold() } } }
+        var coarse = false { didSet { if coarse != oldValue { picture.removeAnimation(forKey: "loop"); drawn = .zero; needsLayout = true } } }
+        func show(_ image: CGImage) { if shown !== image { shown = image; picture.contents = image } }
         init(_ spec: LoopLayer) {
             self.spec = spec
             super.init(frame: .zero)
             wantsLayer = true
-            picture.contents = spec.image
+            show(spec.image)
             picture.actions = ["position": NSNull(), "bounds": NSNull(), "contents": NSNull()]
             layer?.addSublayer(picture)
         }
@@ -226,11 +249,18 @@ private struct LoopLayer: NSViewRepresentable {
                 if picture.animation(forKey: "loop") == nil { run("transform.rotation.z", -from * .pi / 180, -(from + 360) * .pi / 180) }   // 图层的 y 往上，负的才是顺时针
             case .sweep:
                 run("position.x", bounds.midX - side * 1.3, bounds.midX + side * 1.3)
+            case .slide(let band, let least, _):
+                let wide = max(least, bounds.width * band), reach = (bounds.width + wide) / 2
+                picture.bounds.size = CGSize(width: wide, height: bounds.height)
+                run("position.x", bounds.midX - reach, bounds.midX + reach)
             }
         }
         private func run(_ key: String, _ from: Double, _ to: Double) {
-            let move = CABasicAnimation(keyPath: key)
-            move.fromValue = from; move.toValue = to; move.duration = spec.period; move.repeatCount = .infinity
+            let move = CAKeyframeAnimation(keyPath: key)
+            let steps = coarse ? max(1, Int((spec.period * 4).rounded())) : 1
+            move.values = coarse ? (0..<steps).map { from + (to - from) * (Double($0) + 0.5) / Double(steps) } : [from, to]
+            move.calculationMode = coarse ? .discrete : .linear
+            move.duration = spec.period; move.repeatCount = .infinity
             move.isRemovedOnCompletion = false   // 切到别的 App 再回来也接着动
             move.timeOffset = (CACurrentMediaTime() - spec.start).truncatingRemainder(dividingBy: spec.period)
             picture.add(move, forKey: "loop")

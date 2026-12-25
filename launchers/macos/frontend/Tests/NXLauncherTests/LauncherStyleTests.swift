@@ -51,7 +51,7 @@ final class LauncherStyleTests: XCTestCase {
              "页面和弹窗的底用 LauncherWindowMaterial，浮层用 launcherFloatingSurface；能点的控件用 launcherGlass"),
             (#"fill\(LauncherTheme\.Colors\.card\)|background\(LauncherTheme\.Colors\.card\b"#, ["LauncherSurface.swift", "ImportSheet.swift", "SGradeCard.swift"],
              "一组内容用 LauncherSection / launcherRow，并排的选项用 launcherTile，不自己画卡片底"),
-            (#"TimelineView\(\.animation|repeatForever"#, ["Typography.swift", "WelcomeDevices.swift"], "「正在做」用 LauncherTimeline，装饰的光用 LauncherLoop：有游戏在跑时让出显卡"),
+            (#"TimelineView\(\.animation|repeatForever"#, ["WelcomeDevices.swift"], "一直在动的画面用 LauncherLoop，交给系统动画：不占主线程，有游戏在跑时让出显卡"),
             (#"textFieldStyle\(\.(roundedBorder|squareBorder)"#, [], "输入框用 LauncherTextFieldStyle：和别的控件同一种底，手柄也走得到"),
             (#"LauncherSegmented\("#, ["InputSettingsSheet.swift", "WelcomeView.swift", "DeviceExportSheets.swift"], "弹窗里换页用 LauncherTabs；LauncherSegmented 只给设置行里选一个值，和欢迎页标题旁选平台"),
         ]

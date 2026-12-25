@@ -117,31 +117,9 @@ struct GameInfoPanel: View {
 /// 进行中的那段进度条上一道缓慢掠过的光：只在作业真的在跑时出现。
 struct ProgressSweep: View {
     var body: some View {
-        GeometryReader { g in
-            let band = max(40, g.size.width * 0.35)
-            LauncherTimeline { time in
-                LinearGradient(colors: [.clear, Color.white.opacity(0.55), .clear], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: band)
-                    .offset(x: (g.size.width + band) * (time?.turn(1.7) ?? 0) - band)
-            }
-        }
-        .clipped()
-        .allowsHitTesting(false)
-    }
-}
-
-/// 当前步骤前面呼吸的小圆点。
-struct PulseDot: View {
-    var color = LauncherTheme.Colors.progress   // 和上面的状态点同色
-    var body: some View {
-        ZStack {
-            LauncherTimeline { time in
-                let left = pow(1 - (time?.turn(1.4) ?? 0), 2)   // 先快后慢地散开
-                Circle().fill(color.opacity(0.35 * left)).frame(width: 16 - 8 * left, height: 16 - 8 * left)
-            }
-            Circle().fill(color).frame(width: 8, height: 8)
-        }
-        .frame(width: 16, height: 16)   // 和旁边的勾、空心圆一样大，左缘对齐
+        LauncherLoop(image: LauncherLoop.band(.white.opacity(0.55)), motion: .slide(band: 0.35, least: 40), period: 1.7, decorative: false)
+            .clipped()
+            .allowsHitTesting(false)
     }
 }
 
