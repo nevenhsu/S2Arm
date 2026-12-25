@@ -128,10 +128,10 @@ struct WelcomeView: View {
         model.libraryError == LibraryProvider.noLibraryMessage ? nil : model.libraryError
     }
 
-    /// Apple / Android 两页；没开放 Android 时不出现
+    /// Apple / Android 两页；没开放 Android 时不出现。Beta 不写在分页上（太长），切过去后标在内容里
     @ViewBuilder private var platforms: some View {
         if model.androidEnabled {
-            LauncherSegmented(options: [("apple", "Apple"), ("android", loc.t("batch.android.short"))], selection: android ? "android" : "apple",
+            LauncherSegmented(options: [("apple", "Apple"), ("android", "Android")], selection: android ? "android" : "apple",
                               idPrefix: "welcome.platform.", capsule: true) { model.welcomeAndroid = $0 == "android" }
                 .fixedSize()
         }
@@ -143,6 +143,7 @@ struct WelcomeView: View {
         return VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
             HStack(spacing: LauncherTheme.Space.large) {
                 Text(loc.t("s2arm.welcome.steps")).font(LauncherTheme.TypeStyle.title).lineLimit(1).accessibilityAddTraits(.isHeader)
+                if android { LauncherBadge.beta() }
                 Spacer(minLength: 0)
                 platforms
             }
@@ -161,7 +162,7 @@ struct WelcomeView: View {
     /// `low`：又窄又矮，不放标题和进度，只留平台，先让步骤露出来
     private func checklist(low: Bool) -> some View {
         VStack(alignment: .leading, spacing: low ? LauncherTheme.Space.large : LauncherTheme.Space.section) {
-            if low { platforms } else { checklistHeader }
+            if low { HStack(spacing: LauncherTheme.Space.large) { platforms; if android { LauncherBadge.beta() } } } else { checklistHeader }
             VStack(alignment: .leading, spacing: 0) {
                 step(.mac, title: macTitle, detail: macDetail, open: tools.isEmpty ? nil : showsTools, toggle: { toolsOpen = !showsTools }) {
                     if model.checks.isEmpty, !android { LauncherSpinner() }

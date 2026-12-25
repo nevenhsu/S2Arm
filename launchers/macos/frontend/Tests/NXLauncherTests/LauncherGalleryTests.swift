@@ -542,7 +542,7 @@ import SaveSync
         try await welcome("R10-X10-ready")
         try await welcome("R10-X03-tools-open", tools: true)
         m.welcomeAndroid = true
-        try await welcome("R10-X13-android")
+        for (tag, size) in sizes { try await welcome("R10-X13-android" + tag, size: size) }
         m.welcomeAndroid = false
         // 选了三款：两款在等密钥，一款解包好的已经认出来
         let files = ["示例冒险.nsp", "示例赛车 特别长的完整名称 年度完整收藏版 [0100AAAA00000000][v0].xci"].map { fixture.root.appendingPathComponent($0) }
