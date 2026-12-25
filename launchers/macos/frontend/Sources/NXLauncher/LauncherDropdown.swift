@@ -263,11 +263,15 @@ package struct LauncherDropdownList: View {
 /// the left and the chevron at the right, the choice a little smaller when it does not fit.
 /// `label` names the setting for VoiceOver, which then reads the choice as the value.
 package struct LauncherDropdown: View {
+    /// `none`：一项都没有时框照样在，写这几个字（「无选项」），点开也只有这一行、点不动。不要因为没有选项就把下拉拿掉
     package init(options: [(value: String, label: String)], selection: String, label: String = "",
-                  title: String? = nil, fill: Bool = false, face: AnyView? = nil, artwork: ((String) -> AnyView)? = nil, disabledOptions: Set<String> = [], choose: @escaping (String) -> Void) {
-        self.options = options; self.selection = selection; self.label = label; self.title = title; self.fill = fill; self.bare = face
-        self.artwork = artwork; self.disabledOptions = disabledOptions
-        self.choose = choose
+                  title: String? = nil, fill: Bool = false, face: AnyView? = nil, artwork: ((String) -> AnyView)? = nil, disabledOptions: Set<String> = [], none: String? = nil, choose: @escaping (String) -> Void) {
+        self.label = label; self.fill = fill; self.bare = face; self.artwork = artwork
+        if let none, options.isEmpty {
+            self.options = [("none", none)]; self.selection = ""; self.title = none; self.disabledOptions = ["none"]; self.choose = { _ in }
+        } else {
+            self.options = options; self.selection = selection; self.title = title; self.disabledOptions = disabledOptions; self.choose = choose
+        }
     }
     package let options: [(value: String, label: String)]
     package let selection: String

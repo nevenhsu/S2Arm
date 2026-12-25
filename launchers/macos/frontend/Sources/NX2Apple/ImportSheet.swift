@@ -17,7 +17,6 @@ struct ImportSheet: View {
     let kind: Kind
     @State private var targeted = false
     @State private var dropHint: String?
-    @State private var copyFeedback: UUID?
     /// 放密钥弹窗里选好的文件，按「导入密钥」才导入
     @State var keyFile: URL?
 
@@ -118,27 +117,14 @@ struct ImportSheet: View {
                 Text(resultSummary).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherTheme.Colors.secondary).lineLimit(1).truncationMode(.middle).help(resultSummary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if !problems.isEmpty { copyButton }
+            if !problems.isEmpty { CopyErrorsButton(checks: problems, id: "import.copyErrors") }
             if forKeys {
                 Button { changeKeys() } label: { Label(loc.t("s2arm.keys.change"), systemImage: "key") }
-                    .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("import.keys.change")
+                    .controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.cream)).controllerID("import.keys.change")
             } else if !needsKeys {
                 Button { model.retryImport() } label: { Label(resultText("retry"), systemImage: "arrow.clockwise") }
-                    .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("import.retry")
+                    .controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.cream)).controllerID("import.retry")
             }
-        }
-    }
-
-    private var copyButton: some View {
-        Button { if Self.copyErrors(problems, loc: loc) { copyFeedback = UUID() } } label: {
-            Label(copyFeedback == nil ? loc.t("s2arm.import.copyErrors") : resultText("copied"), systemImage: copyFeedback == nil ? "doc.on.doc" : "checkmark")
-        }
-        .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("import.copyErrors")
-        .task(id: copyFeedback) {
-            guard copyFeedback != nil else { return }
-            try? await Task.sleep(for: .seconds(1.5))
-            guard !Task.isCancelled else { return }
-            copyFeedback = nil
         }
     }
 
@@ -155,7 +141,7 @@ struct ImportSheet: View {
             Button(common("keys.browse")) {
                 accept(pick(title: common("keys.browse"), folders: false))
             }
-            .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("import.keys.browse").disabled(model.busy)
+            .controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.cream)).controllerID("import.keys.browse").disabled(model.busy)
         }
         .padding(.leading, LauncherTheme.Space.large).padding(.trailing, LauncherTheme.Space.small).padding(.vertical, LauncherTheme.Space.small)
         .background(targeted ? LauncherTheme.Colors.hover : LauncherTheme.Colors.card, in: shape)
@@ -196,9 +182,12 @@ struct ImportSheet: View {
 
     /// 回报用：每个有问题的文件写文件名、错误名称和代码、诊断原文
     static func copyErrors(_ checks: [ImportCheck], loc: Localizer = Localizer(), to clipboard: ClipboardWriting = SystemClipboard()) -> Bool {
-        clipboard.write(checks.map { check in
+        clipboard.write(errorText(checks, loc: loc))
+    }
+    static func errorText(_ checks: [ImportCheck], loc: Localizer) -> String {
+        checks.map { check in
             [check.fileName, check.problem(loc) + (check.code.map { " · " + $0 } ?? ""), check.diagnostic].filter { !$0.isEmpty }.joined(separator: "\n")
-        }.joined(separator: "\n\n"))
+        }.joined(separator: "\n\n")
     }
 
     private var footer: some View {
@@ -396,6 +385,29 @@ struct InlineProgress: View {
     }
 }
 
+/// 「复制错误」：复制好了变成打勾的「已复制」，一秒半后变回来
+struct CopyErrorsButton: View {
+    @EnvironmentObject var loc: Localizer
+    let checks: [ImportCheck]
+    let id: String
+    var size: LauncherTheme.ButtonSize = .regular
+    @State private var feedback: UUID?
+
+    var body: some View {
+        Button { if ImportSheet.copyErrors(checks, loc: loc) { feedback = UUID() } } label: {
+            Label(feedback == nil ? loc.t("s2arm.import.copyErrors") : BackendText.launcherText("welcome.sheet.result.copied", language: loc.lang.sharedCode),
+                  systemImage: feedback == nil ? "doc.on.doc" : "checkmark")
+        }
+        .controllerButtonStyle(LauncherSecondaryButtonStyle(size: size)).controllerID(id)
+        .task(id: feedback) {
+            guard feedback != nil else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            feedback = nil
+        }
+    }
+}
+
 /// 「上传给开发者」（11-13 诊断一键上传，取代原来的「复制错误摘要 / 导出诊断包」两个入口）：点了先说清传什么、不传什么，玩家确认才传。
 ///   作业层打一份和「导出诊断包」相同的脱敏包，带上这次失败的错误摘要（operations 为 nil = 没有作业记录的失败，如环境检查，带 fallback 正文），
 ///   传完只给一个短码、只复制码。上传没成（服务没开通 / 没网 / 被拒收）就说明原因、退回「导出诊断包」，玩家照旧手动发
@@ -418,7 +430,7 @@ struct CopyReportButton: View {
     @State private var showing = false
 
     var body: some View {
-        Button(loc.t("s2arm.diagUpload.button")) { showing = true }
+        Button { showing = true } label: { Label(loc.t("s2arm.diagUpload.button"), systemImage: "exclamationmark.bubble") }
             .controllerButtonStyle(LauncherSecondaryButtonStyle(size: size)).accessibilityIdentifier("diag.upload")
             .sheet(isPresented: $showing) {
                 UploadDiagnosticsSheet(model: model, gameID: gameID, operations: operations, fallback: fallback) { showing = false }

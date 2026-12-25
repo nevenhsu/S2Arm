@@ -78,19 +78,6 @@ extension S2ArmLauncherModel {
         batchShown = true
     }
 
-    /// 全选某个平台：没问题的款全勾上；已全勾就全取消
-    func batchToggleAll(_ platform: String) {
-        let ok = Array(batchDraft.indices)
-        let all = ok.allSatisfy { platform == "iphone" ? batchDraft[$0].iphone : platform == "android" ? batchDraft[$0].android : batchDraft[$0].mac }
-        for i in ok {
-            switch platform {
-            case "iphone": batchDraft[i].iphone = !all
-            case "android": batchDraft[i].android = !all
-            default: batchDraft[i].mac = !all
-            }
-        }
-    }
-
     /// 点「出包（N 款）」：后端建批次，起出包编排作业
     func startBatch() { Task { _ = await createBatch() } }
 

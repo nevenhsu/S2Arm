@@ -118,10 +118,8 @@ struct ExportView: View {
                 Text(loc.t(options.isEmpty ? "export.tv.none" : "export.tv.pick.note")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
             }
             Spacer(minLength: 12)
-            if !options.isEmpty {
-                LauncherDropdown(options: options, selection: model.preferredAppleTV ?? "", label: loc.t("export.tv.pick")) { model.appleTVChoice = $0 }
-                    .controllerID("export.appleTV")
-            }
+            LauncherDropdown(options: options, selection: model.preferredAppleTV ?? "", label: loc.t("export.tv.pick"), none: loc.t("dropdown.none")) { model.appleTVChoice = $0 }
+                .controllerID("export.appleTV")
             ExportRefreshButton(title: x("appleTV.refresh"), id: "export.appleTV.refresh") { model.loadAppleTVs() }
         }
         .launcherRow().launcherList()

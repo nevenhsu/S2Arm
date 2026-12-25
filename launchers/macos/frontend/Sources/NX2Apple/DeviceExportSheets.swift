@@ -92,10 +92,8 @@ private struct AndroidExportSheet: View {
                 ExportCheckRow(title: loc.t("androidsheet.phone"), on: sends, enabled: !phones.isEmpty, id: "androidsheet.phone", toggle: { send = !sends }) {
                     Text(loc.t(phones.isEmpty ? "androidsheet.phone.none" : "androidsheet.phone.note")).launcherWrap()
                 } trailing: {
-                    if !phones.isEmpty {
-                        LauncherDropdown(options: phones, selection: phone, label: loc.t("androidsheet.phone")) { model.androidPhoneChoice = $0; send = true }
-                            .controllerID("androidsheet.phone.pick")
-                    }
+                    LauncherDropdown(options: phones, selection: phone, label: loc.t("androidsheet.phone"), none: loc.t("dropdown.none")) { model.androidPhoneChoice = $0; send = true }
+                        .controllerID("androidsheet.phone.pick")
                     ExportRefreshButton(title: BackendText.launcherText("export.android.refresh", language: loc.lang.sharedCode), id: "androidsheet.refresh") { model.loadAndroidPhones() }
                 }
                 CardDivider(full: true)
@@ -149,10 +147,8 @@ private struct AppleTVSheet: View {
                 ExportCheckRow(title: loc.t("tvsheet.tv"), on: installs, enabled: !tvs.isEmpty, id: "tvsheet.tv", toggle: { toTV = !installs }) {
                     Text(loc.t(tvs.isEmpty ? "export.tv.none" : "tvsheet.tv.note")).launcherWrap()
                 } trailing: {
-                    if !tvs.isEmpty {
-                        LauncherDropdown(options: tvs, selection: model.preferredAppleTV ?? "", label: loc.t("tvsheet.tv")) { model.appleTVChoice = $0; toTV = true }
-                            .controllerID("tvsheet.tv.pick")
-                    }
+                    LauncherDropdown(options: tvs, selection: model.preferredAppleTV ?? "", label: loc.t("tvsheet.tv"), none: loc.t("dropdown.none")) { model.appleTVChoice = $0; toTV = true }
+                        .controllerID("tvsheet.tv.pick")
                     ExportRefreshButton(title: BackendText.launcherText("export.appleTV.refresh", language: loc.lang.sharedCode), id: "tvsheet.refresh") { model.loadAppleTVs() }
                 }
                 CardDivider(full: true)

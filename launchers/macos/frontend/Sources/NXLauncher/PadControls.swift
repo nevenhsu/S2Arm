@@ -355,7 +355,7 @@ private struct PadCheckboxToggleBody<Style: ToggleStyle>: View {
     @Environment(\.isEnabled) private var enabled
     var body: some View {
         HStack(spacing: labelsVisibility == .hidden ? 0 : 6) {
-            Button { configuration.isOn.toggle() } label: { LauncherCheckmark(configuration.isOn).contentShape(Rectangle()) }
+            Button { configuration.isOn.toggle() } label: { LauncherCheckmark(configuration.isOn, mixed: configuration.isMixed).contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .modifier(PadControlModifier(activate: { configuration.isOn.toggle() }, adjust: { configuration.isOn = $0 > 0 },
                                              styleRadius: LauncherTheme.Focus.checkboxRadius, styleOutset: LauncherTheme.Focus.checkboxOutset))

@@ -29,8 +29,6 @@ struct BatchExportView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
-            Button { model.leaveBatch() } label: { Label(loc.t("s2arm.export.back"), systemImage: "chevron.left").font(LauncherTheme.TypeStyle.detailStrong) }
-                .controllerButtonStyle(LauncherSecondaryButtonStyle()).accessibilityIdentifier("batch.back")
             Text(t("title")).font(LauncherTheme.TypeStyle.hero).accessibilityAddTraits(.isHeader)
             if model.batchState != nil { summaryLine }
         }
@@ -42,16 +40,19 @@ struct BatchExportView: View {
         VStack(alignment: .leading, spacing: 0) {
             locationRow
             CardDivider(always: true)
-            HStack(spacing: LauncherTheme.Space.xLarge) {   // 「全选」各自对齐下面那一列的勾选框
-                Text(t("game")).launcherLabel()
-                Spacer(minLength: 12)
-                allButton("iphone", "iPhone")
-                if model.androidEnabled { allButton("android", loc.t("batch.android.short")) }
-                allButton("mac", "Mac")
+            if !model.batchDraft.isEmpty {
+                HStack(spacing: LauncherTheme.Space.section) {   // 「全选」和下面每一列是同一种勾选框，左缘对齐
+                    Text(t("game")).launcherLabel()
+                    Spacer(minLength: 12)
+                    allBox("iphone", "iPhone", \.iphone)
+                    if model.androidEnabled { allBox("android", loc.t("batch.android.short"), \.android) }
+                    allBox("mac", "Mac", \.mac)
+                }
+                .padding(.top, LauncherTheme.Space.large).launcherRow()
+                CardDivider(always: true)
             }
-            .padding(.horizontal, LauncherTheme.Metrics.rowInset).padding(.top, LauncherTheme.Space.section).padding(.bottom, LauncherTheme.Space.small)
             ForEach($model.batchDraft) { $row in
-                HStack(spacing: LauncherTheme.Space.xLarge) {
+                HStack(spacing: LauncherTheme.Space.section) {
                     HStack(spacing: LauncherTheme.Space.large) { cover(row.id)
                     VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
                         Text(row.name).font(LauncherTheme.TypeStyle.section).lineLimit(1)
@@ -72,17 +73,22 @@ struct BatchExportView: View {
                 .launcherRow()
                 CardDivider(always: true)
             }
-            if model.androidEnabled, model.batchDraft.contains(where: \.android) { androidRow }
             ForEach(model.batchUnrecognized) { source in
                 HStack(spacing: LauncherTheme.Space.large) {
                     Image(systemName: "questionmark.square.dashed").font(.system(size: LauncherTheme.IconSize.status, weight: .light)).frame(width: 70, height: 40)
-                    Text((source.path as NSString).lastPathComponent).font(LauncherTheme.TypeStyle.section).lineLimit(1)
+                    let check = ImportCheck(source)
+                    VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+                        Text(check.fileName).font(LauncherTheme.TypeStyle.section).lineLimit(1)
+                        Text(check.problem(loc)).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherPalette.danger).lineLimit(2)
+                    }
                     Spacer(minLength: 12)
-                    Text(ImportCheck(source).problem(loc)).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherPalette.danger).lineLimit(2)
+                    CopyErrorsButton(checks: [check], id: "batch.copyErrors." + source.id, size: .compact)
+                    CopyReportButton(model: model, gameID: nil, operations: nil, fallback: ImportSheet.errorText([check], loc: loc), size: .compact)
                 }
                 .launcherRow()
                 CardDivider(always: true)
             }
+            if model.androidEnabled, model.batchDraft.contains(where: \.android) { androidRow }
         }
         .launcherList()
     }
@@ -98,18 +104,19 @@ struct BatchExportView: View {
         .launcherRow()
     }
 
-    /// 勾选框那一格和表头「全选 …」一样宽（按这个语言的字量），最后一列的右缘才和整页对齐
-    private func column<Box: View>(_ label: String, @ViewBuilder _ box: () -> Box) -> some View {
+    /// 表头「全选 …」和下面的勾选框用同一个格宽（按这个语言的「全选 …」量），左缘才上下对齐
+    private func column<Box: View>(_ label: String, font: Font = LauncherTheme.TypeStyle.detail, @ViewBuilder _ box: () -> Box) -> some View {
         ZStack(alignment: .leading) {
-            let spec = LauncherTheme.buttonSpec(.compact)
-            Text(t("all") + " " + label).font(spec.font).padding(.horizontal, spec.horizontalPadding).fixedSize().frame(height: 1).hidden().accessibilityHidden(true)
-            box().toggleStyle(PadToggleStyle(.checkbox)).font(LauncherTheme.TypeStyle.detail).fixedSize()
+            Toggle(allLabel(label), isOn: .constant(false)).toggleStyle(LauncherCheckboxStyle()).font(LauncherTheme.TypeStyle.detailStrong)
+                .fixedSize().frame(height: 1).hidden().accessibilityHidden(true)
+            box().toggleStyle(PadToggleStyle(.checkbox)).font(font).fixedSize()
         }
     }
-    private func allButton(_ platform: String, _ label: String) -> some View {
-        Button { model.batchToggleAll(platform) } label: { Text(t("all") + " " + label) }
-            .controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact)).accessibilityIdentifier("batch.all." + platform)
-            .fixedSize()
+    private func allLabel(_ label: String) -> String { t("all") + " " + label }
+    /// 全勾了显示勾、勾了一部分显示一横；点一下全勾上，已经全勾就全取消
+    private func allBox(_ platform: String, _ label: String, _ key: KeyPath<Binding<BatchRow>, Binding<Bool>>) -> some View {
+        column(label, font: LauncherTheme.TypeStyle.detailStrong) { Toggle(allLabel(label), sources: $model.batchDraft, isOn: key) }
+            .accessibilityIdentifier("batch.all." + platform)
     }
 
     /// 一批共用一个存放位置（游戏库结构 v3 的存放位置表，同单款出包页）
@@ -212,23 +219,23 @@ struct BatchExportView: View {
                 // 交付文件夹 <库>/Android/<程序号>/（android_export）：出好的结果带 output，没推上的从库根推出
                 let folder = (results["android"]?["output"] as? String).flatMap { $0.isEmpty ? nil : $0 }
                     ?? (model.provider.client.environment.library as NSString).appendingPathComponent("Android/" + gid)
-                Button(BackendText.launcherText("export.done.android.reveal", language: uiLanguage)) { model.revealAndroidFiles(folder) }
+                Button { model.revealAndroidFiles(folder) } label: { Label(BackendText.launcherText("export.done.android.reveal", language: uiLanguage), systemImage: "folder") }
                     .controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact)).accessibilityIdentifier("batch.android.reveal." + gid)
             }
             if platforms.contains(where: { state($0) == "failed" }) {
                 if results.values.contains(where: { $0["code"] as? String == "disk_full" }) {
-                    Button(t("free")) { freeSpace(gid) }.controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact)).disabled(model.busy).busyHint(model)
+                    Button { freeSpace(gid) } label: { Label(t("free"), systemImage: "internaldrive") }.controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact)).disabled(model.busy).busyHint(model)
                 }
                 let held = model.mainBusy || model.batchHoldsPlay([gid])   // 正在玩这款：退出这局再重出
-                Button(t("retry")) { model.retryBatch(gid) }.controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact)).disabled(held).busyHint(model, disabled: held).controllerShortcut(.rightTrigger, focused: true)
+                Button { model.retryBatch(gid) } label: { Label(t("retry"), systemImage: "arrow.clockwise") }.controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact)).disabled(held).busyHint(model, disabled: held).controllerShortcut(.rightTrigger, focused: true)
                     .accessibilityIdentifier("batch.retry." + gid)
             }
             if state("iphone") == "completed" {
-                Button(BackendText.launcherText("exportsheet.open", language: uiLanguage)) { install(gid) }.controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact)).disabled(model.phoneQueued(gid))   // 打开导出确认页（别的作业在跑也能开，开始后排队）
+                Button { install(gid) } label: { Label(BackendText.launcherText("exportsheet.open", language: uiLanguage), systemImage: "square.and.arrow.up") }.controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact)).disabled(model.phoneQueued(gid))   // 打开导出确认页（别的作业在跑也能开，开始后排队）
             }
             if state("mac") == "completed", let game = model.games.first(where: { $0.id == gid }) {
                 let blocked = !model.canPlay(gid)   // 这批还在出别的款也能玩（游戏槽）；在玩别的 / 全库动作在跑时置灰
-                Button(t("play")) { model.play(game, uiLanguage: uiLanguage) }.controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact)).disabled(blocked).busyHint(model, disabled: blocked).controllerShortcut(.rightTrigger, focused: true)
+                Button { model.play(game, uiLanguage: uiLanguage) } label: { Label(t("play"), systemImage: "play.fill") }.controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact)).disabled(blocked).busyHint(model, disabled: blocked).controllerShortcut(.rightTrigger, focused: true)
             }
         }
     }
@@ -240,12 +247,18 @@ struct BatchExportView: View {
 
     // ---- 底栏 ----
 
+    /// 和其他整页一样在右下角。结果留着，从顶部那颗胶囊回来；「关闭」才清掉这批
+    private var libraryButton: some View {
+        Button { model.leaveBatch() } label: { Label(loc.t("s2arm.play.back"), systemImage: "square.grid.2x2") }.accessibilityIdentifier("batch.library")
+    }
+
     private var actionBar: some View {
         HStack(spacing: LauncherTheme.Space.small) {
             if model.batchState == nil {
                 let count = model.batchDraft.filter { !$0.platforms.isEmpty }.count
                 let held = model.mainBusy || model.batchHoldsPlay(model.batchDraft.filter { !$0.platforms.isEmpty }.map(\.id))   // 玩别的款不挡，玩着清单里的一款挡
                 Spacer()
+                libraryButton.controllerButtonStyle(LauncherSecondaryButtonStyle(prominent: true)).controllerShortcut(.back)
                 Button { model.startBatch() } label: {
                     Label(loc.t(count == 1 ? "batch.go.one" : "batch.go").replacingOccurrences(of: "{0}", with: "\(count)"), systemImage: "shippingbox.fill")
                 }
@@ -257,8 +270,8 @@ struct BatchExportView: View {
                 if model.batchRunning {
                     Button { model.stop() } label: { Label(t("cancel"), systemImage: "stop.fill") }
                         .controllerButtonStyle(LauncherSecondaryButtonStyle(prominent: true)).accessibilityIdentifier("batch.cancel")
-                    Button { model.leaveBatch() } label: { Label(loc.t("s2arm.play.back"), systemImage: "square.grid.2x2") }   // 出包在后台接着跑
-                        .controllerButtonStyle(LauncherPrimaryButtonStyle(prominent: true)).accessibilityIdentifier("batch.library").controllerShortcut(.rightTrigger, focused: true)
+                    libraryButton   // 出包在后台接着跑
+                        .controllerButtonStyle(LauncherPrimaryButtonStyle(prominent: true)).controllerShortcut(.rightTrigger, .back, focused: true)
                 } else {
                     let held = model.mainBusy || model.batchHoldsPlay()
                     // 暂停着（磁盘满）只给「重试」：它解除暂停、重出失败的那个平台；「继续」不解除暂停（审计 P1-164）
@@ -266,7 +279,11 @@ struct BatchExportView: View {
                     let resume = model.batchPaused == nil && ((s["cancelled"] as? Int ?? 0) > 0 || (s["pending"] as? Int ?? 0) > 0)
                     Button { model.closeBatch() } label: { Label(loc.t("action.close"), systemImage: "xmark") }   // 清掉这批结果
                         .controllerButtonStyle(LauncherSecondaryButtonStyle(prominent: true)).accessibilityIdentifier("batch.close")
-                        .controllerShortcut(.back, focused: !retry && !resume)
+                    if retry || resume {
+                        libraryButton.controllerButtonStyle(LauncherSecondaryButtonStyle(prominent: true)).controllerShortcut(.back)
+                    } else {
+                        libraryButton.controllerButtonStyle(LauncherPrimaryButtonStyle(prominent: true)).controllerShortcut(.rightTrigger, .back, focused: true)
+                    }
                     if retry {
                         Button { model.retryBatch() } label: { Label(t("retry"), systemImage: "arrow.clockwise") }
                             .modifier(BatchRetryStyle(primary: !resume)).disabled(held).busyHint(model, disabled: held).controllerID("batch.retry").controllerShortcut(resume ? .secondary : .rightTrigger, focused: !resume)
@@ -369,10 +386,9 @@ struct AndroidPhoneRow: View {
                 }
             }
             Spacer(minLength: 12)
-            if !phones.isEmpty {
-                LauncherDropdown(options: phones + [("", x("android.skip"))], selection: model.androidPhone ?? "", label: x("android.device")) { model.androidPhoneChoice = $0 }
-                    .controllerID(id)
-            }
+            LauncherDropdown(options: phones.isEmpty ? [] : phones + [("", x("android.skip"))], selection: model.androidPhone ?? "", label: x("android.device"),
+                             none: loc.t("dropdown.none")) { model.androidPhoneChoice = $0 }
+                .controllerID(id)
             ExportRefreshButton(title: x("android.refresh"), id: id + ".refresh") { model.loadAndroidPhones(games: games) }
         }
     }

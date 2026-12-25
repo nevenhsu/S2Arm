@@ -7,6 +7,7 @@ import TestPixels
 import NXCore
 import NXLauncher
 import NXModel
+import S2ArmAppleAdapter
 import SaveSync
 @testable import S2ArmAppleAdapter
 @testable import NX2AppleUI
@@ -365,7 +366,12 @@ import SaveSync
         let sizes = [("", CGSize(width: 1440, height: 848)), ("-narrow", CGSize(width: 900, height: 600))]
         m.batchDraft = [BatchRow(id: "alpha", name: "示例冒险", iphone: true, mac: false, problem: nil, android: true), BatchRow(id: "beta", name: "示例赛车 特别长的完整名称 年度完整收藏版", iphone: false, mac: false, problem: "keys", android: true)]
         m.androidPhones = [["serial": "a1", "model": "Pixel Probe", "state": "device"]]
+        m.batchUnrecognized = ImportSource.rows(in: ["sources": [["id": "bad", "path": "/x/示例损坏.nsp", "name": "示例损坏", "fileName": "示例损坏.nsp", "needsKeys": false,
+                                                                  "status": "failed", "code": "source_incomplete", "reason": "", "diagnostic": ""]]])
+        XCTAssertEqual(m.batchUnrecognized.count, 1)
         for (tag, size) in sizes { try await show("R09-05-batch" + tag, fixture, size: size, page) }
+        m.androidPhones = []   // 没接手机：下拉照样在，写「无选项」
+        try await show("R09-05-nophone", fixture, size: sizes[1].1, page)
         func batch(_ last: [String: Any], _ summary: [String: Any]) -> [String: Any] {
             ["batch": ["items": [["gameId": "alpha", "name": "示例冒险", "platforms": ["iphone", "android"], "results": ["iphone": ["state": "completed"], "android": ["state": "completed"]]],
                                  ["gameId": "beta", "name": "示例赛车", "platforms": ["android"], "results": ["android": last]],

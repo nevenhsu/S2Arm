@@ -177,13 +177,14 @@ package struct LauncherSecondaryButtonStyle: ButtonStyle {
         self.shape = shape ?? LauncherTheme.defaultShape(self.size, capsule: capsule)
     }
     /// Text and border in this colour (the build bar's Stop); plain white otherwise.
-    /// 奶油色不当强调色：奶油亮边只表示指到或手柄选中，平时都是一圈淡边
+    /// 奶油色：第二顺位的按钮（重试、释放空间），字用奶油色、底加一层很淡的奶油，一页最多一颗。边和普通按钮一样淡，亮边只给指到和手柄选中
     package var accent: Color? = nil
     package var fill = false
     package var size: LauncherTheme.ButtonSize = .regular
     package var shape: LauncherTheme.ButtonShape = .rounded
     package var prominent: Bool { size == .prominent }
     package var capsule: Bool { shape == .capsule }
+    private var soft: Bool { accent == LauncherPalette.cream }
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
     package func makeBody(configuration: Configuration) -> some View {
@@ -199,8 +200,9 @@ package struct LauncherSecondaryButtonStyle: ButtonStyle {
             .frame(height: spec.height)
             .frame(minWidth: spec.minWidth)
             .frame(maxWidth: fill ? .infinity : nil)
-            .launcherGlass(configuration.isPressed ? LauncherTheme.Colors.active : hovered ? LauncherTheme.Colors.hover : LauncherTheme.Colors.control, in: controlShape)
-            .overlay(controlShape.strokeBorder(accent?.opacity(0.75) ?? LauncherTheme.Colors.border))
+            .launcherGlass(configuration.isPressed ? LauncherTheme.Colors.active : hovered ? LauncherTheme.Colors.hover
+                           : soft && enabled ? LauncherPalette.cream.opacity(0.14) : LauncherTheme.Colors.control, in: controlShape)
+            .overlay(controlShape.strokeBorder(soft ? LauncherTheme.Colors.border : accent?.opacity(0.75) ?? LauncherTheme.Colors.border))
             .launcherHoverEdge(controlShape, on: hovered && enabled)
             .foregroundStyle(enabled ? (accent ?? LauncherTheme.Colors.text) : .gray)
             .opacity(enabled ? 1 : 0.55)
@@ -259,17 +261,18 @@ package struct LauncherRadioRow<Label: View>: View {
     }
 }
 
-/// 勾选框的方块：没勾是空心框，勾上才填奶油色。勾选框和平台卡共用。
+/// 勾选框的方块：没勾是空心框，勾上才填奶油色；「全选」只勾了一部分时画一横。勾选框和平台卡共用。
 package struct LauncherCheckmark: View {
     let on: Bool
+    let mixed: Bool
     let size: CGFloat
-    package init(_ on: Bool, size: CGFloat = 16) { self.on = on; self.size = size }
+    package init(_ on: Bool, mixed: Bool = false, size: CGFloat = 16) { self.on = on || mixed; self.mixed = mixed; self.size = size }
     package var body: some View {
         let shape = RoundedRectangle(cornerRadius: LauncherTheme.Focus.checkboxRadius, style: .continuous)
         ZStack {
             shape.fill(on ? LauncherPalette.cream : LauncherTheme.Colors.control)
             shape.strokeBorder(on ? LauncherPalette.cream : LauncherTheme.Colors.tertiary)
-            if on { Image(systemName: "checkmark").font(.system(size: LauncherTheme.IconSize.tiny, weight: .heavy)).foregroundStyle(LauncherPalette.background) }
+            if on { Image(systemName: mixed ? "minus" : "checkmark").font(.system(size: LauncherTheme.IconSize.tiny, weight: .heavy)).foregroundStyle(LauncherPalette.background) }
         }.frame(width: size, height: size)
     }
 }
