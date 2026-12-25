@@ -299,12 +299,14 @@ struct ExportSheetView: View {
             Spacer(minLength: 8)
             if row.state == .failed || row.state == .cancelled {
                 if let key = Self.shellLinkKey(row.code) {   // 这台没装 / 不是本版 S2Arm：去首位 S2Arm 卡装 / 更新，不挡别的设备
-                    Button(t(key)) { openConsole(row.device) }
+                    Button { openConsole(row.device) } label: { Label(t(key), systemImage: "iphone") }
                         .controllerButtonStyle(LauncherSecondaryButtonStyle())
                 }
                 let confirm = row.code.flatMap { S2ArmLauncherModel.confirmCodes[$0] } != nil
                 if model.exportRowChoice(row) == nil {   // 要选用哪个 S2Arm 时不给「重试」：没选之前重试必然再失败
-                    Button(t(confirm ? S2ArmLauncherModel.confirmAcceptLabel(row.code) : "phone.retry")) { model.retryExportRow(id, device: row.device) }
+                    Button { model.retryExportRow(id, device: row.device) } label: {
+                        Label(t(confirm ? S2ArmLauncherModel.confirmAcceptLabel(row.code) : "phone.retry"), systemImage: confirm ? "checkmark" : "arrow.clockwise")
+                    }
                         .controllerButtonStyle(LauncherSecondaryButtonStyle()).accessibilityIdentifier("exportsheet.retry." + row.device)
                 }
             }

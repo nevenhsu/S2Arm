@@ -222,10 +222,10 @@ struct ExportView: View {
                     .launcherWrap()
                     .accessibilityIdentifier("export.reason")
                 if blocker == .keys {
-                    Button(x("fix.keys")) { model.showKeys = true }.controllerButtonStyle(LauncherSecondaryButtonStyle())
+                    Button { model.showKeys = true } label: { Label(x("fix.keys"), systemImage: "key") }.controllerButtonStyle(LauncherSecondaryButtonStyle())
                 }
                 if case .game = blocker, !game.missing.isEmpty {
-                    Button(x("fix.readd")) { model.showAddGames = true }.controllerButtonStyle(LauncherSecondaryButtonStyle())
+                    Button { model.showAddGames = true } label: { Label(x("fix.readd"), systemImage: "plus") }.controllerButtonStyle(LauncherSecondaryButtonStyle())
                 }
             } else {
                 VStack(alignment: .leading, spacing: 2) {

@@ -532,22 +532,22 @@ struct ExportSessionView: View {
             CardRow(name, detail: String(format: loc.t("s2arm.export.readyTook"), clock(outcome!.seconds)), dot: LauncherPalette.ready) {
                 HStack(spacing: 8) {
                     if platform == .mac {
-                        Button(loc.t("library.play")) { if let game { model.backToLibrary(); model.play(game, uiLanguage: uiLanguage) } }
+                        Button { if let game { model.backToLibrary(); model.play(game, uiLanguage: uiLanguage) } } label: { Label(loc.t("library.play"), systemImage: "play.fill") }
                             .disabled(game.map { !model.canPlay($0.id) } ?? true)
                             .controllerID("result.mac.play").controllerShortcut(.rightTrigger, focused: true)
-                        if let game { Button(loc.t("s2arm.export.openGameFolder")) { model.reveal(game) } }
+                        if let game { Button { model.reveal(game) } label: { Label(loc.t("s2arm.export.openGameFolder"), systemImage: "folder") } }
                     } else if platform == .android {
-                        Button(x("done.android.reveal")) { model.revealAndroidFiles(AndroidResult.folder(folder: outcome?.folder, s2arm: outcome?.s2arm)) }
+                        Button { model.revealAndroidFiles(AndroidResult.folder(folder: outcome?.folder, s2arm: outcome?.s2arm)) } label: { Label(x("done.android.reveal"), systemImage: "folder") }
                             .controllerID("result.android.reveal").controllerShortcut(.rightTrigger, focused: true)
                     } else if platform == .tvos {
-                        Button(loc.t("export.tv.open")) { if let game { model.deviceExport = DeviceExportRequest(kind: .appleTV, gameID: game.id) } }
+                        Button { if let game { model.deviceExport = DeviceExportRequest(kind: .appleTV, gameID: game.id) } } label: { Label(loc.t("export.tv.open"), systemImage: "appletv") }
                             .controllerID("result.tvos.install").controllerShortcut(.rightTrigger, focused: true)
-                        if let game { Button(loc.t("s2arm.export.openGameFolder")) { model.reveal(game) } }
+                        if let game { Button { model.reveal(game) } label: { Label(loc.t("s2arm.export.openGameFolder"), systemImage: "folder") } }
                     } else {
-                        Button(exportButtonTitle) { install(session.gameID ?? "") }
+                        Button { install(session.gameID ?? "") } label: { Label(exportButtonTitle, systemImage: "square.and.arrow.up") }
                             .controllerID("result.ios.install").controllerShortcut(.rightTrigger, focused: true)
-                        if let ipa = outcome?.ipa, !ipa.isEmpty { Button(loc.t("s2arm.export.revealIpa")) { model.revealIpa(ipa) } }
-                        if let game { Button(loc.t("s2arm.export.openGameFolder")) { model.reveal(game) } }
+                        if let ipa = outcome?.ipa, !ipa.isEmpty { Button { model.revealIpa(ipa) } label: { Label(loc.t("s2arm.export.revealIpa"), systemImage: "folder") } }
+                        if let game { Button { model.reveal(game) } label: { Label(loc.t("s2arm.export.openGameFolder"), systemImage: "folder") } }
                     }
                 }
                 .launcherRowControls()

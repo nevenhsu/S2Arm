@@ -57,9 +57,9 @@ extension LauncherView {
                 Text(txt("library.stale.failed").replacingOccurrences(of: "{0}", with: loc.backend(model.staleLibraryError ?? ""))).font(LauncherTheme.TypeStyle.section)
                     .launcherWrap()
                 Spacer(minLength: 12)
-                Button(txt("library.stale.retry")) { model.refresh() }.controllerButtonStyle(LauncherSecondaryButtonStyle()).accessibilityIdentifier("library.stale.retry")
+                Button { model.refresh() } label: { Label(txt("library.stale.retry"), systemImage: "arrow.clockwise") }.controllerButtonStyle(LauncherSecondaryButtonStyle()).accessibilityIdentifier("library.stale.retry")
                 if model.libraryOffline {   // 游戏库离线：直接打开选库面板（同设置里「选择游戏库」），选了就换库、照常读新库
-                    Button(txt("library.stale.chooseFolder")) { if let url = LibraryPanel.choose(loc) { model.changeLibrary(to: url) } }
+                    Button { if let url = LibraryPanel.choose(loc) { model.changeLibrary(to: url) } } label: { Label(txt("library.stale.chooseFolder"), systemImage: "folder") }
                         .controllerButtonStyle(LauncherSecondaryButtonStyle()).accessibilityIdentifier("library.stale.chooseFolder")
                 }
             }
@@ -399,12 +399,7 @@ struct HeroUpdateButton: View {
                     .blockHint(model.entryBlockKey(game).map(txt))   // 0.7.3：灰时悬停说为什么（在玩 / 在出这款 / 在推这款）
                     .controllerID("hero.update").accessibilityIdentifier("hero.update")
                     .modifier(LauncherFocusTooltip(text: model.entryBlockKey(game) == nil ? txt("update.hint.button") + "\n" + HeroUpdateHint.reasons(model, game, txt) : "", id: "hero.update"))   // 按钮上是短名 / 图标，先说全名再说原因
-            } else {
-                Button {} label: { HeroFitLabel(title: txt("update.hint.upToDate"), symbol: "checkmark") }
-                    .controllerButtonStyle(ConsolePillButtonStyle()).layoutPriority(1).disabled(true)
-                    .modifier(HeroIconTooltip(title: txt("update.hint.upToDate"))).accessibilityLabel(txt("update.hint.upToDate"))
-                    .controllerID("hero.update").accessibilityIdentifier("hero.update.upToDate")
-            }
+            }   // 没有要更新的就不放按钮
         }
     }
 

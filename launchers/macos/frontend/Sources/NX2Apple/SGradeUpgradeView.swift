@@ -238,8 +238,8 @@ struct SGradeUpgradeBody: View {
             Text("\(x("yes")) · \(rows.filter { !upgraded($0.id) }.count)").launcherLabel().padding(.bottom, LauncherTheme.Space.small)
             HStack(spacing: LauncherTheme.Space.large) {   // 全选挨着各行的勾选框，不放到另一头
                 let free = rows.map(\.id).filter { !locked($0) }
-                Toggle(x("selectAll"), isOn: Binding(get: { !free.isEmpty && free.allSatisfy(selected.contains) },
-                                                     set: { selected = $0 ? Set(free) : [] }))
+                let picks = free.map { id in Binding(get: { selected.contains(id) }, set: { if $0 { selected.insert(id) } else { selected.remove(id) } }) }
+                Toggle(x("selectAll"), sources: picks, isOn: \.self)   // 只勾了一部分时画一横，同批量出包
                     .toggleStyle(PadToggleStyle(.checkbox)).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherTheme.Colors.secondary).disabled(free.isEmpty).controllerID("sgrade.upgrade.selectAll")
                 Spacer(minLength: 0)
             }.padding(.vertical, LauncherTheme.Space.small)

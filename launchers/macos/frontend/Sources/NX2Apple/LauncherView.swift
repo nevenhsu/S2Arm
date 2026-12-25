@@ -651,12 +651,12 @@ struct LauncherView: View {
                 }.frame(height: 18)
             }
             HStack(spacing: LauncherTheme.Space.small) {
-                Button(txt("update.popup.retryNow")) {
+                Button {
                     if checkFailure { model.checkForUpdatesManually() }
                     else { model.downloadUpdate() }
-                }
+                } label: { Label(txt("update.popup.retryNow"), systemImage: "arrow.clockwise") }
                 .controllerButtonStyle(LauncherSecondaryButtonStyle())
-                Button(txt("update.download_page")) { NSWorkspace.shared.open(S2ArmLauncherModel.downloadPage) }
+                Button { NSWorkspace.shared.open(S2ArmLauncherModel.downloadPage) } label: { Label(txt("update.download_page"), systemImage: "arrow.up.right.square") }
                     .controllerButtonStyle(LauncherSecondaryButtonStyle())
             }
         }
