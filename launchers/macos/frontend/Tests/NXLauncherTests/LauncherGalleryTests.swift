@@ -9,7 +9,7 @@ import NXCore
 import NXLauncher
 import NXModel
 import S2ArmAppleAdapter
-import SaveSync
+@testable import SaveSync
 @testable import S2ArmAppleAdapter
 @testable import NX2AppleUI
 
@@ -171,6 +171,111 @@ import SaveSync
         try await show("R01-06-home-empty-group", fixture, size: wide, page)
         m.home.group = .all
         try await library(fixture, [Self.game()])
+    }
+
+    /// 装回上一版没成、两边存档不同：六种语言都放得下
+    func testRestoreFailureAndCloudConflictFitInEveryLanguage() async throws {
+        let fixture = try SettingsFixture(); defer { fixture.remove() }
+        let m = fixture.model, restore = S2ArmLauncherModel.PhoneRestore(device: "D1", name: "示例 iPhone", kind: "iPhone", version: "v0.8.5", shown: true)
+        m.lastPhoneSession = JobSession(kind: .installRestore, gameID: nil, name: "S2Arm", phase: .finished(.failed), message: "S2Arm 正在 iPhone 上运行", suggestion: "先在手机上关闭 S2Arm，再点重试")
+        try await show("R02-X10-restore-failed", fixture) { AnyView(PhoneRestoreSheet(model: m, restore: restore)) }
+        try await show("R12-X08-cloud-conflict", fixture) { AnyView(CloudConflictSheet(conflict: Self.conflict()) { _ in }) }
+    }
+
+    /// 首页「⋯」菜单：六种语言都不截字，移动和清除缓存手柄也走得到
+    func testMoreMenuFitsInEveryLanguage() async throws {
+        let fixture = try SettingsFixture(); defer { fixture.remove() }
+        let m = fixture.model
+        try await library(fixture, [Self.game("fixture", "示例冒险", ["location": ["state": "ok", "path": "/lib/Demo", "folder": "/lib/Demo"], "iphoneInstall": ["at": 1_766_000_000]])])
+        let game = try XCTUnwrap(m.games.first)
+        try await show("R01-X25-more", fixture) { AnyView(MoreMenu(model: m, game: game) { _ in }.background(Color(red: 0.1, green: 0.11, blue: 0.14))) }
+        m.session = JobSession(kind: .export, gameID: "other", name: "示例赛车")
+        try await show("R01-X25-more-busy", fixture) { AnyView(MoreMenu(model: m, game: game) { _ in }.background(Color(red: 0.1, green: 0.11, blue: 0.14))) }
+    }
+
+    private static func conflict(local: Date? = Date(), remote: Date? = Date().addingTimeInterval(-86_400)) -> CloudConflict {
+        let head = SaveHead(device: "B", deviceName: "示例 MacBook", snapshot: "s", archiveSha256: "a", content: "c", clock: ["B": 1], savedAt: remote ?? .distantPast, bytes: 18_000_000, platform: "mac")
+        return CloudConflict(game: "示例冒险", choices: [SaveSyncChoice(head: nil, deviceName: "示例 Mac", savedAt: nil, bytes: 20_000_000, platform: "mac"),
+                                                      SaveSyncChoice(head: head, deviceName: head.deviceName, savedAt: remote, bytes: head.bytes, platform: "mac")], localSavedAt: local, reply: nil)
+    }
+
+    /// 较新的那份：时间都读得出、而且分得出先后才标
+    func testCloudConflictMarksTheNewerSave() {
+        let now = Date()
+        XCTAssertEqual(Self.conflict(local: now, remote: now.addingTimeInterval(-60)).newest, 0)
+        XCTAssertEqual(Self.conflict(local: now.addingTimeInterval(-60), remote: now).newest, 1)
+        XCTAssertNil(Self.conflict(local: nil, remote: now).newest)
+        XCTAssertNil(Self.conflict(local: now, remote: now).newest)
+    }
+
+    /// 问冲突：答哪份回哪份；没点按钮就关掉、又来一张，都按「稍后」回，同步不会一直等
+    func testCloudConflictAlwaysAnswers() async throws {
+        let fixture = try SettingsFixture(); defer { fixture.remove() }
+        let m = fixture.model, choices = Self.conflict().choices
+        func ask() async throws -> Task<SaveSyncChoice?, Never> {
+            let before = m.cloudConflict.map(ObjectIdentifier.init)
+            let task = Task { await m.askCloudConflict("fixture", choices) }
+            for _ in 0..<200 where m.cloudConflict.map(ObjectIdentifier.init) == before { try await Task.sleep(nanoseconds: 5_000_000) }
+            return task
+        }
+        let first = try await ask()
+        m.cloudConflict?.answer(choices[1]); m.cloudConflict?.answer(nil)
+        let picked = await first.value
+        XCTAssertEqual(picked, choices[1])
+        let second = try await ask(), third = try await ask()
+        let dropped = await second.value
+        XCTAssertNil(dropped)
+        m.cloudConflict?.answer(nil)
+        let later = await third.value
+        XCTAssertNil(later)
+    }
+
+    /// 别的款在出包 / 在搬：这一款照样能准备、能排队，排上了能取消；从 iPhone 删除没成写在同一个弹窗里
+    func testQueueAndRemoveFailureFitInEveryLanguage() async throws {
+        let fixture = try SettingsFixture()
+        defer { fixture.remove() }
+        let m = fixture.model, wide = CGSize(width: 1440, height: 900)
+        let page = { AnyView(LauncherView(model: m, brand: "S2ARM")) }
+        func hold(_: EventSink) async throws -> String? { try await Task.sleep(for: .seconds(600)); return nil }
+        let fresh: [String: Any] = ["ready": false, "iphoneReady": false, "androidReady": false, "needsPreparation": true]
+        try await library(fixture, [Self.game("fixture-1", "示例赛车", fresh), Self.game()])
+        let game = try XCTUnwrap(m.games.first { $0.id == "fixture-1" })
+        var export = JobSession(kind: .export, gameID: "fixture", name: "示例冒险"); export.export = ExportRun(platforms: [.mac])
+        m.session = export; m.sessionHidden = true
+        try await show("R01-X21-home-other-exporting", fixture, size: wide, page)
+        for p in ExportPlatform.allCases where m.exportTargets.contains(p) != (p == .mac) { m.toggleExport(p) }
+        m.exportFor = game.id
+        XCTAssertNil(m.exportBlocker(game), "别款在出包不挡这一款")
+        try await show("R03-X14-export-queue", fixture, size: wide, page)
+        XCTAssertNil(m.export(game)); XCTAssertEqual(m.exportQueueAhead(game.id), "示例冒险")
+        m.selectedID = game.id
+        try await show("R01-X22-home-queued", fixture, size: wide, page)
+        m.cancelQueuedExport(game.id)
+        XCTAssertTrue(m.exportQueue.isEmpty); XCTAssertEqual(m.session?.gameID, "fixture", "取消排队不动正在出的那款")
+        m.session = nil
+        m.start(JobSession(kind: .moveGame, gameID: "fixture", name: "示例冒险"), hold); m.sessionHidden = true
+        XCTAssertNil(m.exportBlocker(game), "别款在搬不挡这一款"); XCTAssertTrue(m.mustQueue(game.id))
+        try await show("R01-X23-home-other-moving", fixture, size: wide, page)
+        m.session = nil
+        // 关掉弹窗会清掉失败：每种语言都在弹窗开着时删一次
+        try await show("R07-X17-remove-failed", fixture, act: { _ in
+            m.start(JobSession(kind: .installRemove, gameID: "fixture", name: "示例冒险")) { _ in
+                throw JobFailure(JobOutcome(taskId: "t", state: .failed, exitCode: 1, message: "iPhone 锁着，解锁后再试", result: [:],
+                                            diagnostics: [["code": "device_locked", "summary": "device_locked"]], stderr: ""))
+            }
+            try await waitForUI { m.removeFailure("fixture") != nil }
+            try await Task.sleep(for: .milliseconds(150))
+        }) { AnyView(InstallView(model: m, gameID: "fixture")) }
+        m.clearInlineFailure()
+        try await library(fixture, [Self.game("fixture", "示例冒险", ["downstream": ["id": "demo", "name": "Demo", "eligible": true, "targets": ["ios"],
+            "copy": ["zh": ["title": "选择运行方案", "body": "这款有专门的优化方案，包含下面这些调整", "points": ["兼容 iPhone 图形功能", "修正远处画面错误", "存档与原版方案共用"],
+                            "recommend": "使用推荐方案", "original": "使用原版方案"]]]])])
+        try await show("R12-X04-downstream", fixture) { AnyView(DownstreamConfirmSheet(model: m, gameID: "fixture", zh: true, originalTitle: "使用原版", recommendTitle: "使用推荐")) }
+        // 别款搬完，排着的这款自动接上
+        m.session = nil
+        m.start(JobSession(kind: .moveGame, gameID: "fixture", name: "示例冒险")) { _ in try await Task.sleep(for: .milliseconds(200)); return nil }
+        XCTAssertNil(m.export(game)); XCTAssertTrue(m.exportQueued(game.id))
+        try await waitForUI { !m.exportQueued(game.id) && m.session?.kind == .export && m.session?.gameID == game.id }
     }
 
     func testPhoneConsoleFitsInEveryLanguage() async throws {

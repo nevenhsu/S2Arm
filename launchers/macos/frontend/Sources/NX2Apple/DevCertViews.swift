@@ -178,10 +178,10 @@ struct DevCertDetailsSheet: View {
             }
             .environmentObject(loc)
         }
-        .alert(sx(loc, many ? "deleteOneConfirm" : "deleteConfirm"), isPresented: $confirmDelete) {
-            Button(sx(loc, "delete"), role: .destructive) { model.deleteDevCert(entry: many ? model.devCert?.cert?.entry : nil) }
+        .alert(loc.t("s2arm.cert.delete.title").replacingOccurrences(of: "{0}", with: model.devCert?.cert.map { $0.teamName.isEmpty ? $0.teamId : $0.teamName } ?? ""), isPresented: $confirmDelete) {
+            Button(loc.t("s2arm.cert.delete.action"), role: .destructive) { model.deleteDevCert(entry: many ? model.devCert?.cert?.entry : nil) }
             Button(sx(loc, "sheet.cancel"), role: .cancel) {}
-        }
+        } message: { Text(loc.t(many ? "s2arm.cert.delete.noteOne" : "s2arm.cert.delete.note")) }
         .onChange(of: model.devCert?.imported) { if $0 != true { dismiss() } }   // 删光了：没有东西可看
     }
 
@@ -209,17 +209,38 @@ struct DevCertDetailsSheet: View {
         .accessibilityIdentifier("export.sign.details")
     }
 
+    /// 三件事各一行：给这台改用别的 / 换成新文件 / 再加一张。原先三颗按钮并排，其中两颗都叫「更换证书…」
     private var certActions: some View {
-        HStack(spacing: LauncherTheme.Space.small) {
-            if many || model.selectedDevice?["udid"] as? String != nil {
-                Button(sx(loc, "change")) { chooseForDevice() }.controllerButtonStyle(LauncherSecondaryButtonStyle())
-                    .controllerID("export.sign.change").disabled(model.selectedDevice?["udid"] as? String == nil)
+        let device = model.selectedDevice, here = device?["udid"] as? String != nil, unchosen = model.devCert?.needsChoice == true
+        let name = device?["name"] as? String ?? ""
+        return CardGroup("") {
+            CardDivider(always: true)
+            if many || here {
+                CardRow(here && !name.isEmpty ? name : "iPhone", detail: loc.t(!here ? "s2arm.cert.use.offline" : unchosen ? "s2arm.cert.use.unchosen" : "s2arm.cert.use.note")) {
+                    action("s2arm.cert.use.action", id: "change") { chooseForDevice() }.disabled(!here)
+                }
+                CardDivider(always: true)
             }
-            Button(sx(loc, "add")) { panel = .add }.controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("export.sign.add")
-            if model.devCert?.needsChoice != true {
-                Button(sx(loc, "replace")) { panel = .replace }.controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("export.sign.replace")
+            if !unchosen {
+                CardRow(loc.t("s2arm.cert.replace.title"), detail: loc.t("s2arm.cert.replace.note")) {
+                    action("s2arm.cert.replace.action", id: "replace") { panel = .replace }
+                }
+                CardDivider(always: true)
+            }
+            CardRow(loc.t("s2arm.cert.add.title"), detail: loc.t("s2arm.cert.add.note")) {
+                action("s2arm.cert.add.action", id: "add") { panel = .add }
             }
         }
+    }
+
+    /// 三颗同宽（取最长的那句）
+    private func action(_ key: String, id: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            ZStack {
+                ForEach(["s2arm.cert.use.action", "s2arm.cert.replace.action", "s2arm.cert.add.action"], id: \.self) { Text(loc.t($0)).opacity($0 == key ? 1 : 0).accessibilityHidden($0 != key) }
+            }
+        }
+        .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("export.sign." + id).accessibilityLabel(loc.t(key))
     }
 
     private func chooseForDevice() {
@@ -400,7 +421,7 @@ struct DevCertChooseSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            LauncherSheetHeading(sx(loc, "choose.title").replacingOccurrences(of: "{0}", with: choice.name.isEmpty ? "iPhone / iPad" : choice.name)).launcherSheetHeader()
+            LauncherSheetHeading(loc.t("s2arm.cert.choose.title"), subtitle: choice.name.isEmpty ? "iPhone / iPad" : choice.name).launcherSheetHeader()
             LauncherSheetScroll {
                 VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
                     HStack(spacing: LauncherTheme.Space.medium) {
@@ -428,7 +449,7 @@ struct DevCertChooseSheet: View {
                     .accessibilityIdentifier("export.sign.choose.use")
             }
         }
-        .launcherSheet(.compact, height: 203 + CGFloat(max(1, certs.count)) * 68 + (differs ? 58 : 0) + (failure == nil ? 0 : 40))   // 几张证书就几行；多到放不下时表单内滚
+        .launcherSheet(.compact, height: 223 + CGFloat(max(1, certs.count)) * 68 + (differs ? 58 : 0) + (failure == nil ? 0 : 40))   // 几张证书就几行；多到放不下时表单内滚
         .onAppear { picked = picked ?? choice.status.chosen ?? (certs.first { $0.installedHere } ?? certs.first { $0.deviceListed == true } ?? certs.first)?.entry }
         .onChange(of: model.connectedDevices.contains { $0["udid"] as? String == choice.udid }) { here in if !here { finish() } }   // 这台拔走了：不再问
         .alert(sx(loc, "choose.notListed"), isPresented: $confirmUnlisted) {

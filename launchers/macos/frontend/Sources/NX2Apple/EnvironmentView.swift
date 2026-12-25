@@ -468,7 +468,8 @@ struct EnvironmentView: View {
         guard !model.games.isEmpty, contents.allSatisfy({ osJunk.contains($0) || $0.hasPrefix("._") }) else { model.changeLibrary(to: url); return }
         let alert = NSAlert()
         alert.messageText = loc.t("s2arm.library.moveTitle")
-        alert.informativeText = loc.t("s2arm.library.moveBody")
+        let place = FileManager.default.componentsToDisplay(forPath: url.path) ?? [url.path]   // 外接盘只有盘名和文件夹；内置盘层数多，只写末三层
+        alert.informativeText = place.suffix(3).joined(separator: " › ") + "\n\n" + loc.t("s2arm.library.moveBody")
         alert.addButton(withTitle: loc.t("s2arm.library.moveConfirm"))
         alert.addButton(withTitle: loc.t("s2arm.library.moveEmpty"))
         alert.addButton(withTitle: loc.t("fail.confirm.cancel"))

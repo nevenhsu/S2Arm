@@ -746,6 +746,7 @@ class SaveTests(unittest.TestCase):
         state = saves.status(self.context(operation="saveStatus"))
         self.assertEqual(state["recoveryFailed"], str(j))
         self.assertTrue(state["hasSave"])
+        self.assertAlmostEqual(state["savedAt"], max(p.stat().st_mtime for p in self.root.rglob("*") if p.is_file()), places=3)
         self.archive.unlink()
         self.assertGreater(self.backup()["fileCount"], 0)   # 当前存档照样能备份出去
         self.preview()

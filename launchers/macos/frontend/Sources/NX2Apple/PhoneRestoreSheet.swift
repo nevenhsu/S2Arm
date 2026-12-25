@@ -51,10 +51,10 @@ struct PhoneRestoreSheet: View {
             LauncherSheetHeading(t("restore.title")).launcherSheetHeader()
             LauncherSheetScroll {
                 VStack(alignment: .leading, spacing: LauncherTheme.Space.section) {
+                    phoneRow(locked: running)
                     if failed, let session {
-                        PhoneJobPanel(model: model, session: session, showsOperation: false)
+                        PhoneFailure(model: model, title: loc.t("restore.failed.title"), session: session, host: "restore")
                     } else {
-                        phoneRow(locked: running)
                         let value = session?.progress.whole ?? 0
                         JobProgressBlock(title: done ? t("restore.done") : "\(Int(value * 100))%",
                                          step: done ? loc.t("restore.kept") : session?.phase == .stopping ? loc.t("s2arm.job.stopping") : t("restore.running"), value: value, done: done)
@@ -63,6 +63,9 @@ struct PhoneRestoreSheet: View {
                     }
                 }
             }
+            if failed, let session {
+                PhoneFailedFooter(model: model, session: session, close: { dismiss() }, retry: { model.restorePhone(device: restore.device.isEmpty ? nil : restore.device) })
+            } else {
             LauncherSheetFooter {
                 Spacer()
                 if running {
@@ -75,8 +78,10 @@ struct PhoneRestoreSheet: View {
                         .controllerButtonStyle(LauncherSecondaryButtonStyle()).keyboardShortcut(.cancelAction).controllerShortcut(.rightTrigger, .back, focused: true)
                 }
             }
+            }
         }
-        .launcherSheet(.form, height: failed ? 440 : session?.progress.keychainPrompt == true && running ? 390 : 318)
+        .appleLoginSheet(model, host: "restore")
+        .launcherSheet(.form, height: failed ? 340 : session?.progress.keychainPrompt == true && running ? 390 : 318)
     }
 
     /// 装的是哪台。做完后可以换一台：总控台跟着换过去，这个弹窗说的是刚才那台，就收起来

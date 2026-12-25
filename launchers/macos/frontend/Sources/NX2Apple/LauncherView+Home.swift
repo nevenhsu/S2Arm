@@ -127,13 +127,7 @@ extension LauncherView {
                 Text(loc.backend(error)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.danger).lineLimit(2)
             }
             HStack(spacing: 12) {
-                Button { homePrimary(game) } label: { Label(homePrimaryTitle(game), systemImage: homePrimarySymbol(game)) }
-                    .controllerButtonStyle(ConsolePlayButtonStyle()).layoutPriority(2)   // 0.7.3：窄窗先保主按钮整句，「更新这款」（1）其次，放不下的收成图标
-                    .disabled(model.cloudSyncing || model.sgradeUpgrading(game.id))
-                    .overlay(alignment: .bottom) { if model.sgradeUpgrading(game.id) { SGradeUpgradeBar(progress: model.sgradeProgress(game.id)).padding(.horizontal, 16).padding(.bottom, 4) } }
-                    .keyboardShortcut(.return, modifiers: [])
-                    .accessibilityLabel(homePrimaryTitle(game))
-                    .controllerID(Self.homePrimaryID(game)).controllerShortcut(.rightTrigger)
+                homePrimaryButton(game)
                 // 0.6.4 维护者：iPhone 这一侧只有「更新」「导出」两件事。更新只在电脑上做（没做过 iPhone 版不出这颗）；导出 = 导出确认页（签名 → 出法 → 设备多选）
                 HeroUpdateButton(model: model, game: game)
                 if Self.homePrimaryID(game) != "hero.exportSheet" {   // 主按钮已经是「导出…」/「续签」的款不重复出
@@ -411,8 +405,30 @@ extension LauncherView {
     private func homeReturnSlot(_ game: GameSummary) -> S2ArmLauncherModel.Slot? {
         if game.playable, model.canPlay(game.id) { return nil }
         if model.playBusy, game.playable || model.playHolds(game.id) { return .game }
-        if model.mainBusy { return .main }
-        return model.sideJobs.first { $0.session.phase == .running || $0.session.phase == .stopping }.map { .side($0.id) }   // 主槽出完、别的款还在搬：那一行在页顶
+        // 主槽在出 / 删 / 搬别的款：还没有 Mac 版的这款照样能准备 / 导出（出包页会排队），不把主按钮换成「查看任务」；这款自己、批次里还没轮到的款照旧回任务页
+        if model.mainBusy, game.playable || !model.mainQueueable || model.mainHolds(game.id) || model.batchHolds(game.id) { return .main }
+        return nil
+    }
+    /// 按款作业（删除 / 搬家）占着、此刻真的开不了：主按钮写它本来的动作并置灰，进度在页顶那一行。原先变成「查看任务」、点了没有反应
+    private func homeSideBlocked(_ game: GameSummary) -> Bool {
+        homeReturnSlot(game) == nil && model.sideBusy && (model.sideHolds(game.id) || (game.playable && !model.canPlay(game.id)))
+    }
+    /// 主按钮：排着队的款是次要样式的「取消排队」，其余是奶油色主动作
+    @ViewBuilder private func homePrimaryButton(_ game: GameSummary) -> some View {
+        if model.exportQueued(game.id) {
+            Button { model.cancelQueuedExport(game.id) } label: { Label(loc.t("home.queue.cancel"), systemImage: "xmark") }
+                .controllerButtonStyle(ConsolePillButtonStyle()).layoutPriority(2)
+                .controllerID("hero.unqueue").controllerShortcut(.rightTrigger)
+        } else {
+            Button { homePrimary(game) } label: { Label(homePrimaryTitle(game), systemImage: homePrimarySymbol(game)) }
+                .controllerButtonStyle(ConsolePlayButtonStyle()).layoutPriority(2)   // 0.7.3：窄窗先保主按钮整句，「更新这款」（1）其次，放不下的收成图标
+                .disabled(model.cloudSyncing || model.sgradeUpgrading(game.id) || homeSideBlocked(game))
+                .busyHint(model, disabled: homeSideBlocked(game))
+                .overlay(alignment: .bottom) { if model.sgradeUpgrading(game.id) { SGradeUpgradeBar(progress: model.sgradeProgress(game.id)).padding(.horizontal, 16).padding(.bottom, 4) } }
+                .keyboardShortcut(.return, modifiers: [])
+                .accessibilityLabel(homePrimaryTitle(game))
+                .controllerID(Self.homePrimaryID(game)).controllerShortcut(.rightTrigger)
+        }
     }
     private func homePrimarySymbol(_ game: GameSummary) -> String {
         if homeReturnSlot(game) != nil { return "arrow.up.forward.app" }
@@ -455,8 +471,7 @@ extension LauncherView {
             model.sessionHidden = false
             if model.batchRunning { model.batchShown = true }
             return
-        case .side?: return   // 按款作业的进度行就在页顶（LauncherView.sideJobsBar），不换页
-        case nil: break
+        case .side?, nil: break
         }
         if game.location.state == "missing" { missingFor = game; return }
         if game.playable { model.play(game, uiLanguage: uiLanguage) }

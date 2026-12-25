@@ -14,6 +14,10 @@ struct DownstreamConfirmSheet: View {
     let gameID: String
     /// 界面语言（挂弹页处从 Localizer 取；单测离屏渲染时直接给）
     let zh: Bool
+    /// 「取消」（登记表里没有这一句，挂弹页处从 Localizer 取）
+    var cancelTitle = "取消"
+    /// 两颗方案按钮的短句（上面标题、正文已写明推荐哪一套）；没给时用登记表那句
+    var originalTitle: String? = nil, recommendTitle: String? = nil
 
     private var game: GameSummary? { model.games.first { $0.id == gameID } }
     private var lang: String { zh ? "zh" : "en" }
@@ -45,9 +49,12 @@ struct DownstreamConfirmSheet: View {
                 .launcherSheetBody()
                 LauncherSheetFooter {
                     Spacer()
-                    Button(text.original) { model.chooseDownstream(gameID, scheme: ""); dismiss() }
+                    Button(cancelTitle) { model.cancelDownstream(); dismiss() }
+                        .controllerButtonStyle(LauncherSecondaryButtonStyle()).keyboardShortcut(.cancelAction)
+                        .controllerID("downstream.cancel").controllerShortcut(.back)
+                    Button(originalTitle ?? text.original) { model.chooseDownstream(gameID, scheme: ""); dismiss() }
                         .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("downstream.original").controllerShortcut(.rightTrigger, focused: true)
-                    Button(text.recommend) { model.chooseDownstream(gameID, scheme: offer.id); dismiss() }
+                    Button(recommendTitle ?? text.recommend) { model.chooseDownstream(gameID, scheme: offer.id); dismiss() }
                         .controllerButtonStyle(LauncherPrimaryButtonStyle()).disabled(!offer.eligible)
                         .keyboardShortcut(.defaultAction).controllerID("downstream.recommend").controllerShortcut(.rightTrigger)
                 }
@@ -64,8 +71,9 @@ struct DownstreamPromptHost: View {
     private struct Target: Identifiable { let id: String }
     var body: some View {
         Color.clear.frame(width: 0, height: 0)
-            .sheet(item: Binding(get: { model.downstreamPromptFor.map(Target.init) }, set: { if $0 == nil { model.downstreamPromptFor = nil } })) { target in
-                DownstreamConfirmSheet(model: model, gameID: target.id, zh: loc.cjkPunctuation)
+            .sheet(item: Binding(get: { model.downstreamPromptFor.map(Target.init) }, set: { if $0 == nil { model.cancelDownstream() } })) { target in
+                DownstreamConfirmSheet(model: model, gameID: target.id, zh: loc.cjkPunctuation, cancelTitle: loc.t("s2arm.job.cancel"),
+                                       originalTitle: loc.t("s2arm.downstream.original"), recommendTitle: loc.t("s2arm.downstream.recommend"))
             }
     }
 }

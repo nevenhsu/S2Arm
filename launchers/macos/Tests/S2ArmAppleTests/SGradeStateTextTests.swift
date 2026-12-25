@@ -51,7 +51,7 @@ final class SGradeStateTextTests: XCTestCase {
     func testNoneOptedOutMacOnlyAndSilentStates() {
         eq(line("widescreen", ["state": "none"]), "补丁库里还没有这款游戏的满屏补丁")
         eq(line("widescreen", ["state": "none"], lang: "en"), "The patch library has no full screen patch for this game yet.")
-        eq(line("fps", ["state": "opted_out"]), "没打入：出包时取消了「出包时打入」\n重新出包时勾上就有")
+        eq(line("fps", ["state": "opted_out"]), "没打入：上次出包时没有勾选打入，重新出包时勾上就有")
         eq(line("gfx", ["state": "mac_only"]), "画面补丁只在 Mac 版里")
         XCTAssertNil(line("widescreen", ["state": "pending"]), "Mac 下次起局自动补上，不用说")
         XCTAssertNil(line("widescreen", ["state": "unknown"]))

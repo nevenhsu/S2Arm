@@ -68,61 +68,8 @@ extension LauncherView {
     }
 
     func moreMenu(_ game: GameSummary) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: LauncherTheme.Space.small) {
-                    Text(txt("library.sizes.title")).foregroundStyle(LauncherTheme.Colors.secondary)
-                    Spacer(minLength: LauncherTheme.Space.small)
-                    if game.sizes.measured {
-                        Text(loc.t("home.menu.total").replacingOccurrences(of: "{0}", with: FreeSpaceView.size(GameSizesList.rows(game.sizes).reduce(0) { $0 + $1.bytes }))).monospacedDigit()
-                    }
-                }
-                .font(LauncherTheme.TypeStyle.captionStrong)
-                GameSizesList(sizes: game.sizes)
-            }
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            menuLine
-            if model.finishedExports[game.id] != nil, !(model.mainBusy && model.session?.gameID == game.id) {   // 这款上次出包 / 装机 / 导出的结果页（原首页圆钮）
-                moreRow(txt("library.hero.results"), "checkmark.seal") { model.viewingResult = model.finishedExports[game.id] }
-            }
-            if game.playable || game.iphoneReady {   // 出包页（其它平台 / 重新出包）：首页那颗胶囊收进这里
-                moreRow(loc.t("home.menu.export"), "shippingbox") { model.exportFor = game.id }
-            }
-            if game.appleTvReady {   // #1429：出好 Apple TV 包的款，游戏库里也有「装到 Apple TV」（原先只在出包页 / 出包结果页，离开就找不到）
-                moreRow(loc.t("home.menu.appleTV"), "appletv") { model.deviceExport = DeviceExportRequest(kind: .appleTV, gameID: game.id) }
-            }
-            if game.playable || game.iphoneReady || game.appleTvReady || model.finishedExports[game.id] != nil { menuLine }
-            moreRow(loc.t("s2arm.action.freeSpace"), "externaldrive") { spaceFor = game.id }
-            moreRow(txt("game.display"), "slider.horizontal.3") { displayFor = game.id }
-            moreRow(txt("game.saves"), "tray.full") { saveFor = game.id }
-            moreRow(loc.t("home.menu.input"), "gamecontroller") { inputFor = game.id }
-            menuLine
-            moreRow(txt("game.diag"), "paperplane") { model.diagUploadFor = game.id }   // 上传给开发者；上传没成在弹窗里退回导出
-            if !game.location.path.isEmpty {
-                moreRow(txt("library.menu.reveal"), "folder") { model.reveal(game) }
-            }
-            menuLine
-            if game.iphoneInstalledAt != nil {
-                moreRow(txt("install.remove"), "trash", danger: true) { removeFor = game }.disabled(model.phoneQueued(game.id))
-            }
-            moreRow(txt("game.delete"), "trash", danger: true) { deleteFor = game }
-        }
-        .padding(8).frame(width: 260).font(LauncherTheme.TypeStyle.detail).preferredColorScheme(.dark)
-        .controllerBackAction("home.more.close") { moreFor = nil }
-    }
-
-    private var menuLine: some View {
-        Rectangle().fill(LauncherTheme.Colors.divider).frame(height: 1).padding(.vertical, LauncherTheme.Space.xSmall).accessibilityHidden(true)
-    }
-
-    private func moreRow(_ title: String, _ symbol: String, danger: Bool = false, action: @escaping () -> Void) -> some View {
-        let activate = { moreFor = nil; action() }
-        return Button(action: activate) {
-            MoreMenuRowLabel(title: title, symbol: symbol, danger: danger)
-        }
-        .buttonStyle(.plain)
-        .controllerControl(activate: activate)
-        .controllerRingRadius(LauncherTheme.Focus.rowRadius)
+        MoreMenu(model: model, game: game) { moreFor = nil; menuAction($0, game) }
+            .controllerBackAction("home.more.close") { moreFor = nil }
     }
 
     /// 游戏卡片右键菜单：项和灰的说明行都来自 model.cardMenuRows（0.7.3，离屏核对图 CardMenuPreview 用同一份），这里只接动作
@@ -130,32 +77,32 @@ extension LauncherView {
         ForEach(model.cardMenuRows(game)) { row in
             switch row.kind {
             case .item(let enabled, let danger):
-                Button(role: danger ? .destructive : nil) { cardMenuAction(row.id, game) } label: { Label(cardMenuText(row.title), systemImage: row.symbol) }
+                Button(role: danger ? .destructive : nil) { menuAction(row.id, game) } label: { Label(row.title.text(model, loc), systemImage: row.symbol) }
                     .disabled(!enabled)
             case .note:
-                Text(cardMenuText(row.title))   // 不可点的一行：上面几项为什么灰
+                Text(row.title.text(model, loc))   // 不可点的一行：上面几项为什么灰
             case .divider:
                 Divider()
             }
         }
     }
 
-    private func cardMenuText(_ title: CardMenuRow.Title) -> String {
-        switch title {
-        case .mac(let key): return loc.t(key)
-        case .shared(let key): return txt(key)
-        case .busy: return model.busyHint(loc) ?? ""
-        }
-    }
-
-    private func cardMenuAction(_ id: String, _ game: GameSummary) {
+    /// 右键菜单和「⋯」共用
+    private func menuAction(_ id: String, _ game: GameSummary) {
         switch id {
         case "play": model.play(game, uiLanguage: uiLanguage)
         case "export": model.exportFor = game.id
         case "launchSettings": displayFor = game.id
+        case "saves": saveFor = game.id
+        case "input": inputFor = game.id
+        case "results": model.viewingResult = model.finishedExports[game.id]
+        case "appleTV": model.deviceExport = DeviceExportRequest(kind: .appleTV, gameID: game.id)
+        case "freeSpace": spaceFor = game.id
+        case "diag": model.diagUploadFor = game.id   // 上传给开发者；上传没成在弹窗里退回导出
+        case "remove": removeFor = game
         case "reveal": model.reveal(game)
         case "move": moveGame(game)
-        case "clearCache": model.clearCache(game)
+        case "clearCache": clearFor = game
         case "delete": deleteFor = game
         default: break
         }
@@ -180,7 +127,10 @@ extension LauncherView {
         if model.playHolds(game.id) { return (loc.t("s2arm.library.running"), LauncherTheme.Colors.text) }   // 「运行中」按游戏槽判
         if model.queuedDeletes[game.id] != nil { return (loc.t("s2arm.notice.delete.queued"), LauncherTheme.Colors.text) }   // 出包时点了删：等出完就删
         if model.mainJobs.contains(where: { $0.gameID == game.id }) { return (loc.t("s2arm.job.running"), LauncherTheme.Colors.text) }   // 主槽或按款作业槽在动它
-        if model.exportQueue.contains(where: { $0.game.id == game.id }) { return (txt("export.status.queued"), LauncherTheme.Colors.text) }
+        if model.exportQueued(game.id) {   // 写清楚在等哪一款；说不出名字时只写「排队中」
+            guard let ahead = model.exportQueueAhead(game.id) else { return (txt("export.status.queued"), LauncherTheme.Colors.text) }
+            return (loc.t("home.queue.after").replacingOccurrences(of: "{0}", with: ahead), LauncherTheme.Colors.text)
+        }
         // 存放位置（游戏库结构 v3）：移动硬盘没插 → 灰色「未连接」，插回来自动恢复；文件夹没了 → 红字，点卡片重新指定或移除
         // 未连接给具体路径（同出包页下拉框）：卷名会重名（内置盘一律「系统盘」），看不出是哪个位置没连上
         if game.location.state == "offline" {
@@ -344,6 +294,83 @@ struct CardDrop: ViewModifier {
 }
 
 /// 「⋯」选单的一行（首页的和单款游戏的共用）：鼠标指到整行亮起
+/// 首页「⋯」菜单：占用空间 + 这款能做的事。动作和右键菜单同一处分派（LauncherView.menuAction）
+struct MoreMenu: View {
+    @ObservedObject var model: S2ArmLauncherModel
+    let game: GameSummary
+    let act: (String) -> Void
+    @EnvironmentObject var loc: Localizer
+
+    private func txt(_ id: String) -> String { BackendText.launcherText(id, language: loc.lang.sharedCode) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: LauncherTheme.Space.small) {
+                    Text(txt("library.sizes.title")).foregroundStyle(LauncherTheme.Colors.secondary)
+                    Spacer(minLength: LauncherTheme.Space.small)
+                    if game.sizes.measured {
+                        Text(loc.t("home.menu.total").replacingOccurrences(of: "{0}", with: FreeSpaceView.size(GameSizesList.rows(game.sizes).reduce(0) { $0 + $1.bytes }))).monospacedDigit()
+                    }
+                }
+                .font(LauncherTheme.TypeStyle.captionStrong)
+                GameSizesList(sizes: game.sizes)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            menuLine
+            if model.finishedExports[game.id] != nil, !(model.mainBusy && model.session?.gameID == game.id) {   // 这款上次出包 / 装机 / 导出的结果页（原首页圆钮）
+                row("results", txt("library.hero.results"), "list.bullet.rectangle")
+            }
+            // 出包页（其它平台 / 重新出包）：首页那颗胶囊收进这里。还没出过包的款也给：主按钮被别的事占着时，这里仍能进出包页
+            row("export", loc.t("home.menu.export"), "shippingbox")
+            if game.appleTvReady {   // #1429：出好 Apple TV 包的款，游戏库里也有「装到 Apple TV」（原先只在出包页 / 出包结果页，离开就找不到）
+                row("appleTV", loc.t("home.menu.appleTV"), "appletv")
+            }
+            menuLine
+            row("launchSettings", txt("game.display"), "gearshape")
+            row("saves", txt("game.saves"), "tray.full")
+            row("input", loc.t("home.menu.input"), "gamecontroller")
+            menuLine
+            if !game.location.path.isEmpty {
+                row("reveal", txt("library.menu.reveal"), "folder")
+            }
+            // 移动、清除缓存：手柄开不了右键菜单，这里也给一份；能不能点、灰了写哪句和右键菜单同一处定（cardMenuRows）
+            let card = model.cardMenuRows(game)
+            ForEach(card.filter { ["move", "note.noFolder"].contains($0.id) }) { cardRow($0) }
+            row("freeSpace", loc.t("s2arm.action.freeSpace"), "externaldrive")
+            ForEach(card.filter { ["clearCache", "note.busy"].contains($0.id) }) { cardRow($0) }
+            row("diag", txt("game.diag"), "exclamationmark.bubble")
+            menuLine
+            if game.iphoneInstalledAt != nil {
+                row("remove", txt("install.remove"), "trash", danger: true).disabled(model.phoneQueued(game.id))
+            }
+            row("delete", txt("game.delete"), "trash", danger: true)
+        }
+        .padding(8).frame(width: 260).font(LauncherTheme.TypeStyle.detail).preferredColorScheme(.dark)
+    }
+
+    /// 右键菜单的一行画进来：能点的照常，灰的变淡，说明写成小字
+    @ViewBuilder private func cardRow(_ r: CardMenuRow) -> some View {
+        if case .item(let enabled, let danger) = r.kind {
+            row(r.id, r.title.text(model, loc), r.symbol, danger: danger).disabled(!enabled).opacity(enabled ? 1 : 0.45)
+        } else {
+            Text(r.title.text(model, loc)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
+                .padding(.leading, LauncherTheme.Space.page + LauncherTheme.Space.small).padding(.trailing, 12).padding(.bottom, 4)   // 和上面各行的文字左边对齐
+        }
+    }
+
+    private var menuLine: some View {
+        Rectangle().fill(LauncherTheme.Colors.divider).frame(height: 1).padding(.vertical, LauncherTheme.Space.xSmall).accessibilityHidden(true)
+    }
+
+    private func row(_ id: String, _ title: String, _ symbol: String, danger: Bool = false) -> some View {
+        Button { act(id) } label: { MoreMenuRowLabel(title: title, symbol: symbol, danger: danger) }
+            .buttonStyle(.plain)
+            .controllerControl(activate: { act(id) })
+            .controllerRingRadius(LauncherTheme.Focus.rowRadius)
+    }
+}
+
 struct MoreMenuRowLabel: View {
     let title: String
     let symbol: String

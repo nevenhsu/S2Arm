@@ -194,8 +194,8 @@ struct ExportView: View {
         }
         .controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Metrics.cardRadius)
         .controllerID("export.platform." + platform.rawValue)
-        .disabled(!open || model.mainBusy)
-        .busyHint(model, disabled: open)
+        .disabled(!open || model.exportBlocker(game, platforms: [platform]) == .busy)   // 出别的款时照样能勾：这一单排队，用的是点下去那一刻的勾选
+        .busyHint(model, disabled: open && model.exportBlocker(game, platforms: [platform]) == .busy)
         .accessibilityLabel(platform.title(loc))
         .accessibilityValue(open ? loc.t(on ? "s2arm.export.checked" : "s2arm.export.unchecked") : loc.t("s2arm.export.soon"))
         .accessibilityAddTraits(on ? .isSelected : [])
@@ -215,7 +215,7 @@ struct ExportView: View {
     }
 
     private var actionBar: some View {
-        let blocker = model.exportBlocker(game)
+        let blocker = model.exportBlocker(game), queues = model.mustQueue(game.id)
         return HStack(spacing: LauncherTheme.Space.small) {
             if let blocker {
                 Label(LauncherCopy.note(reason(blocker)), systemImage: "info.circle").font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary)
@@ -229,8 +229,9 @@ struct ExportView: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(loc.t("s2arm.export.hint")).foregroundStyle(.secondary).launcherWrap()
-                    Text(loc.t("s2arm.export.hint.batch")).foregroundStyle(LauncherTheme.Colors.tertiary).launcherWrap()
+                    let ahead = queues ? model.exportQueue.last?.game.name ?? model.mainJobs.first?.name : nil
+                    Text(ahead.map { loc.t("s2arm.export.hint.ahead").replacingOccurrences(of: "{0}", with: $0) } ?? loc.t("s2arm.export.hint")).foregroundStyle(.secondary).launcherWrap()
+                    Text(loc.t(queues ? "s2arm.export.hint.next" : "s2arm.export.hint.batch")).foregroundStyle(LauncherTheme.Colors.tertiary).launcherWrap()
                 }
                 .font(LauncherTheme.TypeStyle.caption).fixedSize(horizontal: false, vertical: true)
             }
@@ -240,7 +241,7 @@ struct ExportView: View {
                 .keyboardShortcut(.cancelAction).controllerID("export.cancel").controllerShortcut(.back)
             // 出 iPhone 包只出包（0.6.4 维护者：推到设备 / 导出只走游戏详情区的「导出…」确认页，出包页不再有 iPhone 的「出完之后」）
             Button { _ = model.export(game, location: location.isEmpty ? nil : location) } label: {
-                Label(model.mainBusy || model.phoneHolds(game.id) ? x("action.queue") : startTitle, systemImage: "shippingbox.fill")
+                Label(queues ? loc.t("s2arm.export.queue") : startTitle, systemImage: "shippingbox.fill")
             }
             .controllerButtonStyle(LauncherPrimaryButtonStyle(prominent: true))
             .disabled(blocker?.stopsStart == true)   // 缺文件 / 缺 keys 只在左边提示，不置灰（作业层核实）
@@ -248,7 +249,7 @@ struct ExportView: View {
             .keyboardShortcut(.defaultAction)
             .controllerID("export.start").controllerShortcut(.rightTrigger)
             .padTarget("export.start", scope: "main", radius: LauncherTheme.Metrics.controlRadius) { _ = model.export(game, location: location.isEmpty ? nil : location) }
-            .accessibilityLabel(startTitle)
+            .accessibilityLabel(queues ? loc.t("s2arm.export.queue") : startTitle)
             .accessibilityIdentifier("export.start")
         }
     }

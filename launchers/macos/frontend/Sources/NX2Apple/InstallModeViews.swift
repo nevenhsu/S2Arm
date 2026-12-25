@@ -320,7 +320,7 @@ struct PhoneUpdateButton: View {
                 Button(t("update.confirm.later")) { model.updatePhone(acceptStale: true, repack: [], language: language, device: u.device) }
                 Button(t("update.confirm.cancel"), role: .cancel) {}
             } message: { u in
-                Text(t("update.confirm.body").replacingOccurrences(of: "{0}", with: u.stale.map(\.name).joined(separator: "」「"))
+                Text(t("update.confirm.body").replacingOccurrences(of: "{0}", with: u.stale.map(\.name).joined(separator: language.hasPrefix("zh") || language == "ja" ? "、" : ", "))
                         .replacingOccurrences(of: "{1}", with: "\(u.games.count - u.stale.count)"))
             }
             // 更新会让手机上别的电脑装的游戏暂时不能玩：在更新页里问（PhoneJobPanel.dropAsk），不在这里弹框

@@ -53,11 +53,21 @@ struct CardMenuRow: Identifiable, Equatable {
     var symbol = ""
 }
 
+extension CardMenuRow.Title {
+    @MainActor func text(_ model: S2ArmLauncherModel, _ loc: Localizer) -> String {
+        switch self {
+        case .mac(let key): return loc.t(key)
+        case .shared(let key): return BackendText.launcherText(key, language: loc.lang.sharedCode)
+        case .busy: return model.busyHint(loc) ?? ""
+        }
+    }
+}
+
 extension S2ArmLauncherModel {
     /// 右键「移动」在这款还没有游戏文件夹时为什么灰（location.state == none：作业层 layout.state 的「还没建」），其余为 nil
     static func noFolderKey(_ game: GameSummary) -> String? { game.location.state == "none" ? "entry.blocked.noFolder" : nil }
 
-    /// 游戏卡片右键菜单（游戏库结构 v3）：开始游戏、出包、启动设置、在访达中显示、移动到其他位置、清除缓存、删除；灰的项下面一行写为什么（右键菜单项收不到悬停）。
+    /// 游戏卡片右键菜单（游戏库结构 v3）：开始游戏、出包、启动设置、存档、手柄、在访达中显示、移动到其他位置、清除缓存、删除；灰的项下面一行写为什么（右键菜单项收不到悬停）。
     func cardMenuRows(_ game: GameSummary) -> [CardMenuRow] {
         let unreachable = Self.locationBlockKey(game)
         let reachable = unreachable == nil
@@ -67,14 +77,17 @@ extension S2ArmLauncherModel {
         }
         func note(_ id: String, _ title: CardMenuRow.Title) { rows.append(CardMenuRow(id: "note." + id, kind: .note, title: title)) }
         if game.playable && reachable { item("play", .mac("library.play"), "play") }
-        item("export", .mac("s2arm.export.action"), "shippingbox", reachable)
+        item("export", .mac("home.menu.export"), "shippingbox", reachable)
+        rows.append(CardMenuRow(id: "divider.0", kind: .divider))
         item("launchSettings", .shared("library.menu.launchSettings"), "gearshape", reachable)
+        item("saves", .shared("game.saves"), "tray.full")
+        item("input", .mac("home.menu.input"), "gamecontroller")
         if let unreachable { note("unreachable", .shared(unreachable)) }   // 出包、启动设置（及下面的移动、清除缓存）为什么灰
         rows.append(CardMenuRow(id: "divider.1", kind: .divider))
         item("reveal", .shared("library.menu.reveal"), "folder", !game.location.path.isEmpty)
         let jobHeld = gameJobHeld(game.id)
-        item("move", .shared("library.menu.move"), "arrow.right.doc.on.clipboard", reachable && game.location.state != "none" && !jobHeld)   // 这款被占着才灰（出别的款照常搬）
-        item("clearCache", .shared("library.menu.clearCache"), "sparkles", reachable && !busy)   // 整库口径（clearCache 注释）
+        item("move", .shared("library.menu.move"), "arrow.up.right.square", reachable && game.location.state != "none" && !jobHeld)   // 这款被占着才灰（出别的款照常搬）
+        item("clearCache", .mac("home.menu.clearCache"), "arrow.triangle.2.circlepath", reachable && !busy)   // 整库口径（clearCache 注释）
         if reachable, let key = Self.noFolderKey(game) { note("noFolder", .shared(key)) }   // 移动因还没有游戏文件夹而灰
         if reachable, jobHeld || busy, busySession != nil { note("busy", .busy) }   // 移动、清除缓存因有作业在跑而灰：说在等谁（busyHint 同判据：有 busySession 才有句子）
         rows.append(CardMenuRow(id: "divider.2", kind: .divider))
@@ -89,23 +102,16 @@ struct CardMenuPreview: View {
     @ObservedObject var model: S2ArmLauncherModel
     let rows: [CardMenuRow]
     @EnvironmentObject var loc: Localizer
-    func text(_ t: CardMenuRow.Title) -> String {
-        switch t {
-        case .mac(let k): return loc.t(k)
-        case .shared(let k): return BackendText.launcherText(k, language: loc.lang.sharedCode)
-        case .busy: return model.busyHint(loc) ?? ""
-        }
-    }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(rows) { row in
                 switch row.kind {
                 case .item(let enabled, let danger):
-                    Label(text(row.title), systemImage: row.symbol).font(.system(size: LauncherTheme.IconSize.small))
+                    Label(row.title.text(model, loc), systemImage: row.symbol).font(.system(size: LauncherTheme.IconSize.small))
                         .foregroundStyle(!enabled ? Color.secondary.opacity(0.55) : danger ? LauncherPalette.danger : Color.primary)
                         .padding(.horizontal, 12).padding(.vertical, 4)
                 case .note:
-                    Text(text(row.title)).font(.system(size: LauncherTheme.IconSize.small)).foregroundStyle(Color.secondary.opacity(0.55))
+                    Text(row.title.text(model, loc)).font(.system(size: LauncherTheme.IconSize.small)).foregroundStyle(Color.secondary.opacity(0.55))
                         .launcherWrap().padding(.horizontal, 12).padding(.vertical, 4)
                 case .divider:
                     Divider().padding(.vertical, 4)

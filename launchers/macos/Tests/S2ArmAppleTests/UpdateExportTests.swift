@@ -311,11 +311,10 @@ import TestPixels
 
     func testExportLinesNeverPointAtMissingButtons() {
         func quoted(_ label: String, _ lang: String) -> String {
-            switch lang {
+            switch lang {   // 译文里的按钮名不套引号（简中是作业层原句，显示时才去掉）
+            case "zh-Hans": return "「" + label + "」"
             case "en": return "\"" + label + "\""
-            case "es": return "«" + label + "»"
-            case "fr": return "« " + label + " »"
-            default: return "「" + label + "」"
+            default: return label
             }
         }
         for line in Self.exportLines {
@@ -323,7 +322,7 @@ import TestPixels
                 let shown = BackendText.translate(line, language: lang)
                 if lang != "zh-Hans" { XCTAssertNotEqual(shown, line, "\(lang) 缺译文：\(line)") }
                 if !["zh-Hans", "zh-Hant", "en"].contains(lang) { XCTAssertNotEqual(shown, BackendText.translate(line, language: "en"), "\(lang) 缺译文（落回英文）") }
-                for key in ["update.repackButton", "update.relink"] {
+                for key in ["update.repackButton", "update.relink"] where ["zh-Hans", "en"].contains(lang) {   // 不套引号的译文分不出按钮名和普通动词，不判
                     XCTAssertFalse(shown.contains(quoted(BackendText.launcherText(key, language: lang), lang)), "\(lang)：导出页没有「\(key)」按钮，不许叫玩家点它：\(shown)")
                 }
                 XCTAssertTrue(shown.contains(quoted(BackendText.launcherText("update.hint.button", language: lang), lang)), "\(lang)：指去游戏页点「更新游戏」：\(shown)")

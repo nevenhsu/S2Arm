@@ -735,6 +735,7 @@ def status(c):
                 users=manifest["users"],
                 fileCount=len(files),
                 totalBytes=sum(v[2] for v in files.values()),
+                savedAt=max(v[3] for v in files.values()) / 1e9,   # 最近一次写存档的时间（两边存档不同时给玩家比新旧）
             )
         else:
             result = dict(hasSave=False, fileCount=0, totalBytes=0)

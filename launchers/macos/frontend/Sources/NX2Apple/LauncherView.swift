@@ -41,6 +41,7 @@ struct LauncherView: View {
     @State var displayFor: String?
     @State var inputFor: String?
     @State var deleteFor: GameSummary?
+    @State var clearFor: GameSummary?   // 清除缓存：先说清会连带清掉什么
     @State var removeFor: GameSummary?   // 从 iPhone 删除：先问
     /// 「找不到游戏文件」的那款（点了卡片）：重新指定文件夹 / 从游戏库移除
     @State var missingFor: GameSummary?
@@ -187,11 +188,16 @@ struct LauncherView: View {
         .background(DownstreamPromptHost(model: model))   // 下游深度方案确认页（DownstreamConfirmSheet.swift）
         .background(CrashPromptHost(model: model))
         .background(PhoneRestoreHost(model: model, ask: $restoreAsk))   // 手机上的 S2Arm 装回上一版：确认框和进度弹窗
+        .background(CloudConflictHost(model: model))   // iCloud 和这台 Mac 的存档都改过：选一份
         .background(PreviousSavePromptHost(model: model))   // 上一局读存档出事：开始前问要不要回到上一份存档；回过去后提示可以换回来       // 上次开着金手指 / 补丁时异常退出：已当场关掉，开局时通知关了哪几条
         .alert(txt("game.delete.title").replacingOccurrences(of: "{0}", with: deleteFor?.name ?? ""), isPresented: Binding(get: { deleteFor != nil }, set: { if !$0 { deleteFor = nil } })) {
             Button(txt("game.cancel"), role: .cancel) { deleteFor = nil }
             Button(txt("game.delete.confirm"), role: .destructive) { if let g = deleteFor { model.deleteGame(g) }; deleteFor = nil }
-        } message: { Text(txt("game.delete.body") + (deleteFor?.onPhone == true ? "\n\n" + txt("game.delete.onPhone") : "")) }
+        } message: { Text(loc.t("home.delete.body") + (deleteFor?.onPhone == true ? "\n\n" + loc.t("home.delete.onPhone") : "")) }
+        .alert(loc.t("home.clear.title").replacingOccurrences(of: "{0}", with: clearFor?.name ?? ""), isPresented: Binding(get: { clearFor != nil }, set: { if !$0 { clearFor = nil } }), presenting: clearFor) { game in
+            Button(txt("game.cancel"), role: .cancel) {}
+            Button(loc.t("home.clear.confirm"), role: .destructive) { model.clearCache(game) }
+        } message: { _ in Text(loc.t("home.clear.body")) }
         .alert(txt("install.remove_title"), isPresented: Binding(get: { removeFor != nil }, set: { if !$0 { removeFor = nil } }), presenting: removeFor) { game in
             Button(txt("game.cancel"), role: .cancel) {}
             Button(txt("install.remove_confirm"), role: .destructive) { model.removeFromPhone(game) }
@@ -323,7 +329,7 @@ struct LauncherView: View {
                 case .finished(.completed): ToastIcon("checkmark", LauncherPalette.ready)
                 case .finished: ToastIcon("xmark", LauncherPalette.danger)
                 }
-                Text(s.name + " · " + (running ? loc.t(s.phase == .stopping ? "s2arm.job.stopping" : "s2arm.job.running")
+                Text(s.name + " · " + (running ? loc.t(s.phase == .stopping ? "s2arm.job.stopping" : s.kind == .moveGame ? "s2arm.job.running.moveGame" : s.kind == .delete ? "s2arm.job.running.delete" : "s2arm.job.running")
                                        : JobSessionView.text(loc, "s2arm.job.done." + s.kind.rawValue, fallback: "s2arm.job.done"))
                      + (s.message.isEmpty ? "" : " · " + loc.backend(s.message)))
                     .font(LauncherTheme.TypeStyle.detailStrong).lineLimit(2)

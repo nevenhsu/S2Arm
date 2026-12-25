@@ -7,9 +7,17 @@ package enum LauncherCopy {
     /// UI descriptions omit a final full stop; log and data strings keep their original bytes.
     package static func note(_ text: String) -> String {
         // 句子中间的「。」改成换行：两句话分两行
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "。(?=[^\\n）」])", with: "\n", options: .regularExpression)
+        let value = unquoted(text).trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "。(?=[^\\n）」])", with: "\n", options: .regularExpression)
         if value.hasSuffix("。") || (value.hasSuffix(".") && !value.hasSuffix("...")) { return String(value.dropLast()) }
         return value
+    }
+
+    /// Names and buttons are shown without corner brackets. Display only: job sentences, logs and diagnostics keep their original text.
+    package static func unquoted(_ text: String) -> String {
+        guard text.contains("「") || text.contains("」") else { return text }
+        return text.replacingOccurrences(of: "」「", with: "、")
+            .replacingOccurrences(of: "(?<=[A-Za-z0-9])「|(?<=[\\p{L}\\p{N}])「(?=[A-Za-z0-9])|(?<=[A-Za-z0-9])」(?=[\\p{L}\\p{N}])|」(?=[A-Za-z0-9])", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "「", with: "").replacingOccurrences(of: "」", with: "")
     }
 
     /// The system transform converts characters only; these make the words match the Traditional Chinese buttons (匯出, 設定…). Longer words first.

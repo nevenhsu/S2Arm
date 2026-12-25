@@ -1941,6 +1941,9 @@ import S2ArmAppleAdapter
         XCTAssertEqual(LauncherCopy.note("Original description."), "Original description")
         XCTAssertEqual(LauncherCopy.note("原始说明。"), "原始说明")
         XCTAssertEqual(LauncherCopy.note("Loading..."), "Loading...")
+        XCTAssertEqual(LauncherCopy.note("iPhone「客厅」已断开，点「重试」。"), "iPhone 客厅已断开，点重试")
+        XCTAssertEqual(LauncherCopy.note("放不下「甲」「乙」"), "放不下甲、乙")
+        XCTAssertEqual(LauncherCopy.note("找不到「game.nsp」文件"), "找不到 game.nsp 文件")
         func check(_ text: String, _ context: String) {
             let note = LauncherCopy.note(text)
             XCTAssertFalse(note.hasSuffix("。") || (note.hasSuffix(".") && !note.hasSuffix("...")), context)
@@ -2669,7 +2672,7 @@ import S2ArmAppleAdapter
             let ids = Set(fixture.navigation.controlTargets(in: window).map(\.id))
             XCTAssertTrue(ids.isSuperset(of: ["update.gate.cancel", "update.gate.restart"]), "确认块两个按钮都在：\(language.code)")
             XCTAssertEqual(fixture.model.updateRestartImpactText { BackendText.launcherText($0, language: uiLanguage) },
-                           language == .zh ? "正在玩的「Original Game」会被关掉，没存的进度会丢；可以先在游戏里存一下再重启"
+                           language == .zh ? "正在玩的 Original Game 会被关掉，没存的进度会丢；可以先在游戏里存一下再重启"
                                            : "\"Original Game\" will be closed and unsaved progress will be lost — save in the game first if you can.")
             try snapshot(host, "update-restart-confirm-" + language.code)
             fixture.model.updateGate = nil

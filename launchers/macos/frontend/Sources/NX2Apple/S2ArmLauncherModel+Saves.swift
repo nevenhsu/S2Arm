@@ -9,6 +9,8 @@ struct SaveStatusInfo: Equatable {
     let hasSave: Bool
     let fileCount: Int
     let totalBytes: Int64
+    /// 这台 Mac 上最近一次写存档的时间；没有存档为 nil
+    let savedAt: Date?
     /// 上一次恢复前自动保留的存档（before-restore.s2asave）；没有为空。
     let previousBackup: String
     /// 这次读状态时把一次没做完的恢复撤回了。
@@ -23,6 +25,7 @@ struct SaveStatusInfo: Equatable {
         hasSave = has
         fileCount = (r["fileCount"] as? NSNumber)?.intValue ?? 0
         totalBytes = (r["totalBytes"] as? NSNumber)?.int64Value ?? 0
+        savedAt = (r["savedAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
         previousBackup = r["previousBackup"] as? String ?? ""
         recovered = r["recovered"] as? Bool ?? false
         recoveryFailed = r["recoveryFailed"] as? String ?? ""

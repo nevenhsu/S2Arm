@@ -425,6 +425,9 @@ public final class S2ArmLauncherModel: ObservableObject {
     @Published var showInstallFor: String?
     static let phoneKinds: Set<JobSession.Kind> = [.install, .installRemove]
     @Published var phoneRestore: PhoneRestore?
+    /// iCloud 和这台 Mac 的存档都改过，等玩家选（CloudConflictSheet）；这台 Mac 那份的时间
+    @Published var cloudConflict: CloudConflict?
+    var cloudLocalSavedAt: Date?
     /// 连着的手机、可选机型（出包页用）；玩家选的机型（productType）。
     @Published private(set) var connectedDevices: [[String: Any]] = []
     @Published private(set) var targetModels: [[String: Any]] = []
@@ -1171,7 +1174,9 @@ public final class S2ArmLauncherModel: ObservableObject {
         if game.needsKeys, provider.library.keysReady == false { return .keys }
         // 别的出包在跑可以排队（出包锁 .produce.lock 一次一个）；手机槽（装机等）在跑不挡出包。
         //   主槽 / 按款作业槽有非出包作业（删除 / 搬家 / 导入 / 清缓存…）在跑：不起，同 Windows 游戏库类作业对所有款都挡（JobSlots.Blocks）
-        if mainJobs.contains(where: { $0.export == nil }) { return .busy }
+        //   别的款在删 / 在搬（按款作业槽）只是等一下：照样能点，排队、做完自动接着出（pumpQueue）
+        if mainBusy, !mainQueueable || (session?.export == nil && mainHolds(game.id)) { return .busy }
+        if sideHolds(game.id) { return .busy }
         if playHolds(game.id) { return .busy }   // 正在玩这款：同一款不边玩边出包（玩别的款照出，游戏槽与主槽并行）
         return nil
     }
@@ -1195,7 +1200,7 @@ public final class S2ArmLauncherModel: ObservableObject {
                                 androidSerial: androidSerial, androidKeep: androidKeep)
         exportFor = nil
         welcomeGameIDs = []
-        if mainBusy || batchRunning || phoneHolds(game.id) {   // 正在出别的 / 一批正在出 / 这款正在装到手机（装机读它的程序件）：排队，出完 / 装完接着出（11-08 维护者：出好一个接着出下一个）
+        if mustQueue(game.id) {   // 正在出别的 / 一批正在出 / 这款正在装到手机（装机读它的程序件）：排队，出完 / 装完接着出（11-08 维护者：出好一个接着出下一个）
             if session?.gameID == game.id || exportQueue.contains(where: { $0.game.id == game.id }) { return .alreadyQueued }
             exportQueue.append(item)
             return nil
@@ -1204,6 +1209,9 @@ public final class S2ArmLauncherModel: ObservableObject {
         runExport(item)
         return nil
     }
+
+    /// 确认页点「取消」/ 按 Esc：不出包，也不留着刚才那一单（留着的话，之后在出包页改方案会接着把它出掉）
+    func cancelDownstream() { downstreamPromptFor = nil; downstreamPending = nil }
 
     /// 确认页选完：记下选择（scheme = 方案 id；"" = 仍用原版），读库后接着导出刚才那一单
     func chooseDownstream(_ gameID: String, scheme: String) {
@@ -1228,6 +1236,24 @@ public final class S2ArmLauncherModel: ObservableObject {
         guard !mainBusy, !sideBusy, !batchRunning, let i = exportQueue.firstIndex(where: { !phoneHolds($0.game.id) }) else { return }   // 按款作业槽在删 / 搬：做完再接（同 exportBlocker）
         let next = exportQueue.remove(at: i); session = nil; runExport(next)
     }
+    /// 现在点出包会排队而不是马上开始：正在出别的 / 一批正在出 / 别的款在删或在搬 / 这款正在装到手机
+    func mustQueue(_ gameID: String) -> Bool { mainBusy || sideBusy || batchRunning || phoneHolds(gameID) }
+    /// 主槽在做的事等得起：出包，或没有别的事时在主槽里删 / 搬某一款（同按款作业槽）——别的款照样能点出包，排队等它做完
+    var mainQueueable: Bool { session.map { $0.export != nil || Self.sideKinds.contains($0.kind) } ?? true }
+    /// 这款被按款作业槽占着（正在删它 / 搬它）
+    func sideHolds(_ gameID: String) -> Bool { sideJobs.contains { !isFinished($0.session) && $0.session.gameID == gameID } }
+    /// 这款在正出的这一批里、还没出完
+    func batchHolds(_ gameID: String) -> Bool { batchRunning && batchPendingIDs.contains(gameID) }
+    /// 这款排在单款出包队列里（批次有自己的页面，不算）
+    func exportQueued(_ gameID: String) -> Bool { exportQueue.contains { $0.game.id == gameID } }
+    /// 排在谁后面：队里前一款，没有就是正在做的那款；说不出名字为 nil
+    func exportQueueAhead(_ gameID: String) -> String? {
+        guard let i = exportQueue.firstIndex(where: { $0.game.id == gameID }) else { return nil }
+        let name = i > 0 ? exportQueue[i - 1].game.name : mainJobs.first?.name ?? (phoneBusy ? phoneSession?.name : nil)
+        return name?.isEmpty == false ? name : nil
+    }
+    /// 取消排队：还没开始，拿掉就好，不动正在出的那款
+    func cancelQueuedExport(_ gameID: String) { exportQueue.removeAll { $0.game.id == gameID } }
     /// 这款正在装到手机（手机槽作业用它的程序件）：对它的出包等装完
     func phoneHolds(_ gameID: String) -> Bool { phoneBusy && phoneSession?.gameID == gameID }
 
@@ -2316,7 +2342,7 @@ public final class S2ArmLauncherModel: ObservableObject {
         //   否则这款以后正常出包会被接着导出、批量「更新并重新出」排进来的装机会误走导出
         if session.kind == .export, let gid = session.gameID, !installAfterQueue.contains(gid) { exportAfterPack[gid] = nil }
         if session.isPhoneJob || (session.kind == .export && !installAfterQueue.isEmpty) { Task { pumpQueue() } }   // 手机作业结束：排着的装机 / 等它的出包接上   // 导出模式出完包排了导出（runExport / exportSink）
-        if case .side = slot { Task { pumpQueue() } }   // 按款作业槽的删 / 搬做完：主槽那单出包结束时没接上的下一单（等它）接着出
+        if case .side = slot { Task { pumpQueue() } } else if slot == .main, Self.sideKinds.contains(session.kind) { Task { pumpQueue() } }   // 按款作业槽的删 / 搬做完：主槽那单出包结束时没接上的下一单（等它）接着出
         if [.delete, .clearCache].contains(session.kind), let n = libraryNotice, n.kind == .running {   // 删除 / 清缓存的结果写进游戏库页顶部那条提示
             libraryNotice = LibraryNotice(kind: state == .completed ? .done : .failed, key: n.key, name: n.name,
                                           detail: state == .completed ? "" : (session.message.isEmpty ? JobOutcome.interruptedMessage : session.message))

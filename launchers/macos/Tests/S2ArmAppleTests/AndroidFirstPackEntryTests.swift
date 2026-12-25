@@ -207,14 +207,14 @@ import TestPixels
             }
         }
         XCTAssertEqual(shape(model.cardMenuRows(g(Self.a))),
-                       ["export", "launchSettings", "—", "reveal（灰）", "move（灰）", "clearCache", "说明 entry.blocked.noFolder", "—", "delete"])
+                       ["export", "—", "launchSettings", "saves", "input", "—", "reveal（灰）", "move（灰）", "clearCache", "说明 entry.blocked.noFolder", "—", "delete"])
         XCTAssertEqual(shape(model.cardMenuRows(g(Self.b))),
-                       ["export（灰）", "launchSettings（灰）", "说明 entry.blocked.offline", "—", "reveal", "move（灰）", "clearCache（灰）", "—", "delete"])
+                       ["export（灰）", "—", "launchSettings（灰）", "saves", "input", "说明 entry.blocked.offline", "—", "reveal", "move（灰）", "clearCache（灰）", "—", "delete"])
         XCTAssertEqual(shape(model.cardMenuRows(g(Self.c))),
-                       ["export", "launchSettings", "—", "reveal", "move", "clearCache", "—", "delete"])
+                       ["export", "—", "launchSettings", "saves", "input", "—", "reveal", "move", "clearCache", "—", "delete"])
         model.session = JobSession(kind: .clearCache, gameID: Self.b, name: "Beta")
         XCTAssertEqual(shape(model.cardMenuRows(g(Self.c))),
-                       ["export", "launchSettings", "—", "reveal", "move（灰）", "clearCache（灰）", "说明 作业在跑", "—", "delete"])
+                       ["export", "—", "launchSettings", "saves", "input", "—", "reveal", "move（灰）", "clearCache（灰）", "说明 作业在跑", "—", "delete"])
         XCTAssertEqual(BackendText.launcherText("entry.blocked.noFolder", language: "zh-Hans"), "这款还没有自己的游戏文件夹，没有东西可移动")
         XCTAssertEqual(BackendText.launcherText("entry.blocked.packingOther", language: "zh-Hans"), "正在出别的游戏的包（出包要用共用的缓存），出完后可用")
         for lang in ["en", "zh-Hant", "ja", "es", "fr"] {

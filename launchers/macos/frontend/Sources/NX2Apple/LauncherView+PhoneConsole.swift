@@ -360,7 +360,7 @@ extension LauncherView {
             }
             if consoleOffline { offlineReason(phone).launcherRow(interactive: false) }
             if let why = model.consoleChooseError {
-                Text(BackendText.translate(why, language: loc.lang.sharedCode)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.warning).launcherWrap().launcherRow(interactive: false)
+                Text(loc.backend(why)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.warning).launcherWrap().launcherRow(interactive: false)
             }
             if !phone.needsChoice {
                 Button(sx("console.choose.cancel")) { model.consoleRechoose = false; model.consoleChooseError = nil }

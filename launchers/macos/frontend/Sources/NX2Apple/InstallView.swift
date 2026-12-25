@@ -17,6 +17,7 @@ struct InstallView: View {
 
     /// 从 iPhone 删除：没有装法要选，矮一点；进行中和做完一样高。清单还有事要做、没成、导出自签包时高一点；其余开始前、在装、装完都一样高
     private var height: CGFloat {
+        if model.removeFailure(gameID).map({ !model.removeAsking($0) }) == true { return 320 }
         if (installJob ?? (model.installDone == gameID ? model.lastPhoneSession : nil))?.kind == .installRemove { return 400 }
         return exportJob != nil || model.inlineFailure != nil || model.installReadiness?.items.contains { !$0.ok } == true ? 550 : 500
     }
@@ -28,7 +29,7 @@ struct InstallView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 // 导出自签包时标题照导出写，不写「推到 iPhone」。
-                LauncherSheetHeading(exportJob != nil ? text("library.hero.selfSign") : manageTitle ?? loc.t(model.installKey("s2arm.install.title")), game: game?.name ?? "")
+                LauncherSheetHeading(removing ? text("install.remove") : exportJob != nil ? text("library.hero.selfSign") : loc.t(model.installKey("s2arm.install.title")), game: game?.name ?? "")
                 if model.installChecking { LauncherSpinner() }
             }
             .launcherSheetHeader()
@@ -48,12 +49,22 @@ struct InstallView: View {
                             PhoneJobPanel(model: model, session: job, showsOperation: false)
                         }
                     }
+            } else if let failed = model.removeFailure(gameID) {
+                LauncherSheetScroll {
+                    if model.removeAsking(failed) { PhoneJobPanel(model: model, session: failed) }
+                    else {
+                        VStack(alignment: .leading, spacing: LauncherTheme.Space.section) {
+                            TargetDeviceRow(model: model)
+                            PhoneFailure(model: model, title: loc.t("install.remove.failed"), session: failed, host: "install")
+                        }
+                    }
+                }
             } else {
             ScrollViewReader { proxy in
             LauncherSheetScroll {
                 VStack(alignment: .leading, spacing: LauncherTheme.Space.section) {
                     // 上一次手机作业没成：同一个结局组件（原因 + 下一步 + 复制错误摘要 + 详细过程），下面照旧是清单，改好了直接再点
-                    if let failed = model.inlineFailure, S2ArmLauncherModel.phoneKinds.contains(failed.kind),
+                    if let failed = model.inlineFailure, failed.kind == .install,
                        let last = model.lastPhoneSession, last.kind == failed.kind {
                         PhoneJobPanel(model: model, session: last)
                     }
@@ -108,6 +119,8 @@ struct InstallView: View {
                 LauncherSheetFooter { Spacer(); Button(loc.t("action.close")) { model.installDone = nil; dismiss() }.controllerButtonStyle(LauncherSecondaryButtonStyle()).keyboardShortcut(.defaultAction).controllerShortcut(.rightTrigger, .back) }
             } else if let job = installJob {
                 LauncherSheetFooter { Spacer(); backgroundButton; Button(loc.t("s2arm.job.cancel")) { model.stopPhone() }.controllerButtonStyle(LauncherSecondaryButtonStyle()).disabled(job.phase == .stopping).controllerShortcut(.back) }
+            } else if let failed = model.removeFailure(gameID) {
+                PhoneFailedFooter(model: model, session: failed, close: { dismiss() }, retry: model.removeAsking(failed) ? nil : game.map { g in { model.removeFromPhone(g) } })
             } else {
             LauncherSheetFooter {
                 // 已排队（手机上一个作业没完 / 这款正在出包）：说一句，出完 / 前一个装完自动接着装
@@ -150,6 +163,7 @@ struct InstallView: View {
         .onDisappear {
             if model.installViewOpen == gameID { model.installViewOpen = nil }
             model.installHelp = nil; model.pickDeviceFocus = false
+            if model.removeFailure(gameID) != nil { model.dropConfirm = nil; model.clearInlineFailure() }   // 看过就收起，下次打开是装机页
             if model.appleLoginHost == "install" { model.closeAppleLogin() }
         }
         // 清单动作要离开装机窗（去出包页 / 去设置的证书一栏）：先关自己，再去；去设置的关掉后回到这里（同原先「去设置」）
@@ -182,11 +196,11 @@ struct InstallView: View {
         guard let s = model.phoneSession, S2ArmLauncherModel.phoneKinds.contains(s.kind), s.gameID == gameID else { return nil }
         return s
     }
-    /// 这窗里正在看的是「从 iPhone 删除」的进度或结果：标题写那件事。没成时下面接着是装机清单，标题照旧
-    private var manageTitle: String? {
-        (installJob?.kind ?? (model.installDone == gameID ? model.lastPhoneSession?.kind : nil)) == .installRemove ? text("install.remove") : nil
-    }
     private var queued: Bool { model.phoneQueued(gameID) }
+    /// 这个窗正在说「从 iPhone 删除」：在删、删好、没删掉，标题都照它写
+    private var removing: Bool {
+        installJob?.kind == .installRemove || model.removeFailure(gameID) != nil || (model.installDone == gameID && model.lastPhoneSession?.kind == .installRemove)
+    }
     private static let deviceRowID = "install.deviceRow"
     /// 说明弹窗对应的清单项（trustHelp → trusted，developerModeHelp → developerMode）
     private var helpItem: InstallItem? { model.installReadiness?.items.first { $0.action != nil && $0.action == model.installHelp } }
