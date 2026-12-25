@@ -274,10 +274,12 @@ struct LauncherTooltipLayout {
     }
 }
 
-/// One silhouette joins the capsule and its softly curved pointer. Same soft glow of the current game as the dialogs, with a thin rim.
+/// One silhouette joins the capsule and its softly curved pointer. Frosted like the menus, with a thin rim.
 final class LauncherTooltipBubble: NSView {
-    var above = true { didSet { needsDisplay = true; layoutLabel() } }
-    var arrowX: CGFloat = 0 { didSet { needsDisplay = true } }
+    var above = true { didSet { reshape(); layoutLabel() } }
+    var arrowX: CGFloat = 0 { didSet { reshape() } }
+    private let glass = NSVisualEffectView()
+    private let rim = Rim()
     private let label: NSTextField
     private var host: NSView?
     init(text: String, maxWidth: CGFloat, note: Bool = false, content: LauncherTipContent? = nil) {
@@ -302,7 +304,7 @@ final class LauncherTooltipBubble: NSView {
             let host = NSHostingView(rootView: LauncherTipView(content: content).frame(width: min(content.answers ? 306 : 340, maxWidth - 32)).environment(\.colorScheme, .dark))
             let inner = host.fittingSize
             super.init(frame: CGRect(x: 0, y: 0, width: ceil(inner.width) + 32, height: ceil(inner.height) + 32 + 7))
-            self.host = host; addSubview(host); layoutLabel()
+            self.host = host; addGlass(); addSubview(host); layoutLabel()
             return
         }
         // 直接问文字格子要多大：它自己带边距，按字形量会差一两点，短短两个字也折成两行
@@ -319,7 +321,7 @@ final class LauncherTooltipBubble: NSView {
         }
         let size = CGSize(width: min(maxWidth, max(56, ceil(measured.width) + 24)), height: max(30, ceil(measured.height) + (single ? 16 : 20)) + 7)
         super.init(frame: CGRect(origin: .zero, size: size))
-        addSubview(label); layoutLabel()
+        addGlass(); addSubview(label); layoutLabel()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var isOpaque: Bool { false }
@@ -329,7 +331,8 @@ final class LauncherTooltipBubble: NSView {
         let body = bounds.height - 7, text = min(body, label.sizeThatFits(CGSize(width: bounds.width - 24, height: .greatestFiniteMagnitude)).height)
         label.frame = CGRect(x: 12, y: (above ? 7 : 0) + (body - text) / 2, width: bounds.width - 24, height: text)
     }
-    override func draw(_ dirtyRect: NSRect) {
+    /// 胶囊和尖角连成的一圈
+    private var outline: CGPath {
         let body = CGRect(x: 0, y: above ? 7 : 0, width: bounds.width, height: bounds.height - 7).insetBy(dx: 0.5, dy: 0.5)
         let shape = CGMutablePath()
         shape.addRoundedRect(in: body, cornerWidth: LauncherTheme.Radius.control, cornerHeight: LauncherTheme.Radius.control)
@@ -340,18 +343,31 @@ final class LauncherTooltipBubble: NSView {
         pointer.addCurve(to: point(2, 1.5), control1: point(-0.7, 0.2), control2: point(0.7, 0.2))
         pointer.addCurve(to: point(10, 9), control1: point(4, 3), control2: point(6, 9))
         pointer.closeSubpath()
-        guard let canvas = NSGraphicsContext.current?.cgContext else { return }
-        let outline = shape.union(pointer)
-        canvas.saveGState()
-        canvas.addPath(outline); canvas.clip()
-        NSColor(LauncherPalette.raised).setFill(); bounds.fill()
-        if let glow = LauncherGlow.current.flatMap(LauncherGlow.image) {   // 按宽铺满、上下居中裁掉，和弹窗的柔光同一张
-            let height = max(bounds.height, bounds.width * glow.size.height / max(glow.size.width, 1))
-            glow.draw(in: CGRect(x: 0, y: bounds.midY - height / 2, width: bounds.width, height: height))
-            NSColor(LauncherPalette.background).withAlphaComponent(0.35).setFill(); bounds.fill(using: .sourceOver)
+        return shape.union(pointer)
+    }
+    /// 提示是单独一个窗口：毛玻璃要取窗口后面的画面，形状靠遮罩裁
+    private func addGlass() {
+        glass.material = .hudWindow; glass.blendingMode = .behindWindow; glass.state = .active
+        glass.appearance = NSAppearance(named: .darkAqua)
+        for view in [glass, rim] as [NSView] { view.frame = bounds; view.autoresizingMask = [.width, .height]; addSubview(view) }
+        reshape()
+    }
+    private func reshape() {
+        let path = outline
+        glass.maskImage = NSImage(size: bounds.size, flipped: false) { _ in
+            guard let canvas = NSGraphicsContext.current?.cgContext else { return false }
+            canvas.addPath(path); canvas.fillPath(); return true
         }
-        canvas.restoreGState()
-        canvas.setStrokeColor(NSColor(LauncherTheme.Colors.border).cgColor); canvas.setLineWidth(1)
-        canvas.addPath(outline); canvas.strokePath()
+        rim.path = path
+    }
+
+    /// 毛玻璃上面压一层淡淡的底色（后面是亮的封面时字也看得清），再描一圈细边
+    private final class Rim: NSView {
+        var path: CGPath? { didSet { needsDisplay = true } }
+        override func draw(_ dirtyRect: NSRect) {
+            guard let path, let canvas = NSGraphicsContext.current?.cgContext else { return }
+            canvas.addPath(path); canvas.setFillColor(NSColor(LauncherPalette.background).withAlphaComponent(0.15).cgColor); canvas.fillPath()
+            canvas.addPath(path); canvas.setStrokeColor(NSColor(LauncherTheme.Colors.border).cgColor); canvas.setLineWidth(1); canvas.strokePath()
+        }
     }
 }

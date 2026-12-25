@@ -2136,6 +2136,7 @@
   "home.card.daysLeft": "還剩 %d 天",
   "home.card.expired": "簽署已過期",
   "home.android.done": "已出 Android 包",
+  "home.android.upToDate.tip": "Android 包已是最新，不用重新出包\n遊戲檔案有變動，或 S2Arm 有新版時，就能再按\n要傳到手機，點首頁的「S2Arm」卡片",
   "home.hint.rebuild.must": "iPhone 版需要重新出包",
   "home.hint.rebuild": "建議重新出包",
   "home.hint.update.must": "iPhone 版需要更新",

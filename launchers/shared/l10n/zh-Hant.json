@@ -700,7 +700,7 @@
   "console.allLatest": "全部最新",
   "console.section.phone": "手機與 App",
   "console.section.sync": "遊戲同步",
-  "console.section.help": "說明",
+  "console.section.help": "幫助",
   "play.addrShort.title": "這台裝置的系統能給 App 的位址範圍不夠這款遊戲",
   "play.addrShort.body": "這款遊戲開局要一大塊連續的位址範圍，macOS 能給 App 的不夠（每台 Mac 都一樣，和記憶體大小、儲存空間都無關，換 Mac 或清理空間都沒有用）：可能會非常卡，或一直停在開頭。我們在改進，遊戲照常能啟動。",
   "console.section.apps": "獨立 App",

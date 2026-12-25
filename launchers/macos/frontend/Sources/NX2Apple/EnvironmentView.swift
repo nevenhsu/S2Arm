@@ -275,7 +275,7 @@ struct EnvironmentView: View {
                     }
                     .foregroundStyle(LauncherTheme.Colors.secondary).launcherGroupLine().launcherRow(interactive: true)
                 }
-                .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Focus.rowRadius).controllerID("env.passed")
+                .controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Focus.rowRadius).controllerID("env.passed")
                 if passedOpen {
                     VStack(spacing: LauncherTheme.Space.small) { ForEach(passed) { passedRow($0) } }
                         .padding(.horizontal, LauncherTheme.Metrics.rowInset).padding(.bottom, LauncherTheme.Space.medium)

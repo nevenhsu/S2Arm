@@ -57,9 +57,17 @@ package extension View {
 }
 
 package extension View {
-    /// 按钮、下拉这类能点的控件的底：毛玻璃化开后面的画面，再盖一层 `tint` 表示平时 / 指到 / 按下
-    func launcherGlass<S: Shape>(_ tint: Color = LauncherTheme.Colors.control, in shape: S) -> some View {
-        background { shape.fill(.thinMaterial).overlay(shape.fill(tint)) }
+    /// 按钮、下拉这类能点的控件的底：一层淡淡的 `tint`（平时 / 指到 / 按下），透得出底下的柔光。
+    /// `overArt`：直接压在游戏画面上的控件，另外用毛玻璃化开后面的画面。只给这种用：系统材质自带中性灰，铺在柔光底上会变成灰底
+    func launcherGlass<S: Shape>(_ tint: Color = LauncherTheme.Colors.control, in shape: S, overArt: Bool = false) -> some View {
+        background {
+            if overArt { shape.fill(.thinMaterial) }
+            shape.fill(tint)
+        }
+    }
+    /// 封面上的小角标：毛玻璃底加一圈同色的边
+    func launcherCoverBadge<S: InsettableShape>(_ color: Color, in shape: S) -> some View {
+        launcherGlass(.clear, in: shape, overArt: true).overlay(shape.strokeBorder(color))
     }
     /// 奶油色主按钮的底：奶油色的毛玻璃，鼠标指到（或手柄选中）时一团很淡的柔光飘过一次
     func launcherCreamGlass<S: Shape>(in shape: S, hovered: Bool, pressed: Bool) -> some View {
@@ -456,11 +464,12 @@ package struct LauncherTabs: View {
                         if let dot = dots[o.value] { Circle().fill(dot).frame(width: 6, height: 6) }
                     }
                     .foregroundStyle(on || hovered == o.value ? LauncherTheme.Colors.text : LauncherTheme.Colors.secondary)
+                    .transaction { $0.animation = nil }   // 换页的动画里字重会变：跟着动画走，粗细两份字会叠着淡入淡出，看起来在闪
                     .frame(height: LauncherControl.height)
                     .overlay(alignment: .bottom) { LauncherTabUnderline(on) }
                     .contentShape(Rectangle())
                 }
-                .controllerButtonStyle(.plain)
+                .controllerButtonStyle(.launcherSteady)
                 .controllerID(idPrefix + o.value).accessibilityIdentifier(idPrefix + o.value)
                 .accessibilityAddTraits(on ? .isSelected : [])
                 .onHover { hovered = $0 ? o.value : (hovered == o.value ? nil : hovered) }

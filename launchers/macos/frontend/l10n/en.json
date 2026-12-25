@@ -2133,6 +2133,7 @@
   "home.card.daysLeft": "%d days left",
   "home.card.expired": "Expired",
   "home.android.done": "Android package built",
+  "home.android.upToDate.tip": "The Android package is up to date, no need to build again\nThis turns on when the game files change or S2Arm is updated\nTo send it to a phone, open the S2Arm card on Home",
   "home.hint.rebuild.must": "iPhone version needs a rebuild",
   "home.hint.rebuild": "Rebuild suggested",
   "home.hint.update.must": "iPhone version needs an update",

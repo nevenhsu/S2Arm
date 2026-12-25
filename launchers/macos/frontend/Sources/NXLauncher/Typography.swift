@@ -66,7 +66,7 @@ extension Font {
 
 /// 测试里截图时不等入场动画：带入场动画的图标直接从最终样子开始，图上不会少图标或停在一半
 package enum LauncherMotion {
-    package static let still = NSClassFromString("XCTestCase") != nil
+    nonisolated(unsafe) package static var still = NSClassFromString("XCTestCase") != nil
 }
 
 /// 进度条：细的一条奶油色，全站同一个高度。没有百分比的那一步，一段柔光匀速往右走（只往一个方向，不来回弹）

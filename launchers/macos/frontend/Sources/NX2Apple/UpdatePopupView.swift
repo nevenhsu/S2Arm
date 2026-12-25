@@ -141,7 +141,7 @@ struct UpdatePopupView: View {
                     if sections.isEmpty { bullets(highlights) }   // 没有分类说明才写摘要
                     ForEach(Array(sections.enumerated()), id: \.offset) { k, section in
                         if k > 0 { rule }
-                        VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
                             Text(UpdateNoteCopy.heading(section["title"] as? String ?? "", language: language))
                                 .font(LauncherTheme.TypeStyle.section)
                             bullets(section["items"] as? [[String: Any]] ?? [])
@@ -285,7 +285,7 @@ struct UpdatePopupView: View {
     }
 
     private func bullets(_ items: [[String: Any]]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("•").foregroundStyle(.secondary)

@@ -406,6 +406,6 @@ struct SGradeSettingsRows: View {
         Button { onOpen(layer) } label: {
             CardRow(title, detail: summary(list.filter(\.on).count, list.count), open: false) { EmptyView() }.contentShape(Rectangle())
         }
-        .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Focus.rowRadius).controllerID("launch.open." + layer.rawValue)
+        .controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Focus.rowRadius).controllerID("launch.open." + layer.rawValue)
     }
 }

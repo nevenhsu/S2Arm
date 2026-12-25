@@ -277,7 +277,7 @@ extension LauncherView {
                         .overlay(alignment: .bottom) { LauncherTabUnderline(home.group == group) }
                         .padding(.horizontal, compact ? LauncherTheme.Space.small : 0)   // 只有图标时点得到的范围比图标宽
                         .contentShape(Rectangle())
-                }.controllerButtonStyle(.plain).controllerID("home.group." + group.rawValue)
+                }.controllerButtonStyle(.launcherSteady).controllerID("home.group." + group.rawValue)
                     .help(loc.t("home.group." + group.rawValue)).accessibilityLabel(loc.t("home.group." + group.rawValue))
                     .accessibilityAddTraits(home.group == group ? .isSelected : [])
             }
@@ -289,7 +289,7 @@ extension LauncherView {
 
     private func updateBadge(@ViewBuilder _ label: () -> some View) -> some View {
         label().foregroundStyle(LauncherPalette.warning).padding(.horizontal, 8).padding(.vertical, 4)
-            .background(LauncherTheme.Colors.scrim, in: Capsule(style: .circular)).overlay(Capsule(style: .circular).strokeBorder(LauncherPalette.warning.opacity(0.6)))
+            .launcherCoverBadge(LauncherPalette.warning, in: Capsule(style: .circular))
     }
 
     private func homeCard(_ game: GameSummary, side: CGFloat) -> some View {
@@ -314,7 +314,7 @@ extension LauncherView {
                             if !model.updateReasons(game).isEmpty {
                                 // 放得下就写字，放不下（法文等长词、小卡片）只留更新图标，不盖到左上的 S
                                 ViewThatFits(in: .horizontal) {
-                                    updateBadge { Text(BackendText.launcherText("update.hint.badge", language: loc.lang.sharedCode)).font(LauncherTheme.TypeStyle.badge).lineLimit(1).fixedSize() }
+                                    updateBadge { Text(BackendText.launcherText("update.hint.badge", language: loc.lang.sharedCode)).font(LauncherTheme.TypeStyle.coverBadge).lineLimit(1).fixedSize() }
                                     updateBadge { Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: LauncherTheme.IconSize.small, weight: .semibold)) }
                                 }
                                     .help(BackendText.launcherText("update.hint.badge", language: loc.lang.sharedCode))
@@ -329,8 +329,7 @@ extension LauncherView {
                                     .font(.system(size: 10.5, weight: .semibold))
                                     .foregroundStyle(LauncherPalette.favorite)
                                     .padding(6.5)
-                                    .background(LauncherTheme.Colors.scrim, in: Circle())
-                                    .overlay(Circle().strokeBorder(LauncherPalette.favorite.opacity(0.38), lineWidth: 0.75))
+                                    .launcherCoverBadge(LauncherPalette.favorite, in: Circle())
                                     
                             }
                         }
@@ -341,7 +340,7 @@ extension LauncherView {
                     .overlay(alignment: .bottomLeading) {   // 0.7.2：出过安卓两件套的款（catalog androidReady）左下角一个圆的安卓小图标，规格同收藏心、用就绪绿
                         if game.androidReady {
                             AndroidGlyph().scaleEffect(14.0 / 19).frame(width: 24, height: 24).foregroundStyle(LauncherPalette.ready)
-                                .background(LauncherTheme.Colors.scrim, in: Circle()).overlay(Circle().strokeBorder(LauncherPalette.ready, lineWidth: 1))
+                                .launcherCoverBadge(LauncherPalette.ready, in: Circle())
                                 .help(loc.t("home.android.done")).accessibilityElement().accessibilityLabel(loc.t("home.android.done"))
                                 .padding(LauncherTheme.Space.small).accessibilityIdentifier("card.android." + game.id)
                         }
@@ -349,12 +348,12 @@ extension LauncherView {
                     .overlay(alignment: .bottomTrailing) {   // 导入时数据校验不过、照常导入的款（11-17）：黄色提示角标，悬停 / 读屏说明见卡片 help
                         if game.integritySkipped {
                             Image(systemName: "exclamationmark.triangle").font(.system(size: LauncherTheme.IconSize.small, weight: .semibold)).foregroundStyle(LauncherPalette.warning)
-                                .padding(6).background(LauncherTheme.Colors.scrim, in: Circle()).padding(8).accessibilityHidden(true)
+                                .padding(6).launcherCoverBadge(LauncherPalette.warning, in: Circle()).padding(8).accessibilityHidden(true)
                         }
                     }
                     .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84), value: selected)
             }
-        }.controllerButtonStyle(.plain)
+        }.controllerButtonStyle(.launcherSteady)
             .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84), value: selected)
             .help(game.name + " · " + statusLine(game).text + (game.integritySkipped ? "\n" + loc.backend(Self.integritySkippedNote) : ""))
             .accessibilityLabel(game.name).accessibilityValue(statusLine(game).text + (game.integritySkipped ? "\n" + loc.backend(Self.integritySkippedNote) : ""))
@@ -663,10 +662,9 @@ struct HomeMoreMenu: View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(items, id: \.id) { item in
                 Button { dismiss(); item.action() } label: {
-                    Label(item.title, systemImage: item.symbol).labelStyle(LauncherLabelStyle()).lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 8).contentShape(Rectangle())
+                    MoreMenuRowLabel(title: item.title, symbol: item.symbol)
                 }
-                .controllerButtonStyle(.plain).controllerID(item.id).disabled(item.disabled)
+                .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Focus.rowRadius).controllerID(item.id).disabled(item.disabled)
             }
         }
         .padding(8).fixedSize().font(LauncherTheme.TypeStyle.body).launcherText().preferredColorScheme(.dark)

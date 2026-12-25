@@ -23,7 +23,7 @@ struct ConsoleIconButtonStyle: ButtonStyle {
             .opacity(backgroundless && configuration.isPressed ? 0.6 : 1)
             .background {
                 if !backgroundless {
-                    Color.clear.launcherGlass(tint.opacity(configuration.isPressed ? (activeTint ? 0.24 : 0.12) : (hot ? (activeTint ? 0.16 : 0.06) : (activeTint ? 0.11 : 0))), in: Circle())
+                    Color.clear.launcherGlass(tint.opacity(configuration.isPressed ? (activeTint ? 0.24 : 0.12) : (hot ? (activeTint ? 0.16 : 0.06) : (activeTint ? 0.11 : 0))), in: Circle(), overArt: true)
                 }
             }
             .overlay {
@@ -77,7 +77,7 @@ struct ConsolePillButtonStyle: ButtonStyle {
             .padding(.horizontal, spec.horizontalPadding)
             .frame(minHeight: spec.height, maxHeight: spec.height)
             .foregroundStyle(enabled ? LauncherTheme.Colors.text : LauncherTheme.Colors.disabled)
-            .launcherGlass(configuration.isPressed ? LauncherTheme.Colors.active : (hot ? LauncherTheme.Colors.control : .clear), in: Capsule(style: .circular))
+            .launcherGlass(configuration.isPressed ? LauncherTheme.Colors.active : (hot ? LauncherTheme.Colors.control : .clear), in: Capsule(style: .circular), overArt: true)
             .overlay(Capsule(style: .circular).strokeBorder(LauncherTheme.Colors.border))
             .launcherHoverEdge(Capsule(style: .circular), on: hot)
             .contentShape(Capsule(style: .circular))

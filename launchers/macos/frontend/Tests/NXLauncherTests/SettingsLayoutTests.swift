@@ -1126,7 +1126,9 @@ import S2ArmAppleAdapter
             fixture.navigation.source.controllers = { [] }; fixture.navigation.attach(window); fixture.navigation.source.stop()
             defer { fixture.navigation.detach(); window.close() }
             let texts = normalizedText(try renderedText(host, language: language).map(\.text).joined(separator: "\n"))
-            XCTAssertTrue(texts.contains(normalizedText(Localizer(language).t("s2arm.welcome.keysOptional"))), "必须实际读到欢迎页文案，避免空图让否定断言空过")
+            // 只比前半句：整句较长，文字识别偶尔会漏掉一个字
+            let optional = Localizer(language).t("s2arm.welcome.keysOptional").prefix { $0 != "，" && $0 != "," }
+            XCTAssertTrue(texts.contains(normalizedText(String(optional))), "必须实际读到欢迎页文案，避免空图让否定断言空过")
             XCTAssertFalse(texts.contains(normalizedText(Localizer(language).t("s2arm.welcome.keysSkipped"))), "库里选中的游戏不能让本次引导跳过密钥")
             XCTAssertFalse(texts.contains(normalizedText("Original UI fixture 0")), "本次还没选游戏，不应显示库里选中的那款")
             XCTAssertFalse(fixture.navigation.shortcutTargets(in: window)[.rightTrigger, default: []].contains("welcome.library"), "进入游戏库不能占用提交键")

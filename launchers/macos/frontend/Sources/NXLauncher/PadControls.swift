@@ -150,6 +150,16 @@ private struct LauncherKeyboardFocus: ViewModifier {
         }
     }
 }
+/// 选项卡片、分页、开关、勾选行、封面：按下时样子不变，点了直接换成选中的样子。
+/// 系统的 `.plain` 按下会把整块调暗、放开再变回来，大块的控件看起来像闪了一下
+package struct LauncherSteadyButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    package init() {}
+    package func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(enabled ? 1 : 0.5) }
+}
+extension ButtonStyle where Self == LauncherSteadyButtonStyle {
+    package static var launcherSteady: LauncherSteadyButtonStyle { LauncherSteadyButtonStyle() }
+}
 private struct PadVisualButtonStyle<Style: ButtonStyle>: PrimitiveButtonStyle {
     let style: Style
     func makeBody(configuration: Configuration) -> some View {
@@ -238,12 +248,12 @@ private struct PadControlModifier: ViewModifier {
             content.launcherSystemFocusRingHidden()
         }
     }
-    /// 输入框保留系统的游标；滑杆自己换
+    /// 输入框由 CursorArea 换，滑杆自己换
     @ViewBuilder private func cursor<V: View>(_ view: V) -> some View {
         if keyboardRing, !editsText, !shortcutOnly { view.launcherHandCursor(enabled) } else { view }
     }
     func body(content: Content) -> some View {
-        cursor(focusStyled(content).environment(\.padToken, token)).background { if !enabled, !shortcutOnly { DisabledCursor() } }.background {
+        cursor(focusStyled(content).environment(\.padToken, token)).background { if !enabled, !shortcutOnly { CursorArea(cursor: .operationNotAllowed) } else if editsText { CursorArea(cursor: .pointingHand) } }.background {
             if registry != nil {
                 PadControlFrame(registry: registry, id: explicitID ?? identifier ?? "control." + token.uuidString,
                     scope: scope, enabled: enabled, activate: activate, adjust: adjust, preferred: preferred && !shortcutOnly, shortcuts: forcedShortcuts ?? shortcuts,
@@ -253,10 +263,18 @@ private struct PadControlModifier: ViewModifier {
         }
     }
 }
-/// 置灰的控件：鼠标移上去换成「禁止」游标，移开或变成可点就还原。所有按钮、下拉、开关都经过 PadControlModifier，各页不用另写
-private struct DisabledCursor: NSViewRepresentable {
+/// 系统不会替我们换的两种游标：置灰的控件换成「禁止」；输入框和按钮一样换成手指，点进去打字时还给系统的文字游标。
+/// 移开就还原。所有按钮、下拉、开关、输入框都经过 PadControlModifier，各页不用另写
+private struct CursorArea: NSViewRepresentable {
+    let cursor: NSCursor
     final class Host: NSView {
+        var cursor = NSCursor.arrow
         private var inside = false
+        /// 正在这个输入框里打字：要看得到光标插在哪两个字中间
+        private var typing: Bool {
+            guard let editor = window?.firstResponder as? NSTextView else { return false }
+            return bounds.intersects(convert(editor.bounds, from: editor))
+        }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func isAccessibilityElement() -> Bool { false }
         override func updateTrackingAreas() {
@@ -264,19 +282,19 @@ private struct DisabledCursor: NSViewRepresentable {
             trackingAreas.forEach(removeTrackingArea)
             addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .cursorUpdate, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect], owner: self))
         }
-        private func forbid() { inside = true; NSCursor.operationNotAllowed.set() }
+        private func show() { inside = true; (typing ? .iBeam : cursor).set() }
         private func restore() { if inside { inside = false; NSCursor.arrow.set() } }
-        override func cursorUpdate(with event: NSEvent) { forbid() }
-        override func mouseEntered(with event: NSEvent) { forbid() }
-        override func mouseMoved(with event: NSEvent) { forbid() }
+        override func cursorUpdate(with event: NSEvent) { show() }
+        override func mouseEntered(with event: NSEvent) { show() }
+        override func mouseMoved(with event: NSEvent) { show() }
         override func mouseExited(with event: NSEvent) { restore() }
         override func viewWillMove(toWindow newWindow: NSWindow?) {
             if newWindow == nil { restore() }
             super.viewWillMove(toWindow: newWindow)
         }
     }
-    func makeNSView(context: Context) -> Host { Host() }
-    func updateNSView(_ view: Host, context: Context) {}
+    func makeNSView(context: Context) -> Host { let host = Host(); host.cursor = cursor; return host }
+    func updateNSView(_ view: Host, context: Context) { view.cursor = cursor }
 }
 private struct PadControlFrame: NSViewRepresentable {
     let registry: (any PadControlRegistry)?

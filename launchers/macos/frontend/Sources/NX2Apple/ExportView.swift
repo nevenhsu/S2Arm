@@ -194,7 +194,7 @@ struct ExportView: View {
             .padding(16).frame(maxWidth: .infinity, minHeight: 126, maxHeight: .infinity, alignment: .topLeading)
             .launcherTile(selected: on, interactive: open)
         }
-        .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Metrics.cardRadius)
+        .controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Metrics.cardRadius)
         .controllerID("export.platform." + platform.rawValue)
         .disabled(!open || model.mainBusy)
         .busyHint(model, disabled: open)

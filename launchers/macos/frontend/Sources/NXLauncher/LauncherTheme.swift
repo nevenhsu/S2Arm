@@ -220,6 +220,8 @@ package enum LauncherTheme {
         package static let buttonLarge = Font.manrope(16, .semibold)
         /// 角标里的字（新功能）
         package static let badge = Font.manrope(11, .semibold)
+        /// 封面角标里的字：四周已有一圈亮边，字用中等粗细
+        package static let coverBadge = Font.manrope(11, .medium)
         /// 标题旁的 BETA：比标题小很多，只当附注
         package static let tag = Font.manrope(9, .semibold)
         /// 顶栏署名、版本号、键帽旁的小字；要用户读的内容不用这一档

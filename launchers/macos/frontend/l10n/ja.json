@@ -2133,6 +2133,7 @@
   "home.card.daysLeft": "残り %d 日",
   "home.card.expired": "期限切れ",
   "home.android.done": "Android パッケージ作成済み",
+  "home.android.upToDate.tip": "Android パッケージは最新です。作り直す必要はありません\nゲームファイルが変わるか、S2Arm が更新されると押せるようになります\nスマートフォンに送るには、ホームの「S2Arm」カードを開きます",
   "home.hint.rebuild.must": "iPhone 版の作り直しが必要です",
   "home.hint.rebuild": "作り直しをおすすめします",
   "home.hint.update.must": "iPhone 版の更新が必要です",

@@ -247,7 +247,7 @@ package struct LauncherRadioRow<Label: View>: View {
                     .frame(width: 16, height: 16)
                     .foregroundStyle(selected ? LauncherPalette.cream : .secondary)
             }
-            .controllerButtonStyle(.plain)
+            .controllerButtonStyle(.launcherSteady)
             .controllerRingRadius(.infinity, outset: LauncherTheme.Focus.radioOutset)
             label
             Spacer(minLength: 0)
@@ -283,7 +283,7 @@ package struct LauncherCheckboxStyle: ToggleStyle {
         Button { configuration.isOn.toggle() } label: {
             HStack(spacing: LauncherTheme.Space.small) { LauncherCheckmark(configuration.isOn); configuration.label }.contentShape(Rectangle())
         }
-        .buttonStyle(.plain).launcherHandCursor()
+        .buttonStyle(.launcherSteady).launcherHandCursor()
         .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.checkbox) }
     }
 }
@@ -303,7 +303,7 @@ package struct LauncherSwitchStyle: ToggleStyle {
             .frame(width: LauncherTheme.Metrics.switchWidth, height: LauncherTheme.Metrics.switchHeight)
             .overlay { Color.clear.frame(width: LauncherTheme.Metrics.switchTapWidth, height: LauncherTheme.Metrics.switchTapHeight).contentShape(Rectangle()) }
         }
-        .controllerButtonStyle(.plain)
+        .controllerButtonStyle(.launcherSteady)
         .controllerRingRadius(.infinity, outset: LauncherTheme.Focus.creamOutset)   // 胶囊开关：焦点框也是胶囊，画在外侧（开着时整条奶油色，贴边的框看不见）
         .opacity(enabled ? 1 : 0.45)
         .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
@@ -399,7 +399,7 @@ package struct LauncherSegmented: View {
                         .background(on ? LauncherTheme.Colors.active : .clear, in: RoundedRectangle(cornerRadius: radius - 3))   // neutral: cream is only for the main button
                         .contentShape(RoundedRectangle(cornerRadius: radius - 3))
                 }
-                .controllerButtonStyle(.plain)
+                .controllerButtonStyle(.launcherSteady)
                 .controllerRingRadius(radius - 3)
                 .modifier(SegmentID(id: idPrefix.map { $0 + o.value }))
                 .accessibilityAddTraits(on ? .isSelected : [])

@@ -336,7 +336,7 @@ struct DevCertChooseSheet: View {
             }
             .launcherRow(interactive: true)
         }
-        .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Focus.rowRadius)
+        .controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Focus.rowRadius)
         .controllerID("export.sign.choose.row." + c.entry).help(c.bundleId)
     }
 }

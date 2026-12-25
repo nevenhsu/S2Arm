@@ -277,7 +277,7 @@ package struct CardDisclosure: View {
             CardRow(title, detail: detail, open: isOpen) { EmptyView() }
                 .contentShape(Rectangle())
         }
-        .controllerButtonStyle(.plain)
+        .controllerButtonStyle(.launcherSteady)
     }
 }
 

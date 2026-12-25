@@ -81,7 +81,7 @@ struct ExportCheckRow<Note: View, Trailing: View>: View {
                 }
                 .contentShape(Rectangle())
             }
-            .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Radius.control)
+            .controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Radius.control)
             .disabled(!enabled)
             .controllerID(id).accessibilityIdentifier(id).accessibilityLabel(title).accessibilityAddTraits(on ? .isSelected : [])
             trailing

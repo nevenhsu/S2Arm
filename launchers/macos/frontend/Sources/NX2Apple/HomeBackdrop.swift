@@ -51,8 +51,8 @@ struct HomeBackdrop: View {
                     .init(color: .black.opacity(0.62), location: 0),
                     .init(color: .black.opacity(0.32), location: 0.18),
                     .init(color: .black.opacity(0.08), location: 0.42),
-                    .init(color: .black.opacity(0.30), location: 0.62),
-                    .init(color: .black.opacity(0.88), location: 1)
+                    .init(color: .black.opacity(0.22), location: 0.62),
+                    .init(color: .black.opacity(0.50), location: 1)
                 ], startPoint: .top, endPoint: .bottom)
             }
             .overlay(alignment: .topTrailing) {

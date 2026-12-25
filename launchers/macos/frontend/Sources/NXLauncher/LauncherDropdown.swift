@@ -221,7 +221,7 @@ package struct LauncherDropdownList: View {
                         in: RoundedRectangle(cornerRadius: LauncherTheme.Radius.control))
             .contentShape(RoundedRectangle(cornerRadius: LauncherTheme.Radius.control))
         }
-        .controllerButtonStyle(.plain)
+        .controllerButtonStyle(.launcherSteady)
         .controllerRingRadius(LauncherTheme.Radius.control)
         .disabled(disabledOptions.contains(option.value))
         .opacity(disabledOptions.contains(option.value) ? 0.45 : 1)

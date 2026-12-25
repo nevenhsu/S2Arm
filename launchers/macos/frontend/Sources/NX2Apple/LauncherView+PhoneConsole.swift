@@ -69,7 +69,7 @@ extension LauncherView {
                 .frame(width: artworkSide, height: artworkSide)
                 .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84), value: selected)
             }
-        }.controllerButtonStyle(.plain)
+        }.controllerButtonStyle(.launcherSteady)
             .help((name ?? "S2Arm") + " · " + consoleStatusText(status))
             .accessibilityLabel("S2Arm").accessibilityValue((name ?? "") + " · " + consoleStatusText(status))
             .accessibilityAddTraits(selected ? .isSelected : []).controllerID("card." + S2ArmLauncherModel.consoleID)
@@ -355,7 +355,7 @@ extension LauncherView {
                     .multilineTextAlignment(.leading).launcherRow().contentShape(Rectangle())
                     .background(alignment: .top) { CardDivider(always: true) }
                 }
-                .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Focus.rowRadius).controllerID("console.chooseApp." + c.bundleId)
+                .controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Focus.rowRadius).controllerID("console.chooseApp." + c.bundleId)
                 .disabled(consoleOffline || model.consoleChoosing != nil || model.phoneBusy)
                 .accessibilityIdentifier("console.chooseApp." + c.bundleId)
             }

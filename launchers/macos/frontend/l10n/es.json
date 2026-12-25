@@ -2133,6 +2133,7 @@
   "home.card.daysLeft": "Quedan %d días",
   "home.card.expired": "Caducado",
   "home.android.done": "Paquete Android creado",
+  "home.android.upToDate.tip": "El paquete de Android está al día, no hace falta volver a crearlo\nSe activa cuando cambian los archivos del juego o se actualiza S2Arm\nPara enviarlo a un teléfono, abre la tarjeta S2Arm en Inicio",
   "home.hint.rebuild.must": "Hay que rehacer la versión de iPhone",
   "home.hint.rebuild": "Conviene rehacerlo",
   "home.hint.update.must": "Hay que actualizar la versión de iPhone",

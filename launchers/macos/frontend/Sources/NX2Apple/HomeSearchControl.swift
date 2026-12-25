@@ -24,12 +24,10 @@ struct HomeSearchControl: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: LauncherTheme.IconSize.button, weight: .semibold))
                     .frame(width: 40, height: 40)
-                    .background(hovered ? LauncherTheme.Colors.hover : .clear, in: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(.plain).controllerControl(id: "home.search", activate: editFromController, pointer: toggleFromPointer).controllerRingRadius(.infinity)
             .controllerID("home.search")
-            .onHover { hovered = $0 }
             .launcherTooltip(loc.t(isExpanded ? "home.collapseSearch" : "home.search"), placement: .below)
             .accessibilityLabel(loc.t(isExpanded ? "home.collapseSearch" : "home.search"))
             .accessibilityValue(text).accessibilityAddTraits(isExpanded ? .isSelected : [])
@@ -59,9 +57,12 @@ struct HomeSearchControl: View {
         .frame(width: width, height: 40, alignment: .leading)
         .frame(width: isExpanded ? width : 40, height: 40, alignment: .leading)
         .foregroundStyle(LauncherTheme.Colors.text)
-        .launcherGlass(.clear, in: Capsule(style: .circular))
-        .overlay(Capsule(style: .circular).strokeBorder(isExpanded || focused || hovered ? LauncherTheme.Colors.borderStrong : LauncherTheme.Colors.border))
+        .launcherGlass(hovered ? LauncherTheme.Colors.control : .clear, in: Capsule(style: .circular), overArt: true)
+        .overlay(Capsule(style: .circular).strokeBorder(isExpanded ? LauncherTheme.Colors.borderStrong : LauncherTheme.Colors.border))
+        .launcherHoverEdge(Capsule(style: .circular), on: hovered || focused)
         .clipShape(Capsule(style: .circular))
+        .contentShape(Capsule(style: .circular))
+        .onHover { hovered = $0 }   // 展开前后都是整个胶囊一起亮，不只亮放大镜那一格
         .background(HomeSearchDismissal(isExpanded: isExpanded && !editingWithController) {
             guard !editingWithController else { return }
             focused = false; isExpanded = false

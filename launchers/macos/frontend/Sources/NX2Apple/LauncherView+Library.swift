@@ -331,10 +331,11 @@ struct CardDrop: ViewModifier {
     }
 }
 
-private struct MoreMenuRowLabel: View {
+/// 「⋯」选单的一行（首页的和单款游戏的共用）：鼠标指到整行亮起
+struct MoreMenuRowLabel: View {
     let title: String
     let symbol: String
-    let danger: Bool
+    var danger = false
     @State private var hovered = false
 
     var body: some View {
@@ -603,7 +604,7 @@ struct HeroAndroidButton: View {
                 .controllerID("hero.android").accessibilityIdentifier("hero.androidUpdate")
         case .upToDate:
             Button {} label: { HeroFitLabel(title: android) }
-                .controllerButtonStyle(ConsolePillButtonStyle()).disabled(true).launcherTooltip(txt("update.hint.upToDate") + " · " + android, placement: .above).accessibilityLabel(txt("update.hint.upToDate") + " · " + android)
+                .controllerButtonStyle(ConsolePillButtonStyle()).disabled(true).launcherTooltip(loc.t("home.android.upToDate.tip"), placement: .above).accessibilityLabel(txt("update.hint.upToDate") + " · " + android)
                 .controllerID("hero.android").accessibilityIdentifier("hero.androidUpdate.upToDate")
         case .hidden:
             EmptyView()
