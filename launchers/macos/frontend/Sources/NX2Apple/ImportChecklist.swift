@@ -46,6 +46,9 @@ struct ImportChecklist: View {
     let checking: Bool
     /// 没读的那几款是在等密钥
     let needsKeys: Bool
+    /// `full` 露出 5 行，`short` 窗口矮时缩到至少 2 行，`flat` 全部排开、由外面整段滚
+    enum Fit { case full, short, flat }
+    let fit: Fit
     @EnvironmentObject private var loc: Localizer
     private static let row: CGFloat = 59, most = 5
 
@@ -56,16 +59,19 @@ struct ImportChecklist: View {
                 if check.id != checks.last?.id { CardDivider(full: true) }
             }
         }
-        if checks.count > Self.most {
+        if fit == .flat {
+            list
+        } else {
+            let full = CGFloat(min(checks.count, Self.most)) * Self.row
+            let least = fit == .full ? full : min(full, Self.row * 2)
             ScrollViewReader { proxy in
-                LauncherScroll { list.launcherScrollContent() }.launcherScrollGutter().frame(height: CGFloat(Self.most) * Self.row)
+                LauncherScroll { list.launcherScrollContent() }.launcherScrollGutter()
+                    .frame(minHeight: least, idealHeight: least, maxHeight: full)
                     .onAppear { if let id = checks.first(where: { $0.state == .checking })?.id { proxy.scrollTo(id, anchor: .center) } }
                     .onChange(of: checks.first { $0.state == .checking }?.id) { id in
                         if let id { withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) } }
                     }
             }
-        } else {
-            list
         }
     }
 

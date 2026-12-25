@@ -78,13 +78,22 @@ struct ImportSheet: View {
     private var checklist: some View {
         VStack(alignment: .leading, spacing: 0) {
             LauncherSheetHeading(BackendText.launcherText(forKeys ? "welcome.sheet.keys.title" : "welcome.sheet.games.title", language: language)).launcherSheetHeader()
-            VStack(alignment: .leading, spacing: LauncherTheme.Space.section) {
-                if checking { checkingHead } else { resultHead }
-                ImportChecklist(checks: model.importChecks, checking: checking, needsKeys: needsKeys)
-                if needsKeys { keyPicker }
+            // 窗口放不下时先缩清单，还不够就整段滚：标题和底栏的按钮一直完整
+            ViewThatFits(in: .vertical) {
+                checklistBody(.full)
+                checklistBody(.short)
+                LauncherScroll { checklistBody(.flat) }
             }
-            .padding(.horizontal, LauncherTheme.Space.page).padding(.top, LauncherTheme.Space.xLarge).padding(.bottom, LauncherTheme.Space.section)
         }
+    }
+
+    private func checklistBody(_ fit: ImportChecklist.Fit) -> some View {
+        VStack(alignment: .leading, spacing: LauncherTheme.Space.section) {
+            if checking { checkingHead } else { resultHead }
+            ImportChecklist(checks: model.importChecks, checking: checking, needsKeys: needsKeys, fit: fit)
+            if needsKeys { keyPicker }
+        }
+        .padding(.horizontal, LauncherTheme.Space.page).padding(.top, LauncherTheme.Space.xLarge).padding(.bottom, LauncherTheme.Space.section)
     }
 
     private var checkingHead: some View {
