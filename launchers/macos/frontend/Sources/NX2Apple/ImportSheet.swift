@@ -144,7 +144,7 @@ struct ImportSheet: View {
     }
 
     /// 回报用：每个有问题的文件写文件名、错误名称和代码、诊断原文
-    static func copyErrors(_ checks: [ImportCheck], loc: Localizer, to clipboard: ClipboardWriting = SystemClipboard()) -> Bool {
+    static func copyErrors(_ checks: [ImportCheck], loc: Localizer = Localizer(), to clipboard: ClipboardWriting = SystemClipboard()) -> Bool {
         clipboard.write(checks.map { check in
             [check.fileName, check.problem(loc) + (check.code.map { " · " + $0 } ?? ""), check.diagnostic].filter { !$0.isEmpty }.joined(separator: "\n")
         }.joined(separator: "\n\n"))

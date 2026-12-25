@@ -3,7 +3,6 @@
 import Foundation
 import AppKit
 import XCTest
-import NXCore
 @testable import NX2AppleUI
 import S2ArmAppleAdapter
 
@@ -115,7 +114,7 @@ import S2ArmAppleAdapter
         await waitForImport()
         // 内存剪贴板：不碰系统剪贴板（门禁机无图形会话时拿不到剪贴板服务；有图形会话时会盖掉使用者的剪贴板）
         let clipboard = MemoryClipboard()
-        XCTAssertTrue(ImportSheet.copyErrors(model.importChecks, loc: Localizer(.zh), to: clipboard))
+        XCTAssertTrue(ImportSheet.copyErrors(model.importChecks, to: clipboard))
         XCTAssertEqual(clipboard.text, "sample.nup\n游戏文件不完整 · content_truncated\n" + text)
         XCTAssertFalse(model.importFromKeys)
     }

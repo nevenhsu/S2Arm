@@ -116,9 +116,10 @@ import TestPixels
         }
     }
 
-    /// Mac 欢迎页第 1 步：只差 Xcode / Metal（出 iPhone / Mac 包才用，安卓不用）不挡；别的「准备」项真缺照旧挡。
-    /// 负对照：welcomeEnvironmentReady 退回只看 environmentState（ready / readyMac）→ 第一例红
+    /// Mac 欢迎页第 1 步打不打勾（只管显示，不挡后面的步骤）：Apple 分页要 Xcode / Metal，Android 分页不用；别的「准备」项真缺两边都不打勾。
+    /// 负对照：macDone 不看分页 → 第二例红
     func testWelcomeNotGatedByAppleBuildTools() async throws {
+        func done(_ m: S2ArmLauncherModel, android: Bool) -> Bool { WelcomeView.macDone(m.checks, android: android) }
         func model(_ checks: [[String: Any]]) async -> S2ArmLauncherModel {
             let runner = AndroidShotRunner(); runner.checks = checks
             let m = S2ArmLauncherModel(client: JobClient(environment: JobEnvironment(
@@ -129,11 +130,12 @@ import TestPixels
         }
         let only = await model(AndroidEntryShotTests.appleToolsMissing)
         XCTAssertEqual(only.environmentState, .missing, "夹具：Xcode / Metal 是「准备」项，旧判据算没准备好")
-        XCTAssertTrue(only.welcomeEnvironmentReady, "只差 Xcode / Metal：欢迎页第 1 步往下走")
+        XCTAssertFalse(done(only, android: false), "Apple 分页：还差 Xcode / Metal")
+        XCTAssertTrue(done(only, android: true), "Android 分页：不用 Xcode / Metal")
         let more = await model(AndroidEntryShotTests.appleToolsMissing + [["id": "engine", "name": "S2Arm 内置引擎", "ok": false, "requiredFor": ["prepare", "launch"]]])
-        XCTAssertFalse(more.welcomeEnvironmentReady, "别的准备项真缺：照旧挡")
+        XCTAssertFalse(done(more, android: true), "别的准备项真缺：Android 分页也不算好")
         let none = await model([])
-        XCTAssertFalse(none.welcomeEnvironmentReady, "还没查到任何项：不算准备好")
+        XCTAssertFalse(done(none, android: false), "还没查到任何项：不算准备好")
         XCTAssertEqual(BackendText.launcherText("welcome.tool.appleBuildOnly", language: "zh-Hans").hasPrefix("出 iPhone / iPad / Mac 包时需要"), true)
     }
 

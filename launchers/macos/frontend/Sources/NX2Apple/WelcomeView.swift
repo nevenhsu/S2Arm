@@ -43,8 +43,15 @@ struct WelcomeView: View {
     private func check(_ id: String) -> ToolCheck? { model.checks.first { $0.id == id } }
 
     private var android: Bool { model.welcomeAndroid && model.androidEnabled }
+    private var macDone: Bool { Self.macDone(model.checks, android: android) }
     /// 第 1 步打勾：这一页要的都齐了。只管显示，不挡后面的步骤
-    private var macDone: Bool { otherFailing.isEmpty && (android || (!model.checks.isEmpty && !lacksBuildTools)) }
+    static func macDone(_ checks: [ToolCheck], android: Bool) -> Bool {
+        otherFailing(checks).isEmpty && (android || (!checks.isEmpty && !lacksBuildTools(checks)))
+    }
+    /// 还缺 Xcode 或 Metal
+    private static func lacksBuildTools(_ checks: [ToolCheck]) -> Bool {
+        AppleTool.all(checks, language: "en").contains { !$0.isOK && S2ArmLauncherModel.appleBuildTools.contains($0.id) }
+    }
     private var keysReady: Bool { model.keysReady == true && !model.keysRejected }
     private var gameCount: Int { model.welcomeGames.count + model.welcomePending.count }
     /// 这次选的里面，几款要密钥才读得了
@@ -59,8 +66,9 @@ struct WelcomeView: View {
     /// 游戏库放的位置（云盘、硬盘格式）在设置「存放位置」那一行提醒，不算这几步
     private static let elsewhere = AppleTool.checkIDs.union(["library_location", "library_disk"])
     /// 苹果工具以外还没过的项（系统版本等）：不常见，照后端原话列出，不藏。
-    private var otherFailing: [ToolCheck] {
-        model.checks.filter { !$0.ok && !Self.elsewhere.contains($0.id) && ($0.required(for: "prepare") || $0.required(for: "ipa")) }
+    private var otherFailing: [ToolCheck] { Self.otherFailing(model.checks) }
+    private static func otherFailing(_ checks: [ToolCheck]) -> [ToolCheck] {
+        checks.filter { !$0.ok && !elsewhere.contains($0.id) && ($0.required(for: "prepare") || $0.required(for: "ipa")) }
     }
 
     var body: some View {
@@ -309,7 +317,7 @@ struct WelcomeView: View {
     private var tools: [AppleTool] { android || model.checks.isEmpty ? [] : AppleTool.all(model.checks, language: language) }
     private var missingTools: [AppleTool] { tools.filter { !$0.isOK } }
     /// 缺 Xcode / Metal：Mac 版也出不了；只缺后两项时只差 iPhone
-    private var lacksBuildTools: Bool { missingTools.contains { S2ArmLauncherModel.appleBuildTools.contains($0.id) } }
+    private var lacksBuildTools: Bool { !android && !model.checks.isEmpty && Self.lacksBuildTools(model.checks) }
     private var showsTools: Bool { !tools.isEmpty && (toolsOpen ?? lacksBuildTools) }
 
     private var toolList: some View {
