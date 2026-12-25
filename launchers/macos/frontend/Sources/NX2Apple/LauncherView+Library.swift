@@ -537,22 +537,7 @@ extension View {
     /// 收成图标时和旁边的圆钮同宽：胶囊两边各有留白，凑满一个正圆
     func heroIconOnly() -> some View {
         let spec = LauncherTheme.buttonSpec(.hero)
-        return frame(width: spec.height - spec.horizontalPadding * 2).preference(key: HeroIconOnly.self, value: true)
-    }
-}
-
-private struct HeroIconOnly: PreferenceKey {
-    static let defaultValue = false
-    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
-}
-
-/// 悬停提示只在按钮收成图标时出名称：字都在按钮上时再说一遍是多余的
-struct HeroIconTooltip: ViewModifier {
-    let title: String
-    @State private var iconOnly = false
-    func body(content: Content) -> some View {
-        content.onPreferenceChange(HeroIconOnly.self) { iconOnly = $0 }
-            .launcherTooltip(iconOnly ? title : "", placement: .above)
+        return frame(width: spec.height - spec.horizontalPadding * 2)
     }
 }
 
@@ -586,33 +571,27 @@ struct HeroAndroidButton: View {
     let game: GameSummary
     private func txt(_ id: String) -> String { BackendText.launcherText(id, language: loc.lang.sharedCode) }
 
-    /// 要更新的原因：android.update 有几样写几行，不认识的码不写
-    private var androidReasons: String {
-        guard case .update(let codes) = model.androidUpdateButton(game) else { return "" }
-        return ([txt("update.hint.button") + " · Android"] + codes.compactMap(S2ArmLauncherModel.androidUpdateReasonKey).map { LauncherCopy.note(txt($0)) }).joined(separator: "\n")
-    }
-
+    /// 三种状态都能点、都开导出弹窗：「已是最新」只说这台 Mac 上的包，手机可以再换一台传
     @ViewBuilder var body: some View {
         let android = "Android (Beta)"
-        let block = model.entryBlockKey(game, queue: true, androidCheck: true)
         switch model.androidEntry(game) {
         case .firstPack:
-            Button { model.deviceExport = DeviceExportRequest(kind: .android, gameID: game.id) } label: { HeroFitLabel(title: txt("exportgame.android.start")) }
-                .controllerButtonStyle(ConsolePillButtonStyle())
-                .disabled(block != nil).blockHint(block.map(txt)).modifier(HeroIconTooltip(title: txt("exportgame.android.start"))).accessibilityLabel(txt("exportgame.android.start"))
-                .controllerID("hero.android").accessibilityIdentifier("hero.androidFirstPack")
-        case .update:
-            Button { Task { await model.exportAndroid(game.id) } } label: { HeroFitLabel(title: android, dot: true) }
-                .controllerButtonStyle(ConsolePillButtonStyle())
-                .disabled(block != nil).blockHint(block.map(txt)).modifier(LauncherFocusTooltip(text: block == nil ? androidReasons : "", id: "hero.android")).accessibilityLabel(txt("update.hint.button") + " · " + android)
-                .controllerID("hero.android").accessibilityIdentifier("hero.androidUpdate")
+            entry(txt("exportgame.android.start"), tip: loc.t("home.android.tip.new"), id: "hero.androidFirstPack")
+        case .update(let codes):
+            entry(android, tip: S2ArmLauncherModel.androidStaleCode(codes).map { loc.t("home.android.tip." + $0) } ?? txt("update.hint.button"), dot: true, id: "hero.androidUpdate")
         case .upToDate:
-            Button {} label: { HeroFitLabel(title: android) }
-                .controllerButtonStyle(ConsolePillButtonStyle()).disabled(true).launcherTooltip(loc.t("home.android.upToDate.tip"), placement: .above).accessibilityLabel(txt("update.hint.upToDate") + " · " + android)
-                .controllerID("hero.android").accessibilityIdentifier("hero.androidUpdate.upToDate")
+            entry(android, tip: loc.t("home.android.tip.latest"), id: "hero.androidUpdate.upToDate")
         case .hidden:
             EmptyView()
         }
+    }
+
+    private func entry(_ title: String, tip: String, dot: Bool = false, id: String) -> some View {
+        let block = model.entryBlockKey(game, queue: true, androidCheck: true)
+        return Button { model.deviceExport = DeviceExportRequest(kind: .android, gameID: game.id) } label: { HeroFitLabel(title: title, dot: dot) }
+            .controllerButtonStyle(ConsolePillButtonStyle())
+            .disabled(block != nil).blockHint(block.map(txt)).modifier(LauncherFocusTooltip(text: block == nil ? tip : "", id: "hero.android")).accessibilityLabel(title + " · " + tip)
+            .controllerID("hero.android").accessibilityIdentifier(id)
     }
 }
 

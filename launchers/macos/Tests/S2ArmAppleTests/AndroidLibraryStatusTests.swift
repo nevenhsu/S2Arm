@@ -68,15 +68,14 @@ import TestPixels
                                       Self.neverPacked(Self.c, "Gamma")])
         let g = { (id: String) in model.games.first { $0.id == id }! }
         XCTAssertEqual(model.androidUpdateButton(g(Self.a)), .update(["game", "launcher", "engine"]))
-        XCTAssertEqual(model.androidUpdateButton(g(Self.b)), .upToDate, "出过、全不需要：灰「无需更新」（同 iOS）")
+        XCTAssertEqual(model.androidUpdateButton(g(Self.b)), .upToDate, "出过、全不需要：已是最新")
         XCTAssertEqual(model.androidUpdateButton(g(Self.c)), .hidden, "没出过安卓包：不出")
         model.androidEnabled = false
         XCTAssertEqual(model.androidUpdateButton(g(Self.a)), .hidden, "安卓出包关着（作业层 enabled = false）：不出")
-        // 原因码 → 文案：每一项一句，期望手写
-        XCTAssertEqual(S2ArmLauncherModel.androidUpdateReasonKey("game"), "android.update.reason.game")
-        XCTAssertEqual(S2ArmLauncherModel.androidUpdateReasonKey("launcher"), "android.update.reason.launcher")
-        XCTAssertEqual(S2ArmLauncherModel.androidUpdateReasonKey("engine"), "android.update.reason.engine")
-        XCTAssertNil(S2ArmLauncherModel.androidUpdateReasonKey("banner"), "不认识的码不写句子")
+        // 原因码：只写第一项认识的；不认识的码不写句子
+        XCTAssertEqual(S2ArmLauncherModel.androidStaleCode(["launcher", "engine"]), "launcher")
+        XCTAssertEqual(S2ArmLauncherModel.androidStaleCode(["banner", "engine"]), "engine")
+        XCTAssertNil(S2ArmLauncherModel.androidStaleCode(["banner"]))
         XCTAssertEqual(BackendText.launcherText("android.update.reason.game", language: "zh-Hans"), "这款的游戏文件变了（比如加了新的更新版本），安卓包还是用之前的文件出的")
         XCTAssertEqual(BackendText.launcherText("android.update.reason.launcher", language: "zh-Hans"), "S2Arm 有了新版本，这款的安卓包是旧版出的")
         XCTAssertEqual(BackendText.launcherText("android.update.reason.engine", language: "zh-Hans"), "S2Arm 的安卓引擎有更新，这款的安卓包还是旧引擎出的")
@@ -86,6 +85,33 @@ import TestPixels
                 XCTAssertFalse(text.isEmpty || text.hasPrefix("android.update."), "\(lang) \(code)：缺译文")
             }
         }
+    }
+
+    /// 导出前说明会不会重新出包：游戏、S2Arm 变了按第一项写；都没变、S 级优化开关或横图和上次出包时不同 → settings；没变、没出过、旧作业层 → 不写
+    func testStaleReasonBeforeExport() async throws {
+        func packed(_ id: String, _ update: [String], _ extra: [String: Any]) -> [String: Any] {
+            var g = Self.packed(id, id, update: update); g["android"] = (g["android"] as! [String: Any]).merging(extra) { $1 }; return g
+        }
+        let d = "0100DDDD00000000", e = "0100EEEE00000000"
+        let model = try await launch([packed(Self.a, ["engine", "launcher"], ["sgrade": false]), packed(Self.b, [], ["sgrade": false]),
+                                      packed(Self.c, [], ["sgrade": true, "bannerChanged": true]), packed(d, [], ["sgrade": true, "bannerChanged": false]), packed(e, [], [:])])
+        let stale = { (id: String) in model.androidStale(model.games.first { $0.id == id }!) }
+        XCTAssertEqual(stale(Self.a), "engine")
+        XCTAssertEqual(stale(Self.b), "settings", "上次关着 S 级优化出的，现在开着")
+        XCTAssertEqual(stale(Self.c), "settings", "横图换了")
+        XCTAssertNil(stale(d), "全没变：沿用现成的包")
+        XCTAssertNil(stale(e), "旧作业层没给这两项：不猜")
+        XCTAssertNil(model.androidStale(try XCTUnwrap(GameSummary(catalog: Self.neverPacked(Self.b, "Beta")))), "没出过")
+    }
+
+    /// 导出弹窗读手机：先只列手机，再带 games: true 补每台装了什么
+    func testSheetReadsPhonesThenGames() async throws {
+        let runner = AndroidShotRunner()
+        let model = S2ArmLauncherModel(client: JobClient(environment: JobEnvironment(
+            privateRoot: root, resources: root, library: root.appendingPathComponent("lib").path, libraryId: "android-sheet"), runner: runner))
+        model.loadAndroidPhonesThenGames()
+        for _ in 0..<300 where runner.androidRequests.count < 2 { try? await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(runner.androidRequests.map { $0["games"] as? Bool ?? false }, [false, true])
     }
 
     /// 点安卓「更新这款」：一单只出安卓，连着唯一一台安卓手机就带上它（出好推过去）
@@ -153,7 +179,7 @@ import TestPixels
         defer { control.stop() }
         func post(_ id: String) async -> Int { await control.handle(ControlRequest(method: "POST", path: "/android-update", headers: [:], body: ["gameId": id])).code }
         let missing = await post("0100FFFF00000000"); XCTAssertEqual(missing, 400, "没有这款")
-        let upToDate = await post(Self.b); XCTAssertEqual(upToDate, 409, "无需更新：按钮是灰的，不做")
+        let upToDate = await post(Self.b); XCTAssertEqual(upToDate, 409, "无需更新：没有要更新的")
         let never = await post(Self.c); XCTAssertEqual(never, 409, "没出过安卓包：按钮不出，不做")
         XCTAssertTrue(runner.plans.isEmpty, "上面三次一单都没起")
         let games = control.state()["games"] as? [[String: Any]] ?? []

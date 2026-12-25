@@ -94,6 +94,12 @@ import SaveSync
         try await library(fixture, four)
         try await show("R01-01-home", fixture, size: wide, page)
         try await show("R01-07-home-narrow", fixture, size: narrow, page)
+        // 安卓包已是最新（这一款出过包、没有要更新的）：按钮照样能按，按下开导出弹窗
+        try await show("R01-X03-home-android", fixture, size: wide, act: { _ in
+            m.gamepad.focus("hero.android"); try await Task.sleep(for: .milliseconds(120)); m.gamepad.handle(.confirm)
+            try await waitForUI { m.deviceExport == DeviceExportRequest(kind: .android, gameID: "fixture") }
+            m.deviceExport = nil
+        }, page)
         m.updateHints = ["FIXTURE": ["hostAbi", "rewriter"]]
         try await show("R01-03-home-rebuild", fixture, size: wide, page)
         try await show("R01-03-home-rebuild-narrow", fixture, size: narrow, page)
@@ -214,7 +220,30 @@ import SaveSync
         connect()
         try await show("R03-X03-android", fixture) { AnyView(DeviceExportSheet(model: m, request: .init(kind: .android, gameID: "fixture"), refreshOnAppear: false)) }
         try await show("R03-X05-appletv", fixture) { AnyView(DeviceExportSheet(model: m, request: .init(kind: .appleTV, gameID: "fixture"), refreshOnAppear: false)) }
-        m.androidPhones = []; m.appleTVs = []; m.appleTVsLoaded = true
+        // 出过包：已是最新 / 有更新 / 没接手机又有更新
+        func packed(_ update: [String]) async throws {
+            try await library(fixture, [Self.game("fixture", "示例冒险", ["appleTvReady": true, "android": ["update": update]])])
+            try await waitForUI { m.games.first?.androidUpdate == update }
+        }
+        let on: (Bool?) -> [[String: Any]] = { same in same.map { [["gameId": "FIXTURE", "matchesLibrary": $0]] } ?? [] }
+        m.androidPhones = [["serial": "a1", "state": "device", "model": "Pixel Probe", "games": on(true)], ["serial": "a2", "state": "device", "model": "Galaxy S25", "games": on(nil)],
+                           ["serial": "a3", "state": "device", "model": "Xperia 1", "games": on(false)]]
+        let android = { AnyView(DeviceExportSheet(model: m, request: .init(kind: .android, gameID: "fixture"), refreshOnAppear: false)) }
+        try await packed([])
+        try await show("R03-X09-android-latest", fixture, android)
+        try await show("R03-X11-android-menu", fixture, act: { window in
+            fixture.navigation.focus("androidsheet.phone.pick"); fixture.navigation.handle(.confirm)
+            try await waitForUI { fixture.navigation.controlTargets(in: window).contains { $0.id == "dropdown.a3" } }
+        }, android)
+        m.androidPhoneChoice = "a3"
+        try await show("R03-X09-android-differs", fixture, android)
+        m.androidPhoneChoice = nil
+        try await packed(["game"])
+        try await show("R03-X10-android-stale", fixture, android)
+        m.androidPhones = []
+        try await show("R03-X10-android-stale-none", fixture, android)
+        try await packed([])
+        m.appleTVs = []; m.appleTVsLoaded = true
         try await show("R03-X04-android-none", fixture) { AnyView(DeviceExportSheet(model: m, request: .init(kind: .android, gameID: "fixture"), refreshOnAppear: false)) }
         try await show("R03-X06-appletv-none", fixture) { AnyView(DeviceExportSheet(model: m, request: .init(kind: .appleTV, gameID: "fixture"), refreshOnAppear: false)) }
         let login = { AnyView(AppleLoginSheet(model: m)) }

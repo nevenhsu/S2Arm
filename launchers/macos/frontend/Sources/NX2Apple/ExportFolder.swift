@@ -90,6 +90,18 @@ struct ExportCheckRow<Note: View, Trailing: View>: View {
     }
 }
 
+/// 勾选项名字下面的状态：小图标 + 一句话，同手机页每款的状态
+struct ExportStatusLine: View {
+    let text: String, symbol: String, color: Color
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if !symbol.isEmpty { Image(systemName: symbol).font(.system(size: LauncherTheme.IconSize.small, weight: .semibold)).accessibilityHidden(true) }
+            Text(text).launcherWrap()
+        }
+        .font(LauncherTheme.TypeStyle.captionStrong).foregroundStyle(color)
+    }
+}
+
 /// 「导出到文件夹」那一项：名字、现在的路径、「选择…」。选好就勾上并记住
 struct ExportFolderRow: View {
     @EnvironmentObject var loc: Localizer
@@ -98,12 +110,17 @@ struct ExportFolderRow: View {
     @Binding var folder: String?
     /// 没选过时放哪：作业层写成品的那个文件夹
     let home: String
+    /// 路径下面再写一行提醒（没接手机时，「会重新出包」写在这里）
+    var warning: String? = nil
     let id: String
     let set: (Bool) -> Void
 
     var body: some View {
         ExportCheckRow(title: loc.t(titleKey), on: on, id: id, toggle: { set(!on) }) {
-            ShortPath(ShortPath.parts(folder ?? home, cloud: loc.t("s2arm.path.icloud")))
+            VStack(alignment: .leading, spacing: 2) {
+                ShortPath(ShortPath.parts(folder ?? home, cloud: loc.t("s2arm.path.icloud")))
+                if let warning { ExportStatusLine(text: warning, symbol: "exclamationmark.triangle", color: LauncherPalette.warning) }
+            }
         } trailing: {
             Button(loc.t("exportsheet.folder.choose")) {
                 if let path = ExportFolder.pick(from: folder ?? home, prompt: loc.t("exportsheet.folder.panel")) { folder = path; set(true) }

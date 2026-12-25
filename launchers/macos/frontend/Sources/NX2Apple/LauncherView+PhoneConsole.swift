@@ -526,12 +526,8 @@ extension LauncherView {
     }
 
     private func consoleAndroidState(_ state: S2ArmLauncherModel.AndroidGameState) -> some View {
-        switch state {
-        case .same: return consoleState(loc.t("console.android.same"), symbol: "checkmark", color: LauncherPalette.ready)
-        case .changed: return consoleState(loc.t("console.android.changed"), symbol: "exclamationmark.triangle", color: LauncherPalette.warning)
-        case .present: return consoleState(sx("console.game.present"), symbol: "checkmark", color: LauncherPalette.ready)
-        case .notSent: return consoleState(loc.t("console.android.notSent"), symbol: "", color: LauncherTheme.Colors.secondary)
-        }
+        let look = state.look(loc)
+        return consoleState(look.text, symbol: look.symbol, color: look.color)
     }
 
     /// ⑥ 帮助：重看第一次的引导（欢迎页）、故障报修（同顶栏那颗：全局「上传给开发者」）

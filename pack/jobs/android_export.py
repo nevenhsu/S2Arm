@@ -10,8 +10,8 @@
   android         出这款的两件套 <游戏库>/Android/<程序号>/<名字>.s2arm + <名字>.img（格式同 iOS；pack/targets/android/adapter.build →
                   oneclick.sh / oneclick_win --target android），请求带 installSerial 就接着把两个文件推进那台手机上通用 S2Arm App 的
                   「放这里导入」文件夹并拉起 App（push_to_phone）。不再出、也不再装每款一个的 APK。
-                  带 installSerial 时，上次出的两件套还在、输入（选中原件 / 出包版本 / 预编引擎 / S 级优化 / 横图）与记录（交付文件夹 .android_export.json）
-                  逐项相同、两个文件大小与修改时间没变 → 只推送，结果带 reused=True
+                  上次出的两件套还在、输入（选中原件 / 出包版本 / 预编引擎 / S 级优化 / 横图）与记录（交付文件夹 .android_export.json）
+                  逐项相同、两个文件大小与修改时间没变 → 不重出：带 installSerial 只推送，不带就直接交回那两个文件，结果带 reused=True
 通用 App（org.s2arm.android）随发版单独出、发版钥签；玩家电脑不需要 Gradle / NDK / JDK。直连描述符要的通用 App 编译器身份随引擎发
 （<引擎>/Binaries/Android/engine/identity.json，android/tools/engine_template.py 产出）；引擎里没带就由 package.py 从已提交源码现算（开发树）。
 
@@ -986,15 +986,15 @@ def build_job(c):
     import milestones as ms
     gid = c.r.get("gameId") or ""
     size_gb = _size_gb(c, gid)
-    if serial:   # 「推到手机」：上次出的两件套还在、和游戏库这一款现在的输入对得上，就只推送，不整单重出（12-04）
-        done = reusable(c, inputs)
-        if done:
-            print(f"[s2a] 两件套和上次出包时的输入一致、文件没动过，只推送：{done['s2arm']}", file=sys.stderr, flush=True)  # 非玩家句
+    done = reusable(c, inputs)   # 上次出的两件套还在、和游戏库这一款现在的输入对得上：不整单重出（12-04）
+    if done:
+        print(f"[s2a] 两件套和上次出包时的输入一致、文件没动过，不重出：{done['s2arm']}", file=sys.stderr, flush=True)  # 非玩家句
+        if serial:
             ms.plan(c, size_gb, "android_repush")
             ms.enter(c, "push")
             _push(c, serial, done)
             ms.record(c, size_gb, gameId=gid)
-            return dict(done, installedSerial=serial, reused=True)
+        return dict(done, installedSerial=serial, reused=True)   # 不推：文件现成，没有哪一步要计时
     ms.plan(c, size_gb, "android_push" if serial else "android_dual")
     ms.enter(c, "unpack")
     lines = ms.OneclickLines(c, Path(c.library) / "Android" / gid / "roots", "android")   # 一键出包逐行输出 → 里程碑（同打 iPhone 包；产物根在交付文件夹的 roots/）
@@ -1167,11 +1167,12 @@ def reusable(c, inputs):
 
 def catalog_status(c, game, shared):
     """游戏库目录里这款的安卓状态（12-05，0.7.2 两端库卡「已出安卓包」标记与「更新这款」用；作业层算一处，两端只读）：
-    没出过、记录不在或两件套被删 / 动过 → None；否则 {s2arm, img, folder, packedBy, at, update}。
+    没出过、记录不在或两件套被删 / 动过 → None；否则 {s2arm, img, folder, packedBy, at, update, sgrade, bannerChanged}。
     update = 和上次出包比变了的输入：game（选中的原件 / 更新版本）、launcher（两件套格式版本 PACK_FORMAT 升了；只换启动器版本不算，#3458）、
     engine（预编引擎的翻译闭包或离线 Vulkan 库指纹变了；identity.json 里每编一次就变的构建号不算）；空 = 不用重出。
     shared 是 shared_inputs(c)（读库时各款共用，只算一次）；取不到 → 不判 launcher / engine。
-    S 级优化开关、商店横图不进 update：前者是玩家每次出包时选的，后者不影响能不能玩（「推到手机」复用仍按 export_inputs 全量比）"""
+    S 级优化开关、商店横图不进 update：前者是玩家每次出包时选的，后者不影响能不能玩。但复用按 export_inputs 全量比，这两样变了下次导出会重出，
+    所以另给 sgrade（上次出包时开没开，记录里没有 → None）和 bannerChanged，界面在导出前说明"""
     try:
         import json
         folder = Path(c.library) / "Android" / game["id"].upper()
@@ -1191,7 +1192,17 @@ def catalog_status(c, game, shared):
     if shared and old.get("engine") != shared["engine"]:
         update.append("engine")
     return dict(s2arm=str(s2arm), img=str(img), folder=str(folder), packedBy=inputs.get("packedBy") or {},
-                at=rec["s2arm"][2] // 1_000_000_000, update=update)
+                at=rec["s2arm"][2] // 1_000_000_000, update=update, sgrade=inputs.get("sgrade"),
+                bannerChanged="banner" in inputs and _banner_now(c, game["id"]) != inputs["banner"])
+
+
+def _banner_now(c, gid):
+    """这款现在的商店横图 [大小, 修改时间]，没有 → None（同 export_inputs 的 banner；只看本机文件，不联网）"""
+    try:
+        st = os.stat(layout.find_game(c, gid) / "banner.jpg")
+        return [st.st_size, st.st_mtime_ns]
+    except Exception:   # 没有横图 / 没有这款的文件夹；读不到也不能让整个游戏库列不出来
+        return None
 
 
 def _push(c, serial, result):

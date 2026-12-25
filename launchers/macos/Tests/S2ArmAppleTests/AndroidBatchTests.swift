@@ -35,12 +35,6 @@ import TestPixels
         model.openBatch(["0100AAAA00000000", "0100BBBB00000000"])
         XCTAssertEqual(model.batchDraft.map(\.android), [true, true], "出包页勾了安卓：清单默认跟着勾")
         XCTAssertEqual(model.batchDraft.map(\.platforms), [["android"], ["android"]], "批次条目带 android")
-        model.batchToggleAll("android")
-        XCTAssertEqual(model.batchDraft.map(\.android), [false, false], "「全选 安卓」已全勾时全取消")
-        XCTAssertEqual(model.batchDraft.map(\.mac), [false, false], "「全选 安卓」不动 Mac")
-        model.batchToggleAll("android")
-        XCTAssertEqual(model.batchDraft.map(\.android), [true, true])
-
         model.batchAndroidSerial = nil
         XCTAssertEqual(model.batchPlan() as NSDictionary, ["source": "batch"] as NSDictionary, "没选手机：只出两个文件，计划不带手机")
         model.batchAndroidSerial = "R5CT00PROBE"

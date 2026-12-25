@@ -110,7 +110,7 @@ extension S2ArmLauncherModel {
         return ready.count == 1 ? ready[0]["serial"] as? String : nil
     }
 
-    /// 详情区安卓「更新这款」（同 iOS updateButton 三态）：没出过安卓包、或安卓出包关着 → 不出；出过、catalog android.update 空 → 灰「无需更新」；有 → 主色 + 原因
+    /// 详情区安卓按钮的状态：没出过安卓包、或安卓出包关着 → 不出；出过、catalog android.update 空 → 已是最新（照样能点，换一台手机再传）；有 → 加橙点
     func androidUpdateButton(_ game: GameSummary) -> UpdateButtonState {
         guard androidEnabled, game.androidReady else { return .hidden }
         return game.androidUpdate.isEmpty ? .upToDate : .update(game.androidUpdate)
@@ -131,12 +131,27 @@ extension S2ArmLauncherModel {
         }
     }
 
-    /// android.update 的原因码 → 共享文案键（六种语言）；不认识的码不写句子（按钮照样主色：作业层说要重出就是要重出）
-    static func androidUpdateReasonKey(_ code: String) -> String? {
-        ["game", "launcher", "engine"].contains(code) ? "android.update.reason." + code : nil
+    /// android.update 的原因码里写给玩家看的那一项（只写第一项；文案键 home.android.tip.* / androidsheet.stale.*）；不认识的码不写句子
+    static func androidStaleCode(_ codes: [String]) -> String? { codes.first { ["game", "launcher", "engine"].contains($0) } }
+
+    /// 这次导出会不会重新出包、为什么：游戏或 S2Arm 变了按上面的码；都没变、但 S 级优化开关或横图和上次出包时不同 → settings；nil = 沿用现成的包
+    func androidStale(_ game: GameSummary) -> String? {
+        guard game.androidReady else { return nil }
+        if !game.androidUpdate.isEmpty { return Self.androidStaleCode(game.androidUpdate) }
+        return game.androidBannerChanged || (game.androidSgrade.map { $0 != sgradeOn(game.id) } ?? false) ? "settings" : nil
     }
 
-    /// 出这款的安卓包、有手机就推过去：游戏页安卓「更新这款」、导出确认页「出安卓包」、控制口 /android-update 都走这一个（不各写一份）。
+    /// 导出弹窗读手机：先列出手机，再补上每台装了哪些游戏（那一步要逐台读，慢）。不随弹窗关掉而取消——取消会当成读失败、清空手机列表
+    func loadAndroidPhonesThenGames() {
+        backgroundReads += 1
+        Task { @MainActor [weak self] in
+            await self?.refreshAndroidPhones()
+            if self?.androidPhones.contains(where: Self.androidUsable) == true { await self?.refreshAndroidPhones(games: true) }
+            self?.backgroundReads -= 1
+        }
+    }
+
+    /// 出这款的安卓包、有手机就推过去：导出弹窗、控制口 /android-update 都走这一个（不各写一份）。
     ///   推不推按点下时现读的手机列表定（不读已装游戏，秒回）：不先读的话，刚打开启动器、开机那次带已装游戏的读取还没回来时点，
     ///   列表是空的，只出包不推（12-05 实测）。推给哪台照旧按 androidPhone（出包页选过就按选的，选「不装」就只出包）。
     ///   send = false：玩家在导出弹窗里没勾「传到手机」；folder：出好的两个文件再放一份到这个文件夹。

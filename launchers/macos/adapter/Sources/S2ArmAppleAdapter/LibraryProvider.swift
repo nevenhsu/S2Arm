@@ -112,6 +112,10 @@ public struct GameSummary: Identifiable, Equatable {
     public var androidReady = false
     /// 安卓包和上次出包比变了的输入（catalog android.update：game / launcher / engine；空 = 不用重出）：详情区安卓「更新这款」；没出过 / 旧作业层 → []
     public var androidUpdate: [String] = []
+    /// 上次出安卓包时 S 级优化开没开（catalog android.sgrade）；没出过 / 旧作业层 → nil
+    public var androidSgrade: Bool? = nil
+    /// 商店横图和上次出安卓包时不同（catalog android.bannerChanged）：下次导出会重新出包
+    public var androidBannerChanged = false
     /// 「导出自签包」能直接导出：iPhone 包就绪且是单一 IMG 资源包（catalog iphoneExportable）；不能就先重出 iPhone 包再导出
     public var iphoneExportable = false
     /// 设备记录里装在某台手机上（catalog onPhone）：删除确认框多写一句「下次往这台手机装游戏时，手机上的这款会打不开」
@@ -168,7 +172,10 @@ public struct GameSummary: Identifiable, Equatable {
         self.iphoneExportable = g["iphoneExportable"] as? Bool ?? false
         self.appleTvReady = g["appleTvReady"] as? Bool ?? false
         self.androidReady = g["androidReady"] as? Bool ?? false
-        self.androidUpdate = (g["android"] as? [String: Any])?["update"] as? [String] ?? []
+        let android = g["android"] as? [String: Any]
+        self.androidUpdate = android?["update"] as? [String] ?? []
+        self.androidSgrade = android?["sgrade"] as? Bool
+        self.androidBannerChanged = android?["bannerChanged"] as? Bool ?? false
         self.onPhone = g["onPhone"] as? Bool ?? false
         self.sgrade = g["sgrade"] as? Bool ?? false
         self.sgradeIncomplete = g["sgradeIncomplete"] as? Bool ?? false
