@@ -1581,7 +1581,7 @@
   "s2arm.import.none.many": "{0} 本すべてに問題があるため、読み込めません",
   "s2arm.import.needsKeys": "キーなし",
   "s2arm.import.unchecked": "まだ確認していません",
-  "s2arm.import.keysFirst": "ファイルを選ぶと、キーがないゲームを確認します",
+  "s2arm.import.keysFirst": "キーを追加すると、自動でもう一度確認します",
   "s2arm.import.keysMissingOne": "キーがないゲームが 1 本あります",
   "s2arm.import.keysMissingMany": "キーがないゲームが {0} 本あります",
   "s2arm.nav.library": "ライブラリ",

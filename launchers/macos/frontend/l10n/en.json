@@ -1581,7 +1581,7 @@
   "s2arm.import.none.many": "All {0} games have problems and can’t be imported",
   "s2arm.import.needsKeys": "Keys missing",
   "s2arm.import.unchecked": "Not checked yet",
-  "s2arm.import.keysFirst": "Games missing keys are checked after you choose the file",
+  "s2arm.import.keysFirst": "Games are checked again automatically once keys are added",
   "s2arm.import.keysMissingOne": "1 game is missing keys",
   "s2arm.import.keysMissingMany": "{0} games are missing keys",
   "s2arm.nav.library": "Library",

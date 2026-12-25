@@ -1581,7 +1581,7 @@
   "s2arm.import.none.many": "Les {0} jeux posent problème et ne peuvent pas être importés",
   "s2arm.import.needsKeys": "Clés manquantes",
   "s2arm.import.unchecked": "Pas encore vérifié",
-  "s2arm.import.keysFirst": "Les jeux sans clés sont vérifiés une fois le fichier choisi",
+  "s2arm.import.keysFirst": "Une fois les clés ajoutées, la vérification reprend automatiquement",
   "s2arm.import.keysMissingOne": "Il manque les clés de 1 jeu",
   "s2arm.import.keysMissingMany": "Il manque les clés de {0} jeux",
   "s2arm.nav.library": "Bibliothèque",

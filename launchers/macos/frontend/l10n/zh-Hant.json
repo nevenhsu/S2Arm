@@ -1584,7 +1584,7 @@
   "s2arm.import.none.many": "{0} 款遊戲都有問題，無法匯入",
   "s2arm.import.needsKeys": "缺金鑰",
   "s2arm.import.unchecked": "還沒檢查",
-  "s2arm.import.keysFirst": "缺金鑰的遊戲選好後才檢查",
+  "s2arm.import.keysFirst": "加入金鑰後，會自動重新檢查",
   "s2arm.import.keysMissingOne": "1 款遊戲缺金鑰",
   "s2arm.import.keysMissingMany": "{0} 款遊戲缺金鑰",
   "s2arm.nav.library": "遊戲庫",

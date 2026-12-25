@@ -1582,7 +1582,7 @@
   "s2arm.import.none.many": "{0} 款游戏都有问题，无法导入",
   "s2arm.import.needsKeys": "缺密钥",
   "s2arm.import.unchecked": "还没检查",
-  "s2arm.import.keysFirst": "缺密钥的游戏选好后才检查",
+  "s2arm.import.keysFirst": "加入密钥后，会自动重新检查",
   "s2arm.import.keysMissingOne": "1 款游戏缺密钥",
   "s2arm.import.keysMissingMany": "{0} 款游戏缺密钥",
   "s2arm.nav.library": "游戏库",
