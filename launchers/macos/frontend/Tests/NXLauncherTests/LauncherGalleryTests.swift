@@ -1,0 +1,567 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 S2Arm contributors
+import AppKit
+import SwiftUI
+import XCTest
+import TestPixels
+import NXCore
+import NXLauncher
+import NXModel
+import SaveSync
+@testable import S2ArmAppleAdapter
+@testable import NX2AppleUI
+
+/// 各画面 × 六种语言：控件都在画面里、手柄能走到的都登记上。设了 S2A_SETTINGS_SHOTS 就把每张存成 PNG，和设计稿对照用。
+///   S2A_GALLERY_LANGS=zh-Hant,en 只出这几种语言；S2A_GALLERY_ONLY=R05 只出名字以它开头的画面
+@MainActor final class LauncherGalleryTests: XCTestCase {
+    override func setUp() async throws { DriftingGlow.frozenTime = 0 }
+    override func tearDown() async throws { DriftingGlow.frozenTime = nil }
+
+    private var languages: [Lang] {
+        let picked = ProcessInfo.processInfo.environment["S2A_GALLERY_LANGS"]?.split(separator: ",").map(String.init)
+        return Lang.all.filter { picked?.contains($0.code) ?? true }
+    }
+
+    /// 出一张：真窗口（不上屏）、关动画、深色，等布局稳定后量控件，再存图
+    private func show(_ name: String, _ fixture: SettingsFixture, size: CGSize? = nil, popover: Bool = false, act: ((NSWindow) async throws -> Void)? = nil, _ page: () -> AnyView) async throws {
+        if let only = ProcessInfo.processInfo.environment["S2A_GALLERY_ONLY"], !name.hasPrefix(only) { return }
+        _ = NSApplication.shared
+        for language in languages {
+            var content = page()
+            if let size { content = AnyView(content.frame(width: size.width, height: size.height)) }
+            let host = NSHostingView(rootView: content.environmentObject(Localizer(language))
+                .environment(\.padControls, fixture.navigation).environment(\.colorScheme, .dark)
+                .transaction { $0.disablesAnimations = true; $0.animation = nil })
+            host.appearance = NSAppearance(named: .darkAqua)
+            let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: 80, y: 80), size: size ?? host.fittingSize),
+                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            UIStage.show(window)
+            fixture.navigation.source.controllers = { [] }
+            fixture.navigation.attach(window)
+            for _ in 0..<4 { try await settledUI(window, fixture.navigation, fixture.model.gamepad); try await Task.sleep(for: .milliseconds(30)) }
+            if let act { try await act(window); try await settledUI(window, fixture.navigation, fixture.model.gamepad); try await Task.sleep(for: .milliseconds(60)) }
+            let bounds = window.convertToScreen(host.bounds).insetBy(dx: -1, dy: -1)
+            for target in fixture.navigation.controlTargets(in: window) + fixture.model.gamepad.controlTargets(in: window) {
+                XCTAssertTrue(bounds.minX <= target.frame.minX && target.frame.maxX <= bounds.maxX, "\(name)/\(language.code)：控件横向超出画面 \(target.id) \(target.frame) vs \(bounds)")
+            }
+            if let output = ProcessInfo.processInfo.environment["S2A_SETTINGS_SHOTS"] {
+                // 弹出的菜单是另一扇窗：存它的内容，不存底下那页
+                let shot = popover ? NSApp.windows.last { $0 !== window && $0.isVisible && $0.parent === window }?.contentView ?? host : host
+                let bitmap = try XCTUnwrap(TestPixels.render(shot))
+                try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: output).appendingPathComponent("\(name)@\(language.code).png"))
+            }
+            fixture.navigation.detach()
+            window.close()
+        }
+    }
+
+    static let cert: [String: Any] = ["entry": "a", "certSha1": "00", "teamName": "Example Studio", "teamId": "ABCDE12345", "certName": "Example", "certExpires": "2027-08-14",
+        "profileName": "Example Profile", "profileExpires": "2027-08-14", "bundleId": "org.example.s2arm", "deviceCount": 3, "deviceListed": true]
+
+    static func game(_ id: String = "fixture", _ name: String = "示例冒险", _ extra: [String: Any] = [:]) -> [String: Any] {
+        ["id": id, "name": name, "display": "1.0.0", "ready": true, "needsPreparation": false, "missing": [], "iphoneReady": true, "androidReady": true, "buildable": true, "sgrade": true,
+         "playtime": ["seconds": 64800, "lastPlayed": Date().timeIntervalSince1970 - 86400],
+         "sizes": ["measured": true, "sources": 0, "categories": ["resources": 6_200_000_000, "programs": 5_800_000_000, "playerData": 12_000_000, "cache": 840_000_000]]].merging(extra) { $1 }
+    }
+    /// 游戏库换成这几款，读完再出图
+    func library(_ fixture: SettingsFixture, _ games: [[String: Any]]) async throws {
+        fixture.runner.overrides["catalog"] = ["keys": ["ready": true], "games": games]
+        fixture.model.refresh()
+        try await waitForUI { !fixture.model.loading && fixture.model.games.count == games.count }
+        fixture.model.selectedID = games.first?["id"] as? String
+    }
+
+    func testHomePagesFitInEveryLanguage() async throws {
+        let fixture = try SettingsFixture()
+        defer { fixture.remove() }
+        let m = fixture.model, wide = CGSize(width: 1440, height: 900), narrow = CGSize(width: 800, height: 680)
+        let page = { AnyView(LauncherView(model: m, brand: "S2ARM")) }
+        let four = [Self.game(), Self.game("fixture-1", "示例赛车", ["androidReady": false]), Self.game("fixture-2", "示例派对"), Self.game("fixture-3", "这是一个名字特别特别长、用来检查标题会不会挤出画面的示例游戏完整典藏版")]
+        try await library(fixture, four)
+        try await show("R01-01-home", fixture, size: wide, page)
+        try await show("R01-07-home-narrow", fixture, size: narrow, page)
+        m.updateHints = ["FIXTURE": ["hostAbi", "rewriter"]]
+        try await show("R01-03-home-rebuild", fixture, size: wide, page)
+        try await show("R01-03-home-rebuild-narrow", fixture, size: narrow, page)
+        m.updateHints = ["FIXTURE": ["rewriter"]]
+        try await show("R01-03-home-update", fixture, size: wide, page)
+        m.updateHints = [:]
+        m.home.search = "未知游戏"
+        try await show("R01-X01-home-no-match", fixture, size: wide, page)
+        m.home.search = ""
+        try await library(fixture, [Self.game("fixture", "示例冒险", ["ready": false, "iphoneReady": false, "androidReady": false, "needsPreparation": true])])
+        m.home.group = .ready
+        try await show("R01-06-home-empty-group", fixture, size: wide, page)
+        m.home.group = .all
+        try await library(fixture, [Self.game()])
+        try await show("R01-09-more-menu", fixture, size: wide, popover: true, act: { _ in m.gamepad.focus("hero.more"); m.gamepad.handle(.confirm) }, page)
+    }
+
+    func testPhoneConsoleFitsInEveryLanguage() async throws {
+        let fixture = try SettingsFixture()
+        defer { fixture.remove() }
+        let m = fixture.model, wide = CGSize(width: 1440, height: 900), narrow = CGSize(width: 800, height: 900)
+        let page = { AnyView(LauncherView(model: m, brand: "S2ARM")) }
+        let ids = ["fixture", "fixture-1", "fixture-2", "fixture-3"]
+        try await library(fixture, [Self.game("fixture", "示例冒险：名字很长的测试游戏"), Self.game("fixture-1", "示例赛车"), Self.game("fixture-2", "示例游戏三"), Self.game("fixture-3", "示例游戏四")])
+        func phone(_ states: [PhoneOverview.GameState], candidates: [PhoneOverview.Candidate] = [], choice: Bool = false, by: PhoneOverview.InstalledBy = .launcher, actions: [String] = ["handOverIdentity"]) -> PhoneOverview {
+            PhoneOverview(phones: [.init(device: "D1", name: "我的 iPhone 17 Pro Max", installed: true, shellCurrent: true, bundleId: "io.s2arm.games.teamfixa", signedAt: nil, free: true,
+                expiresAtEstimate: Date().addingTimeInterval(5 * 86400 - 60), online: .some("usb"), lastSeen: nil, signMode: .appleId,
+                games: zip(ids, states).map { .init(gameId: $0.uppercased(), state: $1, reasons: $1 == .suggested ? ["rewriter"] : [], dataOnComputer: true) }, installedBy: by, actions: actions, needsChoice: choice, candidates: candidates)])
+        }
+        let two: [PhoneOverview.Candidate] = [.init(bundleId: "io.s2arm.games.teamfixa", team: "TEAMFIXA", byThisLauncher: true, identityTeam: "TEAMFIXA"),
+                                              .init(bundleId: "com.altstore.s2arm.TEAMFIXB", team: "TEAMFIXB", byThisLauncher: false, identityTeam: nil)]
+        func console(_ name: String, _ size: CGSize, _ overview: PhoneOverview, picked: Set<String> = [], android: [[String: Any]] = [], open: Bool = false) async throws {
+            try await show(name, fixture, size: size, act: { window in   // 首页一出来焦点会回到游戏卡，出来后再选总控台
+                m.selectedID = S2ArmLauncherModel.consoleID
+                m.gamepad.focus("card." + S2ArmLauncherModel.consoleID)
+                try await Task.sleep(for: .milliseconds(120))
+                m.phoneOverview = overview; m.consoleSelection = picked; m.consoleAndroidSelection = picked; m.androidPhones = android
+                try await Task.sleep(for: .milliseconds(120))
+                XCTAssertTrue(m.consoleSelected)
+                // 手柄走得到：页顶切换手机和刷新（没连过手机的介绍页没有页顶）
+                try await settledUI(window, fixture.navigation, m.gamepad)
+                let reach = Set(m.gamepad.controlTargets(in: window).map(\.id))
+                if !overview.phones.isEmpty || !android.isEmpty { XCTAssertTrue(reach.isSuperset(of: ["console.phonePicker", "console.refresh"]), "\(name)：\(reach)") }
+                if open {
+                    m.gamepad.focus("console.phonePicker"); m.gamepad.handle(.confirm); try await Task.sleep(for: .milliseconds(200))
+                    XCTAssertTrue(m.gamepad.controlTargets(in: window).contains { $0.id.hasPrefix("dropdown.") }, "\(name)：手柄按 A 打不开切换单")
+                }
+            }, page)
+        }
+        let latest = phone([.latest, .latest, .latest, .latest]), choose = phone([.suggested, .suggested, .notPushed, .needsData], candidates: two, choice: true, actions: [])
+        let external = phone([.suggested, .latest, .notPushed, .needsData], by: .external, actions: ["exportShellIpa", "pushS2arm", "exportS2arm", "handOverIdentity"])
+        try await console("R02-03-console-intro", wide, PhoneOverview(phones: []))
+        try await console("R02-01-console", wide, latest)
+        try await console("R02-05-console-narrow", narrow, latest)
+        try await console("R02-02-console-choose", wide, choose)
+        try await console("R02-02-console-choose-narrow", narrow, choose)
+        try await console("R02-02-console-external", wide, external, picked: ["FIXTURE", "FIXTURE-2"])
+        try await console("R02-02-console-external-narrow", narrow, external, picked: ["FIXTURE", "FIXTURE-2"])
+        let pixel: [String: Any] = ["serial": "A1", "state": "device", "model": "Pixel 9 Pro", "games": [["gameId": "fixture", "matchesLibrary": true], ["gameId": "fixture-1", "matchesLibrary": false]]]
+        let locked: [String: Any] = ["serial": "A2", "state": "unauthorized", "model": "Galaxy S25 Ultra"], none = PhoneOverview(phones: [])
+        try await console("R02-X02-console-android", wide, none, picked: ["FIXTURE", "FIXTURE-1"], android: [pixel])
+        try await console("R02-X02-console-android-narrow", narrow, none, picked: ["FIXTURE", "FIXTURE-1"], android: [pixel])
+        try await console("R02-X02-console-android-waiting", narrow, none, android: [locked])
+        try await console("R02-X02-console-switch-android", wide, none, android: [pixel, locked], open: true)
+        try await console("R02-04-console-switch", wide, latest, android: [pixel, locked], open: true)
+        try await console("R02-X03-console-help", CGSize(width: 1440, height: 1200), latest)
+    }
+
+    static func device(_ id: String, _ name: String, installed: Bool = true, by: PhoneOverview.InstalledBy = .launcher) -> PhoneOverview.Phone {
+        .init(device: id, name: name, installed: installed, shellCurrent: true, bundleId: "io.s2arm.games.teamfixa", signedAt: nil, free: true, expiresAtEstimate: nil, online: .some("usb"),
+              lastSeen: nil, signMode: .appleId, games: [], installedBy: by, actions: [], needsChoice: false, candidates: [])
+    }
+
+    func testExportPagesFitInEveryLanguage() async throws {
+        let fixture = try SettingsFixture()
+        defer { fixture.remove() }
+        let m = fixture.model, wide = CGSize(width: 1440, height: 900), narrow = CGSize(width: 800, height: 680)
+        let page = { AnyView(LauncherView(model: m, brand: "S2ARM")) }
+        fixture.runner.overrides["patchMatch"] = ["build": "ABCD", "exact": ["fps": 1, "res": 1], "others": [], "ownWiden": false]
+        try await library(fixture, [Self.game("fixture", "示例冒险", ["appleTvReady": true])])
+        fixture.runner.overrides["androidDevices"] = ["enabled": true, "devices": [["serial": "A1", "state": "device", "model": "Pixel 9"]]]
+        fixture.runner.overrides["tvDevices"] = ["devices": [["id": "T1", "name": "客厅的 Apple TV", "online": true], ["id": "T2", "name": "卧室", "online": false]]]
+        let connect = {
+            m.androidPhones = [["serial": "A1", "state": "device", "model": "Pixel 9"]]
+            m.appleTVs = [["id": "T1", "name": "客厅的 Apple TV", "online": true], ["id": "T2", "name": "卧室", "online": false]]
+        }
+        func choose(_ ids: [String]) { for p in ExportPlatform.allCases where m.exportTargets.contains(p) != ids.contains(p.rawValue) { m.toggleExport(p) } }
+        m.exportFor = "fixture"
+        choose(["mac", "ios"])
+        try await show("R03-01-export", fixture, size: wide, page)
+        choose(["mac", "ios", "android", "tvos"])
+        try await show("R03-02-export-all", fixture, size: CGSize(width: 1440, height: 1300), page)
+        try await show("R03-03-export-narrow", fixture, size: narrow, page)
+        choose([])
+        fixture.runner.overrides["patchMatch"] = ["build": "", "exact": [:], "others": [["version": "1.1.0", "cats": ["fps", "gfx"]]], "ownWiden": false]
+        try await show("R03-X07-export-none", fixture, size: wide, page)
+        m.exportFor = nil
+
+        func sheet(_ name: String, sign: String, layout: String, picked: Set<String> = []) async throws {
+            try await show(name, fixture) { AnyView(ExportSheetView(model: m, request: ExportSheetRequest(gameID: "fixture"), refreshOnAppear: false, sign: sign, layout: layout, picked: picked)) }
+        }
+        let info: [String: Any] = ["mode": "device", "signMode": "appleId", "signChoice": "appleId", "layout": "standalone", "recommend": "standalone", "recommendWhy": "distribution",
+                                   "standaloneHints": ["appleId": "appleId", "devCert": "explicit", "none": "external"]]
+        m.installMode = InstallModeInfo(result: info)
+        m.appleAccount = AppleAccount(account: "player@example.com")
+        m.exportPhones = [Self.device("P1", "我的 iPhone"), Self.device("P2", "iPad", installed: false)]
+        try await sheet("R03-04-sheet-appleid", sign: "appleId", layout: "standalone", picked: ["P1"])
+        try await sheet("R03-05-sheet-cert", sign: "devCert", layout: "standalone")
+        try await sheet("R03-06-sheet-selfsign", sign: "none", layout: "shell")
+        m.exportPhones = []; m.appleAccount = AppleAccount()
+        try await sheet("R03-X02-sheet-nodevice", sign: "appleId", layout: "shell")
+        connect()
+        try await show("R03-X03-android", fixture) { AnyView(DeviceExportSheet(model: m, request: .init(kind: .android, gameID: "fixture"), refreshOnAppear: false)) }
+        try await show("R03-X05-appletv", fixture) { AnyView(DeviceExportSheet(model: m, request: .init(kind: .appleTV, gameID: "fixture"), refreshOnAppear: false)) }
+        m.androidPhones = []; m.appleTVs = []; m.appleTVsLoaded = true
+        try await show("R03-X04-android-none", fixture) { AnyView(DeviceExportSheet(model: m, request: .init(kind: .android, gameID: "fixture"), refreshOnAppear: false)) }
+        try await show("R03-X06-appletv-none", fixture) { AnyView(DeviceExportSheet(model: m, request: .init(kind: .appleTV, gameID: "fixture"), refreshOnAppear: false)) }
+        let login = { AnyView(AppleLoginSheet(model: m)) }
+        m.appleLoginPhase = .idle
+        try await show("R03-08-login", fixture, login)
+        m.appleLoginPhase = .needCode(AppleLoginPrompt(taskId: "t", canSms: true))
+        try await show("R03-09-login-code", fixture, login)
+        m.appleAccount = AppleAccount(account: "player@example.com")
+        m.appleLoginReason = "expired"; m.appleLoginPhase = .idle
+        try await show("R03-10-login-expired", fixture, login)
+        m.appleLoginReason = nil; m.appleLoginFailureCode = "apple_id_wrong"; m.appleLoginPhase = .failed(message: "x", suggestion: "")
+        try await show("R03-X01-login-wrong", fixture, login)
+    }
+
+    /// 走到第 done 步的进度：事件和作业层发的同一套字段
+    static func progress(_ stages: [String], count: Int, overall: Double, keychain: Bool = false) -> JobProgress {
+        var p = JobProgress()
+        for (k, name) in stages.enumerated() {
+            p.ingest(EngineEvent(ev: "stage", t: Double(k), code: nil, severity: .info,
+                                 fields: ["stage": name, "stageIndex": k + 1, "stageCount": count, "overall": overall, "keychainPrompt": keychain && k == stages.count - 1]))
+        }
+        return p
+    }
+
+    func testJobPagesFitInEveryLanguage() async throws {
+        let fixture = try SettingsFixture()
+        defer { fixture.remove() }
+        let m = fixture.model, wide = CGSize(width: 1440, height: 900), narrow = CGSize(width: 800, height: 680)
+        try await library(fixture, [Self.game("fixture", "示例冒险", ["appleTvReady": true])])
+        let ended = Date(), log = ["09:41 准备", "09:42 下载"]
+        func play(_ name: String, _ size: CGSize, _ s: JobSession) async throws {
+            m.playSession = s
+            try await show(name, fixture, size: size) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
+            m.playSession = nil
+        }
+        func main(_ name: String, _ size: CGSize, _ s: JobSession) async throws {
+            m.session = s; m.sessionHidden = false
+            try await show(name, fixture, size: size) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
+            m.session = nil
+        }
+        try await play("R04-01-playing", wide, JobSession(kind: .play, gameID: "fixture", name: "示例冒险", stage: "游戏运行中", gameStarted: ended, stages: ["校验运行文件", "游戏运行中"]))
+        try await play("R04-02-ended", wide, JobSession(kind: .play, gameID: "fixture", name: "示例冒险", phase: .finished(.completed), ended: ended, gameStarted: ended.addingTimeInterval(-2520), playedBefore: 60000))
+        try await play("R04-02-play-failed", narrow, JobSession(kind: .play, gameID: "fixture", name: "示例冒险", phase: .finished(.failed), message: "x", failureCode: "disk_full", suggestion: "清出空间后重试"))
+        let tools = Self.progress(["下载"], count: 2, overall: 0.5)
+        try await main("R04-05-metal", wide, JobSession(kind: .downloadMetal, gameID: nil, name: "Metal 工具链", stage: "下载", log: log, progress: tools, stages: ["下载"]))
+        try await main("R04-05-metal-done", wide, JobSession(kind: .downloadMetal, gameID: nil, name: "Metal 工具链", phase: .finished(.completed), log: log, ended: ended))
+        try await main("R04-05-metal-failed", narrow, JobSession(kind: .downloadIosPlatform, gameID: nil, name: "iOS 平台组件", phase: .finished(.failed), message: "存放游戏库的磁盘满了", log: log, failureCode: "disk_full", suggestion: "清出空间后重试", ended: ended))
+
+        func export(_ name: String, _ size: CGSize, _ run: ExportRun, _ phase: JobSession.Phase, _ progress: JobProgress = JobProgress(), log: [String] = []) async throws {
+            try await main(name, size, JobSession(kind: .export, gameID: "fixture", name: "示例冒险", phase: phase, log: log, progress: progress, export: run, started: ended.addingTimeInterval(-728), ended: ended))
+        }
+        let packing = Self.progress(["一键出包：翻译程序、预编着色器"], count: 1, overall: 0.37)
+        try await export("R04-04-exporting", wide, ExportRun(platforms: [.ios]), .running, packing, log: log)
+        try await export("R04-04-exporting-narrow", narrow, ExportRun(platforms: [.mac, .ios, .android, .tvos]), .running, packing, log: log)
+        func done(_ ps: [ExportPlatform], _ outcome: ExportRun.Outcome) -> ExportRun { var r = ExportRun(platforms: ps); for p in ps { r.outcomes[p] = outcome }; return r }
+        let ok = ExportRun.Outcome(state: .completed, output: "/tmp/out", appBytes: 48_000_000, packBytes: 11_200_000_000, seconds: 90)
+        try await export("R04-06-done-ios", wide, done([.ios], ok), .finished(.completed))
+        try await export("R04-X01-done-tv", wide, done([.tvos], ok), .finished(.completed))
+        try await export("R04-06-done-all-narrow", narrow, done([.mac, .ios, .tvos], ok), .finished(.completed))
+        let full = ExportRun.Outcome(state: .failed, message: "存放游戏库的磁盘满了", code: "disk_full", suggestion: "清出空间后重试")
+        try await export("R04-07-failed", wide, done([.ios], full), .finished(.failed))
+        try await export("R04-07-failed-narrow", narrow, done([.ios], full), .finished(.failed))
+        try await export("R04-08-cancelled", wide, ExportRun(platforms: [.ios]), .finished(.cancelled))
+        var android = ok; android.s2arm = "/tmp/a/x.s2arm"; android.img = "/tmp/a/x.img"; android.folder = "/Users/me/S2Arm/Android/0100AAAA00000000"; android.packBytes = nil
+        try await export("R04-09-android", wide, done([.android], android), .finished(.completed))
+        var unsent = android; unsent.state = .failed; unsent.code = "android_install_failed"; unsent.installReason = "app_missing"
+        try await export("R04-10-android-unsent", wide, done([.android], unsent), .finished(.failed))
+        try await export("R04-10-android-unsent-narrow", narrow, done([.android], unsent), .finished(.failed))
+
+        m.exportFlows["fixture"] = ExportFlow(gameID: "fixture", sign: "appleId", rows: [.init(device: "P1", kind: "iPhone", name: "我的 iPhone", state: .running), .init(device: "P2", kind: "iPad", name: "客厅", state: .queued)])
+        let results = { AnyView(ExportSheetView(model: m, request: ExportSheetRequest(gameID: "fixture", results: true), refreshOnAppear: false)) }
+        try await show("R04-11-installing", fixture, results)
+        m.exportFlows["fixture"] = ExportFlow(gameID: "fixture", sign: "appleId", rows: [
+            .init(device: "P1", kind: "iPhone", name: "我的 iPhone", state: .done, next: [.key("app.done.open", "示例冒险")]),
+            .init(device: "P2", kind: "iPad", name: "客厅", state: .failed, message: "找不到单独安装的 S2Arm", suggestion: "装好 S2Arm 后再重试", code: "s2arm_not_installed"),
+            .init(device: "folder", kind: nil, name: "", state: .done)])
+        try await show("R04-12-results", fixture, results)
+
+        m.appleTVRun = AppleTVRun(gameID: "fixture", install: true, export: false, device: "T1", deviceName: "客厅", folder: nil)
+        let steps = ["找签名账号与 Apple TV", "组 Apple TV 上的 S2Arm（不带游戏）", "申请 Apple TV 开发描述文件（第一次要几十秒）"]
+        try await main("R04-X02-tv-installing", wide, JobSession(kind: .installTV, gameID: "fixture", name: "示例冒险", stage: steps[2], log: log, progress: Self.progress(steps, count: 6, overall: 0.5, keychain: true), stages: steps))
+        m.appleTVRun?.packBytes = 11_200_000_000; m.appleTVRun?.free = true
+        try await main("R04-X03-tv-done", wide, JobSession(kind: .installTV, gameID: "fixture", name: "示例冒险", phase: .finished(.completed), started: ended.addingTimeInterval(-252), ended: ended))
+        try await main("R04-X04-tv-failed", wide, JobSession(kind: .installTV, gameID: "fixture", name: "示例冒险", phase: .finished(.failed), message: "连不上「客厅」", failureCode: "device_not_connected", suggestion: "确认 Apple TV 开着，并和这台 Mac 连同一个网络", ended: ended))
+        try await main("R04-X04-tv-failed-narrow", narrow, JobSession(kind: .installTV, gameID: "fixture", name: "示例冒险", phase: .finished(.failed), message: "连不上「客厅」", failureCode: "container_stale", suggestion: "确认 Apple TV 开着，并和这台 Mac 连同一个网络", ended: ended))
+        m.phoneSession = JobSession(kind: .installUpdate, gameID: nil, name: "S2Arm", stage: "签名", log: log, progress: Self.progress(["准备", "签名"], count: 4, overall: 0.4, keychain: true), stages: ["准备", "签名"])
+        try await show("R04-03-phone-update", fixture, size: wide) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
+        m.phoneSession = nil
+    }
+
+    func testGameSettingsFitInEveryLanguage() async throws {
+        let fixture = try SettingsFixture()
+        defer { fixture.remove() }
+        let m = fixture.model
+        try await library(fixture, [Self.game("fixture", "示例冒险")])
+        let names = ["无限体力", "无限金钱", "道具不减少", "经验值加倍", "跳跃高度加倍", "移动速度加倍", "全部地图解锁", "时间暂停", "一击必胜", "商店免费", "天气固定", "自动存档"]
+        let cheats: [[String: Any]] = names.enumerated().map { i, n in
+            ["key": "a.txt/\(i)", "name": n, "enabled": i == 0 || i == 5, "ok": i != 7, "reason": i == 7 ? "这条金手指是给别的游戏版本的" : "", "from": i < 9 ? "library" : "player",
+             "repo": "example/cheats", "author": i < 3 ? "Player A" : "Player B", "license": "MIT", "fixed": i == 2, "shared": i == 5 || i == 6]
+        }
+        var options: [String: Any] = [:]
+        for item in try GameSettingsSpec.macItems() {
+            options[item.id] = ["available": true, "hidden": item.group == "display" && !["widescreen", "fps60"].contains(item.id), "value": item.type == "choice" ? (item.options.first?.value ?? "") : true]
+        }
+        func community(_ list: [[String: Any]]) -> [String: Any] {
+            ["mac": options, "cheats": ["items": list], "graphics": [["id": "ws", "label": "全螢幕", "enabled": true], ["id": "fps", "label": "帧率", "enabled": true, "result": "这个补丁没有生效"]],
+             "mods": [["name": "Texture Pack", "enabled": true, "files": 12, "bytes": 48_000_000]]]
+        }
+        fixture.runner.overrides["community"] = community([])
+        try await show("R06-01-launch", fixture) { AnyView(LaunchSettingsSheet(model: m, gameID: "fixture")) }
+        fixture.runner.overrides["community"] = community(cheats)
+        try await show("R06-02-launch-cheats", fixture) { AnyView(LaunchSettingsSheet(model: m, gameID: "fixture")) }
+        for (name, layer) in [("R06-X05-cheats", LaunchLayer.cheats), ("R06-X04-patches", .patches)] {
+            try await show(name, fixture) { AnyView(LaunchSettingsSheet(model: m, gameID: "fixture", layer: layer)) }
+        }
+        m.setSgrade("fixture", true)
+        for (name, match) in [("R06-03", ["build": "D95EC48FFE269B6E", "exact": ["widescreen": 1, "fps": 1, "cheat": 12]]), ("R06-04", ["build": "D9", "ownWiden": true]),
+                              ("R06-05", ["build": "D9", "port": true, "portVersions": ["2.7.4"]])] as [(String, [String: Any])] {
+            fixture.runner.overrides["patchMatch"] = match
+            try await show(name + "-sgrade", fixture) { AnyView(SGradeCard(model: m, gameID: "fixture").padding(24).launcherSheet(height: nil)) }
+        }
+        try await show("R06-06-input", fixture) { AnyView(InputSettingsSheet(model: m, gameID: "fixture")) }
+        try await show("R06-06-input-tall", fixture) { AnyView(InputSettingsSheet(model: m, gameID: "fixture", height: 1540)) }
+        try await show("R06-08-saves", fixture) { AnyView(SaveManageSheet(model: m, gameID: "fixture")) }
+        fixture.runner.overrides["saveStatus"] = ["hasSave": false]
+        m.playSession = JobSession(kind: .play, gameID: "fixture", name: "示例冒险", stage: "游戏运行中")
+        try await show("R06-X09-saves-playing", fixture) { AnyView(SaveManageSheet(model: m, gameID: "fixture")) }
+        m.playSession = nil
+        fixture.runner.overrides["saveStatus"] = nil
+        try await show("R06-X06-tips", fixture) { AnyView(LauncherTipGallery().padding(24).launcherSheet(.compact, height: nil)) }
+    }
+
+    func testUpgradeAndBatchFitInEveryLanguage() async throws {
+        let fixture = try SettingsFixture()
+        defer { fixture.remove() }
+        let m = fixture.model
+        try await library(fixture, [Self.game("alpha", "示例冒险"), Self.game("beta", "示例赛车"), Self.game("gamma", "示例游戏三")])
+        let scan = [["id": "alpha", "name": "示例冒险", "program": "saved", "total": 3, "patches": ["widescreen": 1, "fps": 1, "cheat": 2]],
+                    ["id": "beta", "name": "示例赛车", "program": "saved", "total": 1, "patches": ["fps": 1]]].map(SGradeScanGame.init)
+        func upgrade(_ states: [String: String] = [:], _ batch: SGradeBatch? = nil) -> AnyView {
+            AnyView(InLanguage { lang in SGradeUpgradeBody(games: scan, failure: nil, zh: lang.hasPrefix("zh"), x: { BackendText.launcherText("sgrade.upgrade." + $0, language: lang) }, upgrade: { _ in }, close: {},
+                                                           upgrading: Set(states.keys), batch: batch, states: states, progress: ["alpha": 0.37]) })
+        }
+        try await show("R09-01-upgrade", fixture) { upgrade() }
+        try await show("R09-03-upgrading", fixture) { upgrade(["alpha": "running", "beta": "queued"], SGradeBatch(running: true, index: 1, count: 2)) }
+        let page: () -> AnyView = { AnyView(InLanguage { BatchExportView(model: m, covers: CoverCache(), install: { _ in }, freeSpace: { _ in }, uiLanguage: $0) }) }
+        let sizes = [("", CGSize(width: 1440, height: 848)), ("-narrow", CGSize(width: 900, height: 600))]
+        m.batchDraft = [BatchRow(id: "alpha", name: "示例冒险", iphone: true, mac: false, problem: nil, android: true), BatchRow(id: "beta", name: "示例赛车 特别长的完整名称 年度完整收藏版", iphone: false, mac: false, problem: "keys", android: true)]
+        m.androidPhones = [["serial": "a1", "model": "Pixel Probe", "state": "device"]]
+        for (tag, size) in sizes { try await show("R09-05-batch" + tag, fixture, size: size, page) }
+        func batch(_ last: [String: Any], _ summary: [String: Any]) -> [String: Any] {
+            ["batch": ["items": [["gameId": "alpha", "name": "示例冒险", "platforms": ["iphone", "android"], "results": ["iphone": ["state": "completed"], "android": ["state": "completed"]]],
+                                 ["gameId": "beta", "name": "示例赛车", "platforms": ["android"], "results": ["android": last]],
+                                 ["gameId": "gamma", "name": "示例游戏三", "platforms": ["android"], "results": ["android": ["state": summary["failed"] == nil ? "pending" : "completed"]]]]], "summary": summary]
+        }
+        m.batchRunning = true
+        m.batchState = batch(["state": "running"], ["total": 3])
+        for (tag, size) in sizes { try await show("R09-07-running" + tag, fixture, size: size, page) }
+        m.batchRunning = false
+        m.batchState = batch(["state": "failed", "code": "android_install_failed"], ["total": 3, "completed": 3, "failed": 0, "unsent": 1])
+        for (tag, size) in sizes { try await show("R09-08-result" + tag, fixture, size: size, page) }
+    }
+
+    func testUpdateAndMessagesFitInEveryLanguage() async throws {
+        let fixture = try SettingsFixture()
+        defer { fixture.remove() }
+        let m = fixture.model
+        let item = { (zh: String, en: String) in ["zh-Hans": zh, "en": en] }
+        let notes: [String: Any] = ["sections": [["title": "新功能", "items": [item("统一设置界面", "Unified settings"), item("导出改成三个步骤，一次选好签名、安装方式和设备", "Export is now three steps: pick signing, app type and device in one go")]],
+                                                 ["title": "修复", "items": [item("修正部分游戏在 Mac 上的卡顿", "Fixed stutter in some games on Mac")]]],
+                                    "highlights": [item("统一设置界面", "Unified settings"), item("修正部分游戏在 Mac 上的卡顿", "Fixed stutter in some games on Mac")]]
+        let popup: () -> AnyView = { AnyView(InLanguage { UpdatePopupView(model: m, language: $0) }) }
+        m.updatePopup = ["kind": "update", "version": "0.6.3", "notes": notes]
+        try await show("R08-01-update", fixture, popup)
+        m.updateState = .working("update.downloading", 42)
+        try await show("R08-02-downloading", fixture, popup)
+        m.updateState = .ready; m.updateGate = "update.gate.confirm"
+        try await show("R08-03-gate", fixture, popup)
+        m.updateGate = nil; m.updateState = .failed("update_network")
+        try await show("R08-04-failed", fixture, popup)
+        m.updateState = .idle
+        m.updatePopup = ["kind": "afterUpdate", "version": "0.6.3", "notes": notes]
+        try await show("R08-05-after", fixture, popup)
+        let page: [String: Any] = ["title": item("S 级优化", "S-grade tuning"), "what": item("社区做的全屏、帧率补丁与金手指", "Community full-screen and frame rate patches and cheats"),
+                                   "how": item("出包时勾「出包时打入」，对得上版本的自动打入", "Turn it on when exporting; matching versions are applied for you"), "where": item("出包页，或游戏库右上的金色 S", "The export page, or the gold S in the library")]
+        let feature: [String: Any] = ["kind": "feature", "badge": item("S 级优化", "S-grade tuning"), "pages": [page, page]]
+        try await show("R08-07-empty", fixture) { AnyView(InLanguage { MessagesPanel(model: m, language: $0) }) }
+        m.messages = [["kind": "notice", "level": "important", "unread": true, "url": "https://example.com", "text": ["zh": "服务器维护通知。本周六凌晨诊断上传暂停两小时", "zh-Hant": "伺服器維護通知。本週六凌晨診斷上傳暫停兩小時", "zh-Hans": "服务器维护通知。本周六凌晨诊断上传暂停两小时", "en": "Server maintenance. Diagnostic uploads pause for two hours early Saturday", "ja": "サーバー保守のお知らせ。土曜未明に診断のアップロードを 2 時間停止します", "es": "Mantenimiento del servidor. Los envíos se pausan dos horas el sábado de madrugada", "fr": "Maintenance du serveur. Les envois sont suspendus deux heures samedi matin"]],
+                      ["kind": "update", "version": "0.6.3", "notes": notes], feature]
+        try await show("R08-06-messages", fixture) { AnyView(InLanguage { MessagesPanel(model: m, language: $0) }) }
+        m.updatePopup = feature
+        try await show("R08-08-feature", fixture) { AnyView(InLanguage { FeatureSpotlightView(model: m, language: $0) }) }
+    }
+
+    func testImportInstallAndReportFitInEveryLanguage() async throws {
+        let fixture = try SettingsFixture()
+        defer { fixture.remove() }
+        let m = fixture.model
+        var game = Self.game("fixture", "示例冒险"); game["iphoneInstall"] = ["at": 1_766_000_000]; game["iphoneRestorable"] = true
+        try await library(fixture, [game])
+        try await show("R07-01-games", fixture) { AnyView(ImportSheet(model: m, kind: .games)) }
+        try await show("R07-02-keys", fixture) { AnyView(ImportSheet(model: m, kind: .keys)) }
+        try await show("R07-X03-keys-chosen", fixture) { AnyView(ImportSheet(model: m, kind: .keys, keyFile: URL(fileURLWithPath: NSHomeDirectory() + "/Downloads/prod.keys"))) }
+        let unreadable = try ["示例冒险 特别长的完整名称 年度完整收藏版 [0100AAAA00000000][v0].nsp", "示例赛车.xci", "示例农场.nsp"].map { name in
+            let url = fixture.root.appendingPathComponent(name)
+            try Data(count: 1 << 20).write(to: url)
+            return try JSONDecoder().decode(ImportSource.self, from: JSONSerialization.data(withJSONObject: [
+                "id": name, "path": url.path, "name": name, "fileName": name, "needsKeys": true, "status": "failed", "code": "keys_outdated", "reason": "", "diagnostic": ""]))
+        }
+        m.importPage = .keys; m.keysRejected = true
+        m.importSources = [unreadable[0]]
+        try await show("R07-X02-unreadable-one", fixture) { AnyView(ImportSheet(model: m, kind: .keys)) }
+        m.importSources = unreadable
+        try await show("R07-X02-unreadable", fixture) { AnyView(ImportSheet(model: m, kind: .keys)) }
+        try await show("R07-X04-list", fixture) { AnyView(UnreadableGamesSheet(files: unreadable) {}) }
+        m.importPage = nil; m.keysRejected = false; m.importSources = []
+        try await show("R07-04-install", fixture) { AnyView(InstallView(model: m, gameID: "fixture")) }
+        try await show("R07-05-cert", fixture) { AnyView(DevCertSheet(model: m)) }
+        try await show("R07-06-report", fixture) { AnyView(UploadDiagnosticsSheet(model: m, gameID: nil, operations: nil, fallback: "") {}) }
+        let receipt = S2ArmLauncherModel.DiagUploadReceipt(code: "K7Q-4M2", issueURL: URL(string: "https://example.com"), repo: "example/repo")
+        try await show("R07-08-report-done", fixture) { AnyView(UploadDiagnosticsSheet(model: m, gameID: nil, operations: nil, fallback: "", close: {}, phase: .done(receipt))) }
+    }
+
+    func testPlayersCertificatesAndDetailsFitInEveryLanguage() async throws {
+        let fixture = try SettingsFixture()
+        defer { fixture.remove() }
+        let m = fixture.model
+        // 玩家表在 App 偏好里：测试进程自己的那份，用完还原
+        let keys = [LocalPlayers.listKey, LocalPlayers.currentKey], saved = keys.map { UserDefaults.standard.object(forKey: $0) }
+        defer { for (k, v) in zip(keys, saved) { UserDefaults.standard.set(v, forKey: k) } }
+        keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
+        let ming = try S2ArmLauncherModel.playerStore().add("小明")
+        for (name, mode) in [("R12-01-players", .none), ("R12-02-add", .adding), ("R12-03-remove", .removing(ming.uid)), ("R12-X01-rename", .renaming(ming.uid))] as [(String, LocalPlayersPanel.Editing)] {
+            try await show(name, fixture) { AnyView(InLoc { LocalPlayersPanel(loc: $0, close: {}, changed: {}, editing: mode) }) }
+        }
+        func entry(_ id: String, _ extra: [String: Any]) -> [String: Any] { Self.cert.merging(["entry": id]) { $1 }.merging(extra) { $1 } }
+        let status = DevCertStatus(result: ["imported": true, "active": true, "needsChoice": true, "chosen": "b", "certs": [
+            entry("a", ["installedHere": true]), entry("b", ["teamName": "Another Example Studio With A Long Name", "bundleId": "org.example.other"]), entry("c", ["deviceListed": false])]])
+        try await show("R12-04-certs", fixture) { AnyView(DevCertChooseSheet(model: m, choice: DevCertChoice(udid: "u", name: "Example iPhone", status: status))) }
+        let failed = try JSONDecoder().decode(ImportSource.self, from: JSONSerialization.data(withJSONObject: [
+            "id": "x", "path": "/Users/me/Games/示例冒险.nsp", "name": "示例冒险", "fileName": "示例冒险 特别长的完整名称 年度完整收藏版 [0100AAAA00000000][v0].nsp", "needsKeys": false, "status": "failed", "code": "import_failed", "reason": "文件不完整", "diagnostic": "import_failed\nread 1048576 / 4194304"]))
+        m.importSources = [failed]; m.importPage = .results
+        try await show("R13-02-results", fixture) { AnyView(ImportSheet(model: m, kind: .games)) }
+        try await show("R13-03-details", fixture) { AnyView(ImportSheet(model: m, kind: .games, detail: failed)) }
+        let outcome = SGradeOutcome(["cheats": 5, "applied": [["cat": "fps", "name": "60 FPS"], ["cat": "gfx", "name": "1080p"]], "failed": [["cat": "gfx", "name": "Shadow quality", "why": "result.why.mismatch"]]])
+        try await show("R13-04-sgrade", fixture) { AnyView(InLanguage { lang in SGradeResultView(results: [SGradeGameResult(name: "Mac", outcome: outcome)], text: { BackendText.launcherText($0, language: lang) }).frame(width: 720).padding(24) }) }
+        try await show("R13-06-mods", fixture) { AnyView(InLoc { ModHelpText(loc: $0).frame(width: 440).background(LauncherWindowMaterial(raised: true)).launcherText() }) }
+    }
+
+    func testWelcomeFitsInEveryLanguage() async throws {
+        let fixture = try SettingsFixture()
+        defer { fixture.remove() }
+        let m = fixture.model
+        let sizes = [("", CGSize(width: 1440, height: 848)), ("-low", CGSize(width: 1120, height: 548)), ("-narrow", CGSize(width: 800, height: 848)), ("-min", CGSize(width: 800, height: 398))]
+        let android = UserDefaults.standard.object(forKey: S2ArmLauncherModel.welcomeAndroidKey)
+        defer { UserDefaults.standard.set(android, forKey: S2ArmLauncherModel.welcomeAndroidKey) }
+        m.welcomeAndroid = false
+        func welcome(_ name: String, size: CGSize = sizes[0].1, games: Bool = false, tools: Bool? = nil) async throws {
+            try await show(name, fixture, size: size) { AnyView(WelcomeView(model: m, toolsOpen: tools, gamesOpen: games).background(LauncherWindowMaterial()).launcherText()) }
+        }
+        func checks(_ missing: Set<String>) async throws {
+            fixture.runner.preflightChecks = [("xcode", "appStoreXcode", ["prepare", "ipa"]), ("metal", "downloadMetal", ["prepare", "ipa"]), ("ios_platform", "downloadIosPlatform", ["ipa"]), ("apple_team", "appleLogin", [])].map {
+                ["id": $0.0, "name": $0.0, "ok": !missing.contains($0.0), "action": $0.1, "requiredFor": $0.2]
+            }
+            m.checkEnvironment()
+            try await waitForUI { m.checks.count == 4 && !m.checking && Set(m.checks.filter { !$0.ok }.map(\.id)) == missing }
+        }
+        try await welcome("R10-X07-checking")
+        fixture.runner.preflightChecks = [["id": "macos", "name": "macOS", "ok": false, "message": "需要 macOS 15 或更新的版本", "action": "systemUpdate", "requiredFor": ["prepare", "launch", "ipa"]],
+                                          ["id": "xcode", "name": "Xcode", "ok": false, "action": "appStoreXcode", "requiredFor": ["ipa"]]]
+        m.checkEnvironment()
+        try await waitForUI { m.checks.count == 2 && !m.checking }
+        try await welcome("R10-X08-blocked")
+        try await checks(["xcode", "metal", "ios_platform", "apple_team"])
+        for (tag, size) in sizes { try await welcome("R10-01-welcome" + tag, size: size) }
+        try await checks(["metal", "ios_platform", "apple_team"])
+        try await welcome("R10-X09-metal")
+        try await checks(["ios_platform", "apple_team"])
+        try await welcome("R10-X06-phone-only")
+        try await checks([])
+        try await welcome("R10-X10-ready")
+        try await welcome("R10-X03-tools-open", tools: true)
+        m.welcomeAndroid = true
+        try await welcome("R10-X13-android")
+        m.welcomeAndroid = false
+        // 选了三款：两款在等密钥，一款解包好的已经认出来
+        let files = ["示例冒险.nsp", "示例赛车 特别长的完整名称 年度完整收藏版 [0100AAAA00000000][v0].xci"].map { fixture.root.appendingPathComponent($0) }
+        for file in files { try Data(count: 4096).write(to: file) }
+        m.pendingImport = files
+        try await welcome("R10-X15-locked", games: true)
+        m.pendingImport = []
+        let many = (0..<24).map { Self.game("g\($0)", ["示例冒险", "示例赛车", "示例农场"][$0 % 3] + " \($0 + 1)") }
+        try await library(fixture, many)
+        m.welcomeGameIDs = ["g0"]
+        for (tag, size) in sizes { try await welcome("R10-03-done" + tag, size: size) }
+        m.welcomeGameIDs = ["g0", "g1", "g2"]
+        try await welcome("R10-X14-games", games: true)
+        m.welcomeGameIDs = many.indices.map { "g\($0)" }
+        try await welcome("R10-X16-many", games: true)
+    }
+
+    func testSettingsPagesFitInEveryLanguage() async throws {
+        let fixture = try SettingsFixture()
+        defer { fixture.remove() }
+        let m = fixture.model
+        func settings(_ name: String, _ tab: String) async throws {
+            try await show(name, fixture, act: { _ in fixture.navigation.focus("settings.tab." + tab); fixture.navigation.handle(.confirm) }) { AnyView(EnvironmentView(model: m)) }
+        }
+        fixture.runner.overrides["installMode"] = ["mode": "device"]
+        try await settings("R05-01-general", "general")
+        try await settings("R05-02-iphone-signedout", "iphone")
+        fixture.runner.overrides["installMode"] = ["mode": "device", "signChoice": "devCert", "signMode": "devCert", "recommend": "standalone", "recommendWhy": "distribution", "layout": "standalone"]
+        fixture.runner.overrides["devCert"] = ["imported": true, "active": true, "cert": Self.cert]
+        try m.provider.settings.setCloudSavesFolder(NSHomeDirectory() + "/Library/Mobile Documents/com~apple~CloudDocs/Saves/Shared between devices/S2Arm")
+        try await settings("R05-03-iphone-cert", "iphone")
+        try m.provider.settings.setCloudSavesFolder(nil)
+        fixture.runner.preflightChecks = [
+            ["id": "macos", "name": "macOS", "ok": true, "requiredFor": ["prepare", "launch", "ipa"]], ["id": "apple_silicon", "name": "Apple Silicon", "ok": true, "requiredFor": ["prepare", "launch", "ipa"]],
+            ["id": "xcode", "name": "Xcode", "ok": false, "message": "还没安装，做 iPhone 包需要", "action": "appStoreXcode", "requiredFor": ["ipa"]],
+            ["id": "python", "name": "Python", "ok": true, "requiredFor": ["prepare", "launch"]],
+            ["id": "library_location", "name": "游戏库所在位置", "ok": true, "requiredFor": ["prepare"]], ["id": "metal", "name": "Metal 工具链", "ok": false, "message": "还没安装，做 iPhone 包需要", "action": "downloadMetal", "requiredFor": ["ipa"]]]
+        m.checkEnvironment()
+        try await waitForUI { !m.checks.isEmpty && !m.checking }
+        try await settings("R05-05-environment-missing", "environment")
+        for (name, check) in [("R05-X12-library-cloud", ["id": "library_location", "name": "游戏库所在位置", "ok": true, "note": "library_in_cloud", "requiredFor": ["prepare"]]),
+                              ("R05-X13-library-disk", ["id": "library_disk", "name": "游戏库所在磁盘", "ok": false, "message": "FAT32", "action": "library", "requiredFor": ["prepare"]])] as [(String, [String: Any])] {
+            fixture.runner.preflightChecks = [check]
+            m.checkEnvironment()
+            try await waitForUI { m.checks.count == 1 && m.checks[0].id == check["id"] as? String && !m.checking }
+            try await settings(name, "general")
+        }
+        fixture.runner.preflightChecks = [["id": "macos", "name": "macOS", "ok": true, "requiredFor": ["prepare", "launch", "ipa"]], ["id": "xcode", "name": "Xcode", "ok": true, "requiredFor": ["ipa"]]]
+        m.checkEnvironment()
+        try await waitForUI { m.checks.count == 2 && !m.checking }
+        try await settings("R05-04-environment-ready", "environment")
+        try await settings("R05-06-updates", "updates")
+    }
+}
+
+/// 气泡里的内容直接摆在页面上出图（真气泡是另一个窗口，离屏截不到）
+private struct LauncherTipGallery: View {
+    @EnvironmentObject private var loc: Localizer
+    var body: some View {
+        let d = { (k: String) in loc.t("input.deadzone." + k) }
+        let t = { (k: String) in loc.t("save.tip." + k) }
+        VStack(spacing: 48) {
+            LauncherTipView(content: LauncherTipContent(title: BackendText.launcherText("input.deadzone", language: loc.lang.sharedCode), value: d("default"), lead: d("use"),
+                                                        rows: [(d("drift.q"), d("drift.a")), (d("slow.q"), d("slow.a"))], answers: true)).frame(width: 306)
+            LauncherTipView(content: LauncherTipContent(title: t("title"), foot: t("foot"), rows: [(t("from"), "S2Arm, JKSV, Checkpoint, yuzu, Ryujinx"), (t("format"), t("formats"))])).frame(width: 340)
+            ForEach(["port", "own"], id: \.self) { k in
+                LauncherTipView(content: LauncherTipContent(title: loc.t("export.sgrade.tip.\(k).title.mac"), lead: loc.t("export.sgrade.tip.\(k).mac").replacingOccurrences(of: "{0}", with: "2.7.4"))).frame(width: 340)
+            }
+        }
+    }
+}
+
+private struct InLoc<Page: View>: View {
+    @EnvironmentObject private var loc: Localizer
+    @ViewBuilder let page: (Localizer) -> Page
+    var body: some View { page(loc) }
+}
+
+/// 只收语言代码的页面：跟着出图的语言走
+private struct InLanguage<Page: View>: View {
+    @EnvironmentObject private var loc: Localizer
+    @ViewBuilder let page: (String) -> Page
+    var body: some View { page(loc.lang.sharedCode) }
+}

@@ -11,6 +11,8 @@ import S2ArmAppleAdapter
 /// 选过的那台不在线时如实说「它不在线」并让玩家改选连着的，不替玩家换成别的（11-11 玩家实报：续签时 iPad 被装上）。没连也可以选机型（不挡出包）。
 struct TargetDeviceRow: View {
     @ObservedObject var model: S2ArmLauncherModel
+    /// 装机页：写出这台的名字、机型和连上没有；出包页只说按哪款机型优化
+    var named = false
     @EnvironmentObject var loc: Localizer
 
     private func x(_ id: String) -> String { BackendText.launcherText("export." + id, language: loc.lang.sharedCode) }
@@ -20,20 +22,23 @@ struct TargetDeviceRow: View {
         let name = (device?["model"] as? String) ?? (device?["name"] as? String) ?? ""
         let many = model.connectedDevices.count > 1
         let offline = model.chosenDeviceOffline
-        return HStack(spacing: 12) {
+        return HStack(spacing: LauncherTheme.Space.medium) {
             LauncherRowIcon(offline ? "iphone.slash" : "iphone", color: offline ? LauncherPalette.danger : LauncherTheme.Colors.text)
+            if named { namedText(device, offline: offline) } else {
             Text(offline ? x("device.offline") : device == nil ? (model.deviceProbeError.map { loc.backend($0) } ?? x("device.none"))   // 读不到设备列表：说原因，不说没插（玩家反馈 11-11）
                  : many ? x("device.many") : x(device?["wired"] as? Bool == true ? "device.connected" : "device.connected_network").replacingOccurrences(of: "{0}", with: name))   // 只靠同一网络连着：明说
-                .font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("device.status")
+            }
             // 连着两台以上（#272），或选过的那台不在线：列出连着的每台，选中的那台用于按机型优化和装到设备，记住到下次
             if many || (offline && !model.connectedDevices.isEmpty) {
                 LauncherDropdown(options: model.connectedDevices.compactMap { d in (d["id"] as? String).map { ($0, deviceLabel(d)) } },
                                  selection: device?["id"] as? String ?? "", label: x("device.choose"), fill: true) { model.chosenDevice = $0 }
                     .frame(width: LauncherControl.width).controllerID("export.device")
             }
-            if device == nil, !offline, !model.targetModels.isEmpty {
+            else if named { LauncherStateTag(loc.t(device == nil || offline ? "device.tag.off" : "device.tag.on")) }
+            if !named, device == nil, !offline, !model.targetModels.isEmpty {
                 LauncherDropdown(options: [("", x("device.default"))] + model.targetModels.compactMap { m in (m["productType"] as? String).map { ($0, m["name"] as? String ?? "") } },
                                  selection: model.chosenModel ?? "", label: x("device.pick"), fill: true) { model.chosenModel = $0.isEmpty ? nil : $0 }
                     .frame(width: LauncherControl.width).controllerID("export.model")
@@ -44,6 +49,23 @@ struct TargetDeviceRow: View {
         //   剃刀 M17：原先切到别的程序也一直每 5 秒起一次设备探测（devicectl 子进程），同 M5 装机清单（32d91e49）
         .task { while !Task.isCancelled { if NSApp.isActive { await model.refreshTargets() }; try? await Task.sleep(nanoseconds: 5_000_000_000) } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await model.refreshTargets() } }
+    }
+
+    private func namedText(_ d: [String: Any]?, offline: Bool) -> some View {
+        let title: String, detail: String
+        if offline || d == nil {
+            title = loc.t("device.connect"); detail = offline ? x("device.offline") : model.deviceProbeError.map { loc.backend($0) } ?? loc.t("device.connect.note")
+        } else {
+            let name = d?["name"] as? String ?? "", kind = d?["model"] as? String ?? ""
+            title = name.isEmpty ? kind : name
+            detail = [name.isEmpty ? "" : kind, (d?["os"] as? Int).map { "iOS \($0)" } ?? "", loc.t(d?["wired"] as? Bool == true ? "device.by.cable" : "device.by.network")].filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+        return VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+            Text(title).font(LauncherTheme.TypeStyle.section).lineLimit(1).truncationMode(.middle).help(title)
+            Text(detail).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine).accessibilityIdentifier("device.status")
     }
 
     /// 「名字 · 机型 · iOS 版本 · 有线 / 同一网络」

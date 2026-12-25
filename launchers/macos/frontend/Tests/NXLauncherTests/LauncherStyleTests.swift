@@ -47,12 +47,12 @@ final class LauncherStyleTests: XCTestCase {
             (#"ProgressView\(value:"#, [], "进度用 LauncherProgressBar"),
             (#"ProgressView\(\)"#, [], "转圈用 LauncherSpinner：系统的在深色底上看不清"),
             (#"\.trim\(from: 0, to: [^)]*(raction|rogress|ercent|done)"#, [], "进度用直条 LauncherProgressBar，不画圆环"),
-            (#"\.(regular|thin|ultraThin|thick)Material"#, ["ConsoleButtonStyles.swift", "HomeSearchControl.swift"],
-             "页面和弹窗的底用 LauncherWindowMaterial，浮层用 launcherFloatingSurface；系统材质只给压在封面上的首页按钮和搜索框"),
+            (#"\.(regular|thin|ultraThin|thick)Material"#, ["LauncherSurface.swift"],
+             "页面和弹窗的底用 LauncherWindowMaterial，浮层用 launcherFloatingSurface；能点的控件用 launcherGlass"),
             (#"fill\(LauncherTheme\.Colors\.card\)|background\(LauncherTheme\.Colors\.card\b"#, ["LauncherSurface.swift", "ImportSheet.swift", "SGradeCard.swift"],
              "一组内容用 LauncherSection / launcherRow，并排的选项用 launcherTile，不自己画卡片底"),
             (#"textFieldStyle\(\.(roundedBorder|squareBorder)"#, [], "输入框用 LauncherTextFieldStyle：和别的控件同一种底，手柄也走得到"),
-            (#"LauncherSegmented\("#, ["InputSettingsSheet.swift"], "弹窗里换页用 LauncherTabs；LauncherSegmented 只给设置行里选一个值"),
+            (#"LauncherSegmented\("#, ["InputSettingsSheet.swift", "WelcomeView.swift"], "弹窗里换页用 LauncherTabs；LauncherSegmented 只给设置行里选一个值，和欢迎页标题旁选平台"),
         ]
         for (pattern, except, advice) in rules {
             let raw = try NSRegularExpression(pattern: pattern)

@@ -10,8 +10,67 @@ enum LauncherTooltipPlacement { case automatic, above, below }
 extension View {
     /// App-owned timing and appearance, without a second system help bubble.
     /// `shown`：鼠标之外的时候也显示（手柄焦点停在上面、点了一下）；`note`：整段是说明句（ⓘ），不是「名称 + 说明」
-    func launcherTooltip(_ text: String, placement: LauncherTooltipPlacement = .automatic, shown: Bool = false, note: Bool = false) -> some View {
-        background(LauncherTooltipTracking(text: text, placement: placement, shown: shown, note: note)).accessibilityHint(Text(text))
+    func launcherTooltip(_ text: String, placement: LauncherTooltipPlacement = .automatic, shown: Bool = false, note: Bool = false, content: LauncherTipContent? = nil) -> some View {
+        background(LauncherTooltipTracking(text: text, placement: placement, shown: shown, note: note, content: content)).accessibilityHint(Text(text))
+    }
+}
+
+/// ⓘ 里要对照着看的说明：标题（右边可带一个值）、一句用途、几列左右对照、线下一句收尾。`answers`：左问右答，答案加重、用途在线上面；否则是「名目 → 内容」两栏
+struct LauncherTipContent {
+    var title = "", value = "", lead = "", foot = ""
+    var rows: [(String, String)] = []
+    var answers = false
+    /// 旁白读的整段
+    var text: String {
+        ([value.isEmpty ? title : title + " " + value, lead] + rows.map { $0.0 + " " + $0.1 } + [foot]).filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+}
+
+struct LauncherTipView: View {
+    let content: LauncherTipContent
+    var body: some View {
+        VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
+                HStack(alignment: .firstTextBaseline, spacing: LauncherTheme.Space.large) {
+                    Text(content.title).font(LauncherTheme.TypeStyle.detailStrong).foregroundStyle(LauncherTheme.Colors.text)
+                    Spacer(minLength: 0)
+                    if !content.value.isEmpty { Text(content.value).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary) }
+                }
+                if !content.lead.isEmpty { Text(content.lead).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.text).lineSpacing(3) }
+            }
+            if content.answers { rule; answers } else if !content.rows.isEmpty { fields }
+            if !content.foot.isEmpty { rule; Text(content.foot).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    private var rule: some View { Rectangle().fill(LauncherTheme.Colors.border).frame(height: 1) }
+    private func question(_ s: String) -> some View { Text(s).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherTheme.Colors.secondary) }
+    private func answer(_ s: String) -> some View { Text(s).font(LauncherTheme.TypeStyle.detailStrong).foregroundStyle(LauncherTheme.Colors.text) }
+    /// 有一题左右放不下，整组一起改成上下排
+    private var answers: some View {
+        ViewThatFits(in: .horizontal) {
+            VStack(spacing: LauncherTheme.Space.small) {
+                ForEach(content.rows.indices, id: \.self) { i in
+                    HStack(spacing: LauncherTheme.Space.large) { question(content.rows[i].0).lineLimit(1).fixedSize(); Spacer(minLength: 0); answer(content.rows[i].1).lineLimit(1).fixedSize() }
+                }
+            }
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
+                ForEach(content.rows.indices, id: \.self) { i in
+                    VStack(alignment: .leading, spacing: 2) { question(content.rows[i].0); answer(content.rows[i].1) }
+                }
+            }
+        }
+    }
+    private var fields: some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: LauncherTheme.Space.large, verticalSpacing: LauncherTheme.Space.small) {
+            ForEach(content.rows.indices, id: \.self) { i in
+                GridRow {
+                    Text(content.rows[i].0).foregroundStyle(LauncherTheme.Colors.secondary)
+                    Text(content.rows[i].1).foregroundStyle(LauncherTheme.Colors.text)
+                }
+            }
+        }
+        .font(LauncherTheme.TypeStyle.caption)
     }
 }
 
@@ -19,6 +78,9 @@ extension View {
 struct LauncherInfoTip: View {
     let text: String
     let id: String
+    /// 第一行是标题（推荐理由）；平常整段都是说明句
+    var titled = false
+    var content: LauncherTipContent?
     @Environment(\.padControls) private var padControls
     @State private var hovered = false
     @State private var focused = false
@@ -32,19 +94,31 @@ struct LauncherInfoTip: View {
         }
         .controllerButtonStyle(.plain).controllerRingRadius(.infinity)
         .onHover { hovered = $0; if !$0 { clicked = false } }
-        .launcherTooltip(text, shown: focused || clicked, note: true)
-        .background { if let navigation = padControls as? LauncherPadNavigation { FocusWatch(navigation: navigation, id: id, focused: $focused) } }
+        .launcherTooltip(text, shown: focused || clicked, note: !titled, content: content)
+        .background { if let navigation = padControls as? LauncherPadNavigation { TooltipFocusWatch(navigation: navigation, id: id, focused: $focused) } }
         .accessibilityLabel(text).controllerID(id)
     }
+}
 
-    private struct FocusWatch: View {
-        @ObservedObject var navigation: LauncherPadNavigation
-        let id: String
-        @Binding var focused: Bool
-        var body: some View {
-            let on = navigation.visible && navigation.focusedID == id
-            Color.clear.onAppear { focused = on }.onChange(of: on) { focused = $0 }
-        }
+private struct TooltipFocusWatch: View {
+    @ObservedObject var navigation: LauncherPadNavigation
+    let id: String
+    @Binding var focused: Bool
+    var body: some View {
+        let on = navigation.visible && navigation.focusedID == id
+        Color.clear.onAppear { focused = on }.onChange(of: on) { focused = $0 }
+    }
+}
+
+/// 按钮的说明：鼠标停上去、手柄焦点停在 `id` 上都显示
+struct LauncherFocusTooltip: ViewModifier {
+    let text: String
+    let id: String
+    @Environment(\.padControls) private var padControls
+    @State private var focused = false
+    func body(content: Content) -> some View {
+        content.launcherTooltip(text, placement: .above, shown: focused && !text.isEmpty)
+            .background { if let navigation = padControls as? LauncherPadNavigation { TooltipFocusWatch(navigation: navigation, id: id, focused: $focused) } }
     }
 }
 
@@ -53,9 +127,10 @@ private struct LauncherTooltipTracking: NSViewRepresentable {
     let placement: LauncherTooltipPlacement
     let shown: Bool
     let note: Bool
+    let content: LauncherTipContent?
     func makeNSView(context: Context) -> LauncherTooltipAnchor { LauncherTooltipAnchor() }
     func updateNSView(_ view: LauncherTooltipAnchor, context: Context) {
-        view.text = text; view.placement = placement; view.note = note
+        view.text = text; view.placement = placement; view.note = note; view.content = content
         view.presenter?.refresh(for: view)
         guard view.shown != shown else { return }
         view.shown = shown
@@ -73,6 +148,7 @@ final class LauncherTooltipAnchor: NSView {
     var placement = LauncherTooltipPlacement.automatic
     var shown = false
     var note = false
+    var content: LauncherTipContent?
     weak var presenter: LauncherTooltipPresenter?
     private var tracking: NSTrackingArea?
     override init(frame: NSRect) {
@@ -155,7 +231,7 @@ final class LauncherTooltipPresenter {
         let screen = owner.screen?.visibleFrame ?? owner.frame
         let available = owner.frame.intersection(screen).insetBy(dx: 8, dy: 8)
         guard available.width > 32, available.height > 32 else { dismiss(); return }
-        let bubble = LauncherTooltipBubble(text: anchor.text, maxWidth: min(320, available.width), note: anchor.note)
+        let bubble = LauncherTooltipBubble(text: anchor.text, maxWidth: min(anchor.content == nil ? 320 : 372, available.width), note: anchor.note, content: anchor.content)
         let layout = LauncherTooltipLayout(anchor: anchorFrame, size: bubble.frame.size, available: available, preferred: anchor.placement)
         bubble.above = layout.above; bubble.arrowX = layout.arrowX
         let tip: NSPanel
@@ -203,7 +279,8 @@ final class LauncherTooltipBubble: NSView {
     var above = true { didSet { needsDisplay = true; layoutLabel() } }
     var arrowX: CGFloat = 0 { didSet { needsDisplay = true } }
     private let label: NSTextField
-    init(text: String, maxWidth: CGFloat, note: Bool = false) {
+    private var host: NSView?
+    init(text: String, maxWidth: CGFloat, note: Bool = false, content: LauncherTipContent? = nil) {
         // 名称：第一行加重，换行后面的是说明，小一号、淡一些。说明句（ⓘ）：全部同一个样子，一句一段。只有一行才居中，折行就靠左
         let parts = note ? [text] : text.split(separator: "\n", maxSplits: 1).map(String.init)
         func style(_ size: CGFloat, _ weight: NSFont.Weight, _ color: Color, _ alignment: NSTextAlignment) -> [NSAttributedString.Key: Any] {
@@ -221,6 +298,13 @@ final class LauncherTooltipBubble: NSView {
         label.textColor = .white; label.attributedStringValue = styled(.left)
         label.maximumNumberOfLines = 6
         label.lineBreakMode = .byWordWrapping
+        if let content {
+            let host = NSHostingView(rootView: LauncherTipView(content: content).frame(width: min(content.answers ? 306 : 340, maxWidth - 32)).environment(\.colorScheme, .dark))
+            let inner = host.fittingSize
+            super.init(frame: CGRect(x: 0, y: 0, width: ceil(inner.width) + 32, height: ceil(inner.height) + 32 + 7))
+            self.host = host; addSubview(host); layoutLabel()
+            return
+        }
         // 直接问文字格子要多大：它自己带边距，按字形量会差一两点，短短两个字也折成两行
         func measure(_ width: CGFloat) -> CGSize { label.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: width, height: 140)) ?? .zero }
         var room = maxWidth - 24
@@ -241,6 +325,7 @@ final class LauncherTooltipBubble: NSView {
     override var isOpaque: Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     private func layoutLabel() {
+        if let host { host.frame = CGRect(x: 16, y: (above ? 7 : 0) + 16, width: bounds.width - 32, height: bounds.height - 7 - 32); return }
         let body = bounds.height - 7, text = min(body, label.sizeThatFits(CGSize(width: bounds.width - 24, height: .greatestFiniteMagnitude)).height)
         label.frame = CGRect(x: 12, y: (above ? 7 : 0) + (body - text) / 2, width: bounds.width - 24, height: text)
     }

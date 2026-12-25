@@ -9944,8 +9944,8 @@
   "en": "The game got stuck, so S2Arm stopped this session safely."
  },
  {
-  "source": "点「再启动一次」一般能接着玩，存档停在游戏上次保存的地方。",
-  "en": "Click “Start again” and you can usually keep playing; your save is as of the last time the game saved."
+  "source": "点「再玩一次」一般能接着玩，存档停在游戏上次保存的地方。",
+  "en": "Click “Play again” and you can usually keep playing; your save is as of the last time the game saved."
  },
  {
   "source": "游戏照常能玩、能装；只是这款的程序件里混进了不该有的大文件，多占电脑空间、装机多推一些。请导出诊断反馈给我们。",
@@ -10673,7 +10673,7 @@
  },
  {
   "source": "还没用 Apple ID 登录：点「登录 Apple ID」（导出页和失败那一行都有，也可以在设置 →「签名身份」下面点），在弹出的「用 Apple ID 签名」里填邮箱和密码（你的苹果设备上会弹出验证码），再点这台的「重试」。密码只用于这次向 Apple 登录，S2Arm 不保存。",
-  "en": "You're not signed in with an Apple ID. Click Sign In with Apple ID (on the export page and on the failed row, or under Settings › Signing identity), enter your email and password in Sign with Apple ID (a code appears on your Apple device), then click \"Retry\" for this device. Your password is used only to sign in to Apple this time; S2Arm doesn't store it."
+  "en": "You're not signed in with an Apple ID. Click Sign in with Apple ID (on the export page and on the failed row, or under Settings › Signing identity), enter your email and password in Sign with Apple ID (a code appears on your Apple device), then click \"Retry\" for this device. Your password is used only to sign in to Apple this time; S2Arm doesn't store it."
  },
  {
   "source": "这个 Apple ID 绑了不止一个受信任手机号，S2Arm 选不了发到哪一个：重新登录，改用苹果设备上弹出的验证码。",
@@ -10912,8 +10912,8 @@
   "en": "A free Apple ID has Apple's limits: at most 3 self-signed apps installed at once (AltStore / SideStore count too), and at most 10 App IDs registered every 7 days. Each Standalone App uses one. If you hit the limit, delete an app you no longer play from the iPhone and install again."
  },
  {
-  "source": "推到 iPhone 的方式选「独立 App」，用这张证书照常能玩；要用通用 S2Arm：点「改用 Apple ID 登录」用 Apple ID 签名，或点「复制给证书发放人的话」发给对方，换成开发证书和开发描述文件后重新导入。",
-  "en": "Choose “Standalone app” as the way games go to your iPhone and this certificate works as usual. To use the S2Arm app instead, click “Sign In with Apple ID Instead” to sign with your Apple ID, or click “Copy Message for Certificate Issuer” and send it to them, then import the development certificate and profile you get back."
+  "source": "推到 iPhone 的方式选「独立 App」，用这张证书照常能玩；要用通用 S2Arm：点「改用 Apple ID」用 Apple ID 签名，或点「复制申请信息」发给对方，换成开发证书和开发描述文件后重新导入。",
+  "en": "Choose “Standalone app” as the way games go to your iPhone and this certificate works as usual. To use the S2Arm app instead, click “Use Apple ID instead” to sign with your Apple ID, or click “Copy request” and send it to them, then import the development certificate and profile you get back."
  },
  {
   "source": "先在 {0} 上退出这款游戏，再删。",
@@ -10968,28 +10968,28 @@
   "en": "To use your own developer certificate: check whether antivirus software or Controlled folder access in Windows Security is blocking S2Arm (add S2Arm to the allowed apps), then import the certificate again in Settings. If you never turned on a developer certificate, you can ignore this."
  },
  {
-  "source": "这款的着色器库这次没能重编：这台电脑没装 Metal 开发工具。在「准备这台电脑」装好后再点「更新这款」；「建议更新」会继续显示。",
-  "en": "This game's shader library couldn't be rebuilt this time: the Metal developer tools aren't installed on this computer. Install them in \"Prepare this computer\", then click \"Update this game\" again; \"Update suggested\" stays until then."
+  "source": "这款的着色器库这次没能重编：这台电脑没装 Metal 开发工具。在「准备这台电脑」装好后再点「更新游戏」；「建议更新」会继续显示。",
+  "en": "This game's shader library couldn't be rebuilt this time: the Metal developer tools aren't installed on this computer. Install them in \"Prepare this computer\", then click \"Update game\" again; \"Update suggested\" stays until then."
  },
  {
   "source": "选的是另一款游戏（{0}），不是这一款（{1}）：这款的记录没有改动，请选这款的原件。",
   "en": "That's a different game ({0}), not this one ({1}): nothing was changed. Pick this game's original file."
  },
  {
-  "source": "这款在这台 Mac 上正在运行，Mac 版的着色器库这次没更新：退出游戏后再点一次「更新这款」。",
-  "en": "This game is running on this Mac, so the Mac version's shader library was not updated this time. Quit the game and click \"Update this game\" again."
+  "source": "这款在这台 Mac 上正在运行，Mac 版的着色器库这次没更新：退出游戏后再点一次「更新游戏」。",
+  "en": "This game is running on this Mac, so the Mac version's shader library was not updated this time. Quit the game and click \"Update game\" again."
  },
  {
-  "source": "按黄字里写的补上缺的那一项，再点一次「更新这款」；其余部分这次已经更新好了。",
-  "en": "Finish the missing item described in yellow, then click \"Update this game\" again; everything else was already updated this time."
+  "source": "按黄字里写的补上缺的那一项，再点一次「更新游戏」；其余部分这次已经更新好了。",
+  "en": "Finish the missing item described in yellow, then click \"Update game\" again; everything else was already updated this time."
  },
  {
   "source": "这款有一项没更新完",
   "en": "Part of this update was not completed"
  },
  {
-  "source": "「更新这款」这次有一部分没做成，原因写在下面；「建议更新」会继续显示，按说明处理后再点一次。",
-  "en": "\"Update this game\" could not finish everything this time; the reason is below. \"Update suggested\" will keep showing until you follow it and click again."
+  "source": "「更新游戏」这次有一部分没做成，原因写在下面；「建议更新」会继续显示，按说明处理后再点一次。",
+  "en": "\"Update game\" could not finish everything this time; the reason is below. \"Update suggested\" will keep showing until you follow it and click again."
  },
  {
   "source": "更新这款",
@@ -11480,20 +11480,20 @@
   "en": "Ask whoever issued the certificate for a wildcard (*) profile (an App ID like “TEAMID.*”), import it again on the export page, then push: every Standalone App gets its own bundle ID and they can be installed side by side. Or push one game at a time: it uses the profile's single bundle ID, and installing one replaces the other."
  },
  {
-  "source": "这款的着色器库这次没能重编：游戏库里重编要用的游戏文件不在了。原件还在，到游戏页点「更新这款」，按那里的提示从原件重新出整个包（时间较长）。",
-  "en": "This game's shader library couldn't be rebuilt this time: the game files needed to rebuild it are no longer in the library. The original is still there: go to this game's page in the library, click \"Update this game\", and follow the prompt there to rebuild the whole package from it (takes a while)."
+  "source": "这款的着色器库这次没能重编：游戏库里重编要用的游戏文件不在了。原件还在，到游戏页点「更新游戏」，按那里的提示从原件重新出整个包（时间较长）。",
+  "en": "This game's shader library couldn't be rebuilt this time: the game files needed to rebuild it are no longer in the library. The original is still there: go to this game's page in the library, click \"Update game\", and follow the prompt there to rebuild the whole package from it (takes a while)."
  },
  {
-  "source": "这款的着色器库这次没能重编：游戏库里重编要用的游戏文件和这款的原件都不在了。到游戏页点「更新这款」，按那里的提示先找回这款的原件，再从原件重新出整个包。",
-  "en": "This game's shader library couldn't be rebuilt this time: neither the game files needed to rebuild it nor this game's original file are available. Go to this game's page in the library, click \"Update this game\", and follow the prompt there to find this game's original first, then rebuild the whole package from it."
+  "source": "这款的着色器库这次没能重编：游戏库里重编要用的游戏文件和这款的原件都不在了。到游戏页点「更新游戏」，按那里的提示先找回这款的原件，再从原件重新出整个包。",
+  "en": "This game's shader library couldn't be rebuilt this time: neither the game files needed to rebuild it nor this game's original file are available. Go to this game's page in the library, click \"Update game\", and follow the prompt there to find this game's original first, then rebuild the whole package from it."
  },
  {
-  "source": "这款要整款重新出包才能更新完（运行环境的约定变了，只换着色器库不够）：原件还在，到游戏页点「更新这款」，按那里的提示从原件重新出整个包（时间较长）。",
-  "en": "This game needs a full rebuild to finish updating (the runtime contract changed; replacing the shader library is not enough): the original is still there; go to this game's page in the library, click \"Update this game\", and follow the prompt there to rebuild the whole package from it (takes a while)."
+  "source": "这款要整款重新出包才能更新完（运行环境的约定变了，只换着色器库不够）：原件还在，到游戏页点「更新游戏」，按那里的提示从原件重新出整个包（时间较长）。",
+  "en": "This game needs a full rebuild to finish updating (the runtime contract changed; replacing the shader library is not enough): the original is still there; go to this game's page in the library, click \"Update game\", and follow the prompt there to rebuild the whole package from it (takes a while)."
  },
  {
-  "source": "这款要整款重新出包才能更新完（运行环境的约定变了，只换着色器库不够），但这款的原件不在了。到游戏页点「更新这款」，按那里的提示先找回这款的原件，再从原件重新出整个包。",
-  "en": "This game needs a full rebuild to finish updating (the runtime contract changed; replacing the shader library is not enough), but its original file is no longer available. Go to this game's page in the library, click \"Update this game\", and follow the prompt there to find this game's original first, then rebuild the whole package from it."
+  "source": "这款要整款重新出包才能更新完（运行环境的约定变了，只换着色器库不够），但这款的原件不在了。到游戏页点「更新游戏」，按那里的提示先找回这款的原件，再从原件重新出整个包。",
+  "en": "This game needs a full rebuild to finish updating (the runtime contract changed; replacing the shader library is not enough), but its original file is no longer available. Go to this game's page in the library, click \"Update game\", and follow the prompt there to find this game's original first, then rebuild the whole package from it."
  },
  {
   "source": "计划中",
@@ -11556,8 +11556,8 @@
   "en": "This port can only be installed into its own phone app"
  },
  {
-  "source": "先备份存档再卸载：打开手机上那个 App，把存档备份出来（它的文档里写了怎么备份），再从手机设置里卸载它，然后点「重新推到手机」。同一个包名、不同签名不能覆盖安装，卸载会把 App 里的存档一起删掉，所以这一步不替你点。",
-  "en": "Back up your saves before uninstalling: open that app on the phone and back up its saves (its documentation explains how), uninstall it from the phone's Settings, then click Send to phone again. An app with the same package name but a different signature can't be installed over, and uninstalling deletes the saves inside the app, so S2Arm won't do this step for you."
+  "source": "先备份存档再卸载：打开手机上那个 App，把存档备份出来（它的文档里写了怎么备份），再从手机设置里卸载它，然后点「重新发送」。同一个包名、不同签名不能覆盖安装，卸载会把 App 里的存档一起删掉，所以这一步不替你点。",
+  "en": "Back up your saves before uninstalling: open that app on the phone and back up its saves (its documentation explains how), uninstall it from the phone's Settings, then click “Send again”. An app with the same package name but a different signature can't be installed over, and uninstalling deletes the saves inside the app, so S2Arm won't do this step for you."
  },
  {
   "source": "这款的资源包里没有着色器库（shaders/），导出的包玩起来会卡，没有导出。请重新「打 iPhone 包」后再导出。",
@@ -11652,8 +11652,8 @@
   "en": "The signing tool stopped at a question that needs a person's answer; S2Arm cannot answer it for you, so nothing was signed. It has nothing to do with the sign-in or the phone connection. Update S2Arm to the latest version and try again; if the latest version still shows this, click \"Report a problem\" and send it to us. Your phone, installed apps and saves are untouched."
  },
  {
-  "source": "推到手机没成功：按原因处理后点「重新推到手机」（没允许调试 → 在手机上允许这台电脑的 USB 调试；断开或没找到 → 检查数据线、重新连上；空间不足 → 在手机上腾出空间，游戏有几 GB；没装 S2Arm → 先在手机上装一次 S2Arm-Android 安装包（.apk）；其他 → 也可以手动把两个文件拷进手机的「放这里导入」文件夹，或点「故障报修」发给我们）。",
-  "en": "Sending to the phone failed. Fix the cause, then click Send to phone again (USB debugging not allowed → allow USB debugging from this computer on the phone; disconnected or not found → check the cable and reconnect; out of space → free up space on the phone, a game takes several GB; S2Arm not installed → install the S2Arm-Android .apk on the phone once; anything else → copy the two files into the phone's 放这里导入 folder yourself, or click \"Report a problem\" to send it to us)."
+  "source": "推到手机没成功：按原因处理后点「重新发送」（没允许调试 → 在手机上允许这台电脑的 USB 调试；断开或没找到 → 检查数据线、重新连上；空间不足 → 在手机上腾出空间，游戏有几 GB；没装 S2Arm → 先在手机上装一次 S2Arm-Android 安装包（.apk）；其他 → 也可以手动把两个文件拷进手机的「放这里导入」文件夹，或点「故障报修」发给我们）。",
+  "en": "Sending to the phone failed. Fix the cause, then click “Send again” (USB debugging not allowed → allow USB debugging from this computer on the phone; disconnected or not found → check the cable and reconnect; out of space → free up space on the phone, a game takes several GB; S2Arm not installed → install the S2Arm-Android .apk on the phone once; anything else → copy the two files into the phone's 放这里导入 folder yourself, or click \"Report a problem\" to send it to us)."
  },
  {
   "source": "这次安装会顶掉手机上的{0}：你的描述文件只允许一个包名（{1}），装上后被顶掉的那个就打不开了。它的存档还留在手机上这个包名的数据里，以后换回来接着能玩。",
@@ -11688,8 +11688,8 @@
   "en": "Install the Android app"
  },
  {
-  "source": "手机上装着同一个包名、别的签名的 {0}，装不上。先打开它在 App 里备份存档，再从手机设置里卸载那个版本，然后点「重新推到手机」。",
-  "en": "The phone already has {0} with the same package name but a different signature, so it can't be installed. Open it and back up your saves in the app, uninstall that version from the phone's Settings, then click Send to phone again."
+  "source": "手机上装着同一个包名、别的签名的 {0}，装不上。先打开它在 App 里备份存档，再从手机设置里卸载那个版本，然后点「重新发送」。",
+  "en": "The phone already has {0} with the same package name but a different signature, so it can't be installed. Open it and back up your saves in the app, uninstall that version from the phone's Settings, then click “Send again”."
  },
  {
   "source": "推游戏资源（只推手机上还没有的；第一次要几分钟）",

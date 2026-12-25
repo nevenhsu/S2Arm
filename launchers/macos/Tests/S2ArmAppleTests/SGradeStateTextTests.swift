@@ -39,20 +39,20 @@ final class SGradeStateTextTests: XCTestCase {
     func testVersionPicksNearestNewerElseSaysOnlyOlder() {
         // 维护者 11-15：写离玩家最近、且比它新的；全是旧的写「只有旧版本 X 的」，不劝降级
         eq(line("fps", ["state": "version", "versions": ["mine": "1.0.2", "available": ["1.0.0", "1.1.0", "1.0.4"]]]),
-           "补丁库里是 1.0.4 版的，你这份是 1.0.2。把游戏更新到 1.0.4 后重新出包就能用。")
-        eq(line("fps", ["state": "version", "versions": ["mine": "1.3.0", "available": ["1.0.0", "1.2.0"]]]), "补丁只有旧版本 1.2.0 的，你这个版本暂时没有。")
+           "补丁库里是 1.0.4 版的，你这份是 1.0.2\n把游戏更新到 1.0.4 后重新出包就能用")
+        eq(line("fps", ["state": "version", "versions": ["mine": "1.3.0", "available": ["1.0.0", "1.2.0"]]]), "补丁只有旧版本 1.2.0 的，你这个版本暂时没有")
         eq(line("fps", ["state": "version", "versions": ["mine": "1.9", "available": ["1.10"]]]),
-           "补丁库里是 1.10 版的，你这份是 1.9。把游戏更新到 1.10 后重新出包就能用。", nil)   // 按段比，1.10 比 1.9 新
+           "补丁库里是 1.10 版的，你这份是 1.9\n把游戏更新到 1.10 后重新出包就能用", nil)   // 按段比，1.10 比 1.9 新
         eq(line("widescreen", ["state": "version", "versions": ["mine": "1.0.2", "available": ["1.0.4"], "port": "failed"]]),
-           "补丁库里是 1.0.4 版的，你这份是 1.0.2。把游戏更新到 1.0.4 后重新出包就能用。已试过移植到你这份，没成功。")
+           "补丁库里是 1.0.4 版的，你这份是 1.0.2\n把游戏更新到 1.0.4 后重新出包就能用\n已试过移植到你这份，没成功")
         XCTAssertNil(line("fps", ["state": "version", "versions": ["mine": "1.0", "available": []]]), "没有别的版本可说就不出")
     }
 
     func testNoneOptedOutMacOnlyAndSilentStates() {
-        eq(line("widescreen", ["state": "none"]), "补丁库里还没有这款游戏的满屏补丁。")
+        eq(line("widescreen", ["state": "none"]), "补丁库里还没有这款游戏的满屏补丁")
         eq(line("widescreen", ["state": "none"], lang: "en"), "The patch library has no full screen patch for this game yet.")
-        eq(line("fps", ["state": "opted_out"]), "没打入：出包时取消了「出包时打入」。重新出包时勾上就有。")
-        eq(line("gfx", ["state": "mac_only"]), "画面补丁只在 Mac 版里。")
+        eq(line("fps", ["state": "opted_out"]), "没打入：出包时取消了「出包时打入」\n重新出包时勾上就有")
+        eq(line("gfx", ["state": "mac_only"]), "画面补丁只在 Mac 版里")
         XCTAssertNil(line("widescreen", ["state": "pending"]), "Mac 下次起局自动补上，不用说")
         XCTAssertNil(line("widescreen", ["state": "unknown"]))
         XCTAssertNil(line("widescreen", [:]), "作业层还没出 sgradeState：不画")

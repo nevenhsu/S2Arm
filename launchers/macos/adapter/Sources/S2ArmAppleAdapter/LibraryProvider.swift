@@ -14,6 +14,8 @@ public struct GamePackage: Equatable {
     public let format: String
     /// 导入时有内容哈希对不上、跳过完整性校验照常导入了（catalog packages[].integritySkipped 非空，11-17 维护者：校验不过不再拒收）
     public let integritySkipped: Bool
+    /// 原件的文件类型（NSP / XCI / NUP…）；解包好的文件夹为空
+    public var fileType = ""
 
     public init(type: String, titleId: String = "", version: Int = 0, display: String = "", size: Int64 = 0, sha256: String = "", format: String = "", integritySkipped: Bool = false) {
         self.type = type; self.titleId = titleId; self.version = version; self.display = display; self.size = size; self.sha256 = sha256; self.format = format
@@ -25,6 +27,7 @@ public struct GamePackage: Equatable {
         self.init(type: type, titleId: p["titleId"] as? String ?? "", version: (p["version"] as? NSNumber)?.intValue ?? 0,
                   display: p["display"] as? String ?? "", size: (p["size"] as? NSNumber)?.int64Value ?? 0, sha256: p["sha256"] as? String ?? "",
                   format: p["format"] as? String ?? "", integritySkipped: !((p["integritySkipped"] as? [Any]) ?? []).isEmpty)
+        if ["", "nup"].contains(format) { fileType = ((p["path"] as? String ?? "") as NSString).pathExtension.uppercased() }
     }
 }
 

@@ -16,6 +16,7 @@ package enum LauncherCopy {
         ("啓", "啟"), ("里", "裡"), ("公裡", "公里"), ("裡程", "里程"), ("文件夾", "資料夾"), ("文件", "檔案"), ("導出", "匯出"), ("導入", "匯入"), ("導進", "匯進"),
         ("設置", "設定"), ("登錄", "登入"), ("緩存", "快取"), ("菜單", "選單"), ("圖標", "圖示"), ("主屏", "主畫面"), ("默認", "預設"), ("軟件", "軟體"),
         ("數據線", "傳輸線"), ("數據", "資料"), ("顯卡", "顯示卡"), ("手柄", "手把"),
+        ("界面", "介面"), ("設備", "裝置"), ("簽名", "簽署"), ("修復", "修正"), ("補丁", "修補檔"), ("全屏", "全螢幕"), ("滿屏", "全螢幕"), ("安卓", "Android"), ("服務器", "伺服器"), ("社區", "社群"),
     ]
 
     /// Release content ships only as {zh-Hans, en}: Traditional Chinese is converted from the Simplified text, other languages read English.
@@ -72,6 +73,8 @@ package enum LauncherTheme {
         package static let settingsWidth: CGFloat = 820
         package static let formWidth: CGFloat = 680
         package static let compactWidth: CGFloat = 560
+        /// 启动设置里的金手指子弹窗：全部、启用中两页一样高，换页不跳动
+        package static let layerHeight: CGFloat = 600
         /// 整页内容（作业进度、手机总控台）的最大宽度：大窗口里进度条和说明不拉成一整条
         package static let pageWidth: CGFloat = 860
         package static let settingsHeight: CGFloat = 700
@@ -80,34 +83,52 @@ package enum LauncherTheme {
         package static let cardRadius: CGFloat = Radius.card
         /// 列表行左右的留白：指到时的亮框比文字宽出这么多
         package static let rowInset: CGFloat = Space.medium
+        /// 一款一行的游戏清单：行上下各留多少（封面 36，行高 64）
+        package static let gameRowInset: CGFloat = 14
+        /// 手机总控台那张卡上的图标占卡片的多少（选中的大卡上是 52）
+        package static let consoleMark: CGFloat = 0.26
         /// 进度条全站一样细
         package static let progressHeight: CGFloat = 4
         /// 首页卡片上的进度条占卡片宽度的多少；放在字的正下方
         package static let cardProgress: CGFloat = 0.56
         package static let controlRadius: CGFloat = Radius.control
         package static let controlHeight: CGFloat = 36
-        package static let prominentControlHeight: CGFloat = 48
+        package static let prominentControlHeight: CGFloat = 40
+        /// 首页游戏下面那一排（开始游戏、导出、圆钮）：全站最大的按钮
+        package static let heroControlHeight: CGFloat = 48
         package static let controlWidth: CGFloat = 220
         package static let compactChoiceWidth: CGFloat = 124
-        package static let switchWidth: CGFloat = 40
-        package static let switchHeight: CGFloat = 24
+        package static let switchWidth: CGFloat = 32
+        package static let switchHeight: CGFloat = 20
+        /// 开关画得小，点按范围不跟着变小
+        package static let switchTapWidth: CGFloat = 40
+        package static let switchTapHeight: CGFloat = 24
         package static let navigationWidth: CGFloat = 300
         /// 顶栏左边让开窗口的红绿灯
         package static let trafficLights: CGFloat = 90
+        /// 左栏分组（LauncherGroups）的组名宽度：820 宽的弹窗和总控台 / 680 宽的弹窗
+        package static let groupLabelWidth: CGFloat = 140
+        package static let groupLabelNarrow: CGFloat = 96
+        /// 同一栏，中文以外的语言：组名的词长，给宽一点才不会从词中间折行
+        package static let groupLabelNarrowWide: CGFloat = 148
+        /// 照最长选项定宽的下拉，最窄这么宽
+        package static let choiceMinWidth: CGFloat = 120
         package static let stepMark: CGFloat = 24   // 步骤的编号圆圈
         package static let libraryInset: CGFloat = 48
         package static let actionMinWidth: CGFloat = 80
         package static let icon: CGFloat = IconSize.row
         /// 结果标题前的状态图标（成功 / 失败 / 提醒）：和标题字差不多高，不抢标题
         package static let statusIcon: CGFloat = IconSize.status
+        /// 结果标记的线条圆圈（占位仍是 statusIcon）
+        package static let sealMark: CGFloat = 20
         /// 页顶设备图、空状态、引导页的图：全站图标最大就到这里
         package static let largeIcon: CGFloat = IconSize.large
     }
     /// 手柄焦点框的统一主题令牌：全站线宽、外扩、圆角与留白均从此处取用
     package enum Focus {
-        package static let lineWidth: CGFloat = 2
+        package static let lineWidth: CGFloat = 1.5
         /// 鼠标指到时的亮框，比手柄焦点框细一点
-        package static let hoverWidth: CGFloat = 1.5
+        package static let hoverWidth: CGFloat = 1.25
         package static let creamOutset: CGFloat = 3
         package static let checkboxRadius: CGFloat = 4
         package static let checkboxOutset: CGFloat = 2
@@ -151,11 +172,11 @@ package enum LauncherTheme {
                               font: TypeStyle.button, iconSize: 14, iconSpacing: Space.small, minWidth: Metrics.actionMinWidth)
         case .prominent:
             return ButtonSpec(height: Metrics.prominentControlHeight, horizontalPadding: Space.large,
-                              font: TypeStyle.buttonLarge, iconSize: 16, iconSpacing: Space.small, minWidth: Metrics.actionMinWidth)
+                              font: TypeStyle.button, iconSize: 14, iconSpacing: Space.small, minWidth: Metrics.actionMinWidth)
         case .hero:
-            return ButtonSpec(height: 52, horizontalPadding: primary ? 24 : 20,
+            return ButtonSpec(height: Metrics.heroControlHeight, horizontalPadding: primary ? 22 : 18,
                               font: primary ? TypeStyle.card : TypeStyle.buttonLarge,
-                              iconSize: 17, iconSpacing: Space.small, minWidth: primary ? 92 : 0)
+                              iconSize: 16, iconSpacing: Space.small, minWidth: primary ? 92 : 0)
         }
     }
     /// 全站字体系统：按用途选，不按大小选。界面代码只能用这里的名字，不直接写字号（LauncherStyleTests 会查）。
@@ -197,8 +218,10 @@ package enum LauncherTheme {
         package static let button = detailStrong
         package static let buttonSmall = captionStrong
         package static let buttonLarge = Font.manrope(16, .semibold)
-        /// 角标里的字（BETA、新功能）
+        /// 角标里的字（新功能）
         package static let badge = Font.manrope(11, .semibold)
+        /// 标题旁的 BETA：比标题小很多，只当附注
+        package static let tag = Font.manrope(9, .semibold)
         /// 顶栏署名、版本号、键帽旁的小字；要用户读的内容不用这一档
         package static let micro = Font.manrope(11)
         /// 画在图形里、跟着图形缩放的字（进度圈里的百分比、卡片封面字）
@@ -287,6 +310,7 @@ private struct LauncherSheetPresentation: ViewModifier {
             .launcherText()
             .preferredColorScheme(.dark)
             .tint(LauncherPalette.cream)
+            .launcherSystemFocusRingHidden()
             .labelStyle(LauncherLabelStyle())
             .launcherDropdownHost()
         if #available(macOS 13.3, *) {
@@ -422,9 +446,9 @@ package struct LauncherSheetHeading: View {
     }
     package var body: some View {
         VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {   // 副标题贴着标题、小得多：两行是一件事
-            Text(title).font(LauncherTheme.TypeStyle.title).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+            Text(title).font(LauncherTheme.TypeStyle.title).launcherWrap().accessibilityAddTraits(.isHeader)
             if !subtitle.isEmpty {   // 自成一行、放不下就折行：不和标题抢宽度，也不截断
-                Text(subtitle).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(subtitle).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -438,6 +462,11 @@ package extension View {
         frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, LauncherTheme.Space.page).padding(.top, LauncherTheme.Space.section).padding(.bottom, LauncherTheme.Space.large)
             .overlay(alignment: .bottom) { if rule { LauncherSheetRule() } }
+    }
+
+    /// 整页的底栏：左右和页面内容对齐；按钮之间用 `Space.small`
+    func launcherPageFooter() -> some View {
+        padding(.horizontal, LauncherTheme.Metrics.libraryInset).padding(.vertical, LauncherTheme.Space.medium)
     }
 
     /// 弹窗里不滚动的内容（页头和底栏之间）
@@ -478,7 +507,7 @@ package struct LauncherSheetNote: View {
     package init(_ text: String) { self.text = LauncherCopy.note(text) }
     package var body: some View {
         Text(text).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            .launcherWrap().frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -508,6 +537,72 @@ extension View {
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: bottom)
             }
         }
+    }
+}
+
+/// 高度跟着内容走；放不下才在里面滚。还有内容的那一边淡出（贴边一段完全看不到字，不露半截），右边一条细滚动条；放得下时什么都不加
+package struct LauncherFadingScroll<Content: View>: View {
+    package static var hiddenEdge: CGFloat { LauncherTheme.Space.xLarge }
+    package static var fadeEdge: CGFloat { LauncherTheme.Space.page }
+    let content: Content
+    @State private var space = UUID()
+    @State private var frame = CGRect.zero
+    package init(@ViewBuilder _ content: () -> Content) { self.content = content() }
+    package var body: some View {
+        FittingScrollLayout {
+            ScrollView(showsIndicators: false) {
+                content.frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                    .background(GeometryReader { Color.clear.preference(key: ScrolledFrame.self, value: $0.frame(in: .named(space))) })
+            }
+            .coordinateSpace(name: space)
+            .onPreferenceChange(ScrolledFrame.self) { frame = $0 }
+        }
+        .mask {
+            GeometryReader { area in
+                VStack(spacing: 0) {
+                    edge(frame.minY < -1)
+                    Rectangle()
+                    edge(frame.maxY > area.size.height + 1).scaleEffect(y: -1)
+                }
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            GeometryReader { area in
+                if frame.height > area.size.height + 1 {
+                    let track = area.size.height - LauncherTheme.Space.large * 2
+                    Capsule(style: .circular).fill(LauncherTheme.Colors.active)
+                        .frame(width: 4, height: track * area.size.height / frame.height)
+                        .offset(x: area.size.width - 10, y: LauncherTheme.Space.large - frame.minY * track / frame.height)
+                }
+            }
+            .allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+    private func edge(_ more: Bool) -> some View {
+        ZStack {
+            VStack(spacing: 0) {
+                Color.clear.frame(height: Self.hiddenEdge)
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Self.fadeEdge)
+            }
+            Rectangle().opacity(more ? 0 : 1)
+        }
+        .frame(height: Self.hiddenEdge + Self.fadeEdge).animation(.easeOut(duration: 0.15), value: more)
+    }
+}
+
+private struct ScrolledFrame: PreferenceKey {
+    static let defaultValue = CGRect.zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { let next = nextValue(); if next != .zero { value = next } }
+}
+
+private struct FittingScrollLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let scroll = subviews.first else { return .zero }
+        let natural = scroll.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: proposal.width ?? natural.width, height: min(natural.height, proposal.height ?? natural.height))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
@@ -586,11 +681,25 @@ package struct LauncherBadge: View {
     package var body: some View {
         Text(text)
             .font(font).tracking(tracking).lineLimit(1).fixedSize()
+            .padding(.trailing, -tracking)   // 字距会在最后一个字母后面多留一份，抵掉它左右才一样宽
             .foregroundStyle(foreground)
             .padding(.horizontal, horizontalPadding)
             .frame(height: height)
             .background(background, in: Capsule(style: .circular))
             .overlay(Capsule(style: .circular).strokeBorder(border, lineWidth: 1))
+    }
+}
+
+package extension LauncherBadge {
+    /// 选项标题旁的「推荐」：只写这两个字，理由放在同一张卡的 ⓘ 里；同一组最多一个
+    static func recommended(_ text: String) -> LauncherBadge {
+        LauncherBadge(text, foreground: LauncherPalette.cream, background: LauncherPalette.cream.opacity(0.14), border: .clear,
+                      font: LauncherTheme.TypeStyle.badge, horizontalPadding: LauncherTheme.Space.small, height: 18)
+    }
+    /// 标题旁的 BETA：全站同一个大小和留白，只换颜色
+    static func beta(_ foreground: Color = LauncherTheme.Colors.text, background: Color = .clear, border: Color = LauncherTheme.Colors.borderStrong) -> LauncherBadge {
+        LauncherBadge("BETA", foreground: foreground, background: background, border: border, font: LauncherTheme.TypeStyle.tag,
+                      tracking: 0.5, horizontalPadding: 6, height: 14)
     }
 }
 
@@ -680,19 +789,30 @@ package struct LauncherPrimaryButtonStyle: ButtonStyle {
             .frame(maxWidth: fill ? .infinity : nil)
             // 停用时退回中性底：奶油色整块降透明会变成浑浊的土黄，字看不清又最抢眼
             .foregroundStyle(enabled ? LauncherPalette.background : LauncherTheme.Colors.tertiary)
-            .background(enabled ? LauncherPalette.cream.opacity(configuration.isPressed ? 0.8 : 1) : LauncherTheme.Colors.control, in: controlShape)
+            .modifier(LauncherPrimaryBackground(shape: controlShape, enabled: enabled, hovered: hovered, pressed: configuration.isPressed))
             .overlay { if !enabled { controlShape.strokeBorder(LauncherTheme.Colors.border) } }
-            .launcherCreamHover(controlShape, on: hovered && enabled)
+            .launcherHoverEdge(controlShape, on: hovered && enabled, outset: LauncherTheme.Focus.creamOutset)
             .contentShape(controlShape)
             .onHover { hovered = $0 }
     }
 }
 
+private struct LauncherPrimaryBackground<S: Shape>: ViewModifier {
+    let shape: S
+    let enabled: Bool
+    let hovered: Bool
+    let pressed: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if enabled { content.launcherCreamGlass(in: shape, hovered: hovered, pressed: pressed) } else { content.launcherGlass(in: shape) }
+    }
+}
+
 package struct LauncherTextFieldStyle: TextFieldStyle {
     private let verticalInset: CGFloat   // 多行输入框：上下和左右留一样的边
-    package init(verticalInset: CGFloat = 0) { self.verticalInset = verticalInset }
+    private let trailingInset: CGFloat   // 框里右边放了按钮（粘贴）：给它让出位置，字不压在按钮下
+    package init(verticalInset: CGFloat = 0, trailingInset: CGFloat = 0) { self.verticalInset = verticalInset; self.trailingInset = trailingInset }
     package func _body(configuration: TextField<Self._Label>) -> some View {
-        configuration.textFieldStyle(.plain).padding(.vertical, verticalInset).modifier(LauncherFocusableField())
+        configuration.textFieldStyle(.plain).padding(.vertical, verticalInset).padding(.trailing, trailingInset).modifier(LauncherFocusableField())
     }
 }
 
@@ -748,23 +868,27 @@ package struct LauncherSearchField: View {
 }
 
 package struct LauncherIconButtonStyle: ButtonStyle {
-    package init(size: CGFloat = LauncherControl.height, cornerRadius: CGFloat = LauncherTheme.Metrics.controlRadius) {
-        self.size = size; self.cornerRadius = cornerRadius
+    package init(size: CGFloat = LauncherControl.height, cornerRadius: CGFloat = LauncherTheme.Metrics.controlRadius, lit: Bool = false) {
+        self.size = size; self.cornerRadius = cornerRadius; self.lit = lit
     }
     package var size: CGFloat = LauncherControl.height
     package var cornerRadius: CGFloat = LauncherTheme.Metrics.controlRadius
+    /// 它打开的浮层还开着：保持滑过的样子
+    package var lit = false
     @Environment(\.isEnabled) private var enabled
-    @State private var hovered = false
+    @State private var over = false
+    private var hovered: Bool { over || lit }
     package func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         configuration.label.font(.system(size: 14, weight: .medium))
             .frame(width: size, height: size)
             .foregroundStyle(enabled ? Color.white.opacity(0.92) : .gray)
-            .background(configuration.isPressed ? LauncherTheme.Colors.active : hovered ? LauncherTheme.Colors.hover : LauncherTheme.Colors.control,
-                        in: shape)
-            .overlay(shape.strokeBorder(hovered && enabled ? LauncherTheme.Colors.focus : LauncherTheme.Colors.border, lineWidth: hovered && enabled ? LauncherTheme.Focus.hoverWidth : 1))
+            .launcherGlass(configuration.isPressed ? LauncherTheme.Colors.active : hovered ? LauncherTheme.Colors.hover : LauncherTheme.Colors.control,
+                           in: shape)
+            .overlay(shape.strokeBorder(LauncherTheme.Colors.border))
+            .launcherHoverEdge(shape, on: hovered && enabled)
             .contentShape(shape)
-            .opacity(enabled ? 1 : 0.45).onHover { hovered = $0 }
+            .opacity(enabled ? 1 : 0.45).onHover { over = $0 }
     }
 }
 
@@ -780,13 +904,13 @@ package struct LauncherStep<Content: View>: View {
     package var body: some View {
         HStack(alignment: .top, spacing: LauncherTheme.Space.medium) {
             ZStack {
-                Circle().fill(state == .done ? LauncherPalette.ready : state == .current ? LauncherTheme.Colors.active : LauncherTheme.Colors.control)
-                if state == .done {
-                    Image(systemName: "checkmark").font(.system(size: LauncherTheme.IconSize.small, weight: .bold)).foregroundStyle(.black)
-                        .transition(.scale(scale: 0.3).combined(with: .opacity))
+                if state == .done {   // 做完的步骤，编号换成绿底的勾
+                    Circle().fill(LauncherPalette.ready)
+                    Image(systemName: "checkmark").font(.system(size: LauncherTheme.IconSize.small, weight: .bold)).foregroundStyle(LauncherPalette.background)
                 } else {
+                    Circle().fill(state == .current ? LauncherTheme.Colors.active : LauncherTheme.Colors.control)
                     Text(String(number)).font(LauncherTheme.TypeStyle.detailStrong).monospacedDigit()
-                        .foregroundStyle(state == .current ? LauncherTheme.Colors.text : LauncherTheme.Colors.secondary)
+                        .foregroundStyle(state == .pending ? LauncherTheme.Colors.secondary : LauncherTheme.Colors.text)
                 }
             }
             .frame(width: LauncherTheme.Metrics.stepMark, height: LauncherTheme.Metrics.stepMark)
@@ -833,6 +957,26 @@ extension LauncherFormStep where Trailing == EmptyView {
     package init(_ title: String, last: Bool = false, @ViewBuilder content: () -> Content) { self.init(title, last: last, trailing: { EmptyView() }, content: content) }
 }
 
+/// 点开网页的文字链接。做成按钮（系统的 Link 手柄走不到、按 A 打不开），看起来还是一行带下划线的字
+package struct LauncherWebLink: View {
+    let title: String, url: URL, symbol: String?, font: Font
+    @Environment(\.openURL) private var openURL
+    package init(_ title: String, url: URL, symbol: String? = nil, font: Font = LauncherTheme.TypeStyle.captionStrong) {
+        self.title = title; self.url = url; self.symbol = symbol; self.font = font
+    }
+    package var body: some View {
+        Button { openURL(url) } label: {
+            HStack(spacing: 6) {
+                if let symbol { Image(systemName: symbol).font(.system(size: LauncherTheme.IconSize.small, weight: .medium)) }
+                Text(title).underline()
+            }
+            .font(font).contentShape(Rectangle())
+        }
+        .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Radius.small).launcherHandCursor()
+        .accessibilityAddTraits(.isLink).accessibilityRemoveTraits(.isButton).help(url.absoluteString)
+    }
+}
+
 /// 照着做的几步说明：一步一句话，折行的字对齐在圆圈右边
 package struct LauncherGuideSteps: View {
     let texts: [String]
@@ -848,8 +992,8 @@ package struct LauncherGuideSteps: View {
                         Text(parts.last ?? "").font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary)
                             .frame(minHeight: parts.count > 1 ? 0 : LauncherTheme.Metrics.stepMark)
                         if let link, link.step == k + 1 {
-                            Link(destination: link.url) { Label { Text(link.title).underline() } icon: { Image(systemName: "arrow.up.right.square") } }
-                                .font(LauncherTheme.TypeStyle.detailStrong).padding(.top, LauncherTheme.Space.xSmall).controllerID(link.id)
+                            LauncherWebLink(link.title, url: link.url, symbol: "arrow.up.right.square")
+                                .padding(.top, LauncherTheme.Space.xSmall).controllerID(link.id)
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)

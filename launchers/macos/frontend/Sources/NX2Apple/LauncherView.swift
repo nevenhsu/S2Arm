@@ -63,6 +63,9 @@ struct LauncherView: View {
 
     @State private var fullScreen = false
 
+    /// 换游戏库的两种确认：云盘同步目录、已有别的文件的文件夹
+    private var libraryConfirmKey: String { model.libraryConfirm?.code == "library_folder_not_empty" ? "s2arm.library.foreign" : "s2arm.library.cloud" }
+
     var body: some View {
         let art = HomeBackdrop.art(backdropGame, covers)
         LauncherGlow.current = art
@@ -131,6 +134,7 @@ struct LauncherView: View {
         .launcherText()
         .preferredColorScheme(.dark)
         .tint(LauncherPalette.cream)
+        .launcherSystemFocusRingHidden()
         .font(LauncherTheme.TypeStyle.detail)
         .labelStyle(LauncherLabelStyle())
         .frame(minWidth: 800, minHeight: 450)
@@ -141,6 +145,9 @@ struct LauncherView: View {
         }
         .sheet(item: $model.exportSheet) { request in   // 导出确认页（签名 → 出法 → 设备多选 → 开始；开始后同一页看结果）
             ExportSheetView(model: model, request: request).environmentObject(loc)
+        }
+        .sheet(item: $model.deviceExport) { request in
+            DeviceExportSheet(model: model, request: request).environmentObject(loc)
         }
         .onChange(of: model.spaceRequest) { id in if let id { spaceFor = id; model.spaceRequest = nil } }   // 设置页「磁盘空间」
         .onChange(of: model.displayRequest) { id in if let id { displayFor = id; model.displayRequest = nil } }   // 控制口打开启动设置
@@ -187,10 +194,10 @@ struct LauncherView: View {
             Button(txt("game.cancel"), role: .cancel) { missingFor = nil }
         } message: { Text(txt("library.missing.body")) }
         // 换游戏库撞上认得出的风险（云盘同步目录 / 有别的文件的文件夹，S2ArmLauncherModel.libraryConfirmCodes）：讲清后果，玩家选「仍然继续」带上对应参数重来（v0.3.1）
-        .alert(BackendText.errorTitle(model.libraryConfirm?.code ?? "library_in_cloud", language: uiLanguage) ?? txt("install.drop_title"), isPresented: Binding(get: { model.libraryConfirm != nil }, set: { if !$0 { model.libraryConfirm = nil } })) {
+        .alert(loc.t(libraryConfirmKey + ".title"), isPresented: Binding(get: { model.libraryConfirm != nil }, set: { if !$0 { model.libraryConfirm = nil } })) {
             Button(txt("install.drop_confirm")) { if let c = model.libraryConfirm { model.libraryConfirm = nil; model.changeLibrary(to: c.url, move: c.move, accept: c.accept) } }
             Button(txt("phone.drop.cancel"), role: .cancel) { model.libraryConfirm = nil }
-        } message: { Text(loc.backend(model.libraryConfirm?.message ?? "")) }
+        } message: { Text(loc.t(libraryConfirmKey + ".body")) }
         .sheet(isPresented: $model.showAddGames) { ImportSheet(model: model, kind: .games).environmentObject(loc) }
         // 打开时最多一个更新弹窗（有新版 / 这版更新了什么），只给最新一期；关掉（含 Esc）= 这一版不再弹
         .sheet(isPresented: Binding(get: { isUpdatePopupPresented }, set: { if !$0, model.updatePopup != nil { model.closeUpdatePopup() } })) {
@@ -263,7 +270,7 @@ struct LauncherView: View {
                 LauncherSpinner(size: 18).frame(width: 24, height: 24)
                 Text(txt("phone.update.banner.progress").replacingOccurrences(of: "{0}", with: "\(percent)"))
                     .font(LauncherTheme.TypeStyle.detailStrong).monospacedDigit()
-                    .fixedSize(horizontal: false, vertical: true)
+                    .launcherWrap().launcherProcessing()
             }
             .toastCard(.white, fill: 0.06, border: 0.2)
             .accessibilityIdentifier("notice.phoneUpdate")
@@ -278,11 +285,11 @@ struct LauncherView: View {
             HStack(spacing: 12) {
                 switch n.kind {
                 case .running: LauncherSpinner(size: 18).frame(width: 24, height: 24)
-                case .done: ToastIcon("checkmark.circle.fill", LauncherPalette.ready)
-                case .failed: ToastIcon("exclamationmark.triangle.fill", LauncherPalette.danger)
-                case .queued: ToastIcon("clock.fill", LauncherTheme.Colors.text)
+                case .done: ToastIcon("checkmark.circle", LauncherPalette.ready)
+                case .failed: ToastIcon("xmark.circle", LauncherPalette.danger)
+                case .queued: ToastIcon("clock", LauncherTheme.Colors.text)
                 }
-                Text(text).font(LauncherTheme.TypeStyle.detailStrong).fixedSize(horizontal: false, vertical: true)
+                Text(text).font(LauncherTheme.TypeStyle.detailStrong).launcherWrap().launcherProcessing(n.kind == .running)
                 if n.kind == .queued {   // 排着等出完包再删：能取消（不删了）
                     Button(loc.t("s2arm.job.cancel")) { model.cancelQueuedDelete() }.controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact))
                         .accessibilityIdentifier("notice.library.cancel")
@@ -305,8 +312,8 @@ struct LauncherView: View {
             HStack(spacing: 12) {
                 switch s.phase {
                 case .running, .stopping: LauncherSpinner(size: 18).frame(width: 24, height: 24)
-                case .finished(.completed): ToastIcon("checkmark.circle.fill", LauncherPalette.ready)
-                case .finished: ToastIcon("exclamationmark.triangle.fill", LauncherPalette.danger)
+                case .finished(.completed): ToastIcon("checkmark.circle", LauncherPalette.ready)
+                case .finished: ToastIcon("xmark.circle", LauncherPalette.danger)
                 }
                 Text(s.name + " · " + (running ? loc.t(s.phase == .stopping ? "s2arm.job.stopping" : "s2arm.job.running")
                                        : JobSessionView.text(loc, "s2arm.job.done." + s.kind.rawValue, fallback: "s2arm.job.done"))
@@ -542,7 +549,7 @@ struct LauncherView: View {
     @ViewBuilder private var announcementToast: some View {
         if let notice = model.notice, let text = (notice["text"] as? [String: String])?[uiLanguage] {
             HStack(spacing: 12) {
-                ToastIcon("exclamationmark.triangle.fill", LauncherPalette.warning)
+                ToastIcon("exclamationmark.triangle", LauncherPalette.warning)
                 (Text(txt("notice.label") + " · ").font(LauncherTheme.TypeStyle.detailStrong) + Text(text).font(LauncherTheme.TypeStyle.detail))
                     .foregroundStyle(LauncherTheme.Colors.text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 if let link = (notice["url"] as? String).flatMap(URL.init(string:)) {
@@ -609,7 +616,7 @@ struct LauncherView: View {
 
     private var isUpdatePopupPresented: Bool {
         model.updatePopup != nil && !model.showAddGames && !model.showKeys && !model.showEnvironment
-            && model.appleLoginHost == nil && model.installViewOpen == nil && model.exportSheet == nil   // 别的弹层开着时等它关了再弹，不顶掉（D-6DR6）
+            && model.appleLoginHost == nil && model.installViewOpen == nil && model.exportSheet == nil && model.deviceExport == nil   // 别的弹层开着时等它关了再弹，不顶掉（D-6DR6）
     }
 
     @ViewBuilder private var updateErrorToast: some View {
@@ -625,13 +632,13 @@ struct LauncherView: View {
     private func updateErrorToast(code: String, checkFailure: Bool) -> some View {
         VStack(alignment: .trailing, spacing: LauncherTheme.Space.small) {
             HStack(alignment: .top, spacing: 8) {
-                ToastIcon("exclamationmark.circle.fill", LauncherPalette.danger)
+                ToastIcon("xmark.circle", LauncherPalette.danger)
                 VStack(alignment: .leading, spacing: 4) {
                     if checkFailure {
                         Text(txt("update.checkFailed.title")).font(LauncherTheme.TypeStyle.detailStrong).foregroundStyle(LauncherPalette.cream)
                     }
                     Text(txt("update.error." + code)).font(checkFailure ? LauncherTheme.TypeStyle.detail : LauncherTheme.TypeStyle.detailStrong)
-                        .foregroundStyle(LauncherPalette.cream).fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(LauncherPalette.cream).launcherWrap()
                     Text(txt("update.code").replacingOccurrences(of: "{0}", with: code)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary)
                 }
                 .textSelection(.enabled)
@@ -699,11 +706,12 @@ struct LauncherView: View {
 
     /// 批量出包（v0.2.4）：清单页没开着时，这批正在出 / 上次还有没出完的 → 顶部胶囊回到清单页
     @ViewBuilder private var batchPill: some View {
-        if !model.batchShown, model.batchRunning || model.batchUnfinished > 0 {
+        if !model.batchShown, model.batchRunning || model.batchState != nil {
             Button { model.batchShown = true } label: {
                 HStack(spacing: 6) {
                     if model.batchRunning { LauncherSpinner(size: 12) } else { Image(systemName: "list.bullet.rectangle") }
                     Text(model.batchRunning ? BackendText.launcherText("batch.title", language: uiLanguage)
+                         : model.batchUnfinished == 0 ? loc.t("batch.result")
                          : BackendText.launcherText("batch.unfinished", language: uiLanguage).replacingOccurrences(of: "{0}", with: "\(model.batchUnfinished)"))
                         .lineLimit(1)
                 }
@@ -717,7 +725,7 @@ struct LauncherView: View {
         if let session = model.session, session.export != nil, model.sessionHidden || model.playVisible {   // 被一局的页面压着也给入口
             Button { model.sessionHidden = false; model.playHidden = true } label: {
                 HStack(spacing: 6) {
-                    if model.mainBusy { LauncherSpinner(size: 12) } else { Image(systemName: "checkmark.circle.fill").foregroundStyle(LauncherPalette.ready) }
+                    if model.mainBusy { LauncherSpinner(size: 12) } else { Image(systemName: "checkmark.circle").foregroundStyle(LauncherPalette.ready) }
                     Text(txt(model.mainBusy ? "export.pill.running" : "export.pill.done").replacingOccurrences(of: "{0}", with: session.name)).lineLimit(1)
                     if !model.exportQueue.isEmpty {
                         Text(txt("export.pill.queue").replacingOccurrences(of: "{0}", with: "\(model.exportQueue.count)")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -744,7 +752,7 @@ struct LauncherView: View {
             } else if let r = model.phoneResult {
                 Button { openPhoneResult(r.gameID) } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: r.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(r.ok ? LauncherPalette.ready : LauncherPalette.danger)
+                        Image(systemName: r.ok ? "checkmark.circle" : "exclamationmark.triangle").foregroundStyle(r.ok ? LauncherPalette.ready : LauncherPalette.danger)
                         Text(txt(!r.ok ? (model.selfSigning ? "install.pill.exportFailed" : "install.pill.failed") : (model.phoneOutcome?.exportFolder ?? "").isEmpty ? "install.pill.done" : "install.pill.exported").replacingOccurrences(of: "{0}", with: r.name)
                              .replacingOccurrences(of: "{1}", with: r.ok && !model.installedTo.isEmpty ? model.installedTo : model.installTargetLabel)).lineLimit(1)
                     }

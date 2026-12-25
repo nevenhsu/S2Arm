@@ -65,6 +65,7 @@ extension S2ArmLauncherModel {
             return BatchRow(id: g.id, name: g.name, iphone: picked.contains("iphone"), mac: picked.contains("mac"), problem: problem,
                             android: picked.contains("android") && androidEnabled)
         }
+        if !batchRunning, batchUnfinished == 0 { batchState = nil }   // 上一批只是留着看结果：开新的一批就换成新清单
         loadAndroidPhones()   // 安卓一栏开不开、连着哪些手机（同单款出包页）
         batchUnrecognized = unrecognized
         if batchLocation.isEmpty, let first = ids.compactMap({ id in games.first { $0.id == id } }).first { batchLocation = defaultLocation(for: first) }
@@ -192,6 +193,12 @@ extension S2ArmLauncherModel {
             guard accept(await provider.client.batch(command, args)) else { batchShown = true; return }   // 「重试 / 继续」没成：批量页说清原因
             runBatchExport()
         }
+    }
+
+    /// 「返回游戏库」：结果还留着，从顶部那颗胶囊回来；还没开始出的清单直接收掉
+    func leaveBatch() {
+        guard batchState != nil else { closeBatch(); return }
+        batchShown = false
     }
 
     /// 这批的结果看完了：清掉批次（不影响已出好的包）

@@ -41,7 +41,7 @@ struct HomeSearchControl: View {
                     .textFieldStyle(.plain).font(LauncherTheme.TypeStyle.body)
                     .focused($focused)
                     .onExitCommand { focused = false; isExpanded = false }
-                    .controllerControl(id: "home.search.field", activate: editFromController)
+                    .controllerControl(id: "home.search.field", activate: editFromController, keyboardRing: false)
                     .accessibilityLabel(loc.t("home.search")).accessibilityIdentifier("home.search.field")
                 if !text.isEmpty {
                     Button { text = ""; focused = true } label: {
@@ -59,7 +59,7 @@ struct HomeSearchControl: View {
         .frame(width: width, height: 40, alignment: .leading)
         .frame(width: isExpanded ? width : 40, height: 40, alignment: .leading)
         .foregroundStyle(LauncherTheme.Colors.text)
-        .background(.thinMaterial, in: Capsule(style: .circular))
+        .launcherGlass(.clear, in: Capsule(style: .circular))
         .overlay(Capsule(style: .circular).strokeBorder(isExpanded || focused || hovered ? LauncherTheme.Colors.borderStrong : LauncherTheme.Colors.border))
         .clipShape(Capsule(style: .circular))
         .background(HomeSearchDismissal(isExpanded: isExpanded && !editingWithController) {

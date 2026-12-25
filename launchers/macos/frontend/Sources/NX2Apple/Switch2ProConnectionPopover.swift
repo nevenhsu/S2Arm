@@ -155,7 +155,7 @@ struct Switch2ProConnectionPopover: View {
                         //   要断开请按手柄上的 sync 钮，或用鼠标点这颗。controllerExcluded 连 AX 兜底扫描也一起排除，见 PadExclusion
                         .controllerExcluded("controller.main-action")
                     Button { setSettings(!showSettings) } label: { Image(systemName: "gearshape").font(.system(size: LauncherTheme.IconSize.button, weight: .semibold)) }
-                        .controllerButtonStyle(LauncherIconButtonStyle())   // 方钮，高度同左边主按钮
+                        .controllerButtonStyle(LauncherIconButtonStyle(lit: showSettings))   // 方钮，高度同左边主按钮
                         .help(t("settings"))
                         .accessibilityLabel(t("settings"))
                         .controllerID("controller.settings")
@@ -225,23 +225,23 @@ struct Switch2ProConnectionPopover: View {
                                     WaitingRow(number: i + 1, label: t("waiting"), selected: controller.assignTargetSlot == i)
                                 }
                                 .controllerButtonStyle(.plain)
-                                .handCursor()   // 整行可点：游标变手指
                                 .controllerID("controller.assign.slot.\(i)")
                                 .controllerRingRadius(LauncherTheme.Metrics.controlRadius)
                             }
                         }
                     }
                     HStack(spacing: 8) {
-                        Button(t("cancel")) { controller.cancelAssign() }.controllerButtonStyle(LauncherSecondaryButtonStyle(fill: true)).controllerShortcut(.back)   // B
+                        Spacer(minLength: 0)
+                        Button(t("cancel")) { controller.cancelAssign() }.controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerShortcut(.back)   // B
                             .controllerID("controller.assign.cancel")
-                        Button(t("done")) { controller.finishAssign() }.controllerButtonStyle(LauncherPrimaryButtonStyle(fill: true))
-                            // A 才通用（单只 Joy-Con 没有 ZR）：分配中焦点先落在「完成」，提示也显示 A；R2 / ZR 照样能按
+                        Button(t("done")) { controller.finishAssign() }.controllerButtonStyle(LauncherPrimaryButtonStyle())
+                            // A 才通用（单只 Joy-Con 没有 ZR）：分配中焦点先落在「应用」，提示也显示 A；R2 / ZR 照样能按
                             .controllerShortcut(.primary, .rightTrigger).controllerPreferredFocus(true)
                             .controllerID("controller.assign.done")
                     }
                 }
                 .onAppear {
-                    // 进分配画面焦点落在「完成」：按「分配玩家」那一下时这两颗还没注册，导航会先挑最左边的「取消」，等注册好再放一次
+                    // 进分配画面焦点落在「应用」：按「分配玩家」那一下时这两颗还没注册，导航会先挑最左边的「取消」，等注册好再放一次
                     DispatchQueue.main.async { (padControls as? LauncherPadNavigation)?.focus("controller.assign.done") }
                     systems.watchAssign { controller.registerSystem(name: $0, index: $1) }
                     systems.watchGen1 { id, side, gesture in controller.registerGen1(id: id, side: side, gesture: gesture) }
@@ -249,7 +249,7 @@ struct Switch2ProConnectionPopover: View {
                     keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { _ in controller.registerKeyboard(); return nil }
                 }
                 .onDisappear {
-                    // 完成 / 取消回来：焦点回到「分配玩家」那颗（不然导航会挑最上面别的按钮，例如蓝牙设置）
+                    // 应用 / 取消回来：焦点回到「分配玩家」那颗（不然导航会挑最上面别的按钮，例如蓝牙设置）
                     DispatchQueue.main.async { (padControls as? LauncherPadNavigation)?.focus("controller.assign") }
                     systems.watchAssign(nil)
                     systems.watchGen1(nil)
@@ -278,7 +278,6 @@ struct Switch2ProConnectionPopover: View {
                                                   reserve: faceMappable ? 32 : 0)
                                     }
                                     .controllerButtonStyle(.plain)
-                                    .handCursor()
                                     .controllerID("controller.player.\(index)")
                                     .controllerRingRadius(LauncherTheme.Metrics.controlRadius)   // 玩家行圆角同主题控件
                                     // 面板一开手柄焦点先落在第一个在线玩家，不落在主按钮：连着时主按钮是「断开」，按 A 认手柄会把手柄断掉
@@ -516,7 +515,7 @@ private struct StatusLine: View {
             if busy { LauncherSpinner(size: 12) } else {
             Circle().fill(Color(nsColor: color)).frame(width: 8, height: 8)
             }
-            Text(text).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary)
+            if busy { Text(text).font(LauncherTheme.TypeStyle.detail).launcherProcessing() } else { Text(text).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary) }
         }
     }
 }
@@ -579,14 +578,6 @@ private struct HowToTile: View {
 }
 
 // 稿里的 .prow.empty：还没人登记的那一位——虚线框、玩家灯、「等待中」
-private extension View {
-    /// 可点的整行：游标变手指（macOS 15 起用系统的 pointerStyle，旧系统滑进 / 滑出时推 / 退手指游标，同 LauncherCard）
-    @ViewBuilder func handCursor() -> some View {
-        if #available(macOS 15.0, *) { pointerStyle(.link) }
-        else { onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } } }
-    }
-}
-
 private struct WaitingRow: View {
     let number: Int
     let label: String

@@ -66,7 +66,7 @@ extension S2ArmLauncherModel {
             rows.append(CardMenuRow(id: id, kind: .item(enabled: enabled, danger: danger), title: title, symbol: symbol))
         }
         func note(_ id: String, _ title: CardMenuRow.Title) { rows.append(CardMenuRow(id: "note." + id, kind: .note, title: title)) }
-        if game.playable && reachable { item("play", .mac("library.play"), "play.fill") }
+        if game.playable && reachable { item("play", .mac("library.play"), "play") }
         item("export", .mac("s2arm.export.action"), "shippingbox", reachable)
         item("launchSettings", .shared("library.menu.launchSettings"), "gearshape", reachable)
         if let unreachable { note("unreachable", .shared(unreachable)) }   // 出包、启动设置（及下面的移动、清除缓存）为什么灰
@@ -106,7 +106,7 @@ struct CardMenuPreview: View {
                         .padding(.horizontal, 12).padding(.vertical, 4)
                 case .note:
                     Text(text(row.title)).font(.system(size: LauncherTheme.IconSize.small)).foregroundStyle(Color.secondary.opacity(0.55))
-                        .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12).padding(.vertical, 4)
+                        .launcherWrap().padding(.horizontal, 12).padding(.vertical, 4)
                 case .divider:
                     Divider().padding(.vertical, 4)
                 }

@@ -77,9 +77,9 @@ import TestPixels
         XCTAssertEqual(S2ArmLauncherModel.androidUpdateReasonKey("launcher"), "android.update.reason.launcher")
         XCTAssertEqual(S2ArmLauncherModel.androidUpdateReasonKey("engine"), "android.update.reason.engine")
         XCTAssertNil(S2ArmLauncherModel.androidUpdateReasonKey("banner"), "不认识的码不写句子")
-        XCTAssertEqual(BackendText.launcherText("android.update.reason.game", language: "zh-Hans"), "这款的游戏文件变了（比如加了新的更新版本），安卓包还是用之前的文件出的。")
-        XCTAssertEqual(BackendText.launcherText("android.update.reason.launcher", language: "zh-Hans"), "S2Arm 有了新版本，这款的安卓包是旧版出的。")
-        XCTAssertEqual(BackendText.launcherText("android.update.reason.engine", language: "zh-Hans"), "S2Arm 的安卓引擎有更新，这款的安卓包还是旧引擎出的。")
+        XCTAssertEqual(BackendText.launcherText("android.update.reason.game", language: "zh-Hans"), "这款的游戏文件变了（比如加了新的更新版本），安卓包还是用之前的文件出的")
+        XCTAssertEqual(BackendText.launcherText("android.update.reason.launcher", language: "zh-Hans"), "S2Arm 有了新版本，这款的安卓包是旧版出的")
+        XCTAssertEqual(BackendText.launcherText("android.update.reason.engine", language: "zh-Hans"), "S2Arm 的安卓引擎有更新，这款的安卓包还是旧引擎出的")
         for lang in ["en", "zh-Hant", "ja", "es", "fr"] {
             for code in ["game", "launcher", "engine"] {
                 let text = BackendText.launcherText("android.update.reason." + code, language: lang)
@@ -124,16 +124,16 @@ import TestPixels
 
     /// 只出安卓的一单只有一条路：导出确认页「出安卓包」和游戏页「更新这款」都走 exportAndroid（点下时现读手机列表再定推不推），不各写一份。
     ///   前端源码里拿 model.androidPhone 直接起 exportAndroidOnly 的只剩总控台（那一区本身就是读出来的那台手机）。
-    ///   负对照：确认页退回直接 exportAndroidOnly([id], serial: model.androidPhone) → 红
+    ///   负对照：弹窗退回直接 exportAndroidOnly([id], serial: model.androidPhone) → 红
     func testAndroidExportHasOnePath() throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("frontend/Sources/NX2Apple")
-        let sheet = try String(contentsOf: dir.appendingPathComponent("ExportSheetView.swift"), encoding: .utf8)
-        XCTAssertTrue(sheet.contains("await model.exportAndroid(id)"), "导出确认页「出安卓包」没走 exportAndroid")
+        let sheet = try String(contentsOf: dir.appendingPathComponent("DeviceExportSheets.swift"), encoding: .utf8)
+        XCTAssertTrue(sheet.contains("await model.exportAndroid(id, send: send, folder: folder)"), "安卓导出弹窗没走 exportAndroid")
         var direct: [String] = []
         for name in try FileManager.default.contentsOfDirectory(atPath: dir.path) where name.hasSuffix(".swift") {
             let text = try String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8)
-            for line in text.split(separator: "\n") where line.contains("exportAndroidOnly(") && line.contains("androidPhone") { direct.append(name) }
+            for line in text.split(separator: "\n") where line.contains("exportAndroidOnly(") && (line.contains("androidPhone") || line.contains("consoleAndroidSerial")) { direct.append(name) }
         }
         XCTAssertEqual(direct, ["LauncherView+PhoneConsole.swift"], "拿 androidPhone 直接起只出安卓的单：只该剩总控台")
     }

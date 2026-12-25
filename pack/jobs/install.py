@@ -3204,20 +3204,20 @@ def await_import(c, ph, gid, want):
 #   iPhone 包 / Mac 版）不在、原件还在 → 前端给「重新出包」按钮，玩家点了才从原件整款重出（facts.action = repack，复用「更新 iPhone」里重新出包那条作业）；
 #   原件也不在 → 黄字带「重新添加原件…」（facts.action = relinkSource，前端画按钮，找回后同样给「重新出包」，不自动重出）。
 #   #1961（游戏页只有「更新」「导出」两件事）：「更新这款」要做什么就做什么，提示句不指向不存在的「出包页」
-UPDATE_SHADER_NO_TOOLS = "这款的着色器库这次没能重编：这台电脑没装 Metal 开发工具。在「准备这台电脑」装好后再点「更新这款」；「建议更新」会继续显示。"
+UPDATE_SHADER_NO_TOOLS = "这款的着色器库这次没能重编：这台电脑没装 Metal 开发工具。在「准备这台电脑」装好后再点「更新游戏」；「建议更新」会继续显示。"
 UPDATE_NEEDS_REPACK_SOURCE = "这款的着色器库这次没能重编：游戏库里重编要用的游戏文件不在了。原件还在，点「重新出包」可以从原件重新出整个包（时间较长）。"
 UPDATE_NEEDS_SOURCE = "这款的着色器库这次没能重编：游戏库里重编要用的游戏文件和这款的原件都不在了。点「重新添加原件…」选这款的原件，找回后再点「重新出包」从原件重新出整个包。"
 UPDATE_ALREADY_RUNNING = "这款已在更新中：等它做完就好，不用再点。"
 UPDATE_QUEUE_WAIT_S = 6 * 3600   # 同一游戏库的「更新这款」一单一单做：后点的排队等前一单（重编着色器库一单可能半小时以上），最多等这么久
-UPDATE_MAC_BUSY = "这款在这台 Mac 上正在运行，Mac 版的着色器库这次没更新：退出游戏后再点一次「更新这款」。"
+UPDATE_MAC_BUSY = "这款在这台 Mac 上正在运行，Mac 版的着色器库这次没更新：退出游戏后再点一次「更新游戏」。"
 UPDATE_NEEDS_REPACK = "这款要整款重新出包才能更新完（运行环境的约定变了，只换着色器库不够）：原件还在，点「重新出包」可以从原件重新出整个包（时间较长）。"
 UPDATE_NEEDS_REPACK_NO_SOURCE = "这款要整款重新出包才能更新完（运行环境的约定变了，只换着色器库不够），但这款的原件不在了。点「重新添加原件…」选这款的原件，找回后再点「重新出包」从原件重新出整个包。"
 # 同四句的导出 / 推送版（refresh_local 不在游戏页时）：那里没有「重新出包」「重新添加原件…」按钮，不叫玩家点它们，指去游戏页点「更新这款」
 #   （游戏页按作业结果给建议句 + 按钮；只缺原料的款要先在游戏页更新一次才出「重新出包」，所以统一指「更新这款」）
-UPDATE_NEEDS_REPACK_SOURCE_ELSEWHERE = "这款的着色器库这次没能重编：游戏库里重编要用的游戏文件不在了。原件还在，到游戏页点「更新这款」，按那里的提示从原件重新出整个包（时间较长）。"
-UPDATE_NEEDS_SOURCE_ELSEWHERE = "这款的着色器库这次没能重编：游戏库里重编要用的游戏文件和这款的原件都不在了。到游戏页点「更新这款」，按那里的提示先找回这款的原件，再从原件重新出整个包。"
-UPDATE_NEEDS_REPACK_ELSEWHERE = "这款要整款重新出包才能更新完（运行环境的约定变了，只换着色器库不够）：原件还在，到游戏页点「更新这款」，按那里的提示从原件重新出整个包（时间较长）。"
-UPDATE_NEEDS_REPACK_NO_SOURCE_ELSEWHERE = "这款要整款重新出包才能更新完（运行环境的约定变了，只换着色器库不够），但这款的原件不在了。到游戏页点「更新这款」，按那里的提示先找回这款的原件，再从原件重新出整个包。"
+UPDATE_NEEDS_REPACK_SOURCE_ELSEWHERE = "这款的着色器库这次没能重编：游戏库里重编要用的游戏文件不在了。原件还在，到游戏页点「更新游戏」，按那里的提示从原件重新出整个包（时间较长）。"
+UPDATE_NEEDS_SOURCE_ELSEWHERE = "这款的着色器库这次没能重编：游戏库里重编要用的游戏文件和这款的原件都不在了。到游戏页点「更新游戏」，按那里的提示先找回这款的原件，再从原件重新出整个包。"
+UPDATE_NEEDS_REPACK_ELSEWHERE = "这款要整款重新出包才能更新完（运行环境的约定变了，只换着色器库不够）：原件还在，到游戏页点「更新游戏」，按那里的提示从原件重新出整个包（时间较长）。"
+UPDATE_NEEDS_REPACK_NO_SOURCE_ELSEWHERE = "这款要整款重新出包才能更新完（运行环境的约定变了，只换着色器库不够），但这款的原件不在了。到游戏页点「更新游戏」，按那里的提示先找回这款的原件，再从原件重新出整个包。"
 # 手机上列不出 S2Arm（#3267 / D-KF98：装在 LiveContainer 里的 S2Arm 系统只看得到 LiveContainer 本身，电脑认不出、推不进）：玩家判断不了是哪种，直接说
 SHELL_INSTALL_FIRST = "手机上找不到单独安装的 S2Arm：S2Arm 若装在 LiveContainer 里，电脑认不出也推不进；请把 S2Arm 单独装（SideStore / 签名工具直装，或点「安装 S2Arm」），装好后再把这款推到 iPhone。"
 # Windows 连不上本机苹果设备服务（#3267 / D-2E39：WinError 10061 = 没装 Apple Devices / iTunes）：直接说缺什么、去哪装；码 win_apple_devices_missing 与「准备这台电脑」那一项同码，
@@ -3889,7 +3889,7 @@ def update_local(c, gid, step=(1, 1)):
         try:
             stack.enter_context(filelock.held(c.library / (".update-" + gid + ".lock"), holder=c.lock_holder()))
         except filelock.Busy as busy:
-            raise library_lock_failure(busy.holder, UPDATE_ALREADY_RUNNING, f"{gid} 已有一单「更新这款」在跑或在排队") from None  # 非玩家句
+            raise library_lock_failure(busy.holder, UPDATE_ALREADY_RUNNING, f"{gid} 已有一单「更新游戏」在跑或在排队") from None  # 非玩家句
         stack.enter_context(c.lock("update", wait=UPDATE_QUEUE_WAIT_S))
         c.begin("更新这款的 iPhone 程序与着色器库", 2 * k - 1, 2 * n)
         with packer.program_locks(c, [gid]):
@@ -4333,7 +4333,7 @@ class _Offline(Exception):
 
 def push_selected(c):
     """作业 pushSelected 的入口。12-09 #2875（11-21 维护者「游戏页只有更新与导出两件事」：更新本不绑设备，设备只属于导出 / 推送）：
-    设备没连上（PUSH_OFFLINE）时不再整单失败，改成把所选各款在电脑上更新好（同「更新这款」，一单一单），给一条黄字说连上后再推。续推（resume）照旧要设备"""
+    设备没连上（PUSH_OFFLINE）时不再整单失败，改成把所选各款在电脑上更新好（同「更新游戏」，一单一单），给一条黄字说连上后再推。续推（resume）照旧要设备"""
     try:
         return _push_selected(c)
     except _Offline as off:

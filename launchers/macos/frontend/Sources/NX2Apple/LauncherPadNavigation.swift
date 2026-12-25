@@ -176,8 +176,10 @@ enum LauncherPadSpatial {
     private func reveal(_ id: String, in window: NSWindow) {
         if let control = controls.values.first(where: { $0.id == id && $0.view.window === window }) {
             // 上下多留出边缘淡出的那一段：停在淡出里的控件会半明半暗，焦点框却是亮的
-            let area = control.view.bounds, top = LauncherTheme.Space.medium, bottom = LauncherTheme.Space.section
-            control.view.scrollToVisible(CGRect(x: area.minX - 6, y: area.minY - (control.view.isFlipped ? top : bottom), width: area.width + 12, height: area.height + top + bottom))
+            let area = control.view.bounds, room = control.view.enclosingScrollView?.contentView.bounds.height ?? .infinity
+            let fade = LauncherFadingScroll<EmptyView>.hiddenEdge + LauncherFadingScroll<EmptyView>.fadeEdge   // 最宽的一种淡出；滚动区矮时平分剩下的高度
+            let margin = max(0, min(fade, (room - area.height) / 2))
+            control.view.scrollToVisible(area.insetBy(dx: -6, dy: -margin))
         }
     }
     /// `visible`：现在看得见的全部目标。链接、系统菜单这类没登记的控件只在里面，夹在两个登记的控件中间时不能跳过去
@@ -446,8 +448,8 @@ enum LauncherPadSpatial {
                     if let next = LauncherPadSpatial.next(from: from.frame, targets: fresh.filter { $0.id != selected.id }, action: action) { self.focus(self.landing(next.id, from: selected.id)) }
                 }
             }
-        case .previousGroup: linear(-1, all: all)
-        case .nextGroup: linear(1, all: all)
+        case .previousGroup: if !cycleTab(-1, in: currentWindow) { linear(-1, all: all) }
+        case .nextGroup: if !cycleTab(1, in: currentWindow) { linear(1, all: all) }
         case .scrollUp, .pageUp: scroll(-1, page: action == .pageUp, window: currentWindow, selected: selected)
         case .scrollDown: scroll(1, page: false, window: currentWindow, selected: selected)
         default: break
@@ -470,8 +472,9 @@ enum LauncherPadSpatial {
                 && (!dropdown || $0.scope == "dropdown") && controlTarget($0) != nil
                 && (shortcut != .rightTrigger || !$0.shortcutsRequireFocus || $0.id == focusedID)
         }
+        let layered = matches.filter { $0.scope == "layer" }   // 浮层自己有「返回」「确认」时用它的，不落到底下那页
         // A disabled submit/cancel must not fall through to Escape or to the page underneath.
-        guard let control = matches.first(where: { $0.id == focusedID }) ?? matches.first else {
+        guard let control = matches.first(where: { $0.id == focusedID }) ?? layered.first ?? matches.first else {
             guard !controls.values.contains(where: { $0.view.window === window }),
                   let button = nativeButtons.buttons(in: window).first(where: { $0.0 == shortcut })?.1 else { return false }
             if button.isEnabled { button.performClick(nil) }
@@ -480,6 +483,17 @@ enum LauncherPadSpatial {
         if control.enabled { control.activate() }
         requestGeometryRefresh()
         return true
+    }
+    /// 弹窗里有分页标签时 L / R 换页（到头停住），没有的照旧逐个走
+    private func cycleTab(_ step: Int, in window: NSWindow) -> Bool {
+        let shown = registeredControls(in: window)
+        for (prefix, current) in PadTabs.selected {
+            let tabs = shown.filter { $0.id.hasPrefix(prefix) }.sorted { Self.screenFrame($0.view).minX < Self.screenFrame($1.view).minX }
+            guard tabs.count > 1, let index = tabs.firstIndex(where: { $0.id == prefix + current }) else { continue }
+            if tabs.indices.contains(index + step) { tabs[index + step].activate(); focus(tabs[index + step].id); requestGeometryRefresh() }
+            return true
+        }
+        return false
     }
     private func linear(_ step: Int, all: [LauncherPadTarget]) {
         guard !all.isEmpty else { return }
@@ -532,9 +546,11 @@ enum LauncherPadSpatial {
         scrollView.contentView.scroll(to: origin); scrollView.reflectScrolledClipView(scrollView.contentView)
         return origin != before
     }
-    private func clearRings() { for overlay in overlays.values { overlay.target = nil } }
+    private func clearRings() { for overlay in overlays.values { overlay.target = nil }; setFocusedToken(nil) }
+    private func setFocusedToken(_ token: UUID?) { if presentation.focusedToken != token { presentation.focusedToken = token } }
     private func draw(_ target: LauncherPadTarget?, in window: NSWindow) {
-        clearRings()
+        for overlay in overlays.values { overlay.target = nil }
+        setFocusedToken(visible ? target.flatMap { target in controls.values.first { $0.view === target.element as AnyObject }?.owner } : nil)
         guard visible, let target, !target.id.hasPrefix("card."), let container = window.contentView?.superview else { return }
         let overlay: LauncherPadRing
         if let existing = overlays[window.windowNumber], existing.superview === container { overlay = existing }
@@ -554,31 +570,38 @@ enum LauncherPadSpatial {
     }
 }
 
+/// 盖在窗口最上层，把 `LauncherFocusRing` 摆到焦点控件的位置
 private final class LauncherPadRing: NSView {
     var screenTarget: CGRect?
-    var clip: CGRect?
-    var target: CGRect? { didSet { needsDisplay = true } }
+    var clip: CGRect? { didSet { needsLayout = true } }
+    var target: CGRect? { didSet { needsLayout = true } }   // 每次刷新先清空再设回来，等到排版时才动视图，亮光不会断
     var outset: CGFloat = 0   // 奶油底控件：框在外面、同心
-    var radius: CGFloat?   // 控件自报的圆角：有就贴边画；没有（无边框的文字钮、系统控件）照旧往外 3 pt
+    var radius: CGFloat?   // 控件自报的圆角：有就贴边画；没有（无边框的文字钮、系统控件）照旧往外让开
+    private let clipper = NSView()
+    private var host: NSHostingView<AnyView>?
+    private var drawnRadius: CGFloat?
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func isAccessibilityElement() -> Bool { false }
-    override func draw(_ dirtyRect: NSRect) {
-        guard let target else { return }
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        if let clip { NSBezierPath(rect: clip).addClip() }
-        NSColor(LauncherTheme.Colors.focus).setStroke()
-        let width = LauncherTheme.Focus.lineWidth
-        guard let radius else {
-            let r = LauncherTheme.Focus.plainRadius
-            let ring = NSBezierPath(roundedRect: target.insetBy(dx: -LauncherTheme.Focus.plainPaddingX, dy: -LauncherTheme.Focus.plainPaddingY), xRadius: r, yRadius: r)
-            ring.lineWidth = width; ring.stroke(); return
-        }
+    override func layout() {
+        super.layout()
+        guard let target else { host?.removeFromSuperview(); host = nil; return }
+        if clipper.superview == nil { clipper.wantsLayer = true; addSubview(clipper) }
+        clipper.layer?.masksToBounds = clip != nil
+        clipper.frame = clip ?? bounds
         // 有边框的控件：焦点框画在它自己的边框上（同一外缘、同一圆角），与按钮边框对齐
-        let edge = target.insetBy(dx: -outset, dy: -outset)
-        let r = max(0, min(radius, target.height / 2, target.width / 2) + outset - width / 2)
-        let ring = NSBezierPath(roundedRect: edge.insetBy(dx: width / 2, dy: width / 2), xRadius: r, yRadius: r)
-        ring.lineWidth = width; ring.stroke()
+        let edge = radius == nil ? target.insetBy(dx: -LauncherTheme.Focus.plainPaddingX, dy: -LauncherTheme.Focus.plainPaddingY)
+            : target.insetBy(dx: -outset, dy: -outset)
+        let corner = radius.map { max(0, min($0, target.height / 2, target.width / 2) + outset) } ?? LauncherTheme.Focus.plainRadius
+        if host == nil || drawnRadius != corner {
+            let root = AnyView(LauncherFocusRing(radius: corner).padding(LauncherFocusRing.reach))
+            if let host { host.rootView = root } else {
+                let made = NSHostingView(rootView: root)
+                made.sizingOptions = []
+                clipper.addSubview(made); host = made
+            }
+            drawnRadius = corner
+        }
+        host?.frame = edge.insetBy(dx: -LauncherFocusRing.reach, dy: -LauncherFocusRing.reach).offsetBy(dx: -clipper.frame.minX, dy: -clipper.frame.minY)
     }
 }
 

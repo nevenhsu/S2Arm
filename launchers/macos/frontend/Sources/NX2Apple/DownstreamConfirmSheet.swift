@@ -27,11 +27,11 @@ struct DownstreamConfirmSheet: View {
                 VStack(alignment: .leading, spacing: LauncherTheme.Space.section) {
                 LauncherReadingPane {
                     VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
-                        Text(LauncherCopy.note(text.body)).font(LauncherTheme.TypeStyle.body).fixedSize(horizontal: false, vertical: true)
+                        Text(LauncherCopy.note(text.body)).font(LauncherTheme.TypeStyle.body).launcherWrap()
                         VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
                             ForEach(text.points(for: platforms), id: \.self) { point in
                                 Label(LauncherCopy.note(point), systemImage: "checkmark.circle")
-                                    .font(LauncherTheme.TypeStyle.detail).labelStyle(LauncherLabelStyle(iconSize: LauncherTheme.IconSize.small)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                    .font(LauncherTheme.TypeStyle.detail).labelStyle(LauncherLabelStyle(iconSize: LauncherTheme.IconSize.small)).foregroundStyle(.secondary).launcherWrap()
                             }
                         }
                     }
@@ -39,7 +39,7 @@ struct DownstreamConfirmSheet: View {
                 }
                 if !offer.eligible {
                     Label(LauncherCopy.note(offer.why(lang)), systemImage: "info.circle").font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("downstream.reason")
+                        .launcherWrap().accessibilityIdentifier("downstream.reason")
                 }
                 }
                 .launcherSheetBody()

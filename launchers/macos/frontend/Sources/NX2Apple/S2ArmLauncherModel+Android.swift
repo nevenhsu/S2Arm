@@ -56,16 +56,38 @@ extension S2ArmLauncherModel {
     var consoleAndroidPhones: [[String: Any]] { androidEnabled ? androidPhones : [] }
     /// 总控台出不出：有 iPhone 总览（作业 phoneOverview 回了）或 adb 认出了安卓手机，任一就出——只有安卓手机的玩家也看得到自己的手机
     var consoleShown: Bool { phoneOverview != nil || !consoleAndroidPhones.isEmpty }
-    /// 没有 iPhone、只有安卓手机：总控台整页给安卓（不出「连上 iPhone 开始」那张介绍卡当主页）
-    var consoleAndroidOnly: Bool { consolePhone == nil && !consoleAndroidPhones.isEmpty }
-    /// 总控台这台安卓手机：选了推到哪台就是哪台 > 只连着一台可用的 > 列表第一台
+    enum ConsolePlatform { case iphone, android }
+    /// 总控台这一页给安卓还是 iPhone：玩家在页顶切过就照切的；没切过 → 只连着安卓时给安卓（记住的 iPhone 都问过、没连也算没连），其余给 iPhone。
+    ///   正在更新 iPhone 时不自己换页（中途掉线也留在进度那页）
+    var consoleShowsAndroid: Bool {
+        guard !consoleAndroidPhones.isEmpty else { return false }
+        guard consolePhone != nil else { return true }
+        if let consolePlatform { return consolePlatform == .android }
+        return !consoleUpdating && (phoneOverview?.phones ?? []).allSatisfy { if case .some(.none) = $0.online { return true }; return false }
+    }
+    /// 总控台这台安卓手机：选了推到哪台就是哪台 > 能用的第一台 > 列表第一台（还没允许调试的）
     var consoleAndroidPhone: [String: Any]? {
         let phones = consoleAndroidPhones
         if let serial = androidPhone, let row = phones.first(where: { $0["serial"] as? String == serial }) { return row }
-        return phones.first
+        return phones.first(where: Self.androidUsable) ?? phones.first
+    }
+    static func androidUsable(_ row: [String: Any]) -> Bool { row["state"] as? String == "device" }
+    /// 总控台推给哪台：就是页顶写着的那台；还没允许调试的推不了 → nil
+    var consoleAndroidSerial: String? { consoleAndroidPhone.flatMap { Self.androidUsable($0) ? $0["serial"] as? String : nil } }
+    /// adb 用无线调试连着的：序列号是「地址:端口」或 mDNS 名
+    static func androidWireless(_ row: [String: Any]) -> Bool {
+        let serial = row["serial"] as? String ?? ""
+        return serial.contains(":") || serial.contains("._adb")
     }
     static func androidPhoneName(_ row: [String: Any]) -> String {
         (row["model"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? row["serial"] as? String ?? ""
+    }
+    /// 安卓总控台一款的状态：和游戏库一致 / 不一致 / 装着但不知道一不一致 / 还没传；nil = 读不到这台装了什么（不写，不猜）
+    enum AndroidGameState { case same, changed, present, notSent }
+    static func androidGameState(_ gameID: String, installed: [AndroidInstalledGame]?) -> AndroidGameState? {
+        guard let installed else { return nil }
+        guard let g = installed.first(where: { $0.gameId == gameID.uppercased() }) else { return .notSent }
+        return g.matchesLibrary.map { $0 ? .same : .changed } ?? .present
     }
     /// 安卓手机上装着的一款（androidDevices 请求带 games: true 时每台的 games 一项）：名字、出包版本、和游戏库是否一致（库目录 android.update 为空 = 一致；没给 = nil）
     struct AndroidInstalledGame: Equatable { let gameId: String; let name: String; let packedBy: String; let matchesLibrary: Bool? }
@@ -117,12 +139,14 @@ extension S2ArmLauncherModel {
     /// 出这款的安卓包、有手机就推过去：游戏页安卓「更新这款」、导出确认页「出安卓包」、控制口 /android-update 都走这一个（不各写一份）。
     ///   推不推按点下时现读的手机列表定（不读已装游戏，秒回）：不先读的话，刚打开启动器、开机那次带已装游戏的读取还没回来时点，
     ///   列表是空的，只出包不推（12-05 实测）。推给哪台照旧按 androidPhone（出包页选过就按选的，选「不装」就只出包）。
+    ///   send = false：玩家在导出弹窗里没勾「传到手机」；folder：出好的两个文件再放一份到这个文件夹。
     ///   现读期间这款的按钮置灰（androidUpdating），回这次推给哪台（nil = 没连手机 / 选了不装，只出包）
     @discardableResult
-    func exportAndroid(_ id: String) async -> String? {
+    func exportAndroid(_ id: String, send: Bool = true, folder: String? = nil) async -> String? {
         androidUpdating.insert(id); defer { androidUpdating.remove(id) }
         await refreshAndroidPhones()
-        let serial = androidPhone
+        let serial = send ? androidPhone : nil
+        androidFolders[id.uppercased()] = folder   // 出好后再放一份到这里（endPlatform）
         exportAndroidOnly([id], serial: serial)
         return serial
     }

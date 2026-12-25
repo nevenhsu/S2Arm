@@ -55,7 +55,7 @@ static class UpdateExportProbe
             Check(fails, "大卡·没做过 iPhone 版：没有更新按钮", HeroUpdate(fresh, "hero_1_not_prepared.png") is null);
             Check(fails, "大卡·没做过 iPhone 版：有「导出…」", Buttons(w).Any(b => Id(b) == "library.hero.export" && b.IsEnabled));
             var s2 = HeroUpdate(stale, "hero_2_update_suggested.png");
-            Check(fails, $"大卡·建议更新：可点「更新这款」（实际 {s2}）", s2 == "on:更新这款");
+            Check(fails, $"大卡·建议更新：可点「更新游戏」（实际 {s2}）", s2 == "on:更新游戏");
             Check(fails, "大卡·建议更新：有橙色原因行", Ids(w).Contains("update.hint"));
             var s3 = HeroUpdate(latest, "hero_3_up_to_date.png");
             Check(fails, $"大卡·已是最新：不可点「无需更新」（实际 {s3}）", s3 == "off:无需更新");
@@ -223,7 +223,7 @@ static class UpdateExportProbe
 
             // 更新完成带黄字（作业 updateGame 结果 diagnostics 里 update_incomplete 的玩家句；结果 reasons 还剩 → 按钮仍可点）
             var updated = (System.Collections.IDictionary)Get(w, "gameUpdated")!;
-            updated[stale.Id] = (true, "", (IReadOnlyList<string>)["这款电脑上没有游戏原件，着色器库这一项没更新：重新添加这款的游戏文件后再点一次「更新这款」。"]);
+            updated[stale.Id] = (true, "", (IReadOnlyList<string>)["这款电脑上没有游戏原件，着色器库这一项没更新：重新添加这款的游戏文件后再点一次「更新游戏」。"]);
             ((Dictionary<string, string[]>)Get(w, "updateHints")!)[stale.Id] = ["shader"];   // 上面跑过的作业收尾会重读 updateHints（本机读失败 = 清空），重新放
             Set(w, "selectedGame", stale.Id); Navigate(w, "library"); Settle(w);
             Check(fails, "更新完成：黄字列在按钮下", Ids(w).Contains("update.outcome") && Texts(w).Any(t => t.StartsWith("⚠ 这款电脑上没有游戏原件")));
@@ -276,7 +276,7 @@ static class UpdateExportProbe
                 Check(fails, "更新回了 repack（没说原因）：按钮下给通用建议句 +「重新出包」，那条黄字不重复列", ButtonShown()
                     && Texts(w).Contains("要从原件重新出整个包才能更新完，时间较长。")
                     && !Texts(w).Any(t => t.Contains("要整款重新出包")));
-                Check(fails, "更新回了 repack、原因清空：按钮不出灰色「无需更新」", Buttons(w).Any(b => Id(b) == "library.hero.update" && Text(b) == "更新这款") && !Buttons(w).Any(b => Text(b) == "无需更新"));
+                Check(fails, "更新回了 repack、原因清空：按钮不出灰色「无需更新」", Buttons(w).Any(b => Id(b) == "library.hero.update" && Text(b) == "更新游戏") && !Buttons(w).Any(b => Text(b) == "无需更新"));
                 Check(fails, "点「重新出包」：这款排进整款重出（只出 iPhone、不装设备、不连手机）",
                     ClickRepack() && !batchAfter && (bool)Get(w, "batchInstallAfter")! == false && !Jobs(w, "Phone"));
                 Check(fails, "点「重新出包」：排进出包页且清单只有这一款", (string?)Get(w, "page") == "batch"
@@ -307,21 +307,21 @@ static class UpdateExportProbe
             //   用窗口里真的作业层翻译（内嵌 Localizable.json + 四语叠加）看六种语言：不叫玩家点这两颗按钮、指去游戏页点「更新这款」、各语言有自己的译文。期望手写（同 Mac testExportLinesNeverPointAtMissingButtons）
             var backend = (BackendText)Get(w, "backend")!;
             string[] exportLines = [
-                "这款的着色器库这次没能重编：游戏库里重编要用的游戏文件不在了。原件还在，到游戏页点「更新这款」，按那里的提示从原件重新出整个包（时间较长）。",
-                "这款的着色器库这次没能重编：游戏库里重编要用的游戏文件和这款的原件都不在了。到游戏页点「更新这款」，按那里的提示先找回这款的原件，再从原件重新出整个包。",
-                "这款要整款重新出包才能更新完（运行环境的约定变了，只换着色器库不够）：原件还在，到游戏页点「更新这款」，按那里的提示从原件重新出整个包（时间较长）。",
-                "这款要整款重新出包才能更新完（运行环境的约定变了，只换着色器库不够），但这款的原件不在了。到游戏页点「更新这款」，按那里的提示先找回这款的原件，再从原件重新出整个包。"];
+                "这款的着色器库这次没能重编：游戏库里重编要用的游戏文件不在了。原件还在，到游戏页点「更新游戏」，按那里的提示从原件重新出整个包（时间较长）。",
+                "这款的着色器库这次没能重编：游戏库里重编要用的游戏文件和这款的原件都不在了。到游戏页点「更新游戏」，按那里的提示先找回这款的原件，再从原件重新出整个包。",
+                "这款要整款重新出包才能更新完（运行环境的约定变了，只换着色器库不够）：原件还在，到游戏页点「更新游戏」，按那里的提示从原件重新出整个包（时间较长）。",
+                "这款要整款重新出包才能更新完（运行环境的约定变了，只换着色器库不够），但这款的原件不在了。到游戏页点「更新游戏」，按那里的提示先找回这款的原件，再从原件重新出整个包。"];
             var labels = new Dictionary<string, (string Update, string[] Missing)>
             {
-                ["zh-Hans"] = ("「更新这款」", ["「重新出包」", "「重新添加原件…」"]),
-                ["zh-Hant"] = ("「更新這款」", ["「重新出包」", "「重新加入原件…」"]),
-                ["en"] = ("\"Update this game\"", ["\"Rebuild\"", "\"Re-add original…\""]),
-                ["ja"] = ("「このゲームを更新」", ["「再パッケージ」", "「元のファイルを追加し直す…」"]),
-                ["es"] = ("«Actualizar este juego»", ["«Volver a empaquetar»", "«Volver a añadir el original…»"]),
-                ["fr"] = ("« Mettre à jour ce jeu »", ["« Réempaqueter »", "« Rajouter l’original… »"]),
+                ["zh-Hans"] = ("「更新游戏」", ["「重新出包」", "「重新添加原件…」"]),
+                ["zh-Hant"] = ("「更新遊戲」", ["「重新出包」", "「重新加入原件…」"]),
+                ["en"] = ("\"Update game\"", ["\"Rebuild\"", "\"Re-add original…\""]),
+                ["ja"] = ("「ゲームを更新」", ["「再パッケージ」", "「元のファイルを追加し直す…」"]),
+                ["es"] = ("«Actualizar»", ["«Volver a empaquetar»", "«Volver a añadir el original…»"]),
+                ["fr"] = ("« Mettre à jour »", ["« Réempaqueter »", "« Rajouter l’original… »"]),
             };
             foreach (var (lang, (update, missing)) in labels)
-                Check(fails, $"导出页黄字（{lang}）：不叫点「重新出包」「重新添加原件…」、指去游戏页「更新这款」、有自己的译文",
+                Check(fails, $"导出页黄字（{lang}）：不叫点「重新出包」「重新添加原件…」、指去游戏页「更新游戏」、有自己的译文",
                     exportLines.All(line => backend.Translate(line, lang) is var shown && !missing.Any(shown.Contains) && shown.Contains(update)
                         && (lang == "zh-Hans" || shown != line) && (lang is "zh-Hans" or "zh-Hant" or "en" || shown != backend.Translate(line, "en"))));
         }

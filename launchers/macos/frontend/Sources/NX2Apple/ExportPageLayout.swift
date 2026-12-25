@@ -22,7 +22,7 @@ struct ExportPageLayout<Content: View, Actions: View>: View {
             }
             Rectangle().fill(LauncherTheme.Colors.border).frame(height: 1)
             actions
-                .padding(.horizontal, LauncherTheme.Metrics.libraryInset).padding(.vertical, 16)
+                .launcherPageFooter()
                 .frame(maxWidth: .infinity)
         }
     }

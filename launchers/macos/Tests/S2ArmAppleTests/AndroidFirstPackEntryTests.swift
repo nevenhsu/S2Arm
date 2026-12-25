@@ -94,7 +94,7 @@ import TestPixels
         XCTAssertNil(model.export(ga, platforms: [.android]))
         XCTAssertTrue(model.exportQueue.contains { $0.game.id == Self.a })
         XCTAssertEqual(model.entryBlockKey(ga, queue: true), "entry.blocked.queued")
-        XCTAssertNil(model.entryBlockKey(ga), "iPhone「更新这款」原判据不看出包队列")
+        XCTAssertNil(model.entryBlockKey(ga), "iPhone「更新游戏」原判据不看出包队列")
         model.session = nil
         model.androidUpdating.insert(Self.a)
         XCTAssertEqual(model.entryBlockKey(ga, androidCheck: true), "entry.blocked.androidCheck")

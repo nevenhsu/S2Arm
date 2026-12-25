@@ -12,6 +12,12 @@ import S2ArmAppleAdapter
 enum BrandArt {
     static let wordmark = image("wordmark-transparent")
     static let sGold = image("s-gold")
+    /// 只有前面那个图标（字标左边那块方的）
+    static let mark: NSImage = {
+        guard let whole = wordmark.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return wordmark }
+        let side = whole.height
+        return whole.cropping(to: CGRect(x: 0, y: 0, width: side, height: side)).map { NSImage(cgImage: $0, size: CGSize(width: side, height: side)) } ?? wordmark
+    }()
 
     /// 应用包里的图。单测和截图不在应用包里跑，调试构建改读源码目录，截图里的图标才和正式版一样
     private static func image(_ name: String) -> NSImage {
@@ -124,19 +130,12 @@ struct PulseDot: View {
     }
 }
 
-/// 出包成功的封章：绿底对勾弹出，外圈一道光环扩散一次。
+/// 成功的标记：绿色线条勾，出现时轻轻弹一下；不垫底色、不发光
 struct SuccessSeal: View {
-    private let side = LauncherTheme.Metrics.statusIcon
     @State private var shown = LauncherMotion.still
     var body: some View {
-        ZStack {
-            Circle().fill(LauncherPalette.ready.opacity(shown ? 0.35 : 0)).frame(width: side, height: side).blur(radius: 6)   // 光只在对勾周围，不铺到别的区域
-            Circle().strokeBorder(LauncherPalette.ready.opacity(shown ? 0 : 0.7), lineWidth: 1.5).frame(width: side, height: side).scaleEffect(shown ? 2.1 : 1)
-            Circle().fill(LauncherPalette.ready).frame(width: side, height: side).scaleEffect(shown ? 1 : 0.4)
-            Image(systemName: "checkmark").font(.system(size: side * 0.45, weight: .bold)).foregroundStyle(.black).scaleEffect(shown ? 1 : 0.2).opacity(shown ? 1 : 0)
-        }
-        .frame(width: side, height: side)
-        .accessibilityHidden(true)
-        .onAppear { withAnimation(.spring(response: 0.55, dampingFraction: 0.58)) { shown = true } }
+        StatusSeal(symbol: "checkmark", color: LauncherPalette.ready)
+            .scaleEffect(shown ? 1 : 0.6).opacity(shown ? 1 : 0)
+            .onAppear { withAnimation(.spring(response: 0.45, dampingFraction: 0.7)) { shown = true } }
     }
 }

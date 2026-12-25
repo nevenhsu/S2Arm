@@ -36,10 +36,17 @@ struct DevCertRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
+            HStack(spacing: LauncherTheme.Space.section) {
                 if !embedded { LauncherRowIcon("signature") }
-                Text(title ?? sx(loc, "title")).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary)
-                Spacer(minLength: 12)
+                VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+                    HStack(spacing: LauncherTheme.Space.info) {
+                        Text(title ?? sx(loc, "title")).font(LauncherTheme.TypeStyle.section)
+                        LauncherInfoTip(text: loc.t("s2arm.env.identity.info"), id: "export.sign.info").frame(height: LauncherTheme.IconSize.button)
+                    }
+                    .launcherGroupLine()
+                    Text(loc.t("s2arm.env.identity.detail")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 LauncherDropdown(options: [("xcode", appleIdTitle ?? sx(loc, "appleId")), ("certificate", sx(loc, "devcert")), ("external", sx(loc, "external"))],
                                  selection: external ? "external" : on ? "certificate" : "xcode", label: title ?? sx(loc, "title")) {
                     model.setSignChoice($0)
@@ -47,8 +54,7 @@ struct DevCertRow: View {
                 .launcherRowControls().controllerID("export.sign.mode")
             }
             if on && !external, let cert = model.devCert?.cert { details(cert) }
-            if external { Text(sx(loc, "externalNote")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-            Text(sx(loc, "switchNote")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if external { Text(loc.t("s2arm.sign.externalNote")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap() }
         }
         .onAppear { model.refreshDevCert(); model.refreshInstallMode(silent: true) }
         .onChange(of: model.selectedDevice?["udid"] as? String) { _ in model.refreshDevCert() }
@@ -65,21 +71,31 @@ struct DevCertRow: View {
     }
 
     private func details(_ c: DevCertInfo) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            line(sx(loc, "team"), c.teamName.isEmpty ? c.teamId : "\(c.teamName)（\(c.teamId)）")
-            line(sx(loc, "certExpires"), c.certExpires)
-            line(sx(loc, "profileExpires"), c.profileExpires)
-            line(sx(loc, "bundle"), c.bundleId)
-            line(sx(loc, "devices"), devices(c))
+        VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
+            // 超过四项的只读信息排两栏：标签在上、值在下；相关的两项并排
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: LauncherTheme.Space.medium, alignment: .topLeading)], alignment: .leading, spacing: LauncherTheme.Space.large) {
+                line(sx(loc, "team"), [c.teamName, c.teamId].filter { !$0.isEmpty }.joined(separator: " · "))
+                line(sx(loc, "bundle"), c.bundleId)
+                line(sx(loc, "certExpires"), c.certExpires)
+                line(sx(loc, "profileExpires"), c.profileExpires)
+            }
+            line(sx(loc, "devices"), devices(c), wraps: true)
             ForEach(c.blocking, id: \.self) { t in
-                Label(loc.backend(t), systemImage: "xmark.octagon").font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.danger).fixedSize(horizontal: false, vertical: true)
+                Label(loc.backend(t), systemImage: "xmark.octagon").font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.danger).launcherWrap()
             }
             ForEach(c.warnings, id: \.self) { t in
-                Label(loc.backend(t), systemImage: "exclamationmark.triangle").font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.warning).fixedSize(horizontal: false, vertical: true)
+                Label(loc.backend(t), systemImage: "exclamationmark.triangle").font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.warning).launcherWrap()
             }
             if !c.requestText.isEmpty || c.distribution {
                 DevCertFixActions(request: c.requestText, idPrefix: "export.sign") { model.switchToAppleIdLogin(host: loginHost) }
             }
+            certActions
+        }
+        .padding(.top, LauncherTheme.Space.small)
+        .accessibilityIdentifier("export.sign.details")
+    }
+
+    private var certActions: some View {
             HStack(spacing: 8) {
                 if (model.devCert?.certs.count ?? 0) > 1 || model.selectedDevice?["udid"] as? String != nil {
                     Button(sx(loc, "change")) { model.openDevCertChoice() }.controllerButtonStyle(LauncherSecondaryButtonStyle())
@@ -92,14 +108,11 @@ struct DevCertRow: View {
                 if model.devCert?.needsChoice != true {
                     Button(sx(loc, "replace")) { addMode = false; model.showDevCertImport = true }.controllerButtonStyle(LauncherSecondaryButtonStyle())
                         .accessibilityIdentifier("export.sign.replace")
-                    Button(sx(loc, "delete")) { confirmDelete = true }.controllerButtonStyle(LauncherSecondaryButtonStyle())
+                    Spacer(minLength: LauncherTheme.Space.small)
+                    Button(sx(loc, "delete")) { confirmDelete = true }.controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.danger))   // 离前两颗远一点，免得误按
                         .accessibilityIdentifier("export.sign.delete")
                 }
             }
-            .padding(.top, 4)
-        }
-        .padding(.leading, 24)
-        .accessibilityIdentifier("export.sign.details")
     }
 
     private func devices(_ c: DevCertInfo) -> String {
@@ -108,10 +121,11 @@ struct DevCertRow: View {
         return sx(loc, key).replacingOccurrences(of: "{0}", with: String(c.deviceCount))
     }
 
-    private func line(_ k: String, _ v: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(k).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).frame(width: 96, alignment: .leading)
-            Text(v.isEmpty ? "-" : v).font(LauncherTheme.TypeStyle.detailStrong).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+    private func line(_ k: String, _ v: String, wraps: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: LauncherTheme.Space.info) {
+            Text(k).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary)
+            Text(v.isEmpty ? "-" : v).font(LauncherTheme.TypeStyle.detailStrong).textSelection(.enabled)
+                .lineLimit(wraps ? nil : 1).truncationMode(.middle).launcherWrap().help(v)
         }
     }
 }
@@ -146,12 +160,12 @@ struct DevCertSheet: View {
             LauncherSheetFooter {
                 if working {
                     LauncherSpinner()
-                    Text(sx(loc, "sheet.working")).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary)
+                    Text(sx(loc, "sheet.working")).font(LauncherTheme.TypeStyle.detail).launcherProcessing()
                 }
                 Spacer()
                 if adopted != nil {   // 已交给 Apple ID 签名、证书已存好：只留「完成」，免得「取消」看着像撤销、「导入」灰着不知道还要干嘛
-                    Button(BackendText.launcherText("install.close", language: loc.lang.sharedCode)) { dismiss() }
-                        .controllerButtonStyle(LauncherPrimaryButtonStyle()).keyboardShortcut(.defaultAction).controllerShortcut(.rightTrigger, .back)
+                    Button(loc.t("action.close")) { dismiss() }
+                        .controllerButtonStyle(LauncherSecondaryButtonStyle()).keyboardShortcut(.cancelAction).controllerShortcut(.rightTrigger, .back)
                         .accessibilityIdentifier("export.sign.sheet.done")
                 } else {
                     Button(sx(loc, "sheet.cancel")) { dismiss() }.controllerButtonStyle(LauncherSecondaryButtonStyle()).keyboardShortcut(.cancelAction).controllerShortcut(.back)
@@ -162,7 +176,7 @@ struct DevCertSheet: View {
                 }
             }
         }
-        .launcherSheet(.form, height: 520)
+        .launcherSheet(.form, height: 512)
     }
 
     private var fields: some View {
@@ -173,14 +187,14 @@ struct DevCertSheet: View {
                 Text(sx(loc, "sheet.password")).launcherLabel()
                 SecureField("", text: $password).textFieldStyle(LauncherTextFieldStyle())
                     .accessibilityLabel(sx(loc, "sheet.password")).controllerID("export.sign.sheet.password")
-                Text(sx(loc, "sheet.passwordNote")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(sx(loc, "sheet.passwordNote")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
             }
             if let adopted {   // 只选 .p12、交给 Apple ID 签名成了：留在弹窗里说清（不切签名方式）
-                Text(loc.backend(adopted)).font(LauncherTheme.TypeStyle.detail).fixedSize(horizontal: false, vertical: true)
+                Text(loc.backend(adopted)).font(LauncherTheme.TypeStyle.detail).launcherWrap()
                     .accessibilityIdentifier("export.sign.sheet.adopted")
             }
             if let failure {
-                Text(loc.backend(failure)).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherPalette.danger).fixedSize(horizontal: false, vertical: true)
+                Text(loc.backend(failure)).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherPalette.danger).launcherWrap()
                     .accessibilityIdentifier("export.sign.sheet.failure")
                 if failureCode == "devcert_distribution" || !failureRequest.isEmpty {
                     DevCertFixActions(request: failureRequest, idPrefix: "export.sign.sheet") { password = ""; onAppleLogin(); dismiss() }
@@ -228,13 +242,13 @@ struct DevCertSheet: View {
                 }
                 return true
             }
-            if !note.isEmpty { Text(note).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            if !note.isEmpty { Text(note).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap() }
         }
     }
 }
 
 
-/// 「这台用哪张证书」（#487）：每张一行（团队 · 描述文件名 · 到期），描述文件管这台的打勾、不管的标警告；这台现装的 App 是哪张签的就预选哪张。
+/// 「这台用哪张证书」（#487）：每张一行（团队 · 描述文件名、到期日），右边标「正在使用」或「不含这台设备」；这台现装的 App 是哪张签的就预选哪张。
 ///   选的那张包名和这台现装的不同 → 写明会另装一个 S2Arm；选了不管这台的 → 再确认一次（装不上）。也可当场导入一张新的给这台。
 struct DevCertChooseSheet: View {
     @ObservedObject var model: S2ArmLauncherModel
@@ -249,25 +263,30 @@ struct DevCertChooseSheet: View {
     private var certs: [DevCertEntry] { choice.status.certs }
     private var current: DevCertEntry? { certs.first { $0.entry == picked } }
     private var installedBundle: String? { certs.first { $0.installedHere }?.bundleId }
+    /// 选的这张包名和这台现装的不同：会另装一个
+    private var differs: Bool { installedBundle.map { installed in current.map { $0.bundleId != installed } ?? false } ?? false }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             LauncherSheetHeading(sx(loc, "choose.title").replacingOccurrences(of: "{0}", with: choice.name.isEmpty ? "iPhone / iPad" : choice.name)).launcherSheetHeader()
             LauncherSheetScroll {
-                VStack(spacing: 0) { ForEach(certs) { c in if c.id != certs.first?.id { CardDivider() }; row(c) } }.launcherList()
-            }
-            if let c = current, let installed = installedBundle, c.bundleId != installed {
-                Label(sx(loc, "choose.newApp"), systemImage: "exclamationmark.triangle").font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.warning)
-                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("export.sign.choose.newApp")
-                    .padding(.horizontal, LauncherTheme.Space.page).padding(.bottom, LauncherTheme.Space.medium)
-            }
-            if let failure {
-                Text(loc.backend(failure)).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherPalette.danger).fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, LauncherTheme.Space.page).padding(.bottom, LauncherTheme.Space.medium)
+                VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
+                    HStack(spacing: LauncherTheme.Space.medium) {
+                        Text(loc.t("s2arm.cert.imported")).font(LauncherTheme.TypeStyle.card)
+                        Spacer(minLength: 0)
+                        Button(loc.t("s2arm.cert.import")) { importing = true }.controllerButtonStyle(LauncherSecondaryButtonStyle())
+                            .accessibilityIdentifier("export.sign.choose.import")
+                    }
+                    VStack(spacing: 0) { ForEach(certs) { c in if c.id != certs.first?.id { CardDivider() }; row(c) } }.launcherList()
+                    if differs {
+                        LauncherWarning(loc.t("s2arm.cert.newApp"), sx(loc, "choose.newApp")).accessibilityIdentifier("export.sign.choose.newApp")
+                    }
+                    if let failure {
+                        Text(loc.backend(failure)).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherPalette.danger).launcherWrap()
+                    }
+                }
             }
             LauncherSheetFooter {
-                Button(sx(loc, "add")) { importing = true }.controllerButtonStyle(LauncherSecondaryButtonStyle())
-                    .accessibilityIdentifier("export.sign.choose.import")
                 Spacer()
                 Button(sx(loc, "choose.later")) { model.devCertChoice = nil }.controllerButtonStyle(LauncherSecondaryButtonStyle())
                     .keyboardShortcut(.cancelAction).controllerShortcut(.back)
@@ -277,7 +296,7 @@ struct DevCertChooseSheet: View {
                     .accessibilityIdentifier("export.sign.choose.use")
             }
         }
-        .launcherSheet(.form, height: 460)
+        .launcherSheet(.compact, height: 233 + CGFloat(max(1, certs.count)) * 68 + (differs ? 58 : 0) + (failure == nil ? 0 : 40))   // 几张证书就几行；多到放不下时表单内滚
         .onAppear { picked = picked ?? choice.status.chosen ?? (certs.first { $0.installedHere } ?? certs.first { $0.deviceListed == true } ?? certs.first)?.entry }
         .onChange(of: model.connectedDevices.contains { $0["udid"] as? String == choice.udid }) { here in if !here { model.devCertChoice = nil } }   // 这台拔走了：不再问
         .alert(sx(loc, "choose.notListed"), isPresented: $confirmUnlisted) {
@@ -302,28 +321,23 @@ struct DevCertChooseSheet: View {
             HStack(spacing: 12) {
                 Image(systemName: on ? "largecircle.fill.circle" : "circle").font(.system(size: LauncherTheme.IconSize.button, weight: .semibold)).frame(width: 16, height: 16)
                     .foregroundStyle(on ? LauncherPalette.cream : .secondary)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
                     Text([c.teamName.isEmpty ? c.teamId : c.teamName, c.profileName].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(LauncherTheme.TypeStyle.detailStrong).lineLimit(1)
-                    Text([c.bundleId, c.profileExpires].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(LauncherTheme.TypeStyle.section).lineLimit(1)
+                    Text(c.profileExpires.isEmpty ? c.bundleId : loc.t("s2arm.cert.expires").replacingOccurrences(of: "{0}", with: c.profileExpires))
                         .font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-                Spacer(minLength: 8)
-                if c.installedHere {
-                    Image(systemName: "iphone").foregroundStyle(.secondary).help(sx(loc, "choose.installed"))
-                        .accessibilityLabel(sx(loc, "choose.installed"))
-                }
-                if c.allDevices || c.deviceListed == true {
-                    Image(systemName: "checkmark.seal").foregroundStyle(LauncherPalette.ready)
-                } else if c.deviceListed == false {
-                    Image(systemName: "exclamationmark.triangle").foregroundStyle(LauncherPalette.warning).help(sx(loc, "choose.notListed"))
-                        .accessibilityLabel(sx(loc, "choose.notListed"))
+                Spacer(minLength: LauncherTheme.Space.small)
+                if c.deviceListed == false && !c.allDevices {
+                    LauncherStateTag(loc.t("s2arm.cert.notListed"), warning: true).fixedSize()
+                } else if c.installedHere {
+                    LauncherStateTag(sx(loc, "choose.installed")).fixedSize()
                 }
             }
             .launcherRow(interactive: true)
         }
         .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Focus.rowRadius)
-        .controllerID("export.sign.choose.row." + c.entry)
+        .controllerID("export.sign.choose.row." + c.entry).help(c.bundleId)
     }
 }
 

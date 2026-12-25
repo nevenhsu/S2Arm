@@ -56,7 +56,7 @@ struct LocalPlayersPanel: View {
                 Text(loc.t("s2arm.players.title")).font(LauncherTheme.TypeStyle.panelTitle)
                 HStack(spacing: LauncherTheme.Space.info) {
                     Text(loc.t("s2arm.players.intro")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .launcherWrap()
                     LauncherInfoTip(text: loc.t("s2arm.players.intro.tip"), id: "players.info")
                 }
             }
@@ -87,9 +87,9 @@ struct LocalPlayersPanel: View {
     private func line(_ symbol: String, _ color: Color, _ title: String, note: String = "") -> some View {
         HStack(spacing: LauncherTheme.Space.small) {
             Image(systemName: symbol).font(.system(size: LauncherTheme.IconSize.button, weight: .medium)).foregroundStyle(color).frame(width: 20, alignment: .leading)
-            HStack(alignment: .firstTextBaseline, spacing: LauncherTheme.Space.small) {
-                Text(title).font(LauncherTheme.TypeStyle.body).lineLimit(1)
-                if !note.isEmpty { Text(note).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.ready).fixedSize() }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(note.isEmpty ? LauncherTheme.TypeStyle.body : LauncherTheme.TypeStyle.section).lineLimit(1)
+                if !note.isEmpty { Text(note).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.ready).lineLimit(1) }
             }
             Spacer(minLength: 0)
         }
@@ -102,14 +102,17 @@ struct LocalPlayersPanel: View {
             field(loc.t("s2arm.players.rename.confirm"), prompt: name(p)) { commit { try store.rename(p.uid, to: text) } }
         case .removing(let uid) where uid == p.uid:
             VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
-                Text(loc.t("s2arm.players.remove.body").replacingOccurrences(of: "{0}", with: name(p))).font(LauncherTheme.TypeStyle.caption).fixedSize(horizontal: false, vertical: true)
-                actions(loc.t("s2arm.players.remove"), byReturn: false) { store.remove(p.uid); finish(); reload(); changed() }
+                VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+                    Text(loc.t("s2arm.players.remove.title").replacingOccurrences(of: "{0}", with: name(p))).font(LauncherTheme.TypeStyle.section).launcherWrap()
+                    Text(loc.t("s2arm.players.remove.body")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
+                }
+                actions(loc.t("s2arm.players.remove"), form: false) { store.remove(p.uid); finish(); reload(); changed() }
             }
             .padding(.vertical, LauncherTheme.Space.xSmall)
         default:
             HStack(spacing: 0) {   // 图标按钮的点击区比图标大，往右让出来，图标才和标题那条右缘对齐
                 Button { store.select(p.uid); changed(); close() } label: {
-                    line(p.uid == current ? "checkmark.circle.fill" : "circle", p.uid == current ? LauncherPalette.cream : LauncherTheme.Colors.secondary,
+                    line(p.uid == current ? "checkmark.circle" : "circle", p.uid == current ? LauncherPalette.cream : LauncherTheme.Colors.secondary,
                          name(p), note: p.uid == current ? loc.t("s2arm.players.now") : "")
                 }.controllerButtonStyle(.plain).accessibilityIdentifier("players.row." + (p.isFirst ? "first" : p.uid))
                 Button { start(.renaming(p.uid), p.name) } label: { Image(systemName: "pencil") }
@@ -127,16 +130,22 @@ struct LocalPlayersPanel: View {
         VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
             TextField(loc.t("s2arm.players.name"), text: $text, prompt: Text(prompt).foregroundColor(LauncherTheme.Colors.secondary))
                 .textFieldStyle(LauncherTextFieldStyle()).onSubmit(action).accessibilityLabel(loc.t("s2arm.players.name"))
-            if let error { Text(error).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.warning).fixedSize(horizontal: false, vertical: true) }
-            actions(confirm, action)
+            if let error { Text(error).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.warning).launcherWrap() }
+            actions(confirm, ready: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, action)
         }
         .padding(.vertical, LauncherTheme.Space.xSmall)
     }
-    private func actions(_ confirm: String, byReturn: Bool = true, _ action: @escaping () -> Void) -> some View {
+    /// 小面板里用小一号的按钮。`form`：填名字的确认用主按钮、Return 也能按；移除用危险色
+    private func actions(_ confirm: String, form: Bool = true, ready: Bool = true, _ action: @escaping () -> Void) -> some View {
         HStack(spacing: LauncherTheme.Space.small) {
             Spacer(minLength: 0)
-            Button(loc.t("s2arm.players.cancel")) { finish() }.controllerShortcut(.back)
-            Button(confirm, action: action).keyboardShortcut(byReturn ? .defaultAction : nil).controllerShortcut(.rightTrigger)
+            Button(loc.t("s2arm.players.cancel")) { finish() }.controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact)).controllerShortcut(.back)
+            if form {
+                Button(confirm, action: action).controllerButtonStyle(LauncherPrimaryButtonStyle(size: .compact)).disabled(!ready)
+                    .keyboardShortcut(.defaultAction).controllerShortcut(.rightTrigger)
+            } else {
+                Button(confirm, action: action).controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.danger, size: .compact)).controllerShortcut(.rightTrigger)
+            }
         }
     }
     private func commit(_ body: () throws -> Void) {

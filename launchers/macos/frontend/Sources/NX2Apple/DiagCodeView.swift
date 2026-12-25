@@ -17,17 +17,19 @@ struct DiagCodeView: View {
     var body: some View {
         CardGroup(s("settings.diagCode"), accessory: AnyView(LauncherInfoTip(text: s("settings.diagCode.tip"), id: "settings.diagCode.info"))) {
             VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
-                Text(s("settings.diagCode.hint")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: LauncherTheme.Space.small) {
-                    TextField(s("settings.diagCode"), text: $code, prompt: Text(verbatim: "S2A-DIAG1-…").foregroundColor(LauncherTheme.Colors.tertiary)).textFieldStyle(LauncherTextFieldStyle())
-                        .accessibilityLabel(s("settings.diagCode")).controllerID("settings.diagCode.input")
+                HStack(spacing: LauncherTheme.Space.medium) {
+                    LauncherPasteField(loc.t("action.paste"), text: $code, id: "settings.diagCode.paste") {
+                        TextField(s("settings.diagCode"), text: $code, prompt: Text(s("settings.diagCode.hint")).foregroundColor(LauncherTheme.Colors.tertiary))
+                            .accessibilityLabel(s("settings.diagCode")).controllerID("settings.diagCode.input")
+                    }
                     Button(s("settings.diagCode.use")) { use() }
                         .controllerButtonStyle(LauncherSecondaryButtonStyle()).disabled(working || code.isEmpty)
                         .accessibilityIdentifier("settings.diagCode.use")
                 }
+                .launcherGroupLine()
                 if let said {
                     Text(loc.backend(said)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(failed ? LauncherPalette.danger : .primary)
-                        .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("settings.diagCode.result")
+                        .launcherWrap().accessibilityIdentifier("settings.diagCode.result")
                 }
             }
             .launcherRow()   // 和别的行同一条左右缘

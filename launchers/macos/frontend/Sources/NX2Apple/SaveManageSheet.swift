@@ -84,22 +84,23 @@ struct SaveManageSheet: View {
             LauncherSheetScroll {
                 VStack(alignment: .leading, spacing: LauncherTheme.Space.section) {
                     if hasNotes { notes }
-                    currentCard
-                    backupCard
+                    LauncherGroups(label: loc.groupLabelNarrow) { currentCard; backupCard }
                 }
             }
             LauncherSheetFooter {
                 if state.busy, let note = model.lockWaitNote {
-                    Text(loc.backend(note)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                } else if model.busy {
-                    Text(t("save.busy")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(loc.backend(note)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
+                } else if model.busy {   // 为什么按钮是灰的：先说状态，再说什么时候能用
+                    LauncherStateTag(loc.t(model.playBusy ? "save.state.playing" : "save.state.working"), symbol: model.playBusy ? "gamecontroller.fill" : "hourglass")
+                        .layoutPriority(1)
+                    Text(loc.t(model.playBusy ? "save.state.playing.note" : "save.state.working.note")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
                 }
                 Spacer(minLength: 0)
                 if state.busy, state.running != .restore {
                     Button(t("save.stop")) { state.stop() }.controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerShortcut(.secondary)
                 }
-                Button(t("save.done")) { dismiss() }
-                    .controllerButtonStyle(LauncherPrimaryButtonStyle()).keyboardShortcut(.cancelAction).controllerShortcut(.rightTrigger, .back)
+                Button(loc.t("action.close")) { dismiss() }
+                    .controllerButtonStyle(LauncherSecondaryButtonStyle()).keyboardShortcut(.cancelAction).controllerShortcut(.rightTrigger, .back)
                     .disabled(state.running == .restore)
             }
         }
@@ -118,11 +119,11 @@ struct SaveManageSheet: View {
         .onAppear { refresh(); if let source, !blocked { inspect(source) } }
         .onDisappear { state.stop() }
         .interactiveDismissDisabled(state.running == .restore)
-        .launcherSheet(.form, height: 620)
+        .launcherSheet(.form, height: 526)
     }
 
     private var hasNotes: Bool {
-        game?.iphoneInstalledAt != nil || S2ArmLauncherModel.launchPlayer() != nil || game.flatMap { model.saveFolderProblem($0) } != nil
+        game?.iphoneInstalledAt != nil || game.flatMap { model.saveFolderProblem($0) } != nil
     }
 
     /// 说明跟着内容一起滚，不占固定页头的高度
@@ -131,12 +132,8 @@ struct SaveManageSheet: View {
             if game?.iphoneInstalledAt != nil {
                 Text(t("save.phoneHint")).foregroundStyle(.secondary)   // #2066 / #2070：设备上「存档管理」的导入收 .s2asave 和其他工具的存档
             }
-            // 本地玩家（#623）：建过玩家时写明存档位置是谁的，备份 / iCloud 是这款所有玩家一起
-            if let player = S2ArmLauncherModel.launchPlayer() {
-                Text(loc.t("s2arm.players.saveNote").replacingOccurrences(of: "{0}", with: player.displayName(firstDefault: loc.t("s2arm.players.first")))).foregroundStyle(.secondary)
-            }
             if let game, let why = model.saveFolderProblem(game) {   // 上次放进存档位置的没读进来
-                Label(t("save.folder.problem").replacingOccurrences(of: "{0}", with: why), systemImage: "exclamationmark.triangle.fill").foregroundStyle(LauncherPalette.danger)
+                Label(t("save.folder.problem").replacingOccurrences(of: "{0}", with: why), systemImage: "exclamationmark.triangle").foregroundStyle(LauncherPalette.danger)
             }
         }
         .font(LauncherTheme.TypeStyle.detail).fixedSize(horizontal: false, vertical: true)
@@ -147,11 +144,11 @@ struct SaveManageSheet: View {
         if let op = state.running {
             SaveProgressLine(title: t("save.working." + op.rawValue), progress: state.progress).launcherSheetBanner()
         } else if let failure = state.failure {
-            Label { Text(failure).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "exclamationmark.circle.fill") }
+            Label { Text(failure).launcherWrap() } icon: { Image(systemName: "exclamationmark.circle") }
                 .font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherPalette.danger).launcherSheetBanner()
         } else if let result = state.result {
-            Label { Text(result.text).fixedSize(horizontal: false, vertical: true) } icon: {
-                Image(systemName: result.warns ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+            Label { Text(result.text).launcherWrap() } icon: {
+                Image(systemName: result.warns ? "exclamationmark.triangle" : "checkmark.circle")
             }
             .font(LauncherTheme.TypeStyle.detailStrong).foregroundStyle(result.warns ? LauncherPalette.warning : LauncherPalette.ready).launcherSheetBanner()
         }
@@ -159,10 +156,14 @@ struct SaveManageSheet: View {
 
     private var currentCard: some View {
         CardGroup(t("save.current")) {
+            // 本地玩家（#623）：建过玩家时写明这里的存档位置是谁的；备份 / iCloud 是这款所有玩家一起，写在备份那行
+            if let player = S2ArmLauncherModel.launchPlayer() {
+                CardRow(loc.t("save.player")) { LauncherStateTag(player.displayName(firstDefault: loc.t("s2arm.players.first")), symbol: "person.crop.circle").frame(maxWidth: LauncherTheme.Metrics.controlWidth, alignment: .trailing) }
+            }
             if let s = state.status {
                 if s.hasSave {
                     CardRow(t("save.size")) {
-                        Text(FreeSpaceView.size(s.totalBytes)).font(LauncherTheme.TypeStyle.section).monospacedDigit()
+                        Text(FreeSpaceView.size(s.totalBytes)).font(LauncherTheme.TypeStyle.detail).monospacedDigit()
                     }
                 } else if let pending = s.pendingFiles {   // #2066：待放区有存档，不说「还没有存档」
                     CardRow(t("save.pending").replacingOccurrences(of: "{0}", with: "\(pending)"), dot: LauncherPalette.warning) {
@@ -170,20 +171,17 @@ struct SaveManageSheet: View {
                             .accessibilityIdentifier("save.pendingDiscard")
                     }
                 } else {
-                    CardRow(t("save.none"), dot: LauncherPalette.unbuilt) { EmptyView() }
+                    CardRow(loc.t("save.empty"), dot: LauncherPalette.unbuilt) { EmptyView() }
                 }
                 if s.recovered {
-                    CardDivider()
                     CardRow(t("save.recovered"), dot: LauncherPalette.warning) { EmptyView() }
                 }
                 if !s.recoveryFailed.isEmpty {
-                    CardDivider()
                     CardRow(t("save.recoveryFailed"), dot: LauncherPalette.danger) {
                         Button(t("save.reveal")) { reveal(s.recoveryFailed) }.controllerButtonStyle(LauncherSecondaryButtonStyle())
                     }
                 }
                 if !s.previousBackup.isEmpty {
-                    CardDivider()
                     CardRow(t("save.previous"), detail: t("save.previousDetail")) {
                         Button(t("save.reveal")) { reveal(s.previousBackup) }.controllerButtonStyle(LauncherSecondaryButtonStyle())
                     }
@@ -194,7 +192,6 @@ struct SaveManageSheet: View {
                 }
             }
             if let game {   // 存档位置 SaveData：原生存档放进去下次起局就用（services SaveFolder.cs）
-                CardDivider()
                 CardRow(t("save.folder.title"), detail: t("save.folder.note")) {
                     Button(t("save.reveal")) { model.openSaveFolder(game) }.accessibilityLabel(t("save.folder.open")).controllerButtonStyle(LauncherSecondaryButtonStyle())
                         .accessibilityIdentifier("save.folder.open")
@@ -204,29 +201,23 @@ struct SaveManageSheet: View {
     }
 
     private var backupCard: some View {
-        CardGroup(t("save.backupGroup"), footnote: t("save.hint") + "\n" + t("save.dropHint")) {
-            CardRow(t("save.backup"), detail: t("save.backupDetail")) {
+        CardGroup(t("save.backupGroup")) {
+            CardRow(t("save.backup"), detail: state.status?.hasSave == false ? loc.t("save.backup.none") : S2ArmLauncherModel.launchPlayer() != nil ? loc.t("save.backup.everyone") : t("save.backupDetail")) {
                 Button(t("save.backupButton")) { backup() }.controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerShortcut(.rightTrigger, focused: true)
                     .disabled(blocked || state.status?.hasSave != true)
             }
-            CardDivider()
-            CardRow(t("save.restore"), detail: state.preview?.source.lastPathComponent ?? t("save.chooseDetail")) {
+            CardRow(t("save.restore"), detail: state.preview?.source.lastPathComponent ?? loc.t("save.restore.how"),
+                    accessory: AnyView(LauncherInfoTip(text: restoreTip.text, id: "save.restore.info", content: restoreTip))) {
                 Button(t("save.choose")) { choose() }.controllerButtonStyle(LauncherSecondaryButtonStyle()).disabled(blocked)
             }
             if let p = state.preview {
-                CardDivider()
                 CardRow(t("save.from")) { value(p.gameName.isEmpty ? gameName : p.gameName) }
-                CardDivider()
                 CardRow(t("save.version")) { value("\(p.gameVersion)") }
                 if let created = p.createdAt {
-                    CardDivider()
                     CardRow(t("save.created")) { value(created.formatted(date: .abbreviated, time: .shortened)) }
                 }
-                CardDivider()
                 CardRow(t("save.files")) { value("\(p.fileCount)") }
-                CardDivider()
                 CardRow(t("save.size")) { value(FreeSpaceView.size(p.totalBytes)) }
-                CardDivider()
                 CardRow(t("save.verified"), detail: p.notice.isEmpty ? "" : loc.backend(p.notice),
                         dot: p.notice.isEmpty ? LauncherPalette.ready : LauncherPalette.warning) {
                     Button(t("save.restoreButton")) { confirming = true }
@@ -235,6 +226,12 @@ struct SaveManageSheet: View {
                 }
             }
         }
+    }
+
+    private var restoreTip: LauncherTipContent {
+        LauncherTipContent(title: loc.t("save.tip.title"), foot: loc.t("save.tip.foot"),
+                           rows: [(loc.t("save.tip.from"), "S2Arm、JKSV、Checkpoint、yuzu、Ryujinx".replacingOccurrences(of: "、", with: loc.t("s2arm.punct.list"))),
+                                  (loc.t("save.tip.format"), loc.t("save.tip.formats"))])
     }
 
     private func value(_ text: String) -> some View {
@@ -347,4 +344,9 @@ private struct SaveProgressLine: View {
             }
         }
     }
+}
+
+extension Localizer {
+    /// 680 宽的弹窗，左边组名那一栏
+    var groupLabelNarrow: CGFloat { lang.code.hasPrefix("zh") ? LauncherTheme.Metrics.groupLabelNarrow : LauncherTheme.Metrics.groupLabelNarrowWide }
 }

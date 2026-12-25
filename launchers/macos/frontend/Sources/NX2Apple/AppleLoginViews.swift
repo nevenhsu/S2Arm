@@ -14,6 +14,7 @@ private func lx(_ loc: Localizer, _ id: String) -> String { BackendText.launcher
 /// 「已登录：账号（团队 名）」
 func appleAccountLine(_ loc: Localizer, _ a: AppleAccount) -> String {
     lx(loc, "done").replacingOccurrences(of: "{0}", with: a.account).replacingOccurrences(of: "{1}", with: a.teamName.isEmpty ? a.team : a.teamName)
+        .trimmingCharacters(in: CharacterSet(charactersIn: " ·"))   // 团队还没读到：不留一个孤零零的点
 }
 
 struct AppleLoginSheet: View {
@@ -30,32 +31,19 @@ struct AppleLoginSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            LauncherSheetHeading(lx(loc, "title"), subtitle: lx(loc, "intro")).launcherSheetHeader()
+            LauncherSheetHeading(heading.title, subtitle: heading.note).launcherSheetHeader()
             LauncherSheetScroll {
             VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
-            if model.appleLoginReason == "expired", !isDone {   // 装机报登录过期：说清是过期、邮箱已带上，重新登录一次
-                Label(lx(loc, "expired"), systemImage: "clock.badge.exclamationmark").font(LauncherTheme.TypeStyle.detail)
-                    .foregroundStyle(LauncherPalette.warning).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("appleLogin.expired")
-            }
-            if let a = model.appleAccount, a.signedIn, !isDone {
+            if let a = model.appleAccount, a.signedIn, !isDone, !isCode, !expired {
                 Text(appleAccountLine(loc, a)).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary)
                     .accessibilityIdentifier("appleLogin.current")
             }
             switch model.appleLoginPhase {
             case .needCode(let prompt): codeForm(prompt)
             case .done(let a):
-                Label(appleAccountLine(loc, a), systemImage: "checkmark.circle.fill").font(LauncherTheme.TypeStyle.section)
+                Label(appleAccountLine(loc, a), systemImage: "checkmark.circle").font(LauncherTheme.TypeStyle.section)
                     .foregroundStyle(LauncherPalette.ready).accessibilityIdentifier("appleLogin.done")
             default: signInForm
-            }
-            if case .failed(let message, let suggestion) = model.appleLoginPhase {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(loc.backend(message)).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherPalette.danger)
-                        .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("appleLogin.failure")
-                    if !suggestion.isEmpty, suggestion != message {
-                        PhoneJobFact(label: BackendText.launcherText("phone.next", language: loc.lang.sharedCode), text: loc.backend(suggestion))
-                    }
-                }
             }
             }
             }
@@ -63,10 +51,10 @@ struct AppleLoginSheet: View {
                 if working {
                     LauncherSpinner()
                     if let left = model.appleLoginWait {   // 苹果刚拒收过：作业层先等冷却再连，说清在等什么、还要多久
-                        Text(lx(loc, "wait").replacingOccurrences(of: "{0}", with: "\(left)")).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("appleLogin.wait")
+                        Text(lx(loc, "wait").replacingOccurrences(of: "{0}", with: "\(left)")).font(LauncherTheme.TypeStyle.detail)
+                            .launcherWrap().launcherProcessing().accessibilityIdentifier("appleLogin.wait")
                     } else {
-                        Text(lx(loc, "working")).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary)
+                        Text(lx(loc, "working")).font(LauncherTheme.TypeStyle.detail).launcherProcessing()
                     }
                 } else if !isDone, !isCode { LauncherSheetNote(lx(loc, "privacy")) }
                 Spacer()
@@ -74,10 +62,14 @@ struct AppleLoginSheet: View {
                     Button(lx(loc, "switch")) { model.switchAppleLogin() }
                         .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("appleLogin.switch")
                 }
-                Button(lx(loc, isDone ? "close" : "cancel")) { model.closeAppleLogin() }
+                Button(isDone ? loc.t("action.close") : lx(loc, "cancel")) { model.closeAppleLogin() }
                     .controllerButtonStyle(LauncherSecondaryButtonStyle()).keyboardShortcut(.cancelAction).controllerShortcut(.back)
                     .controllerID("appleLogin.close")
-                if !isDone, !isCode {
+                if isCode {
+                    Button(lx(loc, "confirm")) { submit(code) }
+                        .controllerButtonStyle(LauncherPrimaryButtonStyle()).keyboardShortcut(.defaultAction).controllerShortcut(.rightTrigger)
+                        .disabled(code.filter(\.isNumber).count != 6).controllerID("appleLogin.confirm")
+                } else if !isDone {
                     Button(lx(loc, "signIn")) { signIn() }
                         .controllerButtonStyle(LauncherPrimaryButtonStyle()).keyboardShortcut(.defaultAction).controllerShortcut(.rightTrigger)
                         .disabled(working || email.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty)
@@ -96,7 +88,7 @@ struct AppleLoginSheet: View {
             if case .needCode = phase { code = ""; codeError = nil }
         }
         .onDisappear { password = "" }
-        .launcherSheet(.compact, height: 380)
+        .launcherSheet(.compact, height: nil)
         .preferredColorScheme(.dark)
         .tint(LauncherPalette.cream)
     }
@@ -104,43 +96,62 @@ struct AppleLoginSheet: View {
     private var isDone: Bool { if case .done = model.appleLoginPhase { return true }; return false }
     private var isCode: Bool { if case .needCode = model.appleLoginPhase { return true }; return false }
 
+    private var expired: Bool { model.appleLoginReason == "expired" }
+    private var heading: (title: String, note: String) {
+        if case .needCode(let prompt) = model.appleLoginPhase { return (loc.t("login.code.title"), loc.t(prompt.sms ? "login.code.sentSms" : "login.code.sent")) }
+        return expired && !isDone ? (loc.t("login.expired.title"), loc.t("login.expired.intro")) : (loc.t("login.title"), loc.t("login.intro"))
+    }
+
+    /// 登录没成：写在密码框下面。账号密码不对写短句并把框标红，别的原因照作业层说的写，不标红
+    private var failure: (text: String, next: String, credentials: Bool)? {
+        guard case .failed(let message, let suggestion) = model.appleLoginPhase else { return nil }
+        switch model.appleLoginFailureCode {
+        case "apple_id_wrong": return (loc.t("login.wrong"), "", true)
+        case "two_factor_wrong": return (loc.t("login.wrongCode"), "", false)
+        default: return (loc.backend(message), suggestion.isEmpty || suggestion == message ? "" : loc.backend(suggestion), false)
+        }
+    }
+
+    private func errorLine(_ text: String, _ next: String = "") -> some View {
+        Label { VStack(alignment: .leading, spacing: 2) { Text(text); if !next.isEmpty { Text(next).foregroundStyle(.secondary) } } } icon: { Image(systemName: "xmark.circle") }
+            .labelStyle(LauncherLabelStyle(iconSize: LauncherTheme.IconSize.small, spacing: 6))
+            .font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.danger).fixedSize(horizontal: false, vertical: true)
+    }
+
     private var signInForm: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
-                Text(lx(loc, "email")).launcherLabel()
-                TextField("", text: $email).textFieldStyle(LauncherTextFieldStyle()).textContentType(.username).focused($field, equals: .email).onSubmit { field = .password }
-                    .disabled(working).accessibilityLabel(lx(loc, "email")).controllerID("appleLogin.email")
+                Text(loc.t("login.email")).launcherLabel()
+                TextField("", text: $email, prompt: Text(verbatim: "name@example.com").foregroundColor(LauncherTheme.Colors.tertiary)).textFieldStyle(LauncherTextFieldStyle()).textContentType(.username).focused($field, equals: .email).onSubmit { field = .password }
+                    .disabled(working).accessibilityLabel(loc.t("login.email")).controllerID("appleLogin.email")
             }
             VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
                 Text(lx(loc, "password")).launcherLabel()
-                SecureField("", text: $password).textFieldStyle(LauncherTextFieldStyle()).textContentType(.password).focused($field, equals: .password)
+                SecureField("", text: $password, prompt: Text(loc.t("login.password.prompt")).foregroundColor(LauncherTheme.Colors.tertiary)).textFieldStyle(LauncherTextFieldStyle()).textContentType(.password).focused($field, equals: .password)
                     .disabled(working).onSubmit { signIn() }
+                    .overlay { if failure?.credentials == true { RoundedRectangle(cornerRadius: LauncherTheme.Metrics.controlRadius, style: .continuous).strokeBorder(LauncherPalette.danger).allowsHitTesting(false) } }
                     .accessibilityLabel(lx(loc, "password")).controllerID("appleLogin.password")
+                if let failure { errorLine(failure.text, failure.next).accessibilityIdentifier("appleLogin.failure") }
             }
         }
     }
 
     private func codeForm(_ prompt: AppleLoginPrompt) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(lx(loc, prompt.sms ? "codeSms" : "code")).launcherLabel()
-                .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("appleLogin.codePrompt")
-            HStack(spacing: 8) {
-                TextField("", text: $code).textFieldStyle(LauncherTextFieldStyle()).font(.mono(16)).frame(width: 160)
+        VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
+                Text(loc.t("login.code.label")).launcherLabel()
+                    .launcherWrap().accessibilityIdentifier("appleLogin.codePrompt")
+                TextField("", text: $code).textFieldStyle(LauncherTextFieldStyle()).font(LauncherTheme.TypeStyle.detail).monospacedDigit().frame(width: 160)
                     .textContentType(.oneTimeCode).onSubmit { submit(code) }
-                    .accessibilityLabel(lx(loc, prompt.sms ? "codeSms" : "code")).controllerID("appleLogin.code")
-                Button(lx(loc, "confirm")) { submit(code) }
-                    .controllerButtonStyle(LauncherPrimaryButtonStyle()).keyboardShortcut(.defaultAction).controllerShortcut(.rightTrigger)
-                    .disabled(code.filter(\.isNumber).count != 6).controllerID("appleLogin.confirm")
-            }
-            if let codeError {
-                Text(loc.backend(codeError)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.danger)
+                    .accessibilityLabel(loc.t("login.code.label")).controllerID("appleLogin.code")
+                if let codeError { errorLine(loc.backend(codeError)) }
             }
             HStack(spacing: 8) {
                 if prompt.canSms, !prompt.sms {
                     Button(lx(loc, "useSms")) { submit("sms") }
                         .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("appleLogin.sms")
                 }
-                Button(lx(loc, "resend")) { signIn() }
+                Button(loc.t("login.resend")) { signIn() }
                     .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("appleLogin.resend")
             }
         }
@@ -167,7 +178,7 @@ struct AppleIdRow: View {
         HStack(spacing: 12) {
             let signedIn = model.appleAccount?.signedIn == true
             Text(signedIn ? appleAccountLine(loc, model.appleAccount!) : lx(loc, "none"))
-                .font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).launcherWrap()
                 .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("env.appleAccount")
             Button(lx(loc, signedIn ? "switch" : "open")) { model.openAppleLogin(host: host) }
                 .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("env.appleLogin")

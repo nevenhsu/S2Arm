@@ -22,7 +22,97 @@ extension S2ArmLauncherModel {
         Task { await loadPhoneOverview(probe: probe); backgroundReads -= 1 }
     }
 
-    func loadPhoneOverview(probe: Bool) async {
+    /// 页顶切换器的一项：iPhone 和安卓手机排在同一张单子里
+    enum ConsoleDevice: Equatable {
+        case iphone(String), android(String)
+        var key: String { switch self { case .iphone(let id): return "ios:" + id; case .android(let id): return "android:" + id } }
+        init?(key: String) {
+            if key.hasPrefix("ios:") { self = .iphone(String(key.dropFirst(4))) }
+            else if key.hasPrefix("android:") { self = .android(String(key.dropFirst(8))) }
+            else { return nil }
+        }
+    }
+
+    /// 此刻页顶写着的那台
+    var consoleCurrent: ConsoleDevice? {
+        if consoleShowsAndroid { return (consoleAndroidPhone?["serial"] as? String).map(ConsoleDevice.android) }
+        return consolePhone.map { .iphone($0.device) }
+    }
+
+    func switchConsole(to device: ConsoleDevice) {
+        guard device != consoleCurrent else { return }
+        consoleArrived = nil   // 玩家自己选的为准
+        switch device {
+        case .iphone(let id):   // 换了一台：现查它装了哪些 S2Arm
+            consolePlatform = .iphone
+            consoleDevice = id; consoleRechoose = false; consoleChooseError = nil
+            seedConsoleSelection(); refreshPhoneOverview(probe: true)
+        case .android(let serial):
+            consolePlatform = .android
+            androidPhoneChoice = serial
+        }
+    }
+
+    /// App 起来后开始看数据线插拔（可以重复叫）
+    public func watchPhones() {
+        guard phoneUSB == nil else { return }
+        let watch = PhoneUSBWatch(); phoneUSB = watch
+        watch.start { [weak self] kind, attached in MainActor.assumeIsolated { self?.phoneCable(kind, attached: attached) } }
+    }
+
+    /// 插上哪种手机，总控台就换到哪种；拔掉正在看的那种，回到按连着谁判断。
+    ///   刚插上时手机还没准备好（要点「信任」/「允许调试」），隔一阵再读几次。没开着总控台时只记下来，点进去那次现查再换
+    func phoneCable(_ kind: ConsolePlatform, attached: Bool, waits: [Double] = [1.2, 3, 5, 8, 12]) {
+        if attached { consoleArrived = kind } else {
+            if consoleArrived == kind { consoleArrived = nil }
+            if consolePlatform == kind { consolePlatform = nil }
+        }
+        consoleArrivalTask?.cancel()
+        guard consoleSelected else { return }
+        consoleArrivalTask = Task { [weak self] in
+            for wait in waits {
+                try? await Task.sleep(for: .seconds(wait))
+                guard let self, !Task.isCancelled else { return }
+                if self.phoneBusy { continue }   // 手机作业正用着连接，不插进去读
+                await self.loadPhoneOverview(probe: true)
+                if self.consoleArrived == nil { return }
+            }
+        }
+    }
+
+    /// 现查读完：刚插上的那种读出来了就换过去（正在更新 iPhone 时不换页）。安卓还没允许调试时先换过去写着「待允许」，留着记号接着读
+    private func settleArrival(online: Set<String>, serials: Set<String>) {
+        guard let kind = consoleArrived else { return }
+        switch kind {
+        case .iphone:
+            let now = Self.onlinePhones(phoneOverview)
+            guard !now.isEmpty else { return }
+            if !consoleUpdating { consolePlatform = .iphone; if let new = now.first(where: { !online.contains($0) }) { consoleDevice = new; seedConsoleSelection() } }
+            consoleArrived = nil
+        case .android:
+            guard !consoleAndroidPhones.isEmpty else { return }
+            if !consoleUpdating {
+                consolePlatform = .android
+                if let new = consoleAndroidPhones.compactMap({ $0["serial"] as? String }).first(where: { !serials.contains($0) }) { androidPhoneChoice = new }
+            }
+            if consoleAndroidSerial != nil { consoleArrived = nil }
+        }
+    }
+
+    private static func onlinePhones(_ o: PhoneOverview?) -> [String] {
+        (o?.phones ?? []).filter { if case .some(.some) = $0.online { return true }; return false }.map(\.device)
+    }
+
+    /// 页顶「刷新」：连着的 iPhone 和安卓手机一起重读。玩家自己点的，本机没有 adb 也问安卓
+    func refreshConsoleDevices() {
+        guard !consoleRefreshing else { return }
+        consoleRefreshing = true; backgroundReads += 1
+        Task { await loadPhoneOverview(probe: true, android: true); consoleRefreshing = false; backgroundReads -= 1 }
+    }
+
+    /// `android`：安卓手机一定一起问；不给 = 本机已经有 adb 才问（不触发下载）
+    func loadPhoneOverview(probe: Bool, android: Bool = false) async {
+        let online = Set(Self.onlinePhones(phoneOverview)), serials = Set(consoleAndroidPhones.compactMap { $0["serial"] as? String })
         // 读不到不弹框（首位卡是附带的入口），但不吞：记日志，保持上次的值
         do {
             let o = try await provider.phoneOverview(probe: probe, device: consoleDevice)   // 带上总控台当前这台
@@ -30,13 +120,15 @@ extension S2ArmLauncherModel {
             if let o, !o.phones.contains(where: { $0.device == consoleDevice }) { consoleDevice = nil }
             seedConsoleSelection()
         } catch { NSLog("S2Arm phoneOverview: %@", String(describing: error)) }
-        if probe, adbPresent() { await refreshAndroidPhones(games: true) }   // 现查连着谁时安卓手机（adb）一起查：总控台有任一手机就出；没有 adb 不问（不触发下载）
+        if probe, android || consoleArrived == .android || adbPresent() { await refreshAndroidPhones(games: true) }   // 现查连着谁时安卓手机（adb）一起查：总控台有任一手机就出；没有 adb 不问（不触发下载）
+        if probe { settleArrival(online: online, serials: serials) }
     }
 
     /// 介绍卡「连上 iPhone 开始」（11-19 自签走查结构 5：从连着的手机上实际装了什么出发）：先现查连着的手机（probe）；
     ///   查到手机上已有 S2Arm（别的工具装的 → 总控台「用别的工具装的」那套按钮；启动器装的 → 它自己的状态）就停在总控台，不装第二个；
     ///   什么都没装（或查不出）才接着原来的装机（安装 S2Arm）。只在玩家点了才 probe，启动时不多发
     func consoleIntroStart(language: String) {
+        consolePlatform = .iphone   // 从安卓总控台点「连接 iPhone」：连上以后就看 iPhone
         Task {
             await loadPhoneOverview(probe: true)
             if let p = consolePhone, p.installedBy != nil { consoleDevice = p.device; return }
@@ -287,6 +379,7 @@ extension S2ArmLauncherModel {
     /// 点动态窗口：直接到总控台（选中首位卡），看过就收起橙色「!」
     func openConsoleFromTopBar() {
         dynamicAlert = false
+        consolePlatform = .iphone   // 动态窗口报的都是 iPhone 的作业
         goToLibrary()
         selectedID = Self.consoleID
     }

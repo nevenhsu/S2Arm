@@ -40,7 +40,7 @@ struct FreeSpaceView: View {
             .launcherSheetHeader()
             if let error = model.spaceError {
                 Text(loc.backend(error)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.danger)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .launcherWrap()
                     .launcherSheetBanner()
             }
             if let freed = model.spaceFreed {
@@ -49,16 +49,17 @@ struct FreeSpaceView: View {
                     .launcherSheetBanner()
             }
             LauncherSheetScroll {
-                VStack(alignment: .leading, spacing: LauncherTheme.Space.section) {
+                LauncherGroups(label: loc.groupLabelNarrow) {
                     if overviewMode {
                         StorageOverviewSection(model: model)
                     } else if let space {
                         CardGroup(loc.t("s2arm.space.parts"), footnote: space.sharedBytes > 0 ? String(format: loc.t("s2arm.space.sharedNote"), Self.size(space.sharedBytes)) : "") {
                             if space.parts.isEmpty { EmptyValueRow() }
                             ForEach(space.parts) { part in
-                                CardRow(loc.backend(part.title), detail: loc.backend(part.rebuild)) {
+                                CardRow(loc.backend(part.title), detail: part.id == "android" ? loc.t("s2arm.space.android.detail") : loc.backend(part.rebuild),
+                                        accessory: part.id == "android" ? AnyView(LauncherInfoTip(text: loc.t("s2arm.space.android.info"), id: "space.android.info")) : nil) {
                                     HStack(spacing: 12) {
-                                        Text(Self.size(part.bytes)).font(LauncherTheme.TypeStyle.section).monospacedDigit()
+                                        Text(Self.size(part.bytes)).font(LauncherTheme.TypeStyle.detail).monospacedDigit()
                                             .foregroundStyle(part.bytes > 0 ? .primary : .secondary)
                                         Toggle("", isOn: binding(part.id)).toggleStyle(PadToggleStyle(.checkbox)).labelsHidden()
                                             .disabled(part.bytes == 0 || model.spaceFreeing)
@@ -68,11 +69,11 @@ struct FreeSpaceView: View {
                                 if part.id != space.parts.last?.id { CardDivider() }
                             }
                         }
-                        CardGroup(loc.t("s2arm.space.kept")) {
+                        CardGroup(loc.t("s2arm.space.kept"), plain: true) {
                             if space.kept.isEmpty { EmptyValueRow() }
                             ForEach(space.kept) { item in
                                 CardRow(keptTitle(item.id)) {
-                                    Text(Self.size(item.bytes)).font(LauncherTheme.TypeStyle.section).monospacedDigit().foregroundStyle(.secondary)
+                                    Text(Self.size(item.bytes)).font(LauncherTheme.TypeStyle.detail).monospacedDigit().foregroundStyle(.secondary)
                                 }
                                 if item.id != space.kept.last?.id { CardDivider() }
                             }
@@ -85,7 +86,7 @@ struct FreeSpaceView: View {
                 if !overviewMode {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(String(format: loc.t("s2arm.space.total"), Self.size(total))).font(LauncherTheme.TypeStyle.section).monospacedDigit()
-                        Text(loc.t("s2arm.space.direct")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(chosen.isEmpty ? LauncherTheme.Colors.secondary : LauncherPalette.danger)   // 选了要删的才标红
+                        Text(loc.t("s2arm.space.warn")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(chosen.isEmpty ? LauncherTheme.Colors.secondary : LauncherPalette.danger)   // 选了要删的才标红
                         if model.busy { Text(loc.t("s2arm.space.busy")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary) }
                     }
                 }
@@ -93,10 +94,7 @@ struct FreeSpaceView: View {
                 if overviewMode {
                     Button(storage("refresh")) { model.loadOverview() }.controllerButtonStyle(LauncherSecondaryButtonStyle()).disabled(model.overviewLoading).controllerShortcut(.secondary)
                 }
-                let done = Button(loc.t("launch.done")) { dismiss() }
-                Group {   // 总览页没有别的动作：「完成」就是主按钮
-                    if overviewMode { done.controllerButtonStyle(LauncherPrimaryButtonStyle()) } else { done.controllerButtonStyle(LauncherSecondaryButtonStyle()) }
-                }
+                Button(loc.t("action.close")) { dismiss() }.controllerButtonStyle(LauncherSecondaryButtonStyle())
                     .keyboardShortcut(.cancelAction).controllerShortcut(.rightTrigger, .back, focused: !overviewMode)
                 if !overviewMode {
                     Button(loc.t("s2arm.space.free")) { confirming = true }

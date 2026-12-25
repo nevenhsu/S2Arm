@@ -83,16 +83,18 @@ struct UpdatePopupView: View {
         VStack(spacing: 0) {
             updateHeader.launcherSheetHeader()
             VStack(alignment: .leading, spacing: LauncherTheme.Space.xLarge) {
-                VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
-                    releaseNotes
-                    fullLogLink
+                if !failed {   // 没下成时只说哪里不对，说明等重试再看
+                    VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
+                        releaseNotes
+                        fullLogLink
+                    }
                 }
                 updateStatus
                 if model.updateGate != nil {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(t("update.gate.confirm.title")).font(LauncherTheme.TypeStyle.section)
-                        Text(LauncherCopy.note(model.updateRestartImpactText(t))).font(LauncherTheme.TypeStyle.detail)
-                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        let impact = LauncherCopy.note(model.updateRestartImpactText(t))
+                        if !impact.isEmpty { Text(impact).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).launcherWrap() }
                     }
                     .launcherNotice()
                     .accessibilityIdentifier("update.gate")
@@ -103,28 +105,23 @@ struct UpdatePopupView: View {
         }
     }
 
+    private var failed: Bool { if case .failed = model.updateState { return true }; return false }
+
     private var updateHeader: some View {
         VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
             HStack(spacing: LauncherTheme.Space.medium) {
                 Text("S2Arm v" + version).font(LauncherTheme.TypeStyle.title)
                 LauncherBadge(t("update.popup.kicker"))
-                Spacer()
-                Button { model.closeUpdatePopup() } label: {
-                    Label(t("update.popup.close"), systemImage: "xmark")
-                }
-                .controllerButtonStyle(ConsoleIconButtonStyle(size: 32))
-                .help(t("update.popup.close"))
-                .controllerID("update.popup.close")
             }
             Text(t("update.popup.meta")).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+                .launcherWrap()
         }
     }
 
     private var releaseNotes: some View {
         let sections = notes["sections"] as? [[String: Any]] ?? []
         return Group { if sections.isEmpty {   // 只有一句话，不套框
-            Text(t("update.popup.noNotes")).font(LauncherTheme.TypeStyle.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(t("update.popup.noNotes")).font(LauncherTheme.TypeStyle.body).foregroundStyle(.secondary).launcherWrap()
         } else { LauncherReadingPane {
             VStack(alignment: .leading, spacing: 16) {
                     ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
@@ -176,7 +173,7 @@ struct UpdatePopupView: View {
     private func updateProgress(_ title: String, detail: String, percent: Int?, tint: Color) -> some View {
         VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
             HStack(alignment: .firstTextBaseline) {
-                Text(title).font(LauncherTheme.TypeStyle.detailStrong).fixedSize(horizontal: false, vertical: true)
+                Text(title).font(LauncherTheme.TypeStyle.detailStrong).launcherWrap().launcherProcessing(model.updateState != .ready)
                 Spacer(minLength: LauncherTheme.Space.small)
                 if !detail.isEmpty {
                     Text(detail).font(LauncherTheme.TypeStyle.detail).monospacedDigit().foregroundStyle(.secondary)
@@ -188,24 +185,16 @@ struct UpdatePopupView: View {
     }
 
     private func downloadError(_ code: String) -> some View {
-        HStack(alignment: .top, spacing: LauncherTheme.Space.small) {
-            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(LauncherPalette.danger)
-                .padding(.top, 2).accessibilityHidden(true)
+        HStack(alignment: .firstTextBaseline, spacing: LauncherTheme.Space.medium) {
+            Image(systemName: "exclamationmark.triangle").font(.system(size: LauncherTheme.IconSize.button)).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
-                Text(t("update.error." + code)).font(LauncherTheme.TypeStyle.detailStrong)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(alignment: .firstTextBaseline, spacing: LauncherTheme.Space.small) {
-                    Text(t("update.code").replacingOccurrences(of: "{0}", with: code))
-                    Button { NSWorkspace.shared.open(S2ArmLauncherModel.downloadPage) } label: {
-                        Text(t("update.download_page")).underline()
-                    }
-                    .controllerButtonStyle(.plain).foregroundStyle(LauncherTheme.Colors.text)
-                }
-                .font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary)
+                Text(LauncherCopy.note(t("update.error." + code))).font(LauncherTheme.TypeStyle.detail).launcherWrap()
+                Text(t("update.code").replacingOccurrences(of: "{0}", with: code)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary)
             }
         }
-        .launcherNotice(LauncherPalette.danger)
+        .foregroundStyle(LauncherPalette.danger)
         .textSelection(.enabled)
+        .accessibilityElement(children: .combine)
     }
 
     /// 重启确认时底栏换成这两颗，不和「稍后 / 立即更新」叠成两排
@@ -225,10 +214,14 @@ struct UpdatePopupView: View {
     private var updateFooter: some View {
         let actions = model.updateState.popupActions
         return LauncherSheetFooter {   // 选项在左、动作在右，同一行
-            if actions.showsAutoRestart {
+            if actions.showsAutoRestart, !failed {
                 Toggle(t("update.popup.autoRestart"), isOn: $model.autoRestartWhenReady)
                     .toggleStyle(PadToggleStyle(.checkbox)).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary)
                     .controllerID("update.popup.autoRestart")
+            }
+            if failed {   // 自动下不下来时的另一条路
+                Button(t("update.download_page")) { NSWorkspace.shared.open(S2ArmLauncherModel.downloadPage) }
+                    .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("update.popup.page").controllerShortcut(.secondary)
             }
             Spacer(minLength: LauncherTheme.Space.medium)
             Button(t(actions.secondary)) { model.closeUpdatePopup() }
@@ -252,8 +245,7 @@ struct UpdatePopupView: View {
 
     @ViewBuilder private var fullLogLink: some View {
         if !version.isEmpty, let link = releasePage(version) {
-            Button { NSWorkspace.shared.open(link) } label: { Text(t("update.popup.fullLog")).font(LauncherTheme.TypeStyle.detail).underline() }
-                .controllerButtonStyle(.plain).foregroundStyle(LauncherTheme.Colors.text).controllerShortcut(.secondary)
+            LauncherWebLink(t("update.popup.fullLog"), url: link).controllerShortcut(.secondary)
         }
     }
 
@@ -281,7 +273,7 @@ struct UpdatePopupView: View {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("•").foregroundStyle(.secondary)
-                    Text(UpdateNoteCopy.text(item, language: language)).font(LauncherTheme.TypeStyle.body).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    Text(UpdateNoteCopy.text(item, language: language)).font(LauncherTheme.TypeStyle.body).launcherWrap().textSelection(.enabled)
                 }
             }
         }
@@ -305,7 +297,10 @@ struct MessagesPanel: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(model.messages.enumerated()), id: \.offset) { _, message in row(message) }
+                    ForEach(Array(model.messages.enumerated()), id: \.offset) { i, message in
+                        if i > 0 { CardDivider(always: true) }
+                        row(message)
+                    }
                 }
             }
             .launcherScrollFade(top: LauncherTheme.Space.small, bottom: LauncherTheme.Space.small)   // 每条自带的留白比淡出宽
@@ -318,42 +313,43 @@ struct MessagesPanel: View {
         .accessibilityIdentifier("messages.panel")
     }
 
-    @ViewBuilder private func row(_ m: [String: Any]) -> some View {
+    /// 每条三层：哪一类、一句标题、说明；能点开的放右边
+    private func row(_ m: [String: Any]) -> some View {
         let unread = m["unread"] as? Bool == true
-        VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
-            if m["kind"] as? String == "feature" {   // 新功能大窗看过后留在这里：点了再看一遍（11-19 维护者定）
-                Text(t("messages.kind.feature")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary)
-                let badge = m["badge"] as? [String: Any] ?? [:]
-                Text(LauncherCopy.released(badge, language: language)).font(LauncherTheme.TypeStyle.body)
-                Button { dismiss(); model.reopenFeature(m) } label: { Text(t("feature.reopen")).font(LauncherTheme.TypeStyle.detail).underline() }
-                    .controllerButtonStyle(.plain).foregroundStyle(LauncherTheme.Colors.text).accessibilityIdentifier("messages.feature.reopen")
-            } else if m["kind"] as? String == "update" {
-                let version = m["version"] as? String ?? ""
-                Text(t("messages.kind.update").replacingOccurrences(of: "{0}", with: version) + " · " + t(m["installed"] as? Bool == true ? "messages.installed" : "messages.available"))
-                    .font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary)
-                let notes = m["notes"] as? [String: Any] ?? [:]
-                let items = (notes["highlights"] as? [[String: Any]]).flatMap { $0.isEmpty ? nil : $0 }
-                    ?? (notes["sections"] as? [[String: Any]] ?? []).flatMap { $0["items"] as? [[String: Any]] ?? [] }
-                ForEach(Array(items.prefix(3).enumerated()), id: \.offset) { _, item in
-                    Text("• " + UpdateNoteCopy.text(item, language: language)).font(LauncherTheme.TypeStyle.body).fixedSize(horizontal: false, vertical: true)
-                }
-                if let link = releasePage(version) {
-                    Button { NSWorkspace.shared.open(link) } label: { Text(t("update.popup.fullLog")).font(LauncherTheme.TypeStyle.detail).underline() }
-                        .controllerButtonStyle(.plain).foregroundStyle(LauncherTheme.Colors.text)
-                }
-            } else {
-                HStack(spacing: 8) {
-                    if unread { Circle().fill(LauncherPalette.danger).frame(width: 7, height: 7) }
-                    Text(t(m["level"] as? String == "important" ? "messages.kind.important" : "messages.kind.notice")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary)
-                }
-                Text(LauncherCopy.note((m["text"] as? [String: String])?[language] ?? ""))
-                    .font(LauncherTheme.TypeStyle.body).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                if let link = (m["url"] as? String).flatMap(URL.init(string:)) {
-                    Button { NSWorkspace.shared.open(link) } label: { Text(t("notice.details")).font(LauncherTheme.TypeStyle.detail).underline() }
-                        .controllerButtonStyle(.plain).foregroundStyle(LauncherTheme.Colors.text)
+        let kind: String, title: String, detail: String
+        switch m["kind"] as? String {
+        case "feature":   // 新功能大窗看过后留在这里：点了再看一遍（11-19 维护者定）
+            kind = t("messages.kind.feature")
+            let pages = (m["pages"] as? [[String: Any]] ?? []).compactMap { $0["title"] as? [String: Any] }.map { LauncherCopy.released($0, language: language) }
+            title = LauncherCopy.released(m["badge"] as? [String: Any] ?? [:], language: language)
+            detail = pages.filter { $0 != title }.prefix(3).joined(separator: " · ")
+        case "update":
+            let version = m["version"] as? String ?? "", notes = m["notes"] as? [String: Any] ?? [:]
+            kind = t("messages.kind.update").replacingOccurrences(of: "{0}", with: version)
+            let items = ((notes["highlights"] as? [[String: Any]]).flatMap { $0.isEmpty ? nil : $0 }
+                ?? (notes["sections"] as? [[String: Any]] ?? []).flatMap { $0["items"] as? [[String: Any]] ?? [] }).prefix(3).map { UpdateNoteCopy.text($0, language: language) }
+            let state = t(m["installed"] as? Bool == true ? "messages.installed" : "messages.available")
+            title = items.first ?? state
+            detail = (items.dropFirst() + (items.isEmpty ? [] : [state])).joined(separator: "\n")
+        default:
+            kind = t(m["level"] as? String == "important" ? "messages.kind.important" : "messages.kind.notice")
+            let lines = LauncherCopy.note((m["text"] as? [String: String])?[language] ?? "").split(separator: "\n", maxSplits: 1).map(String.init)
+            title = lines.first ?? ""; detail = lines.count > 1 ? lines[1] : ""
+        }
+        return VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+            HStack(spacing: LauncherTheme.Space.small) {
+                if unread { Circle().fill(LauncherPalette.danger).frame(width: 7, height: 7) }
+                Text(kind).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary)
+                Spacer(minLength: LauncherTheme.Space.small)
+                if m["kind"] as? String == "feature" {
+                    Button { dismiss(); model.reopenFeature(m) } label: { Text(t("feature.reopen")).font(LauncherTheme.TypeStyle.captionStrong).underline() }
+                        .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Radius.small).foregroundStyle(LauncherTheme.Colors.text).accessibilityIdentifier("messages.feature.reopen")
                 }
             }
+            Text(title).font(LauncherTheme.TypeStyle.section).launcherWrap().textSelection(.enabled)
+            if !detail.isEmpty { Text(detail).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap().textSelection(.enabled) }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .launcherRow()
     }
 }

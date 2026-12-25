@@ -13,7 +13,16 @@ extension S2ArmLauncherModel {
 
     var cloudFolder: URL? { provider.settings.cloudSavesFolder.map { URL(fileURLWithPath: $0, isDirectory: true) } }
 
+    static let lastCloudFolderKey = "S2ASaveSync.lastFolder"
+    /// 关掉同步前用的文件夹：重新打开时沿用；文件夹已经不在了就当没选过
+    var lastCloudFolder: URL? {
+        guard let path = UserDefaults.standard.string(forKey: Self.lastCloudFolderKey) else { return nil }
+        var folder: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &folder) && folder.boolValue ? URL(fileURLWithPath: path, isDirectory: true) : nil
+    }
+
     func setCloudFolder(_ url: URL?) throws {
+        if let keep = url ?? cloudFolder { UserDefaults.standard.set(keep.path, forKey: Self.lastCloudFolderKey) }
         try provider.settings.setCloudSavesFolder(url?.path)
         objectWillChange.send()
     }
