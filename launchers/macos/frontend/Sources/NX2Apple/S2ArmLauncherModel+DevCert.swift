@@ -78,6 +78,7 @@ extension S2ArmLauncherModel {
             if !info.adoptedMessage.isEmpty { return (info.adoptedMessage, nil, "", true) }
             if add, device != nil { devCertChoice = nil }
             await reloadDevCert()
+            refreshInstallMode()   // 换了一张：推荐哪种安装方式跟着证书变
             return nil
         } catch {
             let facts = (error as? JobFailure)?.outcome.failureDiagnostic?["facts"] as? [String: Any]
@@ -101,6 +102,7 @@ extension S2ArmLauncherModel {
         Task {
             do { try await provider.devCertDelete(cert: entry) } catch { reportFailure("s2arm.fail.devCertDelete", error) }
             await reloadDevCert()
+            refreshInstallMode()
         }
     }
 }
