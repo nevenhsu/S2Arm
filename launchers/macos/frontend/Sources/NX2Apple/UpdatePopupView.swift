@@ -81,62 +81,81 @@ struct UpdatePopupView: View {
 
     private var updateBody: some View {
         VStack(spacing: 0) {
-            updateHeader.launcherSheetHeader()
-            VStack(alignment: .leading, spacing: LauncherTheme.Space.xLarge) {
-                if !failed {   // 没下成时只说哪里不对，说明等重试再看
-                    VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
+            header("S2Arm v" + version, subtitle: t("update.popup.meta"), link: !failed) { LauncherBadge(t("update.popup.kicker")) }
+            Group {
+                if case .failed(let code) = model.updateState { downloadError(code) }   // 没下成时只说哪里不对，说明等重试再看
+                else {
+                    VStack(alignment: .leading, spacing: LauncherTheme.Space.xLarge) {
                         releaseNotes
-                        fullLogLink
+                        if model.updateGate != nil { restartNotice }
                     }
-                }
-                updateStatus
-                if model.updateGate != nil {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(t("update.gate.confirm.title")).font(LauncherTheme.TypeStyle.section)
-                        let impact = LauncherCopy.note(model.updateRestartImpactText(t))
-                        if !impact.isEmpty { Text(impact).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).launcherWrap() }
-                    }
-                    .launcherNotice()
-                    .accessibilityIdentifier("update.gate")
+                    .padding(.leading, Self.indent)
                 }
             }
             .launcherSheetBody()
+            updateStatus
             if model.updateGate != nil { gateFooter } else { updateFooter }
         }
     }
 
-    private var failed: Bool { if case .failed = model.updateState { return true }; return false }
+    private static let iconSide: CGFloat = 48
+    /// 标题、说明、提醒和报错共用的左缘：图标右边
+    private static let indent = iconSide + LauncherTheme.Space.large
 
-    private var updateHeader: some View {
-        VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
-            HStack(spacing: LauncherTheme.Space.medium) {
-                Text("S2Arm v" + version).font(LauncherTheme.TypeStyle.title)
-                LauncherBadge(t("update.popup.kicker"))
+    /// 每种状态同一个页头：应用图标、标题（右边跟状态）、一句说明，完整日志在右上
+    private func header(_ title: String, subtitle: String, link: Bool = true, rule: Bool = true, @ViewBuilder mark: () -> some View) -> some View {
+        HStack(spacing: LauncherTheme.Space.large) {
+            Image(nsImage: BrandArt.mark).resizable().interpolation(.high).scaledToFit().frame(width: Self.iconSide, height: Self.iconSide).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+                HStack(spacing: LauncherTheme.Space.medium) {
+                    Text(title).font(LauncherTheme.TypeStyle.title).launcherWrap().accessibilityAddTraits(.isHeader)
+                    mark()
+                    Spacer(minLength: 0)
+                    if link { fullLogLink.fixedSize() }
+                }
+                if !subtitle.isEmpty { Text(subtitle).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap() }
             }
-            Text(t("update.popup.meta")).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary)
-                .launcherWrap()
         }
+        .launcherSheetHeader(rule: rule)
     }
 
-    private var releaseNotes: some View {
-        Group { if sections.isEmpty {   // 只有一句话，不套框
+    private var restartNotice: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(t("update.gate.confirm.title")).font(LauncherTheme.TypeStyle.section)
+            let impact = LauncherCopy.note(model.updateRestartImpactText(t))
+            if !impact.isEmpty { Text(impact).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).launcherWrap() }
+        }
+        .launcherNotice()
+        .accessibilityIdentifier("update.gate")
+    }
+
+    private var failed: Bool { if case .failed = model.updateState { return true }; return false }
+
+    @ViewBuilder private var releaseNotes: some View {
+        if sections.isEmpty, highlights.isEmpty {   // 只有一句话，不套框
             Text(t("update.popup.noNotes")).font(LauncherTheme.TypeStyle.body).foregroundStyle(.secondary).launcherWrap()
-        } else { LauncherReadingPane {
-            VStack(alignment: .leading, spacing: 16) {
-                    ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
-                        VStack(alignment: .leading, spacing: 8) {
+        } else {
+            LauncherReadingPane {
+                VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
+                    if sections.isEmpty { bullets(highlights) }   // 没有分类说明才写摘要
+                    ForEach(Array(sections.enumerated()), id: \.offset) { k, section in
+                        if k > 0 { rule }
+                        VStack(alignment: .leading, spacing: 10) {
                             Text(UpdateNoteCopy.heading(section["title"] as? String ?? "", language: language))
                                 .font(LauncherTheme.TypeStyle.section)
                             bullets(section["items"] as? [[String: Any]] ?? [])
                         }
                     }
+                }
             }
-        } } }
+        }
     }
+
+    private var rule: some View { Rectangle().fill(LauncherTheme.Colors.border).frame(height: 1).accessibilityHidden(true) }
 
     @ViewBuilder private var updateStatus: some View {
         switch model.updateState {
-        case .idle:
+        case .idle, .failed:
             EmptyView()
         case .working(let id, let percent):
             let downloading = id == "update.downloading"
@@ -145,8 +164,6 @@ struct UpdatePopupView: View {
         case .ready:
             let title = t("update.settings.ready").replacingOccurrences(of: "{0}", with: version)
             updateProgress(title, detail: "100%", percent: 100, tint: LauncherPalette.ready)
-        case .failed(let code):
-            downloadError(code)
         }
     }
 
@@ -181,14 +198,16 @@ struct UpdatePopupView: View {
             LauncherProgressBar(value: percent.map { Double($0) / 100 }, tint: tint)
                 .accessibilityLabel(title)
         }
+        .padding(.horizontal, LauncherTheme.Space.page).padding(.top, LauncherTheme.Space.large).padding(.bottom, LauncherTheme.Space.xLarge)
+        .overlay(alignment: .top) { rule }   // 独立一区，在底栏上面
     }
 
     private func downloadError(_ code: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: LauncherTheme.Space.medium) {
-            Image(systemName: "exclamationmark.triangle").font(.system(size: LauncherTheme.IconSize.button)).accessibilityHidden(true)
+        HStack(alignment: .firstTextBaseline, spacing: LauncherTheme.Space.large) {   // 图标在应用图标正下方，文字和标题同一条左缘
+            Image(systemName: "exclamationmark.triangle").font(.system(size: LauncherTheme.IconSize.button)).frame(width: Self.iconSide).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
                 Text(LauncherCopy.note(t("update.error." + code))).font(LauncherTheme.TypeStyle.detail).launcherWrap()
-                Text(t("update.code").replacingOccurrences(of: "{0}", with: code)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary)
+                Text(t("update.code").replacingOccurrences(of: "{0}", with: code)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary)
             }
         }
         .foregroundStyle(LauncherPalette.danger)
@@ -250,21 +269,11 @@ struct UpdatePopupView: View {
 
     private func confirmationBody(title: String, subtitle: String, showsNotes: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: subtitle.isEmpty ? .center : .top, spacing: LauncherTheme.Space.medium) {
-                    Image(systemName: "checkmark.circle").font(.system(size: LauncherTheme.IconSize.status)).foregroundStyle(LauncherPalette.ready)
-                    LauncherSheetHeading(title, subtitle: subtitle)
-                }
-                .launcherSheetHeader(rule: showsNotes)
-            if showsNotes {   // 有分类说明就照更新弹窗那样分组写，没有才写摘要；都没有时不写「主要改了这些：」
-                VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
-                    Text(t("update.after.lead")).font(LauncherTheme.TypeStyle.body).foregroundStyle(.secondary)
-                    if sections.isEmpty { bullets(highlights) } else { releaseNotes }
-                    fullLogLink
-                }
-                .launcherSheetBody()
+            header(title, subtitle: subtitle, rule: showsNotes) {
+                Image(systemName: "checkmark").font(.system(size: LauncherTheme.IconSize.row, weight: .semibold)).foregroundStyle(LauncherPalette.ready).accessibilityHidden(true)
             }
+            if showsNotes { releaseNotes.padding(.leading, Self.indent).launcherSheetBody() }
             LauncherSheetFooter {
-                if !showsNotes { fullLogLink }
                 Spacer()
                 Button(t("update.after.ok")) { model.closeUpdatePopup() }
                     .controllerButtonStyle(LauncherPrimaryButtonStyle())
@@ -275,7 +284,7 @@ struct UpdatePopupView: View {
     }
 
     private func bullets(_ items: [[String: Any]]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("•").foregroundStyle(.secondary)

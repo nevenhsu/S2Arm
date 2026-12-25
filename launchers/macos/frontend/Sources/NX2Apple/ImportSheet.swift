@@ -1,4 +1,4 @@
-// S2Arm（不是上游文件）：添加游戏 / 放密钥弹窗（11-08 维护者）。拖进来或点按钮选；密钥选好后按「导入密钥」才导入。作业的进度和失败原因都留在弹窗里，成了自动关。
+// S2Arm（不是上游文件）：添加游戏 / 放密钥弹窗（11-08 维护者）。拖进来或点按钮选；密钥选好后按「导入密钥」才导入；添加的游戏缺密钥时，在清单下面选好就直接导入并重新检查。作业的进度和失败原因都留在弹窗里，成了自动关。
 // 游戏能不能不要密钥由作业层判（解包好的游戏不要，NSP / XCI 要，keys_missing），这里不判格式。
 // InlineProgress 是欢迎页下载行和这里共用的进度条。
 import AppKit
@@ -18,7 +18,7 @@ struct ImportSheet: View {
     @State private var targeted = false
     @State private var dropHint: String?
     @State private var copyFeedback: UUID?
-    /// 选好的密钥文件，按「导入密钥」才导入
+    /// 放密钥弹窗里选好的文件，按「导入密钥」才导入
     @State var keyFile: URL?
 
     var page: S2ArmLauncherModel.ImportPage { model.importPage ?? (kind == .games ? .selection : .keys) }
@@ -131,18 +131,17 @@ struct ImportSheet: View {
         }
     }
 
-    /// 选密钥的一行：拖进来或按按钮，选好后写文件名
+    /// 选密钥的一行：拖进来或按按钮，选好就直接导入，接着检查等着的游戏
     private var keyPicker: some View {
         let shape = RoundedRectangle(cornerRadius: LauncherTheme.Radius.card)
         return HStack(spacing: LauncherTheme.Space.medium) {
             Image(systemName: "key").font(.system(size: LauncherTheme.IconSize.status)).foregroundStyle(targeted ? LauncherTheme.Colors.text : LauncherTheme.Colors.secondary)
             VStack(alignment: .leading, spacing: LauncherTheme.Space.info) {
-                Text(keyFile?.lastPathComponent ?? common("keys.drop")).font(LauncherTheme.TypeStyle.section).lineLimit(1).truncationMode(.middle)
-                Text(keyFile.map(folder) ?? loc.t("s2arm.import.keysFirst")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary)
-                    .lineLimit(keyFile == nil ? 2 : 1).truncationMode(.middle)
+                Text(common("keys.drop")).font(LauncherTheme.TypeStyle.section).launcherWrap()
+                Text(loc.t("s2arm.import.keysFirst")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary).launcherWrap()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button(keyFile == nil ? common("keys.browse") : loc.t("s2arm.keys.change")) {
+            Button(common("keys.browse")) {
                 accept(pick(title: common("keys.browse"), folders: false))
             }
             .controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.cream)).controllerID("import.keys.browse").disabled(model.busy)
@@ -198,18 +197,18 @@ struct ImportSheet: View {
                     .accessibilityIdentifier("import.notice")
             }
             Spacer(minLength: 0)
-            if !checking, page == .results, !forKeys, !needsKeys {   // 读得了的已经收进游戏库，没有东西可以取消
+            if !checking, page == .results, !forKeys {   // 读得了的已经收进游戏库，没有东西可以取消；缺密钥的留着，之后放好密钥接着检查
                 Button(loc.t("free.done")) { model.finishImport() }
                     .controllerButtonStyle(LauncherPrimaryButtonStyle()).controllerID("import.done").controllerShortcut(.rightTrigger, .back)
                     .keyboardShortcut(.defaultAction)
             } else {
-                Button(needsKeys ? loc.t("update.later") : common("cancel")) { cancel() }
+                Button(common("cancel")) { cancel() }
                     .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerShortcut(.back)
                     .disabled(job?.phase == .stopping)
-                if !checking, forKeys || needsKeys || page == .keys {
-                    Button(loc.t("s2arm.welcome.keysAction")) { if page == .results, !needsKeys { model.finishImport() } else { importKey() } }
+                if !checking, forKeys || page == .keys {
+                    Button(loc.t("s2arm.welcome.keysAction")) { if page == .results { model.finishImport() } else { importKey() } }
                         .controllerButtonStyle(LauncherPrimaryButtonStyle()).controllerID("import.keys.submit").controllerShortcut(.rightTrigger)
-                        .keyboardShortcut(.defaultAction).disabled(page == .results && !needsKeys ? nothingReadable : keyFile == nil || model.busy)
+                        .keyboardShortcut(.defaultAction).disabled(page == .results ? nothingReadable : keyFile == nil || model.busy)
                 }
             }
         }
@@ -340,7 +339,9 @@ struct ImportSheet: View {
         guard !(needsKeys && urls.isEmpty) else { return }
         dropHint = urls.isEmpty ? common("dropUnreadable") : model.busy ? common("dropBusy") : nil
         guard dropHint == nil else { return }
-        if page == .selection { model.importGames(urls, partialResults: true) } else { keyFile = urls[0] }
+        if page == .selection { model.importGames(urls, partialResults: true) }
+        else if needsKeys { model.importKeys(urls[0]) }   // 读不了的密钥在左下角说，可以再选
+        else { keyFile = urls[0] }
     }
 
     private func browse() {
@@ -360,7 +361,7 @@ struct ImportSheet: View {
     private func cancel() {
         if job != nil { model.stop(); return }
         dropHint = nil
-        if needsKeys { model.finishImport(); return }   // 「稍后」：缺密钥的留着
+        if needsKeys { model.finishImport(); return }   // 同「完成」：缺密钥的留着
         model.cancelImport()
     }
 }

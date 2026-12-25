@@ -112,7 +112,7 @@ import S2ArmAppleAdapter
         model.importGames([game], partialResults: true)
         XCTAssertFalse(ImportSheet(model: model, kind: .games).checking, "没有密钥：不显示「正在检查」")
         await waitForImport()
-        model.finishImport()   // 「稍后」
+        model.finishImport()   // 「完成」
         XCTAssertEqual(model.pendingImport, [game])
         XCTAssertNil(model.inlineFailure, "缺密钥不算失败")
         runner.response = { _ in ("succeeded", ["sources": [self.row("a", game, "imported")]]) }
@@ -156,7 +156,7 @@ import S2ArmAppleAdapter
             await waitForImport()
             XCTAssertEqual(model.pendingImport, [game])
             XCTAssertTrue(ImportSheet(model: model, kind: .games).needsKeys)
-            model.finishImport()   // 「稍后」
+            model.finishImport()   // 「完成」
             XCTAssertFalse(model.showAddGames)
             XCTAssertEqual(model.pendingImport, [game], "等密钥的不丢")
             runner.response = { _ in ("succeeded", ["sources": [self.row("a", game, "failed")]]) }
@@ -241,7 +241,7 @@ import S2ArmAppleAdapter
         model.importGames([folder], partialResults: true)
         await waitForImport()
         XCTAssertTrue(ImportSheet(model: model, kind: .games).needsKeys)
-        model.finishImport()   // 「稍后」：回欢迎页，放密钥那一步接着用
+        model.finishImport()   // 「完成」：回欢迎页，放密钥那一步接着用
         XCTAssertFalse(model.showAddGames)
         XCTAssertFalse(model.showKeys)
         XCTAssertEqual(model.pendingImport, [child])
