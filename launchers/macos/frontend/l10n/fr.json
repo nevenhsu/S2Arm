@@ -775,7 +775,7 @@
   "homeQuit.title": "Quitter %@ ?",
   "install.reveal": "Afficher dans le Finder",
   "install.remove.row": "Supprimer ce jeu de l’iPhone",
-  "install.remove.note": "Ses sauvegardes sont d’abord copiées sur cet ordinateur. Les autres jeux ne changent pas",
+  "install.remove.note": "Ses sauvegardes sur l’iPhone sont aussi supprimées, après une copie sur ce Mac",
   "install.restore.note": "Revenez en arrière si la nouvelle version pose problème. Données et sauvegardes conservées",
   "install.restore.action": "Restaurer",
   "install.container.note": "L’app S2Arm n’utilise qu’un emplacement gratuit. Les sauvegardes des jeux installés séparément ne sont pas reprises",

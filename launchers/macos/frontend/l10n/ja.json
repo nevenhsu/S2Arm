@@ -775,7 +775,7 @@
   "homeQuit.title": "%@ を終了しますか？",
   "install.reveal": "Finder に表示",
   "install.remove.row": "iPhone からこのゲームを削除",
-  "install.remove.note": "先にセーブをこのコンピュータに自動でバックアップします。ほかのゲームはそのままです",
+  "install.remove.note": "iPhone のセーブも削除されます。先にこの Mac にバックアップします",
   "install.restore.note": "新しいバージョンの調子が悪いときに戻せます。ゲームとセーブはそのままです",
   "install.restore.action": "戻す",
   "install.container.note": "S2Arm アプリは無料アプリ枠を 1 つだけ使います。以前に個別に入れたゲームのセーブは移りません",

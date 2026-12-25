@@ -376,7 +376,7 @@
   "install.restore_failed": "Falló la restauración",
   "install.remove": "Eliminar del iPhone",
   "install.remove_title": "¿Eliminar este juego del iPhone?",
-  "install.remove_body": "Solo se elimina este juego, los demás no cambian\nSus partidas se copian antes en este ordenador",
+  "install.remove_body": "También se borran sus partidas del iPhone, tras copiarlas en el ordenador\nLos demás juegos no cambian",
   "install.remove_confirm": "Eliminar",
   "install.remove_running": "Eliminando del iPhone",
   "install.remove_done": "Eliminado del iPhone",

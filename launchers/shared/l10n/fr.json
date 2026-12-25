@@ -376,7 +376,7 @@
   "install.restore_failed": "Échec de la restauration",
   "install.remove": "Supprimer de l'iPhone",
   "install.remove_title": "Supprimer ce jeu de l'iPhone ?",
-  "install.remove_body": "Seul ce jeu est supprimé, les autres ne changent pas\nSes sauvegardes sont d’abord copiées sur cet ordinateur",
+  "install.remove_body": "Ses sauvegardes sur l’iPhone sont aussi supprimées, après une copie sur l’ordinateur\nLes autres jeux ne changent pas",
   "install.remove_confirm": "Supprimer",
   "install.remove_running": "Suppression de l'iPhone en cours",
   "install.remove_done": "Supprimé de l'iPhone",

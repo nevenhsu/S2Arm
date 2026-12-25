@@ -376,7 +376,7 @@
   "install.restore_failed": "前のバージョンへの復元に失敗しました",
   "install.remove": "iPhone から削除",
   "install.remove_title": "iPhone からこのゲームを削除しますか?",
-  "install.remove_body": "このゲームだけを削除し、ほかには影響しません\nセーブは先にこのコンピュータへ自動でバックアップします",
+  "install.remove_body": "iPhone にあるこのゲームのセーブも削除されます。先にコンピュータにバックアップします\nほかのゲームに影響はありません",
   "install.remove_confirm": "削除",
   "install.remove_running": "iPhone から削除しています",
   "install.remove_done": "iPhone から削除しました",

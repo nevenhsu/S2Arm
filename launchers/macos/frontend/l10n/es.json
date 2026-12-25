@@ -775,7 +775,7 @@
   "homeQuit.title": "¿Salir de %@?",
   "install.reveal": "Mostrar en Finder",
   "install.remove.row": "Eliminar este juego del iPhone",
-  "install.remove.note": "Antes se copian sus partidas a este ordenador. Los demás juegos no cambian",
+  "install.remove.note": "También se borran sus partidas del iPhone, tras copiarlas en este Mac",
   "install.restore.note": "Vuelve atrás si la nueva versión falla. Los datos y partidas se conservan",
   "install.restore.action": "Restaurar",
   "install.container.note": "La app S2Arm ocupa solo 1 espacio gratuito. Las partidas de juegos instalados por separado no se trasladan",

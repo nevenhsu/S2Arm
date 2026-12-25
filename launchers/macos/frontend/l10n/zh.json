@@ -776,7 +776,7 @@
   "homeQuit.title": "退出%@？",
   "install.reveal": "在访达中显示",
   "install.remove.row": "从 iPhone 删除这款游戏",
-  "install.remove.note": "删除前会自动备份存档到电脑，其他游戏不受影响",
+  "install.remove.note": "iPhone 上的存档会一起删掉，删除前先备份到这台 Mac",
   "install.restore.note": "新版不好用时换回去，游戏资料和存档不变",
   "install.restore.action": "装回",
   "install.container.note": "通用 S2Arm 只占 1 个免费 App 额度，以前单独安装的存档不会搬过来",

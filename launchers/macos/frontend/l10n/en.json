@@ -775,7 +775,7 @@
   "homeQuit.title": "Quit %@?",
   "install.reveal": "Reveal in Finder",
   "install.remove.row": "Remove this game from iPhone",
-  "install.remove.note": "Its saves are backed up to this computer first. Other games aren’t affected",
+  "install.remove.note": "Its saves on iPhone are deleted too, after a backup to this Mac",
   "install.restore.note": "Go back if the new version doesn’t work well. Game data and saves stay",
   "install.restore.action": "Restore",
   "install.container.note": "The S2Arm app uses just 1 free app slot. Saves from games installed separately don’t move over",

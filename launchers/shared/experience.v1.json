@@ -1370,7 +1370,7 @@
       {"id": "install.restore_failed", "zh-Hans": "装回上一版没成", "en": "Restore failed"},
       {"id": "install.remove", "zh-Hans": "从 iPhone 删除", "en": "Remove from iPhone"},
       {"id": "install.remove_title", "zh-Hans": "从 iPhone 删除这款？", "en": "Remove this game from iPhone?"},
-      {"id": "install.remove_body", "zh-Hans": "只删除这款，其他游戏和存档不受影响\n删除前会自动备份存档到电脑", "en": "Only this game is removed, others are not affected\nIts saves are backed up to this computer first"},
+      {"id": "install.remove_body", "zh-Hans": "这款在 iPhone 上的存档会一起删掉，删除前先备份到电脑\n其他游戏不受影响", "en": "Its saves on iPhone are deleted too, after a backup to your computer\nOther games aren’t affected"},
       {"id": "install.remove_confirm", "zh-Hans": "删除", "en": "Remove"},
       {"id": "install.remove_running", "zh-Hans": "正在从 iPhone 删除", "en": "Removing from iPhone"},
       {"id": "install.remove_done", "zh-Hans": "已从 iPhone 删除", "en": "Removed from iPhone"},

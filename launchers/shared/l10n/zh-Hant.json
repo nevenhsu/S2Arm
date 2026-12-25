@@ -416,7 +416,7 @@
   "install.restore_failed": "裝回上一版沒成",
   "install.remove": "從 iPhone 刪除",
   "install.remove_title": "從 iPhone 刪除這款？",
-  "install.remove_body": "只刪除這款，其他遊戲和存檔不受影響\n刪除前會自動備份存檔到電腦",
+  "install.remove_body": "這款在 iPhone 上的存檔會一併刪除，刪除前先備份到電腦\n其他遊戲不受影響",
   "install.remove_confirm": "刪除",
   "install.remove_running": "正在從 iPhone 刪除",
   "install.remove_done": "已從 iPhone 刪除",
