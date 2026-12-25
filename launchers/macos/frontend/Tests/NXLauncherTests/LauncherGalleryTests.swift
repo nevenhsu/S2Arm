@@ -439,9 +439,15 @@ import SaveSync
                 try await show(name + suffix, fixture) { AnyView(ImportSheet(model: m, kind: keys ? .keys : .games, keyFile: key)) }
             }
         }
+        m.importFromKeys = false; m.pendingImport = [key]   // 还没有密钥：不用密钥的检查完了，要密钥的等着
+        m.importSources = ImportSource.rows(in: ["sources": try sources(3) { $0 == 0 ? ("failed", "content_invalid") : $0 == 1 ? ("imported", nil) : ("unprocessed", nil) }])
+        try await show("R07-X12-games-waiting-keys", fixture) { AnyView(ImportSheet(model: m, kind: .games)) }
+        m.pendingImport = []
         m.importFromKeys = true; m.keysRejected = true
         m.importSources = ImportSource.rows(in: ["sources": try sources(1) { _ in ("failed", "keys_outdated") }])
         try await show("R07-X02-keys-none", fixture) { AnyView(ImportSheet(model: m, kind: .keys, keyFile: key)) }
+        m.importSources = ImportSource.rows(in: ["sources": try sources(2) { ("failed", $0 == 0 ? "keys_outdated" : "content_truncated") }])
+        try await show("R07-X11-keys-all-failed", fixture) { AnyView(ImportSheet(model: m, kind: .keys, keyFile: key)) }
         m.importPage = nil; m.importFromKeys = false; m.keysRejected = false; m.importSources = []
         try await show("R07-04-install", fixture) { AnyView(InstallView(model: m, gameID: "fixture")) }
         try await show("R07-05-cert", fixture) { AnyView(DevCertSheet(model: m)) }

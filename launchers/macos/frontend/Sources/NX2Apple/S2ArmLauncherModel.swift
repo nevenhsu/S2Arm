@@ -1016,8 +1016,14 @@ public final class S2ArmLauncherModel: ObservableObject {
                 let rows = ImportSource.rows(in: failure.outcome.result)
                 self.mergeImportSources(rows, submitted: urls)
                 if failure.code == "keys_missing" {
-                    self.pendingImport = self.pendingSources.isEmpty ? urls : self.pendingImportURLs
-                    if forWelcome && !self.showKeys && self.importedSourceCount == 0 {
+                    // 不用密钥的已经检查完、进了游戏库；要密钥的等着
+                    self.selectImportedGames(await self.provider.importedGames(in: failure.outcome.result), forWelcome: forWelcome)
+                    try Task.checkCancellation()
+                    let waiting = self.pendingSources.filter { $0.status == .unprocessed }.map { URL(fileURLWithPath: $0.path) }
+                    self.pendingImport = waiting.isEmpty ? urls : waiting
+                    if self.pendingSources.contains(where: { $0.status == .failed }) { return nil }   // 有问题的先给玩家看，按「完成」再接着放密钥
+                    self.importSources = []   // 这几款的结果看完了；放密钥之后的检查另算
+                    if forWelcome && !self.showKeys {
                         // The welcome flow shows the selection and offers its existing keys step.
                         self.showAddGames = false
                         self.importPage = nil
@@ -1098,8 +1104,12 @@ public final class S2ArmLauncherModel: ObservableObject {
     /// 结果看完了：有问题的不要了，读得了的已经在游戏库里
     func finishImport() {
         guard !busy else { return }
+        let waiting = pendingImport   // 添加游戏时还没有密钥的几款
         closeImport()
         clearInlineFailure()
+        guard !waiting.isEmpty else { return }
+        pendingImport = waiting
+        if !showsWelcome { showKeys = true }   // 欢迎页自己有放密钥那一步
     }
 
     private func updateImportChecks(_ event: EngineEvent) {

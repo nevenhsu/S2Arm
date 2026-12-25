@@ -105,6 +105,83 @@ import S2ArmAppleAdapter
         XCTAssertTrue(model.importSources.isEmpty)
     }
 
+    /// 先加游戏、后放密钥：没有密钥时不检查，只记下来；放好密钥自动接着检查，都读得了就关掉弹窗
+    func testGamesFirstThenKeys() async {
+        let game = URL(fileURLWithPath: "/first.nsp")
+        runner.response = { _ in ("keys_missing", ["sources": [self.row("a", game, "unprocessed")]]) }
+        model.importGames([game], partialResults: true)
+        XCTAssertFalse(ImportSheet(model: model, kind: .games).checking, "没有密钥：不显示「正在检查」")
+        await waitForImport()
+        XCTAssertEqual(model.pendingImport, [game])
+        XCTAssertNil(model.inlineFailure, "缺密钥不算失败")
+        runner.response = { _ in ("succeeded", ["sources": [self.row("a", game, "imported")]]) }
+        model.importKeys(URL(fileURLWithPath: "/fixture.keys"))
+        XCTAssertTrue(ImportSheet(model: model, kind: .keys).checking)
+        await waitForImport()
+        XCTAssertEqual(runner.imports.map { $0["paths"] as? [String] }, [[game.path], [game.path]])
+        XCTAssertTrue(model.pendingImport.isEmpty)
+        XCTAssertFalse(model.showKeys)
+    }
+
+    /// 混着添加、还没有密钥：不用密钥的先进游戏库，要密钥的等着；放好密钥只送等着的几款
+    func testKeylessGamesDoNotWaitForKeys() async {
+        let folder = URL(fileURLWithPath: "/extracted"), game = URL(fileURLWithPath: "/first.nsp")
+        for folderFails in [false, true] {
+            runner.imports = []
+            runner.response = { _ in ("keys_missing", ["sources": [
+                self.row("f", folder, folderFails ? "failed" : "imported", needsKeys: false), self.row("a", game, "unprocessed")]]) }
+            model.importGames([folder, game], partialResults: true)
+            await waitForImport()
+            XCTAssertEqual(model.pendingImport, [game])
+            if folderFails {
+                XCTAssertEqual(ImportSheet(model: model, kind: .games).page, .results, "有问题的先给玩家看")
+                model.finishImport()   // 「完成」
+                XCTAssertEqual(model.pendingImport, [game], "等密钥的不丢")
+            }
+            runner.response = { _ in ("succeeded", ["sources": [self.row("a", game, "failed")]]) }
+            model.importKeys(URL(fileURLWithPath: "/fixture.keys"))
+            await waitForImport()
+            XCTAssertEqual(runner.imports.last?["paths"] as? [String], [game.path])
+            XCTAssertTrue(ImportSheet(model: model, kind: .keys).nothingReadable, "之前收进来的不算在这次放密钥的结果里")
+            model.finishImport()
+        }
+    }
+
+    /// 先放密钥、后加游戏：没有游戏时放密钥不跑检查；之后加的游戏照常检查
+    func testKeysFirstThenGames() async {
+        let game = URL(fileURLWithPath: "/first.nsp")
+        model.showKeys = true
+        model.importKeys(URL(fileURLWithPath: "/fixture.keys"))
+        XCTAssertFalse(ImportSheet(model: model, kind: .keys).checking, "没有游戏：只放密钥")
+        await waitForImport()
+        XCTAssertTrue(runner.imports.isEmpty)
+        XCTAssertFalse(model.showKeys)
+        runner.response = { _ in ("succeeded", ["sources": [self.row("a", game, "imported")]]) }
+        model.importGames([game], partialResults: true)
+        await waitForImport()
+        XCTAssertEqual(runner.imports.map { $0["paths"] as? [String] }, [[game.path]])
+        XCTAssertTrue(model.pendingImport.isEmpty)
+        XCTAssertFalse(model.showAddGames)
+    }
+
+    /// 全部有问题：不管是密钥还是文件的问题，都不能「导入密钥」；有一款读得了就可以
+    func testKeysCannotBeImportedWhenEveryGameFails() async {
+        let a = URL(fileURLWithPath: "/first.nsp"), b = URL(fileURLWithPath: "/second.nsp")
+        runner.response = { _ in ("keys_missing", ["sources": [self.row("a", a, "unprocessed"), self.row("b", b, "unprocessed")]]) }
+        model.importGames([a, b], partialResults: true)
+        await waitForImport()
+        for (second, blocked) in [("failed", true), ("imported", false)] {
+            runner.response = { _ in ("succeeded", ["sources": [self.row("a", a, "failed"), self.row("b", b, second)]]) }
+            model.importKeys(URL(fileURLWithPath: "/fixture.keys"))
+            await waitForImport()
+            let sheet = ImportSheet(model: model, kind: .keys)
+            XCTAssertEqual(sheet.page, .results)
+            XCTAssertEqual(sheet.nothingReadable, blocked)
+            model.waitForNewKeys()
+        }
+        XCTAssertEqual(model.pendingImport, [a], "读得了的不再重读")
+    }
+
     func testCopiedErrorsAreComplete() async throws {
         let source = URL(fileURLWithPath: "/sample.nup")
         let text = "First line\n" + String(repeating: "synthetic [REDACTED]\n", count: 300) + "Last line"

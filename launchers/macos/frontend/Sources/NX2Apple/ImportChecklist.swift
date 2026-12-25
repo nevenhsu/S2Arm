@@ -44,6 +44,8 @@ struct ImportCheck: Identifiable, Equatable {
 struct ImportChecklist: View {
     let checks: [ImportCheck]
     let checking: Bool
+    /// 没读的那几款是在等密钥
+    let needsKeys: Bool
     @EnvironmentObject private var loc: Localizer
     private static let row: CGFloat = 59, most = 5
 
@@ -84,8 +86,12 @@ struct ImportChecklist: View {
                 case .checking:
                     HStack(spacing: 6) { LauncherSpinner(size: LauncherTheme.IconSize.button); Text(loc.t("s2arm.import.checking")).launcherProcessing() }
                 case .waiting, .unprocessed:
-                    Text(checking ? loc.t("s2arm.import.waiting") : BackendText.launcherText("welcome.sheet.result.unprocessed", language: loc.lang.sharedCode))
-                        .foregroundStyle(LauncherTheme.Colors.tertiary)
+                    if !checking, needsKeys {
+                        Label(loc.t("s2arm.import.needsKeys"), systemImage: "key").foregroundStyle(LauncherPalette.warning)
+                    } else {
+                        Text(checking ? loc.t("s2arm.import.waiting") : BackendText.launcherText("welcome.sheet.result.unprocessed", language: loc.lang.sharedCode))
+                            .foregroundStyle(LauncherTheme.Colors.tertiary)
+                    }
                 }
             }
             .labelStyle(LauncherLabelStyle(iconSize: LauncherTheme.IconSize.button, spacing: 6))

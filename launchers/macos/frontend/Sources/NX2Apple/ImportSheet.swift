@@ -38,8 +38,11 @@ struct ImportSheet: View {
         return f.message
     }
 
-    /// 正在逐个检查，或检查完有问题：同一页换内容，不另开弹窗
-    private var checking: Bool { job != nil && !model.importChecks.isEmpty }
+    /// 正在逐个检查，或检查完有问题：同一页换内容，不另开弹窗。
+    /// 还没有密钥时添加的 NSP / XCI 不会读，只记下来等密钥：等作业层真的读到某一个才列清单
+    var checking: Bool {
+        job != nil && !model.importChecks.isEmpty && (forKeys || model.keysReady == true || model.importChecks.contains { $0.state != .waiting })
+    }
     private var showsList: Bool { checking || page == .results }
     /// 放密钥引起的检查，标题和按钮照放密钥的来
     private var forKeys: Bool { model.importFromKeys || (page == .keys && !model.pendingImport.isEmpty) }
@@ -73,7 +76,7 @@ struct ImportSheet: View {
             LauncherSheetHeading(BackendText.launcherText(forKeys ? "welcome.sheet.keys.title" : "welcome.sheet.games.title", language: language)).launcherSheetHeader()
             VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
                 if checking { checkingHead } else { resultHead }
-                ImportChecklist(checks: model.importChecks, checking: checking)
+                ImportChecklist(checks: model.importChecks, checking: checking, needsKeys: !model.pendingImport.isEmpty)
             }
             .padding(.horizontal, LauncherTheme.Space.page).padding(.top, LauncherTheme.Space.xLarge).padding(.bottom, LauncherTheme.Space.section)
         }
@@ -132,13 +135,16 @@ struct ImportSheet: View {
 
     private func folder(_ file: URL) -> String { (file.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath }
 
-    /// 这份密钥一款都读不了：先换密钥，没有东西可以导入
-    private var nothingReadable: Bool { model.importedSourceCount == 0 && model.keysRejected }
+    /// 一款都读不了：没有东西可以导入，先换密钥或换游戏
+    var nothingReadable: Bool { model.importedSourceCount == 0 }
 
     private var resultNotice: String {
         if let message = model.importBatchFailure { return loc.backend(message) }
-        let count = model.pendingSources.count, one = count == 1
-        if forKeys, nothingReadable { return one ? loc.t("s2arm.keys.unusable") : counted("s2arm.keys.unusable.many", count) }
+        let count = problems.count, one = count == 1
+        if forKeys, nothingReadable {   // 全是密钥的问题才说是密钥读不了
+            let keys = model.pendingSources.allSatisfy { $0.code == "keys_outdated" }
+            return counted((keys ? "s2arm.keys.unusable" : "s2arm.import.none") + (one ? "" : ".many"), count)
+        }
         if forKeys { return counted(one ? "s2arm.import.skipOne" : "s2arm.import.skipMany", count) }
         return counted(one ? "s2arm.import.skippedOne" : "s2arm.import.skippedMany", count)
     }
