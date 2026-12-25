@@ -122,7 +122,7 @@ struct Switch2ProConnectionPopover: View {
     // 照 #520 UI 稿：区块由上到下 Switch 2 → 蓝牙 → 玩家，每块一个小标头，细线分隔（间距一律 4 的倍数）
     var body: some View {
         let status = controller.status
-        ScrollView(.vertical, showsIndicators: contentHeight > heightLimit) {
+        LauncherScroll(indicators: contentHeight > heightLimit) {
         VStack(alignment: .leading, spacing: 16) {
             // 分配中只放分配块（#520 讨论：省面板高度）；Switch 2 手柄那块、蓝牙手柄那块完成 / 取消后再出来
             if !controller.assigning {

@@ -486,18 +486,16 @@ private struct LauncherSheetRule: View {
     var body: some View { Rectangle().fill(LauncherTheme.Colors.border).frame(height: 1) }
 }
 
-/// 弹窗中间那段滚动内容：统一边距；上下边缘淡出，字和按钮不会被页头或底栏从中间切断。
-/// 淡出的宽度不超过内容自己的上下留白，滚到头时首尾内容完整显示。
+/// 弹窗中间那段滚动内容：统一边距，边缘淡出见 `LauncherScroll`
 package struct LauncherSheetScroll<Content: View>: View {
     let content: Content
     package init(@ViewBuilder _ content: () -> Content) { self.content = content() }
     package var body: some View {
-        ScrollView {
+        LauncherScroll {
             content.frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, LauncherTheme.Space.page)
                 .padding(.top, LauncherTheme.Space.xLarge).padding(.bottom, LauncherTheme.Space.section)
         }
-        .launcherScrollFade()
     }
 }
 
@@ -527,16 +525,62 @@ package struct LauncherSheetFooter<Content: View>: View {
 extension View {
     package func launcherScrollContent() -> some View { padding(.trailing, LauncherTheme.Space.large) }
     package func launcherScrollGutter() -> some View { padding(.trailing, -LauncherTheme.Space.large) }
+}
 
-    /// 滚动区上下边缘淡出，不把一行从中间切断。内容自己的上下留白不能比淡出窄，滚到头时首尾才完整
-    package func launcherScrollFade(top: CGFloat = LauncherTheme.Space.medium, bottom: CGFloat = LauncherTheme.Space.section) -> some View {
-        mask {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: top)
-                Rectangle()
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: bottom)
+/// 全站的滚动区都用这一个：哪一边还有内容，那一边就渐变淡出，不把一行或一颗按钮从中间切断；滚到头那一边恢复完整
+package struct LauncherScroll<Content: View>: View {
+    package static var edge: CGFloat { 40 }
+    let axis: Axis
+    let indicators: Bool
+    let content: Content
+    /// 每次滚动都会变，只拿来算两边还有没有内容，不触发重画
+    private final class Extent { var frame = CGRect.zero, size = CGSize.zero }
+    @State private var extent = Extent()
+    @State private var space = UUID()
+    @State private var before = false
+    @State private var after = false
+
+    package init(_ axis: Axis = .vertical, indicators: Bool = true, @ViewBuilder _ content: () -> Content) {
+        self.axis = axis; self.indicators = indicators; self.content = content()
+    }
+
+    package var body: some View {
+        ScrollView(axis == .vertical ? .vertical : .horizontal, showsIndicators: indicators) {
+            content.background(GeometryReader { Color.clear.preference(key: ScrolledFrame.self, value: $0.frame(in: .named(space))) })
+        }
+        .coordinateSpace(name: space)
+        .onPreferenceChange(ScrolledFrame.self) { extent.frame = $0; update() }
+        .transformPreference(ScrolledFrame.self) { $0 = .zero }   // 外面还有一层滚动区时，不把里面的位置报给它
+        .background(GeometryReader { area in
+            Color.clear.onAppear { extent.size = area.size; update() }.onChange(of: area.size) { extent.size = $0; update() }
+        })
+        .mask {
+            GeometryReader { area in
+                if axis == .vertical {
+                    let length = min(Self.edge, area.size.height / 4)
+                    VStack(spacing: 0) { fade(before, .top, .bottom).frame(height: length); Rectangle(); fade(after, .bottom, .top).frame(height: length) }
+                } else {
+                    let length = min(Self.edge, area.size.width / 4)
+                    HStack(spacing: 0) { fade(before, .leading, .trailing).frame(width: length); Rectangle(); fade(after, .trailing, .leading).frame(width: length) }
+                }
             }
         }
+    }
+
+    private func fade(_ more: Bool, _ from: UnitPoint, _ to: UnitPoint) -> some View {
+        ZStack {
+            LinearGradient(colors: [.clear, .black], startPoint: from, endPoint: to)
+            Rectangle().opacity(more ? 0 : 1)
+        }
+        .animation(.easeOut(duration: 0.15), value: more)
+    }
+
+    private func update() {
+        let (frame, size) = (extent.frame, extent.size)
+        let start = axis == .vertical ? frame.minY : frame.minX
+        let past = axis == .vertical ? frame.maxY - size.height : frame.maxX - size.width
+        if before != (start < -1) { before = start < -1 }
+        if after != (past > 1) { after = past > 1 }
     }
 }
 
@@ -612,12 +656,10 @@ package struct LauncherReadingPane<Content: View>: View {
     package init(@ViewBuilder _ content: () -> Content) { self.content = content() }
     package var body: some View {
         ReadingPaneLayout {
-            ScrollView {
+            LauncherScroll {
                 content.frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom, LauncherTheme.Space.small)   // 滚到底时最后一行不落在淡出里
-                    .launcherScrollContent()
+                    .padding(.bottom, LauncherTheme.Space.small).launcherScrollContent()
             }
-            .launcherScrollFade(top: 0, bottom: LauncherTheme.Space.small)
         }
         .launcherScrollGutter()
     }

@@ -37,7 +37,7 @@ struct AppleTVJobPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView {
+            LauncherScroll {
                 Group {
                     if finished == nil { running } else { result }
                 }

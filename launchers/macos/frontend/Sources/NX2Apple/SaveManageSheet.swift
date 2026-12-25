@@ -130,7 +130,7 @@ struct SaveManageSheet: View {
     private var notes: some View {
         VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
             if game?.iphoneInstalledAt != nil {
-                Text(t("save.phoneHint")).foregroundStyle(.secondary)   // #2066 / #2070：设备上「存档管理」的导入收 .s2asave 和其他工具的存档
+                Text(t("save.phoneHint")).foregroundStyle(.secondary).launcherWrap()   // #2066 / #2070：设备上「存档管理」的导入收 .s2asave 和其他工具的存档
             }
             if let game, let why = model.saveFolderProblem(game) {   // 上次放进存档位置的没读进来
                 Label(t("save.folder.problem").replacingOccurrences(of: "{0}", with: why), systemImage: "exclamationmark.triangle").foregroundStyle(LauncherPalette.danger)

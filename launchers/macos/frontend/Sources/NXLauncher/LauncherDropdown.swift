@@ -167,12 +167,13 @@ package struct LauncherDropdownList: View {
     package let choose: (String) -> Void
     package let close: () -> Void
     @State private var highlighted: Int?
+    @State private var pointed: Int?   // 指针停在哪一行：本来就看得见，不滚动
     @State private var monitor: Any?
     @AccessibilityFocusState private var spoken: Int?
 
     package var body: some View {
         ScrollViewReader { proxy in
-            ScrollView {
+            LauncherScroll {
                 VStack(alignment: .leading, spacing: LauncherDropdownLayout.rowSpacing) {
                     ForEach(Array(options.enumerated()), id: \.offset) { index, option in 
                         row(option, index: index).id(index)
@@ -185,7 +186,7 @@ package struct LauncherDropdownList: View {
                 }
                 .padding(LauncherDropdownLayout.padding)
             }
-            .onChange(of: highlighted) { index in if let index { proxy.scrollTo(index) } }
+            .onChange(of: highlighted) { index in if let index, index != pointed { proxy.scrollTo(index, anchor: .center) } }   // 居中：贴边会落在淡出里
             .onAppear {
                 let at = options.firstIndex { $0.value == selection }
                 highlighted = at
@@ -225,6 +226,7 @@ package struct LauncherDropdownList: View {
         .disabled(disabledOptions.contains(option.value))
         .opacity(disabledOptions.contains(option.value) ? 0.45 : 1)
         .onHover { inside in
+            pointed = inside ? index : nil
             if inside { highlighted = index } else if highlighted == index { highlighted = nil }
         }
         .accessibilityLabel(option.label)

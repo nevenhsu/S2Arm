@@ -14,7 +14,7 @@ struct ExportPageLayout<Content: View, Actions: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView(.vertical) {
+            LauncherScroll {
                 content
                     .padding(.horizontal, LauncherTheme.Metrics.libraryInset)
                     .padding(.top, 24).padding(.bottom, 48)

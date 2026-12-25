@@ -370,7 +370,7 @@ struct WelcomeView: View {
             }
         }
         return Group {
-            if gameCount > 5 { ScrollView { list.launcherScrollContent() }.launcherScrollGutter().frame(height: 5 * Self.gameRow) } else { list }
+            if gameCount > 5 { LauncherScroll { list.launcherScrollContent() }.launcherScrollGutter().frame(height: 5 * Self.gameRow) } else { list }
         }
     }
 

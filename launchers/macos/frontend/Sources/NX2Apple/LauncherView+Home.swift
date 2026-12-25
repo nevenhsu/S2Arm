@@ -220,7 +220,7 @@ extension LauncherView {
     private func homeCoverStrip(size: CGSize) -> some View {
         let side = min(148, max(106, size.width * 0.105))
         return ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
+            LauncherScroll(.horizontal, indicators: false) {
                 LazyHStack(alignment: .top, spacing: 12) {
                     if consoleEnabled { consoleCard(side: side).id("card." + S2ArmLauncherModel.consoleID) }   // 首位固定，不算进游戏数
                     ForEach(homeGames) { game in

@@ -154,7 +154,7 @@ struct LaunchCheatSheet: View {
     }
 
     private func list(_ shown: [LaunchCheat]) -> some View {
-        ScrollView {
+        LauncherScroll {
             LauncherGroups(label: loc.groupLabelNarrow) {
                 ForEach(Source.allCases.filter { s in shown.contains { Self.source($0) == s } }, id: \.self) { s in
                     let rows = shown.filter { Self.source($0) == s }
@@ -167,7 +167,6 @@ struct LaunchCheatSheet: View {
             }
             .padding(.horizontal, LauncherTheme.Space.page).padding(.top, LauncherTheme.Space.medium).padding(.bottom, LauncherTheme.Space.section)
         }
-        .launcherScrollFade()
     }
 
     /// 每条都查得到来源、作者和授权：一个来源库一段，没有的那行不写

@@ -295,7 +295,7 @@ struct MessagesPanel: View {
             if model.messages.isEmpty {
                 Text(t("messages.empty")).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).padding(.horizontal, LauncherTheme.Metrics.rowInset).padding(.vertical, 4)
             }
-            ScrollView {
+            LauncherScroll {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(Array(model.messages.enumerated()), id: \.offset) { i, message in
                         if i > 0 { CardDivider(always: true) }
@@ -303,7 +303,6 @@ struct MessagesPanel: View {
                     }
                 }
             }
-            .launcherScrollFade(top: LauncherTheme.Space.small, bottom: LauncherTheme.Space.small)   // 每条自带的留白比淡出宽
             .frame(maxHeight: 420)
         }
         .padding(.horizontal, LauncherTheme.Space.small).padding(.top, LauncherTheme.Space.xLarge).padding(.bottom, LauncherTheme.Space.small).frame(width: 440)

@@ -120,7 +120,7 @@ struct InstallLayoutRow: View {
                 }
                 CardDivider(full: true)
             }
-            Text(loc.t("layout.why.foot")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary)
+            Text(loc.t("layout.why.foot")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
         }
         .font(LauncherTheme.TypeStyle.detail).fixedSize(horizontal: false, vertical: true)
         .frame(width: 360, alignment: .leading).padding(LauncherTheme.Space.large)

@@ -46,7 +46,7 @@ struct PlaySessionView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView(.vertical) {
+            LauncherScroll {
                 HStack(alignment: .top, spacing: 48) {
                     if let game { GameInfoPanel(covers: covers, game: game).frame(width: 270) }
                     VStack(alignment: .leading, spacing: 24) {

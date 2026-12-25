@@ -69,7 +69,7 @@ struct JobSessionView: View {
     /// 手机作业：统一的三态结局（PhoneJobPanel），下面一排按钮
     private var phonePage: some View {
         VStack(spacing: 0) {
-            ScrollView {
+            LauncherScroll {
                 PhoneJobPanel(model: model, session: session, notes: shellNotes)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, LauncherTheme.Metrics.libraryInset)
@@ -100,7 +100,7 @@ struct JobSessionView: View {
 
     private var generalPage: some View {
         VStack(spacing: 0) {
-            ScrollView {
+            LauncherScroll {
             VStack(alignment: .leading, spacing: 24) {
                 // 先写在做什么，再写做到哪：和装到 iPhone、出包同一个顺序；结束后标题前面是结果图标
                 VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {

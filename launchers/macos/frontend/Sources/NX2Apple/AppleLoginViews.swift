@@ -113,7 +113,7 @@ struct AppleLoginSheet: View {
     }
 
     private func errorLine(_ text: String, _ next: String = "") -> some View {
-        Label { VStack(alignment: .leading, spacing: 2) { Text(text); if !next.isEmpty { Text(next).foregroundStyle(.secondary) } } } icon: { Image(systemName: "xmark.circle") }
+        Label { VStack(alignment: .leading, spacing: 2) { Text(text).launcherWrap(); if !next.isEmpty { Text(next).foregroundStyle(.secondary).launcherWrap() } } } icon: { Image(systemName: "xmark.circle") }
             .labelStyle(LauncherLabelStyle(iconSize: LauncherTheme.IconSize.small, spacing: 6))
             .font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.danger).fixedSize(horizontal: false, vertical: true)
     }

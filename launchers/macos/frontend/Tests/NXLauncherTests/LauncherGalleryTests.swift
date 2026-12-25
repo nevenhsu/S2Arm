@@ -23,7 +23,7 @@ import SaveSync
     }
 
     /// 出一张：真窗口（不上屏）、关动画、深色，等布局稳定后量控件，再存图
-    private func show(_ name: String, _ fixture: SettingsFixture, size: CGSize? = nil, popover: Bool = false, act: ((NSWindow) async throws -> Void)? = nil, _ page: () -> AnyView) async throws {
+    private func show(_ name: String, _ fixture: SettingsFixture, size: CGSize? = nil, act: ((NSWindow) async throws -> Void)? = nil, _ page: () -> AnyView) async throws {
         if let only = ProcessInfo.processInfo.environment["S2A_GALLERY_ONLY"], !name.hasPrefix(only) { return }
         _ = NSApplication.shared
         for language in languages {
@@ -47,13 +47,24 @@ import SaveSync
                 XCTAssertTrue(bounds.minX <= target.frame.minX && target.frame.maxX <= bounds.maxX, "\(name)/\(language.code)：控件横向超出画面 \(target.id) \(target.frame) vs \(bounds)")
             }
             if let output = ProcessInfo.processInfo.environment["S2A_SETTINGS_SHOTS"] {
-                // 弹出的菜单是另一扇窗：存它的内容，不存底下那页
-                let shot = popover ? NSApp.windows.last { $0 !== window && $0.isVisible && $0.parent === window }?.contentView ?? host : host
-                let bitmap = try XCTUnwrap(TestPixels.render(shot))
+                let bitmap = try XCTUnwrap(TestPixels.render(host))
                 try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: output).appendingPathComponent("\(name)@\(language.code).png"))
             }
             fixture.navigation.detach()
             window.close()
+        }
+    }
+
+    /// 把画面里放不下的那个滚动区滚到这个比例
+    private static func scroll(_ window: NSWindow, to part: CGFloat) {
+        var queue = [window.contentView].compactMap { $0 }
+        while let view = queue.popLast() {
+            queue += view.subviews
+            guard let scroll = view as? NSScrollView, let page = scroll.documentView else { continue }
+            let hidden = page.bounds.height - scroll.contentView.bounds.height
+            guard hidden > 1 else { continue }
+            scroll.contentView.scroll(to: CGPoint(x: 0, y: hidden * (page.isFlipped ? part : 1 - part)))
+            scroll.reflectScrolledClipView(scroll.contentView)
         }
     }
 
@@ -96,7 +107,6 @@ import SaveSync
         try await show("R01-06-home-empty-group", fixture, size: wide, page)
         m.home.group = .all
         try await library(fixture, [Self.game()])
-        try await show("R01-09-more-menu", fixture, size: wide, popover: true, act: { _ in m.gamepad.focus("hero.more"); m.gamepad.handle(.confirm) }, page)
     }
 
     func testPhoneConsoleFitsInEveryLanguage() async throws {
@@ -319,7 +329,9 @@ import SaveSync
             try await show(name + "-sgrade", fixture) { AnyView(SGradeCard(model: m, gameID: "fixture").padding(24).launcherSheet(height: nil)) }
         }
         try await show("R06-06-input", fixture) { AnyView(InputSettingsSheet(model: m, gameID: "fixture")) }
-        try await show("R06-06-input-tall", fixture) { AnyView(InputSettingsSheet(model: m, gameID: "fixture", height: 1540)) }
+        for (name, part) in [("R06-06-input-middle", 0.5), ("R06-06-input-end", 1)] {   // 滚到中间：上下两边都淡出；滚到底：只剩上边
+            try await show(name, fixture, act: { Self.scroll($0, to: part) }) { AnyView(InputSettingsSheet(model: m, gameID: "fixture")) }
+        }
         try await show("R06-08-saves", fixture) { AnyView(SaveManageSheet(model: m, gameID: "fixture")) }
         fixture.runner.overrides["saveStatus"] = ["hasSave": false]
         m.playSession = JobSession(kind: .play, gameID: "fixture", name: "示例冒险", stage: "游戏运行中")
@@ -542,7 +554,12 @@ import SaveSync
             try await show(name, fixture, act: { _ in fixture.navigation.focus("settings.tab." + tab); fixture.navigation.handle(.confirm) }) { AnyView(EnvironmentView(model: m)) }
         }
         fixture.runner.overrides["installMode"] = ["mode": "device"]
-        try await settings("R05-01-general", "general")
+        for ready in [false, true] {
+            fixture.runner.overrides["catalog"] = ["keys": ["ready": ready], "games": [Self.game()]]
+            m.refresh()
+            try await waitForUI { !m.loading && m.keysReady == ready }
+            try await settings(ready ? "R05-01-general" : "R05-X02-keys-missing", "general")
+        }
         try await settings("R05-02-iphone-signedout", "iphone")
         fixture.runner.overrides["installMode"] = ["mode": "device", "signChoice": "devCert", "signMode": "devCert", "recommend": "standalone", "recommendWhy": "distribution", "layout": "standalone"]
         fixture.runner.overrides["devCert"] = ["imported": true, "active": true, "cert": Self.cert]

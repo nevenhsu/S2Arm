@@ -110,11 +110,10 @@ extension LauncherView {
 
     /// 总控台一页的外框：限宽、可滚动、上下淡出
     private func consolePage<Content: View>(id: String, @ViewBuilder _ content: () -> Content) -> some View {
-        ScrollView {
+        LauncherScroll {
             VStack(alignment: .leading, spacing: LauncherTheme.Space.section) { content() }
-                .frame(maxWidth: LauncherTheme.Metrics.pageWidth, alignment: .leading).padding(.top, LauncherTheme.Space.medium).padding(.bottom, LauncherTheme.Space.page).launcherScrollContent()
+                .frame(maxWidth: LauncherTheme.Metrics.pageWidth, alignment: .leading).padding(.bottom, LauncherTheme.Space.page).launcherScrollContent()
         }
-        .launcherScrollFade().padding(.top, -LauncherTheme.Space.medium)   // 静止时标题位置不变
         .launcherScrollGutter()
         .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
         .accessibilityIdentifier(id)

@@ -290,7 +290,7 @@ package struct LauncherPageScroll<Content: View>: View {
 
     package var body: some View {
         ScrollViewReader { proxy in
-            ScrollView(.vertical) {
+            LauncherScroll {
                 VStack(alignment: .leading, spacing: LauncherTheme.Space.page) { content }
                     .padding(LauncherTheme.Space.page)
                     .frame(maxWidth: 900)

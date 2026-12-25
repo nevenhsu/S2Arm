@@ -97,7 +97,7 @@ struct ImportSheet: View {
                                      (count == 0 ? "" : loc.t("import.result.join") + resultText("inLibrary")))
                 .launcherSheetHeader()
             VStack(alignment: .leading, spacing: 0) {
-            ScrollView {
+            LauncherScroll {
                 LazyVStack(spacing: 0) {
                     ForEach(model.pendingSources) { source in
                         HStack(spacing: 12) {
@@ -283,7 +283,7 @@ struct ImportSheet: View {
                 ViewThatFits(in: .vertical) {
                     messages(compact: false)
                     messages(compact: true)
-                    ScrollView { messages(compact: true).padding(.bottom, LauncherTheme.Space.section).launcherScrollContent() }
+                    LauncherScroll { messages(compact: true).padding(.bottom, LauncherTheme.Space.section).launcherScrollContent() }
                         .launcherScrollGutter().padding(.bottom, -LauncherTheme.Space.section)
                 }.layoutPriority(1)
             }
@@ -388,7 +388,7 @@ struct UnreadableGamesSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             LauncherSheetHeading(loc.t("s2arm.keys.list.title")).launcherSheetHeader()
-            ScrollView {
+            LauncherScroll {
                 LazyVStack(spacing: 0) {
                     ForEach(files) { file in
                         VStack(alignment: .leading, spacing: LauncherTheme.Space.info) {

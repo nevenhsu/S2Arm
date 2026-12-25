@@ -2226,7 +2226,7 @@ import S2ArmAppleAdapter
             XCTAssertFalse(ids.contains("sgrade.upgrade.row.beta"), "正在升级的那款按钮不可点")
             XCTAssertFalse(ids.contains("sgrade.upgrade.pick.beta"), "正在升级的那款勾选框不可选")
             XCTAssertFalse(ids.contains("sgrade.upgrade.batch"), "没勾选时「批量升级所选」不可点")
-            XCTAssertEqual(x("batch").replacingOccurrences(of: "{0}", with: "2"), language == .zh ? "批量升级所选 2 款" : "Upgrade 2 selected")
+            XCTAssertEqual(x("batch").replacingOccurrences(of: "{0}", with: "2"), language == .zh ? "升级 2 款" : "Upgrade 2")
             try snapshot(host, "sgrade-manual-page-" + language.code)
             let running = SGradeUpgradeBody(games: games, failure: nil, zh: language == .zh, x: x, upgrade: { _ in }, close: {},
                                             upgrading: ["alpha", "beta"], batch: SGradeBatch(running: true, index: 1, count: 2),

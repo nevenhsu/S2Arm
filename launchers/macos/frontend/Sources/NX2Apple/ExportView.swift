@@ -231,8 +231,8 @@ struct ExportView: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(loc.t("s2arm.export.hint")).foregroundStyle(.secondary)
-                    Text(loc.t("s2arm.export.hint.batch")).foregroundStyle(LauncherTheme.Colors.tertiary)
+                    Text(loc.t("s2arm.export.hint")).foregroundStyle(.secondary).launcherWrap()
+                    Text(loc.t("s2arm.export.hint.batch")).foregroundStyle(LauncherTheme.Colors.tertiary).launcherWrap()
                 }
                 .font(LauncherTheme.TypeStyle.caption).fixedSize(horizontal: false, vertical: true)
             }

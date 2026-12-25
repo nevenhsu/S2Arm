@@ -160,8 +160,8 @@ private struct AppleTVSheet: View {
                 CardDivider(full: true)
                 AppleTVXcodeTeam(model: model, opensWithoutTV: true).padding(.vertical, LauncherTheme.Space.medium)
                 VStack(alignment: .leading, spacing: 2) {
-                    if !tvs.isEmpty { Text(loc.t("tvsheet.foot.account")) }   // 没有电视时，怎么配对写在上面的步骤里
-                    Text(loc.t("tvsheet.foot.ipa"))
+                    if !tvs.isEmpty { Text(loc.t("tvsheet.foot.account")).launcherWrap() }   // 没有电视时，怎么配对写在上面的步骤里
+                    Text(loc.t("tvsheet.foot.ipa")).launcherWrap()
                 }
                 .font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 .padding(.top, LauncherTheme.Space.medium)

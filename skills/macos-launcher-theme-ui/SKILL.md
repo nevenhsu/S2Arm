@@ -41,7 +41,8 @@ Use this skill whenever editing SwiftUI views in `launchers/macos/frontend/Sourc
 - 悬停提示只有一行时居中；折成两行以上就靠左、行距放开，各行差不多长，不剩一个孤字。
 - 置灰的按钮：游标换成「禁止」（共用控件已带），不要自己画底、不走 `controllerButtonStyle`。
 - 悬停提示只写按钮的名字，最多再加一句短的；说明长到要换两行，就该写在它打开的那一页里。
-- 滚动区的边缘旁边没有分隔线时，用 `launcherScrollFade()` 淡出，不把一行从中间切断；内容自己的上下留白要比淡出宽。
+- 滚动区一律用 `LauncherScroll`（弹窗正文用 `LauncherSheetScroll`），不直接写 `ScrollView`：哪一边还有内容，那一边渐变淡出，不把一行或一颗按钮从中间切断；滚到头恢复完整。
+- 按钮文字只写动作，尽量 2～4 个字（「换密钥」，不写「换一个密钥文件」）；对象在标题或同一行已经写了，就不再重复。
 - 一组里不是标准行的内容（输入框、说明）也套 `launcherRow()`，不然会和标题、分隔线错开。
 - 下拉选单是「套用一组设置」这种动作时，按钮上写固定的名称（`LauncherDropdown(title:)`），补充说明放悬停提示；不要把名称塞成选单的第一项，还打着勾。
 - 会执行动作的按钮都有外框（行里用 `LauncherSecondaryButtonStyle(size: .compact)`），不只放文字；打开网页的链接才用带下划线的文字。

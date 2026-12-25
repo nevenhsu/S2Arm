@@ -617,7 +617,7 @@ struct ExportSessionView: View {
         let reason = (outcome.installReason == "app_missing" ? loc.t("androidjob.noApp") : LauncherCopy.note(x(AndroidResult.reasonKey(outcome.installReason)))).replacingOccurrences(of: ". ", with: "\n").split(separator: "\n", maxSplits: 1).map(String.init)   // 第一句是什么事，后面是怎么办
         VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
             Text(reason.first ?? "").font(LauncherTheme.TypeStyle.section)
-            if reason.count > 1 { Text(reason[1]).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary) }
+            if reason.count > 1 { Text(reason[1]).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap() }
         }
         .fixedSize(horizontal: false, vertical: true).accessibilityElement(children: .combine).accessibilityIdentifier("result.android.reason")
         Text(folder.map { x("fail.android.files").replacingOccurrences(of: "{0}", with: ($0 as NSString).abbreviatingWithTildeInPath) } ?? x("fail.android.filesLibrary"))
@@ -656,8 +656,8 @@ struct ExportSessionView: View {
         HStack(spacing: LauncherTheme.Space.small) {
             if finished == nil {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(loc.t("s2arm.export.hint")).foregroundStyle(.secondary)
-                    Text(loc.t("s2arm.export.hint.batch")).foregroundStyle(LauncherTheme.Colors.tertiary)
+                    Text(loc.t("s2arm.export.hint")).foregroundStyle(.secondary).launcherWrap()
+                    Text(loc.t("s2arm.export.hint.batch")).foregroundStyle(LauncherTheme.Colors.tertiary).launcherWrap()
                 }
                 .font(LauncherTheme.TypeStyle.caption).fixedSize(horizontal: false, vertical: true)
             }
