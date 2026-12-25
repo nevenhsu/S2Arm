@@ -213,7 +213,7 @@ struct AppleTVXcodeTeam: View {
                     Spacer(minLength: LauncherTheme.Space.small)
                     LauncherDisclosureArrow(open: showTeam)
                 }
-                .contentShape(Rectangle())
+                .launcherExpandRow()
             }
             .controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Focus.rowRadius).controllerID("env.teamManual")
             if showTeam {

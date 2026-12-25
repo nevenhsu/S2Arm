@@ -559,14 +559,14 @@ struct JobDetails: View {
 
     var body: some View {
         if !session.log.isEmpty {
-            VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
                 Button { withAnimation(.easeInOut(duration: 0.18)) { open.toggle() } } label: {   // 字和上面的正文同一条左缘，箭头在最右，整列可点（同出包页的日志）
                     HStack(spacing: 6) {
                         Text(BackendText.launcherText("phone.details", language: loc.lang.sharedCode)).font(LauncherTheme.TypeStyle.detail)
                         Spacer(minLength: 0)
                         LauncherDisclosureArrow(open: open)
-                    }.foregroundStyle(.secondary).contentShape(Rectangle())
-                }.controllerButtonStyle(.plain).controllerID("phone.details")
+                    }.foregroundStyle(.secondary).launcherExpandRow()
+                }.controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Focus.rowRadius).controllerID("phone.details")
                 if open {
                     VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
                         ForEach(Array(session.log.enumerated()), id: \.offset) { _, line in

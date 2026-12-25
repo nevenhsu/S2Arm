@@ -15,7 +15,8 @@ struct DiagCodeView: View {
     @State private var working = false
 
     var body: some View {
-        CardGroup(s("settings.diagCode"), accessory: AnyView(LauncherInfoTip(text: s("settings.diagCode.tip"), id: "settings.diagCode.info"))) {
+        CardGroup(s("settings.diagCode"), accessory: AnyView(LauncherInfoTip(text: s("settings.diagCode.tip"), id: "settings.diagCode.info",
+                                                                                content: LauncherTipContent(title: s("settings.diagCode"), note: s("settings.diagCode.tip"))))) {
             VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
                 HStack(spacing: LauncherTheme.Space.medium) {
                     LauncherPasteField(loc.t("action.paste"), text: $code, id: "settings.diagCode.paste") {

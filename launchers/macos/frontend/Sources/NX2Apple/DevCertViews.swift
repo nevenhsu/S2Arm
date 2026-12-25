@@ -41,7 +41,8 @@ struct DevCertRow: View {
                 VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
                     HStack(spacing: LauncherTheme.Space.info) {
                         Text(title ?? sx(loc, "title")).font(LauncherTheme.TypeStyle.section)
-                        LauncherInfoTip(text: loc.t("s2arm.env.identity.info"), id: "export.sign.info").frame(height: LauncherTheme.IconSize.button)
+                        LauncherInfoTip(text: loc.t("s2arm.env.identity.info"), id: "export.sign.info",
+                                        content: LauncherTipContent(title: title ?? sx(loc, "title"), note: loc.t("s2arm.env.identity.info"))).frame(height: LauncherTheme.IconSize.button)
                     }
                     .launcherGroupLine()
                     Text(loc.t("s2arm.env.identity.detail")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()

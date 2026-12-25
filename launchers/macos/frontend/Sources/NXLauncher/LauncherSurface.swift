@@ -386,6 +386,11 @@ package extension View {
             .modifier(LauncherHighlight(selected: false, interactive: interactive, radius: LauncherTheme.Focus.rowRadius))
     }
 
+    /// 不在 `launcherList()` 里的展开收合标题：字的左右缘不动，亮框往两侧伸；上下留白是真的占位，框不会压到前后内容。展开的内容再隔 `Space.medium`
+    func launcherExpandRow() -> some View {
+        launcherRow(interactive: true, vertical: LauncherTheme.Space.small).padding(.horizontal, -LauncherTheme.Metrics.rowInset)
+    }
+
     /// 装行的一列：把行左右那点留白抵回去，行里的字就和上面的标题对齐
     func launcherList() -> some View { padding(.horizontal, -LauncherTheme.Metrics.rowInset) }
 

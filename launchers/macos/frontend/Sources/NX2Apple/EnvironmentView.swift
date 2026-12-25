@@ -121,7 +121,7 @@ struct EnvironmentView: View {
         // 存放位置（社区贡献者补丁 #10）：游戏库、iPhone 包、磁盘空间集中在这一处；单款游戏放在哪看出包页的「存放位置」
         CardGroup(s("settings.locations")) {
             let library = model.provider.client.environment.library
-            CardRow(s("settings.locations.library"), detail2: (library as NSString).abbreviatingWithTildeInPath, warning: libraryWarning, accessory: tip("s2arm.env.library.info", "settings.library.info")) {
+            CardRow(s("settings.locations.library"), detail2: (library as NSString).abbreviatingWithTildeInPath, warning: libraryWarning, accessory: tip(s("settings.locations.library"), "s2arm.env.library.info", "settings.library.info")) {
                 LauncherRowActions {
                     Button(s("settings.open")) { NSWorkspace.shared.open(URL(fileURLWithPath: library)) }
                         .controllerButtonStyle(LauncherSecondaryButtonStyle()).disabled(library.isEmpty)
@@ -176,7 +176,7 @@ struct EnvironmentView: View {
         // 启动游戏时自动全屏（#575）：对所有游戏生效，单款在 env.txt 显式写过 S2A_FULLSCREEN 的照单款
         CardGroup(loc.t("s2arm.env.fullscreen.group")) {
             CardRow(loc.t("s2arm.env.fullscreen.title"), detail: model.launchFullscreenError.map(loc.backend) ?? loc.t("s2arm.env.fullscreen.detail"),
-                    accessory: tip("s2arm.env.fullscreen.info", "env.launchFullscreen.info"), toggles: true) {
+                    accessory: tip(loc.t("s2arm.env.fullscreen.title"), "s2arm.env.fullscreen.info", "env.launchFullscreen.info"), toggles: true) {
                 Toggle("", isOn: Binding(get: { model.launchFullscreen }, set: { model.setLaunchFullscreen($0) }))
                     .toggleStyle(LauncherSwitchStyle()).labelsHidden()
                     .accessibilityLabel(loc.t("s2arm.env.fullscreen.title"))
@@ -194,7 +194,7 @@ struct EnvironmentView: View {
         // 主屏小组件（11-16）：装到 iPhone / 更新 / 导出时带不带 iPhone 桌面的游戏机小组件；缺省开，关掉后请求里带 widget: false
         CardGroup(loc.t("s2arm.env.widget.group")) {
             CardRow(loc.t("s2arm.env.widget.title"), detail: model.homeWidgetError.map(loc.backend) ?? loc.t("s2arm.env.widget.detail"),
-                    accessory: tip("s2arm.env.widget.info", "env.homeWidget.info"), toggles: true) {
+                    accessory: tip(loc.t("s2arm.env.widget.title"), "s2arm.env.widget.info", "env.homeWidget.info"), toggles: true) {
                 Toggle("", isOn: Binding(get: { model.homeWidget }, set: { model.setHomeWidget($0) }))
                     .toggleStyle(LauncherSwitchStyle()).labelsHidden()
                     .accessibilityLabel(loc.t("s2arm.env.widget.title"))
@@ -213,7 +213,7 @@ struct EnvironmentView: View {
         // iCloud 存档同步（S2ArmLauncherModel+CloudSaves）：选 iCloud 云盘里的文件夹，iPhone / iPad 上选同一个
         CardGroup(loc.t("s2arm.env.cloud.group")) {
             CardRow(loc.t("s2arm.env.cloud.title"), detail: model.cloudFolder == nil ? loc.t("s2arm.env.cloud.off") : "", path: model.cloudFolder.map { ShortPath.parts($0.path, cloud: loc.t("s2arm.path.icloud")) },
-                    accessory: tip("s2arm.env.cloud.info", "env.cloud.info"), toggles: model.cloudFolder == nil) {
+                    accessory: tip(loc.t("s2arm.env.cloud.title"), "s2arm.env.cloud.info", "env.cloud.info"), toggles: model.cloudFolder == nil) {
                 HStack(spacing: LauncherTheme.Space.medium) {
                     if model.cloudFolder != nil {
                         Button(loc.t("s2arm.env.library.change")) { chooseCloudFolder() }
@@ -278,7 +278,7 @@ struct EnvironmentView: View {
                 .controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Focus.rowRadius).controllerID("env.passed")
                 if passedOpen {
                     VStack(spacing: LauncherTheme.Space.small) { ForEach(passed) { passedRow($0) } }
-                        .padding(.horizontal, LauncherTheme.Metrics.rowInset).padding(.bottom, LauncherTheme.Space.medium)
+                        .padding(.horizontal, LauncherTheme.Metrics.rowInset).padding(.vertical, LauncherTheme.Space.medium)   // 离标题那一行的亮框远一点
                 }
             }
         }
@@ -292,7 +292,7 @@ struct EnvironmentView: View {
         // 允许 AI 操作 S2Arm（本机控制口，S2ArmControl）：玩家用自己的 AI 照 App 自带的操作手册做导入 → 出包 → 装机（维护者 10-23）
         CardGroup(loc.t("s2arm.env.ai.group")) {
             CardRow(loc.t("s2arm.env.ai.title"), detail: model.aiControlError.map(loc.backend) ?? loc.t("s2arm.env.ai.detail"),
-                    accessory: tip("s2arm.env.ai.info", "env.aiControl.info"), toggles: true) {
+                    accessory: tip(loc.t("s2arm.env.ai.title"), "s2arm.env.ai.info", "env.aiControl.info"), toggles: true) {
                 Toggle("", isOn: Binding(get: { model.aiControl }, set: { model.setAIControl($0) }))
                     .toggleStyle(LauncherSwitchStyle()).labelsHidden().disabled(ControlPort.forced)
                     .accessibilityLabel(loc.t("s2arm.env.ai.title"))
@@ -368,7 +368,7 @@ struct EnvironmentView: View {
         model.importKeys(url)
     }
 
-    private func tip(_ key: String, _ id: String) -> AnyView { AnyView(LauncherInfoTip(text: loc.t(key), id: id)) }
+    private func tip(_ title: String, _ key: String, _ id: String) -> AnyView { AnyView(LauncherInfoTip(text: loc.t(key), id: id, content: LauncherTipContent(title: title, note: loc.t(key)))) }
 
     private func s(_ id: String) -> String { BackendText.launcherText(id, language: loc.lang.sharedCode) }
 
@@ -408,7 +408,7 @@ struct EnvironmentView: View {
                     .controllerID("settings.updates.autoCheck")
             }
             CardDivider()
-            CardRow(s("update.settings.autoDownload"), detail: loc.t("s2arm.env.autoDownload.detail"), accessory: tip("s2arm.env.autoDownload.info", "settings.updates.autoDownload.info"), toggles: true) {
+            CardRow(s("update.settings.autoDownload"), detail: loc.t("s2arm.env.autoDownload.detail"), accessory: tip(s("update.settings.autoDownload"), "s2arm.env.autoDownload.info", "settings.updates.autoDownload.info"), toggles: true) {
                 Toggle("", isOn: $model.autoDownloadUpdates)
                     .toggleStyle(LauncherSwitchStyle()).labelsHidden()
                     .disabled(!model.autoCheckUpdates)

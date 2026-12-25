@@ -637,9 +637,9 @@ struct ExportSessionView: View {
                         Spacer(minLength: 0)
                         LauncherDisclosureArrow(open: logOpen)
                     }
-                    .contentShape(Rectangle())
+                    .launcherExpandRow()
                 }
-                .controllerButtonStyle(.plain)
+                .controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Focus.rowRadius)
                 if logOpen {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(Array(session.log.suffix(80).enumerated()), id: \.offset) { _, line in

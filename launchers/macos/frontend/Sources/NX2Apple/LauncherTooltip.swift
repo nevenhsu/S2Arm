@@ -20,6 +20,19 @@ struct LauncherTipContent {
     var title = "", value = "", lead = "", foot = ""
     var rows: [(String, String)] = []
     var answers = false
+    /// 说明句前面加上标题。每行都是「名目：内容」（开着 / 关着）时排成左右两栏，折行也对得齐
+    init(title: String, note: String) {
+        self.title = title
+        let lines = note.split(separator: "\n").map(String.init)
+        let pairs = lines.compactMap { line -> (String, String)? in
+            guard let cut = line.firstIndex(where: { "：:".contains($0) }), line.distance(from: line.startIndex, to: cut) <= 14 else { return nil }
+            return (line[..<cut].trimmingCharacters(in: .whitespaces), line[line.index(after: cut)...].trimmingCharacters(in: .whitespaces))
+        }
+        if pairs.count > 1, pairs.count == lines.count { rows = pairs } else { lead = note }
+    }
+    init(title: String = "", value: String = "", lead: String = "", foot: String = "", rows: [(String, String)] = [], answers: Bool = false) {
+        self.title = title; self.value = value; self.lead = lead; self.foot = foot; self.rows = rows; self.answers = answers
+    }
     /// 旁白读的整段
     var text: String {
         ([value.isEmpty ? title : title + " " + value, lead] + rows.map { $0.0 + " " + $0.1 } + [foot]).filter { !$0.isEmpty }.joined(separator: "\n")

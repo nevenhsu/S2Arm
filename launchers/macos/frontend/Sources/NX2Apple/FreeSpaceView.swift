@@ -59,7 +59,8 @@ struct FreeSpaceView: View {
                             if space.parts.isEmpty { EmptyValueRow() }
                             ForEach(space.parts) { part in
                                 CardRow(loc.backend(part.title), detail: ["android", "shaders"].contains(part.id) ? loc.t("s2arm.space.\(part.id).detail") : loc.backend(part.rebuild),
-                                        accessory: part.id == "android" ? AnyView(LauncherInfoTip(text: loc.t("s2arm.space.android.info"), id: "space.android.info")) : nil) {
+                                        accessory: part.id == "android" ? AnyView(LauncherInfoTip(text: loc.t("s2arm.space.android.info"), id: "space.android.info",
+                                                                                                                  content: LauncherTipContent(title: loc.backend(part.title), note: loc.t("s2arm.space.android.info")))) : nil) {
                                     HStack(spacing: 12) {
                                         Text(Self.size(part.bytes)).font(LauncherTheme.TypeStyle.detail).monospacedDigit()
                                             .foregroundStyle(part.bytes > 0 ? .primary : .secondary)
