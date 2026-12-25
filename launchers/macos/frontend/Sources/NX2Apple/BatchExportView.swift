@@ -247,7 +247,7 @@ struct BatchExportView: View {
 
     // ---- 底栏 ----
 
-    /// 和其他整页一样在右下角。结果留着，从顶部那颗胶囊回来；「关闭」才清掉这批
+    /// 和其他整页一样在右下角。出完的这批点它就收掉，不另放「关闭」
     private var libraryButton: some View {
         Button { model.leaveBatch() } label: { Label(loc.t("s2arm.play.back"), systemImage: "square.grid.2x2") }.accessibilityIdentifier("batch.library")
     }
@@ -277,8 +277,6 @@ struct BatchExportView: View {
                     // 暂停着（磁盘满）只给「重试」：它解除暂停、重出失败的那个平台；「继续」不解除暂停（审计 P1-164）
                     let retry = (s["failed"] as? Int ?? 0) + (s["unsent"] as? Int ?? 0) > 0 || model.batchPaused != nil
                     let resume = model.batchPaused == nil && ((s["cancelled"] as? Int ?? 0) > 0 || (s["pending"] as? Int ?? 0) > 0)
-                    Button { model.closeBatch() } label: { Label(loc.t("action.close"), systemImage: "xmark") }   // 清掉这批结果
-                        .controllerButtonStyle(LauncherSecondaryButtonStyle(prominent: true)).accessibilityIdentifier("batch.close")
                     if retry || resume {
                         libraryButton.controllerButtonStyle(LauncherSecondaryButtonStyle(prominent: true)).controllerShortcut(.back)
                     } else {

@@ -70,7 +70,7 @@ extension S2ArmLauncherModel {
             return BatchRow(id: g.id, name: g.name, iphone: picked.contains("iphone"), mac: picked.contains("mac"), problem: problem,
                             android: picked.contains("android") && androidEnabled)
         }
-        if !batchRunning, batchUnfinished == 0 { batchState = nil }   // 上一批只是留着看结果：开新的一批就换成新清单
+        if !batchRunning { batchState = nil }   // 开新的一批就换成新清单；上一批没出完的，建批时一起清掉
         loadAndroidPhones()   // 安卓一栏开不开、连着哪些手机（同单款出包页）
         batchUnrecognized = unrecognized
         fillBatchLocation()
@@ -93,6 +93,7 @@ extension S2ArmLauncherModel {
         guard !batchHoldsPlay(items.compactMap { $0["gameId"] as? String }) else { return "正在玩这批里的一款：退出这局再出" }   // 玩别的款不挡
         guard let data = try? JSONSerialization.data(withJSONObject: ["items": items, "location": batchLocation.isEmpty ? NSNull() : batchLocation] as [String: Any]),
               let json = String(data: data, encoding: .utf8) else { return "批次清单组不出来" }
+        _ = await provider.client.batch("clear")   // 上一批还暂停着 / 没出完时后端不收新的
         guard let state = await provider.client.batch("create", ["--json", json]) else { return "批次脚本起不来" }
         guard state["batch"] != nil else { return state["error"] as? String ?? "建批次失败" }
         batchState = state
@@ -187,17 +188,16 @@ extension S2ArmLauncherModel {
         }
     }
 
-    /// 「返回游戏库」：结果还留着，从顶部那颗胶囊回来；还没开始出的清单直接收掉
+    /// 「游戏库」：出着的在后台接着跑；还排着队的（磁盘满暂停、上次被打断）留着，从顶部那颗胶囊回来；其余的看完就清掉
     func leaveBatch() {
-        guard batchState != nil else { closeBatch(); return }
+        guard batchRunning || batchPaused != nil || (batchSummary["pending"] as? Int ?? 0) > 0 else { closeBatch(); return }
         batchShown = false
     }
 
-    /// 这批的结果看完了：清掉批次（不影响已出好的包）
-    func closeBatch() {
-        guard !batchRunning else { batchShown = false; return }
-        batchShown = false; batchDraft = []; batchUnrecognized = []
-        Task { _ = await provider.client.batch("clear"); batchState = nil }
+    /// 清掉这批的记录（不影响已出好的包）
+    private func closeBatch() {
+        batchShown = false; batchDraft = []; batchUnrecognized = []; batchState = nil
+        Task { _ = await provider.client.batch("clear") }
     }
 
     /// 启动器刚打开：上次没出完的批次读回来（正在出的那款记成被打断、重新排队），出包页顶部提示继续
