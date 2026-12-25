@@ -2790,10 +2790,12 @@ import S2ArmAppleAdapter
     }
 
     /// 设置页这类弹窗在外窗口里垂直居中：靠 LauncherSheetSize.maxWindowHeight 把弹窗高度压在「父窗口高 − 136」以内（AppKit beginSheet 只在这个高度内居中）。
-    ///   单测不上屏，SwiftUI 的 sheet 不会真挂到父窗口（11-26），这里核规则本身；期望手算：630 − 136 = 494；400 − 136 = 264 低于下限取 360；没父窗口按屏幕 900 − 100 = 800
+    ///   单测不上屏，SwiftUI 的 sheet 不会真挂到父窗口（11-26），这里核规则本身；期望手算：630 − 136 = 494；400 − 136 = 264，短表单下限 min(400 − 36, 440) = 364；弹窗上再弹：父 494、最外层 630 → 440，最小窗口 450 → 414；没父窗口按屏幕 900 − 100 = 800
     func testSettingsSheetCentersVerticallyInsideParentWindow() {
         XCTAssertEqual(LauncherSheetSize.maxWindowHeight(parent: 630, screen: 900), 494)
-        XCTAssertEqual(LauncherSheetSize.maxWindowHeight(parent: 400, screen: 900), 360)
+        XCTAssertEqual(LauncherSheetSize.maxWindowHeight(parent: 400, screen: 900), 364)
+        XCTAssertEqual(LauncherSheetSize.maxWindowHeight(parent: 494, root: 630, screen: 900), 440)
+        XCTAssertEqual(LauncherSheetSize.maxWindowHeight(parent: 414, root: 450, screen: 900), 414)
         XCTAssertEqual(LauncherSheetSize.maxWindowHeight(parent: nil, screen: 900), 800)
     }
 

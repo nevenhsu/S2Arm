@@ -258,17 +258,17 @@ struct DevCertSheet: View {
     @State private var failureCode: String?
     @State private var failureRequest = ""
     @State private var adopted: String?
-    /// 文件正拖在哪一格上面
-    @State private var dropping: String?
+    /// 有文件正拖在弹窗上
+    @State private var dropping = false
 
     var body: some View {
-        // 标题、按钮固定，中间可滚：外窗口矮（设置页约 560 pt）时弹窗被压到约 420 pt，原先整列居中被裁、标题和按钮都看不到
+        // 标题、按钮固定，中间可滚：失败说明很长、窗口又矮时才会滚
         VStack(alignment: .leading, spacing: 0) {
             LauncherSheetHeading(sx(loc, "sheet.title")).launcherSheetHeader()
             ScrollViewReader { proxy in
-                LauncherSheetScroll { fields }
+                LauncherSheetScroll { fields.id("fields") }
                     // 结果（成功 / 失败）写在表单最下面：矮窗口里滚过去，不让人以为没反应
-                    .onChange(of: (adopted ?? "") + (failure ?? "")) { _ in withAnimation { proxy.scrollTo("result", anchor: .bottom) } }
+                    .onChange(of: (adopted ?? "") + (failure ?? "")) { _ in withAnimation { proxy.scrollTo("fields", anchor: .bottom) } }
             }
             LauncherSheetFooter {
                 if working {
@@ -289,18 +289,32 @@ struct DevCertSheet: View {
                 }
             }
         }
-        .launcherSheet(.form, height: 512)
+        .launcherSheet(.compact, height: nil)
+        // 拖到弹窗哪里都行，两个文件一起拖也行：按扩展名放进对的那一格
+        .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
+            for item in providers {
+                _ = item.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    DispatchQueue.main.async { take(url) }
+                }
+            }
+            return !providers.isEmpty
+        }
+    }
+
+    private static let p12Types = ["p12", "pfx"], profileTypes = ["mobileprovision"]
+    private func take(_ url: URL) {
+        let ext = url.pathExtension.lowercased()
+        if Self.p12Types.contains(ext) { p12 = url.path } else if Self.profileTypes.contains(ext) { profile = url.path }
     }
 
     private var fields: some View {
-        VStack(alignment: .leading, spacing: LauncherTheme.Space.xLarge) {
-            pick(sx(loc, "sheet.p12"), path: $p12, types: ["p12", "pfx"], id: "p12")
-            pick(sx(loc, "sheet.profile"), path: $profile, types: ["mobileprovision"], id: "profile", note: sx(loc, "sheet.profileNote"))   // #2015：只选 .p12 也能导入
-            VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
-                Text(sx(loc, "sheet.password")).launcherLabel()
+        VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
+            pick(loc.t("s2arm.cert.p12"), path: $p12, types: Self.p12Types, id: "p12")
+            pick(loc.t("s2arm.cert.profile"), info: loc.t("s2arm.cert.profile.info"), path: $profile, types: Self.profileTypes, id: "profile")   // #2015：只选 .p12 也能导入
+            row(sx(loc, "sheet.password"), info: sx(loc, "sheet.passwordNote"), id: "password") {
                 SecureField("", text: $password).textFieldStyle(LauncherTextFieldStyle())
                     .accessibilityLabel(sx(loc, "sheet.password")).controllerID("export.sign.sheet.password")
-                Text(sx(loc, "sheet.passwordNote")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
             }
             if let adopted {   // 只选 .p12、交给 Apple ID 签名成了：留在弹窗里说清（不切签名方式）
                 Text(loc.backend(adopted)).font(LauncherTheme.TypeStyle.detail).launcherWrap()
@@ -313,7 +327,6 @@ struct DevCertSheet: View {
                     DevCertFixActions(request: failureRequest, idPrefix: "export.sign.sheet") { password = ""; onAppleLogin(); dismiss() }
                 }
             }
-            Color.clear.frame(height: 0).id("result")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -328,38 +341,42 @@ struct DevCertSheet: View {
         }
     }
 
-    private func pick(_ title: String, path: Binding<String>, types: [String], id: String, note: String = "") -> some View {
+    /// 名字在上（说明收在 ⓘ 里），要填的在下占满整行：名字多长都不挤
+    private func row<Field: View>(_ title: String, info: String, id: String, @ViewBuilder field: () -> Field) -> some View {
         VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
-            Text(title).launcherLabel()
-            HStack(spacing: 8) {
-                Text(path.wrappedValue.isEmpty ? sx(loc, "sheet.drop") : (path.wrappedValue as NSString).abbreviatingWithTildeInPath)
-                    .font(LauncherTheme.TypeStyle.detail).foregroundStyle(path.wrappedValue.isEmpty ? .secondary : .primary)
-                    .lineLimit(1).truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button(sx(loc, "sheet.choose")) {
-                    let panel = NSOpenPanel()
-                    panel.allowedContentTypes = types.compactMap { UTType(filenameExtension: $0) }
-                    panel.canChooseFiles = true; panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
-                    if LauncherWindowPresenter.current.runPanel(panel) == .OK, let url = panel.url { path.wrappedValue = url.path }
+            HStack(spacing: LauncherTheme.Space.info) {
+                Text(title).launcherLabel()
+                if !info.isEmpty {
+                    LauncherInfoTip(text: info, id: "export.sign.sheet." + id + ".info", content: LauncherTipContent(title: title, note: info))
+                        .frame(height: LauncherTheme.IconSize.button)
                 }
-                .controllerButtonStyle(LauncherSecondaryButtonStyle())
-                .accessibilityIdentifier("export.sign.sheet.choose." + id)
             }
-            .padding(12)
-            .launcherTile(selected: dropping == id, interactive: false)   // 能把文件拖进来，所以看得出一块；它不是按钮，指到不亮，拖着文件到上面才亮
-            .onDrop(of: [.fileURL], isTargeted: Binding(get: { dropping == id }, set: { dropping = $0 ? id : dropping == id ? nil : dropping })) { providers in
-                guard let item = providers.first else { return false }
-                _ = item.loadObject(ofClass: URL.self) { url, _ in
-                    guard let url, types.contains(url.pathExtension.lowercased()) else { return }
-                    DispatchQueue.main.async { path.wrappedValue = url.path }
-                }
-                return true
+            HStack(spacing: LauncherTheme.Space.medium) { field() }
+        }
+    }
+
+    private func pick(_ title: String, info: String = "", path: Binding<String>, types: [String], id: String) -> some View {
+        row(title, info: info, id: id) {
+            let empty = path.wrappedValue.isEmpty
+            Text(empty ? loc.t("s2arm.cert.drop").replacingOccurrences(of: "{0}", with: "." + types[0]) : (path.wrappedValue as NSString).lastPathComponent)
+                .font(LauncherTheme.TypeStyle.detail).foregroundStyle(empty ? .secondary : .primary)
+                .lineLimit(1).truncationMode(.middle)
+                .padding(.horizontal, LauncherTheme.Space.medium)
+                .frame(maxWidth: .infinity, minHeight: 36, maxHeight: 36, alignment: .leading)
+                .background(dropping ? LauncherTheme.Colors.active : LauncherTheme.Colors.card, in: RoundedRectangle(cornerRadius: LauncherTheme.Metrics.controlRadius, style: .continuous))
+                .help(path.wrappedValue)
+                .accessibilityLabel(title).accessibilityValue((path.wrappedValue as NSString).lastPathComponent)
+            Button(empty ? sx(loc, "sheet.choose") : loc.t("s2arm.cert.change")) {
+                let panel = NSOpenPanel()
+                panel.allowedContentTypes = types.compactMap { UTType(filenameExtension: $0) }
+                panel.canChooseFiles = true; panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
+                if LauncherWindowPresenter.current.runPanel(panel) == .OK, let url = panel.url { path.wrappedValue = url.path }
             }
-            if !note.isEmpty { Text(note).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap() }
+            .controllerButtonStyle(LauncherSecondaryButtonStyle())
+            .accessibilityIdentifier("export.sign.sheet.choose." + id)
         }
     }
 }
-
 
 /// 「这台用哪张证书」（#487）：每张一行（团队 · 描述文件名、到期日），右边标「正在使用」或「不含这台设备」；这台现装的 App 是哪张签的就预选哪张。
 ///   选的那张包名和这台现装的不同 → 写明会另装一个 S2Arm；选了不管这台的 → 再确认一次（装不上）。也可当场导入一张新的给这台。

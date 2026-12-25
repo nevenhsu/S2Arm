@@ -268,9 +268,10 @@ package enum LauncherSheetSize {
         }
     }
     /// 弹窗窗口高度上限：AppKit beginSheet 在弹窗高度 <= 父窗口高度 - 136 pt 时才会以父窗口中心垂直居中（留出顶栏 + 对称底边距），
-    ///   所以有父窗口时按它裁（不低于 360）；还不知道父窗口时按屏幕高度留 100
-    package static func maxWindowHeight(parent: CGFloat?, screen: CGFloat) -> CGFloat {
-        parent.map { max(360, $0 - 136) } ?? (screen - 100)
+    ///   所以有父窗口时按它裁；还不知道父窗口时按屏幕高度留 100。
+    ///   弹窗上再弹的，父窗口是已经压矮的弹窗，照样减就扣了两次：最外层窗口（`root`）放得下时至少给 440，短表单不用滚
+    package static func maxWindowHeight(parent: CGFloat?, root: CGFloat? = nil, screen: CGFloat) -> CGFloat {
+        parent.map { max(360, $0 - 136, min((root ?? $0) - 36, 440)) } ?? (screen - 100)
     }
     package func fitted(to screen: CGSize, height: CGFloat?) -> (width: CGFloat, height: CGFloat?) {
         (min(width, screen.width - 64), height.map { min($0, screen.height - 100) })
@@ -299,18 +300,19 @@ private struct LauncherSheetPresentation: ViewModifier {
     let height: CGFloat?
     /// 先用弹出时最前面的窗口（就是要挂上的父窗口）定高：原先为 nil，第一帧按整屏高排、挂上后才缩，打开时会跳一下（缩掉的那段内容先出现又不见）
     @State private var parentHeight: CGFloat? = NSApp.keyWindow?.frame.height
+    @State private var rootHeight: CGFloat? = NSApp.keyWindow?.launcherRoot.frame.height
 
     func body(content: Content) -> some View {
         let screen = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1440, height: 900)
         let dimensions = size.fitted(to: screen, height: height)
         // 若只按屏幕高度裁剪，在常见 630~750 pt 外窗口上会把弹窗顶到最底边（规则见 LauncherSheetSize.maxWindowHeight）
-        let maxWindowHeight = LauncherSheetSize.maxWindowHeight(parent: parentHeight, screen: screen.height)
+        let maxWindowHeight = LauncherSheetSize.maxWindowHeight(parent: parentHeight, root: rootHeight, screen: screen.height)
         let fittedHeight = dimensions.height.map { min($0, maxWindowHeight) }
         let page = content
             .frame(width: dimensions.width, height: fittedHeight)
             .frame(maxHeight: fittedHeight ?? min(screen.height - 100, maxWindowHeight))   // 定了高的弹窗底色和内容一样高，不在上下露出空带
             .background(LauncherWindowMaterial(raised: true))
-            .background(SheetParentTracker(parentHeight: $parentHeight))
+            .background(SheetParentTracker(parentHeight: $parentHeight, rootHeight: $rootHeight))
             .font(LauncherTheme.TypeStyle.detail)
             .launcherText()
             .preferredColorScheme(.dark)
@@ -326,11 +328,17 @@ private struct LauncherSheetPresentation: ViewModifier {
     }
 }
 
+private extension NSWindow {
+    /// 弹窗一层层往上找到的最外层窗口；不是弹窗就是自己
+    var launcherRoot: NSWindow { sheetParent?.launcherRoot ?? self }
+}
+
 /// 追踪弹窗所在的父窗口高度，并在父窗口大小变化或刚挂上时让弹窗保持垂直居中、不贴底边。
 private struct SheetParentTracker: NSViewRepresentable {
     @Binding var parentHeight: CGFloat?
+    @Binding var rootHeight: CGFloat?
 
-    func makeCoordinator() -> Coordinator { Coordinator(parentHeight: $parentHeight) }
+    func makeCoordinator() -> Coordinator { Coordinator(parentHeight: $parentHeight, rootHeight: $rootHeight) }
     func makeNSView(context: Context) -> Host {
         let host = Host()
         host.onWindowChange = { [weak coordinator = context.coordinator] window in
@@ -340,6 +348,7 @@ private struct SheetParentTracker: NSViewRepresentable {
     }
     func updateNSView(_ view: Host, context: Context) {
         context.coordinator.parentHeight = $parentHeight
+        context.coordinator.rootHeight = $rootHeight
         context.coordinator.attach(to: view.window)
     }
 
@@ -354,13 +363,13 @@ private struct SheetParentTracker: NSViewRepresentable {
     }
 
     @MainActor final class Coordinator {
-        var parentHeight: Binding<CGFloat?>
+        var parentHeight: Binding<CGFloat?>, rootHeight: Binding<CGFloat?>
         private weak var trackedParent: NSWindow?
         private weak var trackedSheet: NSWindow?
-        private var observer: NSObjectProtocol?
+        private var observers: [NSObjectProtocol] = []
 
-        init(parentHeight: Binding<CGFloat?>) {
-            self.parentHeight = parentHeight
+        init(parentHeight: Binding<CGFloat?>, rootHeight: Binding<CGFloat?>) {
+            self.parentHeight = parentHeight; self.rootHeight = rootHeight
         }
 
         func attach(to sheet: NSWindow?) {
@@ -379,10 +388,13 @@ private struct SheetParentTracker: NSViewRepresentable {
         private func bind(sheet: NSWindow, parent: NSWindow) {
             trackedSheet = sheet
             if trackedParent !== parent {
-                if let observer { NotificationCenter.default.removeObserver(observer) }
+                observers.forEach(NotificationCenter.default.removeObserver)
                 trackedParent = parent
-                observer = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: parent, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.sync() }
+                // 父窗口本身是压到最矮的弹窗时高度不再变，所以最外层也要看着
+                observers = Set([parent, parent.launcherRoot]).map { window in
+                    NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
+                        MainActor.assumeIsolated { self?.sync() }
+                    }
                 }
             }
             sync()
@@ -390,10 +402,10 @@ private struct SheetParentTracker: NSViewRepresentable {
 
         private func sync() {
             guard let parent = trackedParent else { return }
-            let h = parent.frame.height
-            if abs((parentHeight.wrappedValue ?? 0) - h) > 0.5 {
+            let h = parent.frame.height, root = parent.launcherRoot.frame.height
+            if abs((parentHeight.wrappedValue ?? 0) - h) > 0.5 || abs((rootHeight.wrappedValue ?? 0) - root) > 0.5 {
                 DispatchQueue.main.async { [weak self] in
-                    self?.parentHeight.wrappedValue = h
+                    self?.parentHeight.wrappedValue = h; self?.rootHeight.wrappedValue = root
                     self?.centerSheet()
                 }
             } else {
@@ -402,7 +414,7 @@ private struct SheetParentTracker: NSViewRepresentable {
         }
 
         private func centerSheet() {
-            guard let parent = trackedParent, let sheet = trackedSheet else { return }
+            guard let parent = trackedParent?.launcherRoot, let sheet = trackedSheet else { return }   // 弹窗都对着最外层居中
             guard sheet.frame.height <= parent.frame.height - 20 else { return }
             let targetOrigin = NSPoint(
                 x: round(parent.frame.midX - sheet.frame.width / 2),
@@ -414,7 +426,7 @@ private struct SheetParentTracker: NSViewRepresentable {
         }
 
         deinit {
-            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observers.forEach(NotificationCenter.default.removeObserver)
         }
     }
 }
