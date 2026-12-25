@@ -392,7 +392,7 @@ public final class S2ArmLauncherModel: ObservableObject {
     /// 单款装机 / 导出失败页的「重试」：上一次 install(...) 原样再来
     var lastInstallRetry: (() -> Void)?
     /// 最近一次结束的手机作业（装机页的结局区读它：作业结束后 session 可能已被别的作业替换）
-    @Published private(set) var lastPhoneSession: JobSession?
+    @Published var lastPhoneSession: JobSession?
     /// 欢迎页上排着队的一键下载（作业同一时刻只有一个）。
     @Published private(set) var repairQueue: [ToolCheck] = []
     /// 新手流程这次选的几款：欢迎页留着，可以接着添加、拿掉，或一键出包。

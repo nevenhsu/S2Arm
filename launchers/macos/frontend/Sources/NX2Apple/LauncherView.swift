@@ -89,9 +89,9 @@ struct LauncherView: View {
             } else if let session = model.session, let run = session.export, !model.sessionHidden {
                 ExportSessionView(model: model, covers: covers, session: session, run: run, install: { model.openExportSheet($0) }, freeSpace: { spaceFor = $0 }, uiLanguage: uiLanguage)
             } else if let session = model.session, session.export == nil, !model.sessionHidden, !model.isInline(session) {
-                JobSessionView(model: model, session: session)
+                JobSessionView(model: model, covers: covers, session: session)
             } else if let phone = model.phoneSession, phone.wholePage, !model.phoneHidden {   // 更新 iPhone 上的 S2Arm / 更新所选没走成（手机槽）：主槽没占着整页时整页显示
-                JobSessionView(model: model, session: phone)
+                JobSessionView(model: model, covers: covers, session: phone)
             } else if let id = model.exportFor, let game = model.games.first(where: { $0.id == id }) {
                 ExportView(model: model, covers: covers, game: game)
             } else {
@@ -285,8 +285,8 @@ struct LauncherView: View {
             HStack(spacing: 12) {
                 switch n.kind {
                 case .running: LauncherSpinner(size: 18).frame(width: 24, height: 24)
-                case .done: ToastIcon("checkmark.circle", LauncherPalette.ready)
-                case .failed: ToastIcon("xmark.circle", LauncherPalette.danger)
+                case .done: ToastIcon("checkmark", LauncherPalette.ready)
+                case .failed: ToastIcon("xmark", LauncherPalette.danger)
                 case .queued: ToastIcon("clock", LauncherTheme.Colors.text)
                 }
                 Text(text).font(LauncherTheme.TypeStyle.detailStrong).launcherWrap().launcherProcessing(n.kind == .running)
@@ -312,8 +312,8 @@ struct LauncherView: View {
             HStack(spacing: 12) {
                 switch s.phase {
                 case .running, .stopping: LauncherSpinner(size: 18).frame(width: 24, height: 24)
-                case .finished(.completed): ToastIcon("checkmark.circle", LauncherPalette.ready)
-                case .finished: ToastIcon("xmark.circle", LauncherPalette.danger)
+                case .finished(.completed): ToastIcon("checkmark", LauncherPalette.ready)
+                case .finished: ToastIcon("xmark", LauncherPalette.danger)
                 }
                 Text(s.name + " · " + (running ? loc.t(s.phase == .stopping ? "s2arm.job.stopping" : "s2arm.job.running")
                                        : JobSessionView.text(loc, "s2arm.job.done." + s.kind.rawValue, fallback: "s2arm.job.done"))
@@ -632,7 +632,7 @@ struct LauncherView: View {
     private func updateErrorToast(code: String, checkFailure: Bool) -> some View {
         VStack(alignment: .trailing, spacing: LauncherTheme.Space.small) {
             HStack(alignment: .top, spacing: 8) {
-                ToastIcon("xmark.circle", LauncherPalette.danger)
+                ToastIcon("xmark", LauncherPalette.danger).frame(height: 18)   // 多行时对着第一行字居中
                 VStack(alignment: .leading, spacing: 4) {
                     if checkFailure {
                         Text(txt("update.checkFailed.title")).font(LauncherTheme.TypeStyle.detailStrong).foregroundStyle(LauncherPalette.cream)
@@ -648,7 +648,7 @@ struct LauncherView: View {
                         if checkFailure { model.checkError = nil }
                         else { updateErrorDismissed = true }
                     }
-                }
+                }.frame(height: 18)
             }
             HStack(spacing: LauncherTheme.Space.small) {
                 Button(txt("update.popup.retryNow")) {
@@ -884,7 +884,7 @@ private struct AppKitPopover<Content: View>: NSViewRepresentable {
     static func dismantleNSView(_ view: NSView, coordinator: Coordinator) { if let popover = coordinator.popover { LauncherWindowPresenter.current.dismissPopover(popover) } }
 }
 
-/// 浮动提示卡片左边的状态图标：各种提示同一个大小
+/// 浮动提示卡片左边的状态图标：各种提示同一个大小；小字旁边的图标不带圆框
 struct ToastIcon: View {
     let symbol: String, color: Color
     init(_ symbol: String, _ color: Color) { self.symbol = symbol; self.color = color }

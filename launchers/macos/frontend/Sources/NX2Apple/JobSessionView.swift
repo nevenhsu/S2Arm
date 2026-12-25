@@ -10,6 +10,7 @@ import S2ArmAppleAdapter
 
 struct JobSessionView: View {
     @ObservedObject var model: S2ArmLauncherModel
+    let covers: CoverCache
     @EnvironmentObject var loc: Localizer
     let session: JobSession
 
@@ -47,7 +48,7 @@ struct JobSessionView: View {
     }
 
     var body: some View {
-        if session.isPhoneJob { phonePage } else if session.kind == .installTV || session.kind == .exportTV { AppleTVJobPage(model: model, session: session) } else { generalPage }
+        if session.isPhoneJob { phonePage } else if session.kind == .installTV || session.kind == .exportTV { AppleTVJobPage(model: model, covers: covers, session: session) } else { generalPage }
     }
 
     /// 第一次装好 S2Arm：信任开发者那一步 + 接下来回游戏库点「导出…」（不然新手装完 App 不知道游戏怎么进去）

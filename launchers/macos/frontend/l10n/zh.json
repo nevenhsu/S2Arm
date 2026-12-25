@@ -603,7 +603,7 @@
   "export.sgrade.tip.port.mac": "补丁来自 {0} 版，出包时会尝试移植\n移植成功才会打入，并默认开启",
   "export.sgrade.tip.own.title.mac": "通用满屏",
   "export.sgrade.tip.own.mac": "这款没有社区满屏补丁，改用 S2Arm 通用版\n可在齿轮菜单或启动设置开启\n安卓上已验证的游戏会自动开启",
-  "export.android.pick": "推到哪台安卓手机",
+  "export.android.pick": "选择安卓手机",
   "exportsheet.sign.none.title": "自签",
   "exportsheet.sign.none.note": "用 AltStore / SideStore 自己签",
   "exportsheet.folder": "导出到文件夹",

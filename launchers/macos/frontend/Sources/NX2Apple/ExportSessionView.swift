@@ -166,9 +166,9 @@ struct ExportSessionView: View {
         let active = outcome == nil && k == run.index && finished == nil
         let (symbol, color): (String, Color) = {
             switch outcome?.state {
-            case .completed?: return ("checkmark.circle", LauncherPalette.ready)
-            case .failed?, .interrupted?, .paused?: return ("exclamationmark.circle", LauncherPalette.danger)   // paused：平台结局不会是它（作业层 stepEnded 只给 completed / failed / cancelled）
-            case .cancelled?: return ("minus.circle", LauncherPalette.unbuilt)
+            case .completed?: return ("checkmark", LauncherPalette.ready)
+            case .failed?, .interrupted?, .paused?: return ("exclamationmark.triangle", LauncherPalette.danger)   // paused：平台结局不会是它（作业层 stepEnded 只给 completed / failed / cancelled）
+            case .cancelled?: return ("minus", LauncherPalette.unbuilt)
             case nil: return (active ? "circle.dotted" : "circle", active ? LauncherTheme.Colors.progress : LauncherPalette.unbuilt)
             }
         }()
@@ -296,8 +296,8 @@ struct ExportSessionView: View {
                 Group {
                     switch state {
                     case .done:
-                        Image(systemName: skipped ? "arrow.uturn.right.circle" : "checkmark.circle")
-                            .font(.system(size: LauncherTheme.IconSize.row)).foregroundStyle(skipped ? LauncherPalette.unbuilt : LauncherPalette.ready)
+                        Image(systemName: skipped ? "arrow.uturn.right" : "checkmark")
+                            .font(.system(size: LauncherTheme.IconSize.button, weight: .semibold)).foregroundStyle(skipped ? LauncherPalette.unbuilt : LauncherPalette.ready)
                             .transition(.scale(scale: 0.4).combined(with: .opacity))
                     case .running: PulseDot()
                     default: Circle().strokeBorder(LauncherTheme.Colors.borderStrong, lineWidth: 1.5).frame(width: 14, height: 14)

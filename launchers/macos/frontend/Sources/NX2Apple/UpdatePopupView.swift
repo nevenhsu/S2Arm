@@ -58,15 +58,15 @@ struct UpdatePopupView: View {
     private var version: String { popup["version"] as? String ?? "" }
     private var notes: [String: Any] { popup["notes"] as? [String: Any] ?? [:] }
     private var highlights: [[String: Any]] { notes["highlights"] as? [[String: Any]] ?? [] }
+    private var sections: [[String: Any]] { notes["sections"] as? [[String: Any]] ?? [] }
+    private var hasNotes: Bool { !sections.isEmpty || !highlights.isEmpty }
     private var kind: String? { popup["kind"] as? String }
 
     var body: some View {
         Group {
             switch kind {
             case "afterUpdate":
-                confirmationBody(title: t("update.after.title").replacingOccurrences(of: "{0}", with: version),
-                                 subtitle: highlights.isEmpty ? "" : t("update.after.lead"),   // 没有列表时不写「主要改了这些：」
-                                 highlights: highlights)
+                confirmationBody(title: t("update.after.title").replacingOccurrences(of: "{0}", with: version), subtitle: t("update.popup.meta"), showsNotes: hasNotes)
                     .accessibilityIdentifier("update.after")
             case "upToDate":
                 confirmationBody(title: t("update.upToDate.title"), subtitle: version.isEmpty ? "" : "v" + version)
@@ -119,8 +119,7 @@ struct UpdatePopupView: View {
     }
 
     private var releaseNotes: some View {
-        let sections = notes["sections"] as? [[String: Any]] ?? []
-        return Group { if sections.isEmpty {   // 只有一句话，不套框
+        Group { if sections.isEmpty {   // 只有一句话，不套框
             Text(t("update.popup.noNotes")).font(LauncherTheme.TypeStyle.body).foregroundStyle(.secondary).launcherWrap()
         } else { LauncherReadingPane {
             VStack(alignment: .leading, spacing: 16) {
@@ -249,16 +248,23 @@ struct UpdatePopupView: View {
         }
     }
 
-    private func confirmationBody(title: String, subtitle: String, highlights: [[String: Any]] = []) -> some View {
+    private func confirmationBody(title: String, subtitle: String, showsNotes: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: subtitle.isEmpty ? .center : .top, spacing: LauncherTheme.Space.medium) {
                     Image(systemName: "checkmark.circle").font(.system(size: LauncherTheme.IconSize.status)).foregroundStyle(LauncherPalette.ready)
                     LauncherSheetHeading(title, subtitle: subtitle)
                 }
-                .launcherSheetHeader(rule: !highlights.isEmpty)
-            if !highlights.isEmpty { bullets(highlights).launcherSheetBody() }
+                .launcherSheetHeader(rule: showsNotes)
+            if showsNotes {   // 有分类说明就照更新弹窗那样分组写，没有才写摘要；都没有时不写「主要改了这些：」
+                VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
+                    Text(t("update.after.lead")).font(LauncherTheme.TypeStyle.body).foregroundStyle(.secondary)
+                    if sections.isEmpty { bullets(highlights) } else { releaseNotes }
+                    fullLogLink
+                }
+                .launcherSheetBody()
+            }
             LauncherSheetFooter {
-                fullLogLink
+                if !showsNotes { fullLogLink }
                 Spacer()
                 Button(t("update.after.ok")) { model.closeUpdatePopup() }
                     .controllerButtonStyle(LauncherPrimaryButtonStyle())
@@ -293,7 +299,7 @@ struct MessagesPanel: View {
             Text(t("messages.title")).font(LauncherTheme.TypeStyle.panelTitle).padding(.horizontal, LauncherTheme.Metrics.rowInset)   // 和下面每条消息的文字同一条左缘
             Rectangle().fill(LauncherTheme.Colors.border).frame(height: 1).padding(.horizontal, -LauncherTheme.Space.small).padding(.top, LauncherTheme.Space.xSmall)
             if model.messages.isEmpty {
-                Text(t("messages.empty")).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).padding(.horizontal, LauncherTheme.Metrics.rowInset).padding(.vertical, 4)
+                Text(t("messages.empty")).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, LauncherTheme.Space.xLarge)
             }
             LauncherScroll {
                 VStack(alignment: .leading, spacing: 8) {

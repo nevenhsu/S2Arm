@@ -144,7 +144,14 @@ import SaveSync
         let latest = phone([.latest, .latest, .latest, .latest]), choose = phone([.suggested, .suggested, .notPushed, .needsData], candidates: two, choice: true, actions: [])
         let external = phone([.suggested, .latest, .notPushed, .needsData], by: .external, actions: ["exportShellIpa", "pushS2arm", "exportS2arm", "handOverIdentity"])
         try await console("R02-03-console-intro", wide, PhoneOverview(phones: []))
+        m.lastPhoneSession = JobSession(kind: .installUpdate, gameID: nil, name: "S2Arm", phase: .finished(.failed), failureCode: "device_not_connected")
+        try await console("R02-X01-console-connect-failed", wide, PhoneOverview(phones: []))
+        m.lastPhoneSession = nil
         try await console("R02-01-console", wide, latest)
+        var pushing = JobProgress(); pushing.ingest(EngineEvent(ev: "begin", t: 0, code: nil, severity: .info, fields: ["i": 2, "n": 4]))
+        m.phoneSession = JobSession(kind: .pushSelected, gameID: nil, name: "S2Arm", progress: pushing); m.consolePushing = "FIXTURE-1"
+        try await console("R02-04-console-updating", wide, phone([.latest, .suggested, .suggested, .suggested]), picked: ["FIXTURE", "FIXTURE-1", "FIXTURE-2", "FIXTURE-3"])
+        m.phoneSession = nil; m.consolePushing = nil
         try await console("R02-05-console-narrow", narrow, latest)
         try await console("R02-02-console-choose", wide, choose)
         try await console("R02-02-console-choose-narrow", narrow, choose)
@@ -281,7 +288,7 @@ import SaveSync
         try await show("R04-11-installing", fixture, results)
         m.exportFlows["fixture"] = ExportFlow(gameID: "fixture", sign: "appleId", rows: [
             .init(device: "P1", kind: "iPhone", name: "我的 iPhone", state: .done, next: [.key("app.done.open", "示例冒险")]),
-            .init(device: "P2", kind: "iPad", name: "客厅", state: .failed, message: "找不到单独安装的 S2Arm", suggestion: "装好 S2Arm 后再重试", code: "s2arm_not_installed"),
+            .init(device: "P2", kind: "iPad", name: "客厅", state: .failed, message: "找不到单独安装的 S2Arm", suggestion: "装好 S2Arm 后再重试", code: "shell_install_required"),
             .init(device: "folder", kind: nil, name: "", state: .done)])
         try await show("R04-12-results", fixture, results)
 
@@ -401,6 +408,19 @@ import SaveSync
         try await show("R08-06-messages", fixture) { AnyView(InLanguage { MessagesPanel(model: m, language: $0) }) }
         m.updatePopup = feature
         try await show("R08-08-feature", fixture) { AnyView(InLanguage { FeatureSpotlightView(model: m, language: $0) }) }
+    }
+
+    func testStorageFitsInEveryLanguage() async throws {
+        let fixture = try SettingsFixture()
+        defer { fixture.remove() }
+        try await library(fixture, [Self.game("fixture", "示例冒险")])
+        let page = { AnyView(FreeSpaceView(model: fixture.model, gameID: "fixture")) }
+        try await show("R05-08-space", fixture, page)
+        try await show("R05-10-overview", fixture, act: { window in
+            let modes = fixture.navigation.controlTargets(in: window).filter { $0.id.hasPrefix("space.mode.") }.sorted { $0.frame.minX < $1.frame.minX }
+            fixture.navigation.focus(try XCTUnwrap(modes.last).id); fixture.navigation.handle(.confirm)
+            try await Task.sleep(for: .milliseconds(200))
+        }, page)
     }
 
     func testImportInstallAndReportFitInEveryLanguage() async throws {

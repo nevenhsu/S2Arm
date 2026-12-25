@@ -605,7 +605,7 @@
   "export.sgrade.tip.port.mac": "修補檔來自 {0} 版，出包時會嘗試移植\n移植成功才會打入，並預設開啟",
   "export.sgrade.tip.own.title.mac": "通用全螢幕",
   "export.sgrade.tip.own.mac": "這款沒有社群全螢幕修補檔，改用 S2Arm 通用版\n可在齒輪選單或啟動設定開啟\nAndroid 已驗證的遊戲會自動開啟",
-  "export.android.pick": "傳到哪支 Android 手機",
+  "export.android.pick": "選擇 Android 手機",
   "exportsheet.sign.none.title": "自簽",
   "exportsheet.sign.none.note": "用 AltStore / SideStore 自己簽",
   "exportsheet.folder": "匯出到資料夾",

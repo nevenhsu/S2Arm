@@ -533,7 +533,7 @@ struct JobRunningView: View {
         return VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
             ForEach(Array(names.enumerated()), id: \.offset) { k, name in
                 let current = k == names.count - 1
-                row(current ? AnyView(PulseDot()) : AnyView(Image(systemName: "checkmark.circle").resizable().frame(width: 16, height: 16).foregroundStyle(LauncherPalette.ready)),
+                row(current ? AnyView(PulseDot()) : AnyView(Image(systemName: "checkmark").font(.system(size: LauncherTheme.IconSize.button, weight: .semibold)).frame(width: 16, height: 16).foregroundStyle(LauncherPalette.ready)),
                     loc.backend(name), current: current)
             }
             if total > names.count {

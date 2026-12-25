@@ -109,7 +109,7 @@ struct SGradeUpgradeBody: View {
                         } else {
                             Spacer(minLength: LauncherTheme.Space.medium)
                             closeButton
-                            Button(x("batch").replacingOccurrences(of: "{0}", with: String(chosen.count))) { upgrade(chosen); selected = [] }
+                            Button(chosen.isEmpty ? x("selected") : x("batch").replacingOccurrences(of: "{0}", with: String(chosen.count))) { upgrade(chosen); selected = [] }
                                 .controllerButtonStyle(LauncherPrimaryButtonStyle()).disabled(chosen.isEmpty)
                                 .controllerID("sgrade.upgrade.batch").controllerShortcut(.rightTrigger)
                         }

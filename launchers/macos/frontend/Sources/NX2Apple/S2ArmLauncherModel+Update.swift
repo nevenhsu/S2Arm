@@ -14,7 +14,7 @@ enum UpdateState: Equatable {
     var popupActions: (secondary: String, primary: String, showsAutoRestart: Bool, primaryEnabled: Bool) {
         switch self {
         case .idle: return ("update.popup.later", "update.popup.updateNow", true, true)
-        case .working: return ("update.popup.close", "update.popup.downloadingBtn", true, false)
+        case .working: return ("update.popup.later", "update.popup.downloadingBtn", true, false)
         case .ready: return ("update.popup.later", "update.popup.restartNow", false, true)
         case .failed: return ("update.popup.later", "update.popup.retryNow", true, true)
         }

@@ -139,8 +139,8 @@ import S2ArmAppleAdapter
         sim.simulateStartupCheck(failed: false)
         let rows: [(UpdateState, String, String, Bool, Bool, String)] = [
             (.idle, "update.popup.later", "update.popup.updateNow", true, true, "Update Available v9.9.9"),
-            (.working("update.downloading", nil), "update.popup.close", "update.popup.downloadingBtn", true, false, "Downloading Update"),
-            (.working("update.downloading", 9), "update.popup.close", "update.popup.downloadingBtn", true, false, "Downloading Update"),
+            (.working("update.downloading", nil), "update.popup.later", "update.popup.downloadingBtn", true, false, "Downloading Update"),
+            (.working("update.downloading", 9), "update.popup.later", "update.popup.downloadingBtn", true, false, "Downloading Update"),
             (.ready, "update.popup.later", "update.popup.restartNow", false, true, "Ready to Update v9.9.9"),
             (.failed("update_failed"), "update.popup.later", "update.popup.retryNow", true, true, "Update Available v9.9.9"),
         ]

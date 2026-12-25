@@ -81,7 +81,8 @@ struct AppleToolRow: View {
     @ViewBuilder private var action: some View {
         switch tool.state {
         case .waiting: EmptyView()
-        case .ok: StatusSeal(symbol: "checkmark", color: LauncherPalette.ready)
+        case .ok:   // 小字旁边的勾：不带圆框，和别处的行内勾一样大
+            Image(systemName: "checkmark").font(.system(size: LauncherTheme.IconSize.small, weight: .semibold)).foregroundStyle(LauncherPalette.ready).accessibilityHidden(true)
         case .needs(let check):
             if downloading != nil {
                 Button(w("cancel")) { model.stop() }

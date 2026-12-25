@@ -112,7 +112,7 @@ struct LocalPlayersPanel: View {
         default:
             HStack(spacing: 0) {   // 图标按钮的点击区比图标大，往右让出来，图标才和标题那条右缘对齐
                 Button { store.select(p.uid); changed(); close() } label: {
-                    line(p.uid == current ? "checkmark.circle" : "circle", p.uid == current ? LauncherPalette.cream : LauncherTheme.Colors.secondary,
+                    line(p.uid == current ? "checkmark.circle.fill" : "circle", p.uid == current ? LauncherPalette.cream : LauncherTheme.Colors.secondary,
                          name(p), note: p.uid == current ? loc.t("s2arm.players.now") : "")
                 }.controllerButtonStyle(.plain).accessibilityIdentifier("players.row." + (p.isFirst ? "first" : p.uid))
                 Button { start(.renaming(p.uid), p.name) } label: { Image(systemName: "pencil") }

@@ -408,7 +408,7 @@ struct WelcomeView: View {
 
     @ViewBuilder private func otherRow(_ c: ToolCheck) -> some View {
         HStack(spacing: LauncherTheme.Space.medium) {
-            Image(systemName: "exclamationmark.circle").font(.system(size: LauncherTheme.IconSize.row, weight: .light)).foregroundStyle(LauncherPalette.danger).frame(width: 24)
+            Image(systemName: "exclamationmark.triangle").font(.system(size: LauncherTheme.IconSize.row, weight: .light)).foregroundStyle(LauncherPalette.danger).frame(width: 24)
             VStack(alignment: .leading, spacing: 4) {
                 Text(loc.backend(c.name)).font(LauncherTheme.TypeStyle.section)
                 Text(loc.backend(c.message)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary).launcherWrap()

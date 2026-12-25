@@ -23,6 +23,7 @@ struct AppleTVRun: Equatable {
 
 struct AppleTVJobPage: View {
     @ObservedObject var model: S2ArmLauncherModel
+    @ObservedObject var covers: CoverCache
     @EnvironmentObject var loc: Localizer
     let session: JobSession
 
@@ -63,6 +64,7 @@ struct AppleTVJobPage: View {
     private var result: some View {
         VStack(alignment: .leading, spacing: LauncherTheme.Space.section) {
             if finished == .completed {
+                if let game { ExportGameHeader(model: model, covers: covers, game: game, editable: false).padding(.leading, -ResultLayout.indent) }
                 LauncherHeadingLine { ResultTitle(text: doneTitle) { SuccessSeal() } } subtitle: {
                     if installs { Text(loc.t("tvjob.done.note")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary) }
                 }

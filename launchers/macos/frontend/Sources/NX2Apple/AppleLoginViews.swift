@@ -41,7 +41,7 @@ struct AppleLoginSheet: View {
             switch model.appleLoginPhase {
             case .needCode(let prompt): codeForm(prompt)
             case .done(let a):
-                Label(appleAccountLine(loc, a), systemImage: "checkmark.circle").font(LauncherTheme.TypeStyle.section)
+                Label(appleAccountLine(loc, a), systemImage: "checkmark").font(LauncherTheme.TypeStyle.section)
                     .foregroundStyle(LauncherPalette.ready).accessibilityIdentifier("appleLogin.done")
             default: signInForm
             }

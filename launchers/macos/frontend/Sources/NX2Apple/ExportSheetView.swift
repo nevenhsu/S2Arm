@@ -266,7 +266,7 @@ struct ExportSheetView: View {
                 case .queued: Image(systemName: "clock").foregroundStyle(.secondary)
                 case .running: LauncherSpinner()
                 case .done: Image(systemName: "checkmark").foregroundStyle(LauncherPalette.ready)
-                case .failed: Image(systemName: "exclamationmark.triangle").foregroundStyle(LauncherPalette.danger)
+                case .failed: Image(systemName: "exclamationmark.triangle").foregroundStyle(LauncherPalette.warning)   // 点「重试」就能接着来
                 case .cancelled: Image(systemName: "minus").foregroundStyle(.secondary)
                 }
             }.font(.system(size: LauncherTheme.IconSize.button)).frame(width: 16, height: 21)   // 和设备名第一行居中
