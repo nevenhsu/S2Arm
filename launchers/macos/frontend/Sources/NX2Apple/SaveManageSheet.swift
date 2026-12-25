@@ -156,9 +156,10 @@ struct SaveManageSheet: View {
 
     private var currentCard: some View {
         CardGroup(t("save.current")) {
-            // 本地玩家（#623）：建过玩家时写明这里的存档位置是谁的；备份 / iCloud 是这款所有玩家一起，写在备份那行
-            if let player = S2ArmLauncherModel.launchPlayer() {
-                CardRow(loc.t("save.player")) { LauncherStateTag(player.displayName(firstDefault: loc.t("s2arm.players.first")), symbol: "person.crop.circle").frame(maxWidth: LauncherTheme.Metrics.controlWidth, alignment: .trailing) }
+            // 本地玩家（#623）：写明这里的存档位置是谁的，没建过玩家就是「玩家 1」（同顶栏）；备份 / iCloud 是这款所有玩家一起，写在备份那行
+            let first = loc.t("s2arm.players.first")
+            CardRow(loc.t("save.player")) {
+                LauncherStateTag(S2ArmLauncherModel.playerStore(firstDefault: first).current.displayName(firstDefault: first), symbol: "person.crop.circle").frame(maxWidth: LauncherTheme.Metrics.controlWidth, alignment: .trailing)
             }
             if let s = state.status {
                 if s.hasSave {
@@ -202,7 +203,7 @@ struct SaveManageSheet: View {
 
     private var backupCard: some View {
         CardGroup(t("save.backupGroup")) {
-            CardRow(t("save.backup"), detail: state.status?.hasSave == false ? loc.t("save.backup.none") : S2ArmLauncherModel.launchPlayer() != nil ? loc.t("save.backup.everyone") : t("save.backupDetail")) {
+            CardRow(t("save.backup"), detail: state.status?.hasSave == false ? loc.t("save.backup.none") : loc.t("save.backup.everyone")) {
                 Button(t("save.backupButton")) { backup() }.controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerShortcut(.rightTrigger, focused: true)
                     .disabled(blocked || state.status?.hasSave != true)
             }

@@ -11,8 +11,8 @@ package struct LauncherWindowChrome: NSViewRepresentable {
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.styleMask.insert(.fullSizeContentView)
-            window.backgroundColor = .clear
-            window.isOpaque = false
+            window.backgroundColor = NSColor(LauncherPalette.background)   // 最底下一定有底色：页面淡入淡出时不透出后面别的 App
+            window.isOpaque = true
             window.isMovableByWindowBackground = true
         }
     }
@@ -215,18 +215,17 @@ package struct LauncherSecondaryButtonStyle: ButtonStyle {
 /// 进行中的转圈：系统的小菊花在深色底上是暗灰的、改不了颜色，这里画亮色的一圈
 package struct LauncherSpinner: View {
     let size: CGFloat, color: Color
-    @State private var turning = false
     package init(size: CGFloat = 16, color: Color = LauncherTheme.Colors.progress) { self.size = size; self.color = color }
     package var body: some View {
         let line = max(1.5, size / 8)
         Circle().stroke(LauncherTheme.Colors.borderStrong, lineWidth: line)
             .overlay {
-                Circle().trim(from: 0, to: 0.3).stroke(color, style: StrokeStyle(lineWidth: line, lineCap: .round))
-                    .rotationEffect(.degrees(turning ? 360 : 0))
-                    .animation(.linear(duration: 0.9).repeatForever(autoreverses: false), value: turning)
+                LauncherTimeline { time in
+                    Circle().trim(from: 0, to: 0.3).stroke(color, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                        .rotationEffect(.degrees((time?.turn(0.9) ?? 0) * 360))
+                }
             }
             .padding(line / 2).frame(width: size, height: size)
-            .onAppear { turning = true }
             .accessibilityHidden(true)
     }
 }

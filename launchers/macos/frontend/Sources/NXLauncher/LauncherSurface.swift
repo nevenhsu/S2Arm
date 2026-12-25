@@ -65,9 +65,9 @@ package extension View {
             shape.fill(tint)
         }
     }
-    /// 封面上的小角标：毛玻璃底加一圈同色的边
+    /// 封面上的小角标：毛玻璃底压一层深色，再加一圈同色的边。只有毛玻璃的话，黄色封面上的黄字看不清
     func launcherCoverBadge<S: InsettableShape>(_ color: Color, in shape: S) -> some View {
-        launcherGlass(.clear, in: shape, overArt: true).overlay(shape.strokeBorder(color))
+        launcherGlass(LauncherPalette.background.opacity(0.62), in: shape, overArt: true).overlay(shape.strokeBorder(color))
     }
     /// 奶油色主按钮的底：奶油色的毛玻璃，鼠标指到（或手柄选中）时一团很淡的柔光飘过一次
     func launcherCreamGlass<S: Shape>(in shape: S, hovered: Bool, pressed: Bool) -> some View {
@@ -114,24 +114,24 @@ package extension View {
 private struct LauncherHoverEdge<S: InsettableShape>: View {
     let shape: S
     let spins: Bool
-    @State private var start = Date()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private static var turn: Double { 5 }   // 一圈几秒
+    @State private var start = CACurrentMediaTime()   // 从左上角亮起
     var body: some View {
-        if spins, !reduceMotion, !LauncherMotion.still {
-            TimelineView(.animation(minimumInterval: 1 / 60)) { context in
-                edge(max(0, context.date.timeIntervalSince(start)) / Self.turn * 360)
-            }
-        } else { edge(0) }
+        LauncherEdgeLight(image: LauncherEdgeLight.hover, start: spins ? start : nil).mask { shape.strokeBorder(lineWidth: LauncherTheme.Focus.hoverWidth) }
     }
-    /// 从左上角亮起
-    private func edge(_ degrees: Double) -> some View {
-        let light = LauncherTheme.Colors.focus
-        return shape.strokeBorder(AngularGradient(stops: [.init(color: light, location: 0), .init(color: light.opacity(0.42), location: 0.22),
-                                                          .init(color: light.opacity(0.04), location: 0.42), .init(color: light.opacity(0.04), location: 0.62),
-                                                          .init(color: light.opacity(0.42), location: 0.82), .init(color: light, location: 1)],
-                                                  center: .center, angle: .degrees(degrees - 150)),
-                                  lineWidth: LauncherTheme.Focus.hoverWidth)
+}
+
+/// 绕着边走的亮光：一张事先画好的圆锥渐层，外面用边框的形状当遮罩，交给系统动画转，界面不用每一格都更新。
+/// 直接拿 `AngularGradient` 描边的话，每转一格整圈都由处理器重算，光这一项就占掉动画四分之一的时间
+private struct LauncherEdgeLight: View {
+    let image: CGImage?
+    let start: Double?   // 从哪个时刻开始绕；nil 不绕
+    @MainActor static let hover = make(LauncherTheme.Colors.focus, [(1, 0), (0.42, 0.22), (0.04, 0.42), (0.04, 0.62), (0.42, 0.82), (1, 1)])
+    @MainActor static let focus = make(LauncherPalette.cream, [(0.92, 0), (0.64, 0.2), (0.42, 0.4), (0.42, 0.62), (0.64, 0.82), (0.92, 1)])
+    /// 光晕只有亮点两侧一小段，往两边收到没有
+    @MainActor static let glow = make(LauncherPalette.cream, [(1, 0), (0.75, 0.03), (0.25, 0.07), (0, 0.11), (0, 0.89), (0.25, 0.93), (0.75, 0.97), (1, 1)])
+    var body: some View { LauncherLoop(image: image, motion: .spin(from: -150), period: 5, start: start) }
+    @MainActor private static func make(_ color: Color, _ stops: [(opacity: Double, at: CGFloat)]) -> CGImage? {
+        ImageRenderer(content: AngularGradient(stops: stops.map { .init(color: color.opacity($0.opacity), location: $0.at) }, center: .center).frame(width: 512, height: 512)).cgImage
     }
 }
 
@@ -144,85 +144,90 @@ package struct LauncherFocusRing: View {
     package init(radius: CGFloat, lineWidth: CGFloat = LauncherTheme.Focus.lineWidth) { self.radius = radius; self.lineWidth = lineWidth }
     /// 光晕往外最多到这里，放它的视图要留出这么宽
     package static let reach: CGFloat = 8
-    private static var turn: Double { 5 }
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     package var body: some View {
-        Group {
-            if reduceMotion || LauncherMotion.still { ring(0) }
-            else {
-                TimelineView(.animation(minimumInterval: 1 / 30)) { context in   // 按时钟算角度：焦点换到别的控件时亮光接着绕，不重来
-                    ring(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.turn) / Self.turn * 360)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .circular)
+        ZStack {   // 按时钟算角度（start 0）：焦点换到别的控件时亮光接着绕，不重来
+            LauncherEdgeLight(image: LauncherEdgeLight.glow, start: 0).padding(-Self.reach).mask {
+                ZStack {   // 贴着边的一道细光，一圈比一圈淡；只画在外面，不照进控件里
+                    ForEach(Array([0.20, 0.14, 0.08, 0.04, 0.015].enumerated()), id: \.offset) { k, strength in
+                        shape.inset(by: -CGFloat(k + 1)).strokeBorder(.white.opacity(strength), lineWidth: 1)
+                    }
                 }
             }
+            LauncherEdgeLight(image: LauncherEdgeLight.focus, start: 0).mask { shape.strokeBorder(lineWidth: lineWidth) }
         }
         .allowsHitTesting(false).accessibilityHidden(true)
     }
-    private func ring(_ degrees: Double) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .circular)
-        return ZStack {
-            LauncherFocusGlow(radius: radius, degrees: degrees, reach: Self.reach).padding(-Self.reach)
-            shape.strokeBorder(light(0.92, 0.64, 0.42, degrees), lineWidth: lineWidth)
-        }
-    }
-    /// 从左上角亮起，绕半圈暗到 `low`
-    private func light(_ high: Double, _ middle: Double, _ low: Double, _ degrees: Double) -> AngularGradient {
-        let c = LauncherPalette.cream
-        return AngularGradient(stops: [.init(color: c.opacity(high), location: 0), .init(color: c.opacity(middle), location: 0.2),
-                                       .init(color: c.opacity(low), location: 0.4), .init(color: c.opacity(low), location: 0.62),
-                                       .init(color: c.opacity(middle), location: 0.82), .init(color: c.opacity(high), location: 1)],
-                               center: .center, angle: .degrees(degrees - 150))
-    }
 }
 
-/// 月牙形的光晕：沿着边在亮点两侧排一串小光斑，离亮点越远越小越淡，所以不是等宽的一圈。中间挖空，不照进控件里
-private struct LauncherFocusGlow: View {
-    let radius: CGFloat
-    let degrees: Double
-    let reach: CGFloat
-    var body: some View {
-        Canvas { context, size in
-            let rect = CGRect(origin: .zero, size: size).insetBy(dx: reach, dy: reach)
-            guard rect.width > 0, rect.height > 0 else { return }
-            var outside = Path(CGRect(origin: .zero, size: size))
-            outside.addPath(RoundedRectangle(cornerRadius: radius, style: .circular).path(in: rect))
-            context.clip(to: outside, style: FillStyle(eoFill: true))
-            let middle = Self.distance(degrees: degrees - 150, in: rect)
-            // 光斑小、排得密、拉得长：贴着边的一道细光，不是鼓出来的一团
-            let step = min(3, (rect.width + rect.height) * 0.022)
-            let density = Double(step / 3)   // 小控件的光斑挤在一起，按疏密压暗，亮度才和大按钮一样
-            for k in -16...16 {
-                let weight = pow(cos(Double(k) / 17 * .pi / 2), 2)
-                let strength = weight * density
-                let point = Self.point(at: middle + CGFloat(k) * step, in: rect, radius: min(radius, rect.width / 2, rect.height / 2))
-                let spot = 1.5 + 4 * CGFloat(weight) * CGFloat(max(0.7, density))
-                let cream = LauncherPalette.cream
-                context.fill(Path(ellipseIn: CGRect(x: point.x - spot, y: point.y - spot, width: spot * 2, height: spot * 2)),
-                             with: .radialGradient(Gradient(stops: [.init(color: cream.opacity(0.09 * strength), location: 0),
-                                                                    .init(color: cream.opacity(0.035 * strength), location: 0.5),
-                                                                    .init(color: cream.opacity(0), location: 1)]),
-                                                   center: point, startRadius: 0, endRadius: spot))
-            }
+/// 一张图循环地转或横着扫过。动作由系统的动画进程做，界面的主线程一格都不参与；窗口不在前面、有游戏在跑时停住
+package struct LauncherLoop: View {
+    package enum Motion: Equatable { case spin(from: Double), sweep }   // spin：从几度开始顺时针转；sweep：从左边外面扫到右边外面
+    private let image: CGImage?, motion: Motion, period: Double, start: Double?
+    @ObservedObject private var activity = LauncherActivity.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var windowState
+    package init(image: CGImage?, motion: Motion, period: Double, start: Double? = 0) { self.image = image; self.motion = motion; self.period = period; self.start = start }
+    package var body: some View {
+        if let image {
+            if reduceMotion || LauncherMotion.still || start == nil {
+                if case .spin(let from) = motion {   // 正方形铺满再放大：转到哪个角度都盖得住四个角
+                    Color.clear.overlay { Image(decorative: image, scale: 1).resizable().aspectRatio(1, contentMode: .fill).scaleEffect(1.5).rotationEffect(.degrees(from)) }
+                }
+            } else { LoopLayer(image: image, motion: motion, period: period, start: start ?? 0, paused: activity.gameRunning || windowState == .inactive) }
         }
     }
-    /// 从中心朝这个角度看出去，碰到边的地方离左上角多远（顺时针沿着边量）。和渐层的亮点是同一个方向
-    static func distance(degrees: Double, in rect: CGRect) -> CGFloat {
-        let u = CGFloat(cos(degrees * .pi / 180)), v = CGFloat(sin(degrees * .pi / 180)), w = rect.width, h = rect.height
-        let across = w / 2 / max(abs(u), 1e-6), down = h / 2 / max(abs(v), 1e-6)
-        if across < down { let y = h / 2 + v * across; return u > 0 ? w + y : 2 * (w + h) - y }
-        let x = w / 2 + u * down
-        return v < 0 ? x : 2 * w + h - x
-    }
-    static func point(at distance: CGFloat, in rect: CGRect, radius r: CGFloat) -> CGPoint {
-        let w = rect.width, h = rect.height, around = 2 * (w + h)
-        var s = distance.truncatingRemainder(dividingBy: around); if s < 0 { s += around }
-        var p: CGPoint
-        if s < w { p = CGPoint(x: s, y: 0) } else if s < w + h { p = CGPoint(x: w, y: s - w) }
-        else if s < 2 * w + h { p = CGPoint(x: 2 * w + h - s, y: h) } else { p = CGPoint(x: 0, y: around - s) }
-        // 直角改成圆角：落在角上的点拉回圆弧
-        let corner = CGPoint(x: min(w - r, max(r, p.x)), y: min(h - r, max(r, p.y)))
-        let dx = p.x - corner.x, dy = p.y - corner.y, d = hypot(dx, dy)
-        if d > r, d > 0 { p = CGPoint(x: corner.x + dx / d * r, y: corner.y + dy / d * r) }
-        return CGPoint(x: p.x + rect.minX, y: p.y + rect.minY)
+}
+private struct LoopLayer: NSViewRepresentable {
+    let image: CGImage, motion: LauncherLoop.Motion, period: Double, start: Double, paused: Bool
+    func makeNSView(context: Context) -> Host { Host(self) }
+    func updateNSView(_ view: Host, context: Context) { view.paused = paused }
+    final class Host: NSView {
+        private let spec: LoopLayer, picture = CALayer()
+        private var drawn = CGSize.zero
+        var paused = false { didSet { if paused != oldValue { hold() } } }
+        init(_ spec: LoopLayer) {
+            self.spec = spec
+            super.init(frame: .zero)
+            wantsLayer = true
+            picture.contents = spec.image
+            picture.actions = ["position": NSNull(), "bounds": NSNull(), "contents": NSNull()]
+            layer?.addSublayer(picture)
+        }
+        required init?(coder: NSCoder) { nil }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func isAccessibilityElement() -> Bool { false }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); drawn = .zero; needsLayout = true }   // 离开窗口时系统会拿掉动画
+        override func layout() {
+            super.layout()
+            guard bounds.size != drawn, bounds.width > 0, window != nil else { return }
+            drawn = bounds.size
+            let side = max(bounds.width, bounds.height)
+            picture.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            picture.bounds.size = CGSize(width: side * 1.5, height: side * 1.5)
+            switch spec.motion {
+            case .spin(let from):
+                if picture.animation(forKey: "loop") == nil { run("transform.rotation.z", -from * .pi / 180, -(from + 360) * .pi / 180) }   // 图层的 y 往上，负的才是顺时针
+            case .sweep:
+                run("position.x", bounds.midX - side * 1.3, bounds.midX + side * 1.3)
+            }
+        }
+        private func run(_ key: String, _ from: Double, _ to: Double) {
+            let move = CABasicAnimation(keyPath: key)
+            move.fromValue = from; move.toValue = to; move.duration = spec.period; move.repeatCount = .infinity
+            move.isRemovedOnCompletion = false   // 切到别的 App 再回来也接着动
+            move.timeOffset = (CACurrentMediaTime() - spec.start).truncatingRemainder(dividingBy: spec.period)
+            picture.add(move, forKey: "loop")
+        }
+        private func hold() {
+            let now = picture.convertTime(CACurrentMediaTime(), from: nil)
+            if paused { picture.speed = 0; picture.timeOffset = now }
+            else {
+                let at = picture.timeOffset
+                picture.speed = 1; picture.timeOffset = 0; picture.beginTime = 0
+                picture.beginTime = picture.convertTime(CACurrentMediaTime(), from: nil) - at
+            }
+        }
     }
 }
 

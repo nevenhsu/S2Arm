@@ -219,18 +219,17 @@ extension LauncherView {
 
     private func homeCoverStrip(size: CGSize) -> some View {
         let side = min(148, max(106, size.width * 0.105))
+        let order = Dictionary(((consoleEnabled ? [S2ArmLauncherModel.consoleID] : []) + homeGames.map(\.id)).enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         return ScrollViewReader { proxy in
             LauncherScroll(.horizontal, indicators: false) {
                 LazyHStack(alignment: .top, spacing: 12) {
-                    if consoleEnabled { consoleCard(side: side).id("card." + S2ArmLauncherModel.consoleID) }   // 首位固定，不算进游戏数
-                    ForEach(homeGames) { game in
-                        homeCard(game, side: side).id("card." + game.id)
-                    }
+                    if consoleEnabled { slot(S2ArmLauncherModel.consoleID, side: side, order: order, consoleCard(side: side)) }   // 首位固定，不算进游戏数
+                    ForEach(homeGames) { game in slot(game.id, side: side, order: order, homeCard(game, side: side)) }
                 }.padding(.horizontal, LauncherTheme.Metrics.libraryInset - LauncherTheme.Space.xSmall).padding(.top, 6)   // 卡片自带 4 pt 外距，扣掉才和标题、按钮左对齐
                     .padding(.bottom, 20)
                     .background(HorizontalWheelScroll())
             }
-            .frame(height: side * 1.36 + 36, alignment: .top)
+            .frame(height: side * HomeCardGrowth.scale + 36, alignment: .top)
             .accessibilityIdentifier("home.covers")
             .onAppear { if let game = homeSelected { proxy.scrollTo("card." + game.id, anchor: .center) } }
             .onChange(of: model.selectedID) { id in
@@ -256,6 +255,18 @@ extension LauncherView {
         }
         // A different result set owns a fresh scroll position, even when the selected game ID stays unchanged.
         .id(homeGames.map(\.id))
+    }
+
+    /// 换选中的卡时，每张的位子一次就排到最后的样子，途中只平移：让整排跟着放大的那张一格一格重排会掉格
+    private func slot(_ id: String, side: CGFloat, order: [String: Int], _ card: some View) -> some View {
+        let picked = model.consoleSelected ? S2ArmLauncherModel.consoleID : homeSelected?.id
+        let after = picked.flatMap { order[$0] }.map { (order[id] ?? 0) > $0 } ?? false
+        let shift = after ? side * (HomeCardGrowth.scale - 1) : 0
+        let place = side * (picked == id ? HomeCardGrowth.scale : 1) + 8   // 卡片自带 4 pt 外距
+        return card.modifier(HomeCardShift(shift: shift, target: shift))
+            .animation(reduceMotion ? nil : HomeCardGrowth.spring, value: shift)
+            .frame(width: place, height: place, alignment: .topLeading)
+            .id("card." + id)
     }
 
     private func homeGroups(compact: Bool) -> some View {
@@ -295,15 +306,17 @@ extension LauncherView {
     private func homeCard(_ game: GameSummary, side: CGFloat) -> some View {
         let selected = homeSelected?.id == game.id
         let focused = navigation.visible && navigation.focusedID == "card." + game.id
-        let artworkSide = selected ? side * 1.36 : side
+        let artworkSide = selected ? side * HomeCardGrowth.scale : side
         return Button {
             model.selectedID = game.id
             navigation.focus("card." + game.id)
             if game.location.state == "missing" { missingFor = game }
         } label: {
-            HomeCardSurface(selected: selected, focused: focused) {
-                GameArtwork(covers: covers, cover: game.cover).frame(width: artworkSide, height: artworkSide)
-                    .clipped().clipShape(RoundedRectangle(cornerRadius: LauncherTheme.Radius.card))
+            HomeCardSurface(selected: selected, focused: focused, side: artworkSide) {
+                GameArtwork(covers: covers, cover: game.cover, fetching: model.fetchingArtwork).frame(width: artworkSide, height: artworkSide).clipped()
+                    .overlay { if model.sgradeUpgrading(game.id) { SGradeUpgradeOverlay(progress: model.sgradeProgress(game.id), side: artworkSide, queuedText: model.sgradeQueued(game.id) ? txt("sgrade.upgrade.queued") : nil) } }
+            } badges: {
+                Color.clear
                     .overlay(alignment: .topLeading) {
                         if game.sgrade { SGradeBadge(size: max(24, artworkSide / 9)) }
                     }
@@ -336,7 +349,6 @@ extension LauncherView {
                         .frame(maxWidth: max(0, artworkSide - LauncherTheme.Space.small * 2 - (game.sgrade ? max(24, artworkSide / 9) + LauncherTheme.Space.small : 0)), alignment: .trailing)
                         .padding(8)
                     }
-                    .overlay { if model.sgradeUpgrading(game.id) { SGradeUpgradeOverlay(progress: model.sgradeProgress(game.id), side: artworkSide, queuedText: model.sgradeQueued(game.id) ? txt("sgrade.upgrade.queued") : nil) } }
                     .overlay(alignment: .bottomLeading) {   // 0.7.2：出过安卓两件套的款（catalog androidReady）左下角一个圆的安卓小图标，规格同收藏心、用就绪绿
                         if game.androidReady {
                             AndroidGlyph().scaleEffect(14.0 / 19).frame(width: 24, height: 24).foregroundStyle(LauncherPalette.ready)
@@ -351,10 +363,8 @@ extension LauncherView {
                                 .padding(6).launcherCoverBadge(LauncherPalette.warning, in: Circle()).padding(8).accessibilityHidden(true)
                         }
                     }
-                    .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84), value: selected)
             }
         }.controllerButtonStyle(.launcherSteady)
-            .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84), value: selected)
             .help(game.name + " · " + statusLine(game).text + (game.integritySkipped ? "\n" + loc.backend(Self.integritySkippedNote) : ""))
             .accessibilityLabel(game.name).accessibilityValue(statusLine(game).text + (game.integritySkipped ? "\n" + loc.backend(Self.integritySkippedNote) : ""))
             .accessibilityAddTraits(selected ? .isSelected : []).controllerID("card." + game.id)
@@ -556,10 +566,14 @@ struct ConsoleBadgeLabelStyle: LabelStyle {
     }
 }
 
-struct HomeCardSurface<Label: View>: View {
+struct HomeCardSurface<Art: View, Badges: View>: View {
     let selected: Bool
     let focused: Bool
-    @ViewBuilder let label: () -> Label
+    let side: CGFloat
+    /// 铺满卡片的画面：放大缩小时整张缩放，不重画
+    @ViewBuilder let art: () -> Art
+    /// 四角的小角标：大小不变，只跟着角走
+    @ViewBuilder let badges: () -> Badges
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
 
@@ -568,21 +582,76 @@ struct HomeCardSurface<Label: View>: View {
         let active = selected || focused
         let rimOpacity = selected ? 0.6 : (hovered ? 0.45 : 0.14)
         let rimColor: Color = active ? LauncherPalette.cream : .white
-        label()
-            .overlay(
-                RoundedRectangle(cornerRadius: LauncherTheme.Radius.card)
-                    .strokeBorder(rimColor.opacity(rimOpacity), lineWidth: 1)
-                    .opacity(focused ? 0 : 1)
-            )
-            .overlay { if focused { LauncherFocusRing(radius: LauncherTheme.Radius.card).transition(.opacity) } }
+        Color.clear.modifier(HomeCardGrow(side: side, target: side, art: art(), frame: ZStack {
+            badges()
+            RoundedRectangle(cornerRadius: LauncherTheme.Radius.card)
+                .strokeBorder(rimColor.opacity(rimOpacity), lineWidth: 1)
+                .opacity(focused ? 0 : 1)
+            if focused { LauncherFocusRing(radius: LauncherTheme.Radius.card).transition(.asymmetric(insertion: .opacity, removal: .identity)) }   // 离开时直接收掉：淡出中的视图停在原来的大小，会和缩小的卡片脱开
+        }))
+            .animation(reduceMotion ? nil : HomeCardGrowth.spring, value: selected)
             .scaleEffect(!reduceMotion && hovered && !active ? 1.03 : 1)
-            .launcherArtShadow()
             .padding(4)
             .contentShape(RoundedRectangle(cornerRadius: LauncherTheme.Radius.large))
-            .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84), value: active)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hovered)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: focused)
             .onHover { hovered = $0 }
+    }
+}
+
+enum HomeCardGrowth {
+    static let scale: CGFloat = 1.36
+    static let spring = Animation.spring(response: 0.30, dampingFraction: 0.84)   // 放大和旁边的平移用同一条，边才贴得住
+}
+
+/// 位子已经在终点（`target`），画面从原来的地方滑过去
+private struct HomeCardShift: ViewModifier, Animatable {
+    var shift: CGFloat
+    let target: CGFloat
+    var animatableData: CGFloat { get { shift } set { shift = newValue } }
+    func body(content: Content) -> some View { content.offset(x: shift - target) }
+}
+
+/// 选中时放大、换走时缩回。只有边长这一个数在动，图、边框、焦点框、阴影、角标每一格都照当下的边长一起排：
+/// 各自带动画的话快慢对不上，刚出现的焦点框还会直接画成放大后的大小，和卡片脱开。
+/// 画面照放大后的大小只排一次，途中整张缩放：每一格都重排、重采样封面会掉格
+private struct HomeCardGrow<Art: View, Frame: View>: ViewModifier, Animatable {
+    var side: CGFloat
+    let target: CGFloat
+    let art: Art
+    let frame: Frame
+    var animatableData: CGFloat { get { side } set { side = newValue } }
+    func body(content: Content) -> some View {
+        content.frame(width: side, height: side)
+            .background(alignment: .topLeading) { art.frame(width: target, height: target).scaleEffect(side / target, anchor: .topLeading).frame(width: side, height: side, alignment: .topLeading) }
+            .clipShape(RoundedRectangle(cornerRadius: LauncherTheme.Radius.card))
+            .overlay { frame }
+            .background { HomeCardShadow() }
+    }
+}
+
+/// 卡片四周的阴影（样子同 launcherArtShadow）：一张事先画好的图，只伸长中间那段。用 `.shadow` 的话系统每一格都要按卡片内容重算，
+/// 换游戏、卡片放大缩小的途中会来不及画，阴影不见了又出现
+private struct HomeCardShadow: View {
+    private static let reach: CGFloat = 36, corner: CGFloat = LauncherTheme.Radius.card + 28
+    private static let image: CGImage? = {
+        let side = (reach + corner) * 2 + 2, scale: CGFloat = 2
+        guard let context = CGContext(data: nil, width: Int(side * scale), height: Int(side * scale), bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.scaleBy(x: scale, y: scale)
+        let rect = CGRect(x: 0, y: 0, width: side, height: side)
+        let card = CGPath(roundedRect: rect.insetBy(dx: reach, dy: reach), cornerWidth: LauncherTheme.Radius.card, cornerHeight: LauncherTheme.Radius.card, transform: nil)
+        context.addRect(rect); context.addPath(card); context.clip(using: .evenOdd)   // 中间挖空：半透明的卡片底下不会变黑
+        context.setShadow(offset: CGSize(width: 0, height: -4 * scale), blur: 20 * scale, color: NSColor.black.withAlphaComponent(0.35).cgColor)   // 阴影的数值不跟着 scaleBy 放大
+        context.addPath(card); context.setFillColor(.black); context.fillPath()
+        return context.makeImage()
+    }()
+    var body: some View {
+        let cap = Self.reach + Self.corner
+        if let image = Self.image {
+            Image(decorative: image, scale: 2).resizable(capInsets: EdgeInsets(top: cap, leading: cap, bottom: cap, trailing: cap))
+                .padding(-Self.reach).allowsHitTesting(false)
+        }
     }
 }
 

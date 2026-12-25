@@ -5,6 +5,7 @@ import Foundation
 import Combine
 import LauncherPadBridge
 import NXCore
+import NXLauncher
 import NXModel
 import S2ArmAppleAdapter
 import SaveSync
@@ -220,7 +221,10 @@ public final class S2ArmLauncherModel: ObservableObject {
     /// 这一局的界面语言（共享文案取词用；开局时记下）
     var playLanguage = "en"
     @Published var playSession: JobSession? {
-        didSet { if playSession?.started != oldValue?.started { playHidden = false } }
+        didSet {
+            if playSession?.started != oldValue?.started { playHidden = false }
+            if LauncherActivity.shared.gameRunning != playBusy { LauncherActivity.shared.gameRunning = playBusy }   // 游戏在跑：启动器不抢显卡
+        }
     }
     /// 一局的页面收起了（回游戏库 / 去看别的作业页；顶栏留入口）
     @Published var playHidden = false

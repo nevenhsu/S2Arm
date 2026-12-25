@@ -304,10 +304,19 @@ struct CoverFill: View {
         guard path.withCString({ fstatat(AT_FDCWD, $0, &metadata, 0) }) == 0 else { return Loaded(version: "", image: nil) }
         let version = String(metadata.st_mtimespec.tv_sec) + "." + String(metadata.st_mtimespec.tv_nsec)
         guard version != previous else { return Loaded(version: version, image: nil) }
-        // Read the bytes here: NSImage(contentsOfFile:) can defer file access until main-thread drawing.
-        let image = (try? Data(contentsOf: URL(fileURLWithPath: path))).flatMap(NSImage.init(data:))
-        _ = image?.representations
+        // Read and decode here: NSImage(contentsOfFile:) defers both to main-thread drawing, which drops frames when a cover first fades in.
+        let data = try? Data(contentsOf: URL(fileURLWithPath: path))
+        let image = data.flatMap(Self.decoded) ?? data.flatMap(NSImage.init(data:))
         return Loaded(version: version, image: image, decoded: true)
+    }
+}
+
+private extension CoverCache {
+    nonisolated static func decoded(_ data: Data) -> NSImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) == 1,
+              let size = NSImage(data: data)?.size,
+              let picture = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { return nil }
+        return NSImage(cgImage: picture, size: size)
     }
 }
 

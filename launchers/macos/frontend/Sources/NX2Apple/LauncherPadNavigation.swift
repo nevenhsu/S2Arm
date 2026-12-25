@@ -145,7 +145,9 @@ enum LauncherPadSpatial {
     private func requestGeometryRefresh() {
         guard visible, !geometryRefreshPending else { return }
         geometryRefreshPending = true
-        DispatchQueue.main.async { [weak self] in
+        // 焦点在封面上时焦点框由卡片自己画，这里不急：等放大缩小完再扫一遍整窗控件，途中扫会掉格
+        let wait = focusedID?.hasPrefix("card.") == true ? 0.4 : 0
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
             guard let self else { return }
             self.geometryRefreshPending = false
             self.refreshFocusGeometry()
@@ -294,10 +296,9 @@ enum LauncherPadSpatial {
         if let key = NSApp.keyWindow, key !== window, LauncherWindowPresenter.current.isShown(key) { return key }
         // macOS 27 hangs a decorative glass backdrop window under alerts and panels: visible, but it holds nothing to operate.
         if let child = LauncherWindowPresenter.current.children(window).last(where: isOperableChild) { return child }
-        if let popup = LauncherWindowPresenter.current.orderedWindows().first(where: { candidate in
-            candidate !== window && LauncherWindowPresenter.current.isShown(candidate) && !candidate.canBecomeMain && controls.values.contains { $0.view.window === candidate }
-        }) { return popup }
-        return window
+        // 先看有没有登记了控件的小窗，有才去问前后顺序：这里每秒走 60 次（手柄轮询），`orderedWindows` 每次都要等系统回话，动画会跟着卡
+        let popups = Set(controls.values.compactMap(\.view.window)).filter { $0 !== window && LauncherWindowPresenter.current.isShown($0) && !$0.canBecomeMain }
+        return popups.isEmpty ? window : LauncherWindowPresenter.current.orderedWindows().first(where: popups.contains) ?? window
     }
     private static func holdsControl(_ view: NSView) -> Bool {
         view is NSControl || view.subviews.contains(where: holdsControl)
@@ -352,11 +353,12 @@ enum LauncherPadSpatial {
     func focus(_ id: String) {
         visible = true
         guard let window = activeWindow else { focusedID = id; return }
-        _ = prepare(in: window)
+        let before = prepare(in: window)
         focusedID = id
         memories[scope] = id
         reveal(id, in: window)
-        draw(targets(in: window).first { $0.id == id }, in: window)
+        // 封面的焦点框由卡片自己画，用不到滚动后的位置：不再扫第二遍，点下去才跟手
+        draw((id.hasPrefix("card.") ? before : targets(in: window)).first { $0.id == id }, in: window)
     }
     private func prepare(in window: NSWindow) -> [LauncherPadTarget] {
         let nextScope = "\(window.windowNumber):\(context()):\(hasDropdown ? "dropdown" : "page")"

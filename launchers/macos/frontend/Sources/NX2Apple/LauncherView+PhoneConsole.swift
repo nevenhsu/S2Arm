@@ -45,7 +45,7 @@ extension LauncherView {
     func consoleCard(side: CGFloat) -> some View {
         let selected = model.consoleSelected
         let focused = navigation.visible && navigation.focusedID == "card." + S2ArmLauncherModel.consoleID
-        let artworkSide = selected ? side * 1.36 : side
+        let artworkSide = selected ? side * HomeCardGrowth.scale : side
         let status = model.consoleStatus()
         let name = model.consoleShowsAndroid ? nil : model.consolePhone?.name   // 安卓的状态句里已经有手机名
         return Button {
@@ -54,9 +54,9 @@ extension LauncherView {
             model.selectConsole()
             navigation.focus("card." + S2ArmLauncherModel.consoleID)
         } label: {
-            HomeCardSurface(selected: selected, focused: focused) {
+            HomeCardSurface(selected: selected, focused: focused, side: artworkSide) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: LauncherTheme.Radius.card).fill(LauncherPalette.glassArt)
+                    Rectangle().fill(LauncherPalette.glassArt)   // 圆角由卡片裁
                     // 图标在上、字在下（#1967：原先「S2Arm」叠在轮廓正中，比手机屏宽，两边压在边框上看不清）；只挪位置不改视图结构（套 VStack 离屏渲染崩在 HomeCardSurface）
                     // 图标固定在卡片上，选中前后不换、不飞：切游戏时眼睛不被它带走
                     Image(nsImage: BrandArt.mark).resizable().interpolation(.high).scaledToFit()
@@ -67,8 +67,7 @@ extension LauncherView {
                     }
                 }
                 .frame(width: artworkSide, height: artworkSide)
-                .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84), value: selected)
-            }
+            } badges: { EmptyView() }
         }.controllerButtonStyle(.launcherSteady)
             .help((name ?? "S2Arm") + " · " + consoleStatusText(status))
             .accessibilityLabel("S2Arm").accessibilityValue((name ?? "") + " · " + consoleStatusText(status))

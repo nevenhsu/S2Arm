@@ -96,7 +96,13 @@
 
 浮在上面的一层（下拉、选单、浮动提示、四键布局）用 `launcherFloatingSurface()`：同一套柔光再亮一阶。独立窗口里的面板和悬停提示拿不到页面的环境值，改读 `LauncherGlow.current`，画的还是当前这款游戏的柔光；`LauncherPalette.raised` 只做它们的底色。不用中性灰和系统材质；系统材质只从 `launcherGlass()` 用。
 
-背景是柔光的整页（引导、总控台、出包、手机作业、结果）一直有淡淡的流动光（`DriftingGlow.quiet`）；首页有清晰封面时静止，只在抓封面时动。窗口不在前面时暂停。几团柔光慢慢流动，加细小光点，亮度低于静止画面的标题；开了「减少动态效果」就静止、不出光点。
+背景是柔光的整页（引导、总控台、出包、手机作业、结果）和没有封面的首页，一直有淡淡的流动光（`DriftingGlow`）：几道缓慢翻动的丝绸光加远近几层光尘，近的略失焦，亮度低于静止画面的标题。首页在抓封面时换成 `loading`：流得快一些，一道柔光每隔几秒斜着扫过，扫到的光尘跟着亮。开了「减少动态效果」就静止。
+
+它由显卡直接画，有自己的线程，不占界面的主线程。盖着清晰封面、窗口不在前面或被挡住、有游戏在跑时都停住，不跟游戏抢显卡。边框流光、扫过的柔光用 `LauncherLoop`（一张图交给系统动画转或移，主线程不参与）；转圈、进度条反光用 `LauncherTimeline`。装饰的光会停，「正在做」的只降到一秒 4 格；不要直接用 `TimelineView(.animation)` 或 `repeatForever`。
+
+## 动画
+
+动画只做移动、缩放、淡入淡出，途中不重排内容，也不挡操作：点下去立刻换内容，动画在后面跟。放大缩小的卡片（`HomeCardSurface`）把内容照最终大小排一次，途中整张缩放；图、边框、焦点框、阴影、角标跟同一个数走，不各自带动画。会动的东西不用 `.shadow`，用事先画好的图。每一格都会走到的代码（手柄轮询、焦点框）不问系统、不扫整个窗口。
 
 这与 Apple 对[窗口内容材质](https://developer.apple.com/design/human-interface-guidelines/materials)及[自定义玻璃控件](https://developer.apple.com/documentation/swiftui/applying-liquid-glass-to-custom-views)的分层建议一致。
 

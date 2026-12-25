@@ -69,11 +69,36 @@ package enum LauncherMotion {
     nonisolated(unsafe) package static var still = NSClassFromString("XCTestCase") != nil
 }
 
+/// 有一局游戏在跑（S2ArmLauncherModel 开局、退出时改）：显卡让给游戏，启动器自己一直在动的东西都停
+@MainActor package final class LauncherActivity: ObservableObject {
+    package static let shared = LauncherActivity()
+    @Published package var gameRunning = false
+}
+
+/// 转圈、进度光这类「正在做」的画面都用这个，不直接用 `TimelineView(.animation)` 或 `repeatForever`：停住会像卡死，所以不停，
+/// 游戏在跑时降到一秒 4 格。纯装饰的光用 `LauncherLoop`，会停。
+/// 给的是秒数；开着「减弱动态效果」或在测试里截图时给 nil，画静止的样子
+package struct LauncherTimeline<Content: View>: View {
+    private let content: (Double?) -> Content
+    @ObservedObject private var activity = LauncherActivity.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    package init(@ViewBuilder content: @escaping (Double?) -> Content) { self.content = content }
+    package var body: some View {
+        if reduceMotion || LauncherMotion.still { content(nil) }
+        else {
+            TimelineView(.animation(minimumInterval: activity.gameRunning ? 0.25 : 1 / 60)) { content($0.date.timeIntervalSinceReferenceDate) }
+        }
+    }
+}
+package extension Double {
+    /// 每 `period` 秒走一轮，现在走到第几成
+    func turn(_ period: Double) -> Double { truncatingRemainder(dividingBy: period) / period }
+}
+
 /// 进度条：细的一条奶油色，全站同一个高度。没有百分比的那一步，一段柔光匀速往右走（只往一个方向，不来回弹）
 package struct LauncherProgressBar: View {
     package var value: Double?
     package var tint: Color
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     package init(value: Double?, tint: Color = LauncherTheme.Colors.progress) { self.value = value; self.tint = tint }
 
@@ -86,9 +111,8 @@ package struct LauncherProgressBar: View {
                     Capsule(style: .circular).fill(tint).frame(width: value <= 0 ? 0 : max(height, g.size.width * min(value, 1)))
                         .animation(.easeOut(duration: 0.3), value: value)
                 } else {
-                    TimelineView(.animation(paused: reduceMotion || LauncherMotion.still)) { context in
-                        let moving = !(reduceMotion || LauncherMotion.still)
-                        let t = moving ? context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 1.8 : 0.5
+                    LauncherTimeline { time in
+                        let t = time?.turn(1.8) ?? 0.5
                         let band = g.size.width * 0.35
                         LinearGradient(colors: [tint.opacity(0), tint, tint.opacity(0)], startPoint: .leading, endPoint: .trailing)
                             .frame(width: band).offset(x: -band + (g.size.width + band) * t)

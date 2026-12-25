@@ -32,6 +32,7 @@ enum BrandArt {
 struct GameArtwork: View {
     @ObservedObject var covers: CoverCache
     let cover: String?
+    var fetching = false   // 后台正在抓封面：没有图的格子上一道柔光斜斜扫过，和首页背景的 `DriftingGlow.loading` 同一个意思
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         let image = covers.image(cover)
@@ -46,12 +47,24 @@ struct GameArtwork: View {
                         .frame(width: g.size.width, height: g.size.height)
                 }
                 .transition(.opacity)
+                if fetching { ArtworkFetchSweep().transition(.opacity) }
             }
         }
         .clipped()
         .animation(reduceMotion ? nil : .easeOut(duration: 0.5), value: image == nil)   // 封面后到（刚导入、后台抓的横图）时淡入，不突然闪出来
         .accessibilityHidden(true)
     }
+}
+
+/// 很淡、两边都化开的一道斜光：看得出在动就好，不抢字标
+private struct ArtworkFetchSweep: View {
+    @MainActor private static let light: CGImage? = {
+        let tint = Color(red: 0.55, green: 0.70, blue: 1)
+        let band = LinearGradient(stops: [(0.0, 0.0), (0.2, 0.012), (0.4, 0.05), (0.55, 0.085), (0.68, 0.05), (0.82, 0.012), (1, 0)].map { .init(color: tint.opacity($0.1), location: $0.0) },
+                                  startPoint: .leading, endPoint: .trailing)
+        return ImageRenderer(content: band.frame(width: 170, height: 420).rotationEffect(.degrees(20)).frame(width: 256, height: 256).clipped()).cgImage
+    }()
+    var body: some View { LauncherLoop(image: Self.light, motion: .sweep, period: 3.2).allowsHitTesting(false) }
 }
 
 struct GameInfoPanel: View {
@@ -103,30 +116,32 @@ struct GameInfoPanel: View {
 
 /// 进行中的那段进度条上一道缓慢掠过的光：只在作业真的在跑时出现。
 struct ProgressSweep: View {
-    @State private var moving = false
     var body: some View {
         GeometryReader { g in
-            LinearGradient(colors: [.clear, Color.white.opacity(0.55), .clear], startPoint: .leading, endPoint: .trailing)
-                .frame(width: max(40, g.size.width * 0.35))
-                .offset(x: moving ? g.size.width : -max(40, g.size.width * 0.35))
+            let band = max(40, g.size.width * 0.35)
+            LauncherTimeline { time in
+                LinearGradient(colors: [.clear, Color.white.opacity(0.55), .clear], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: band)
+                    .offset(x: (g.size.width + band) * (time?.turn(1.7) ?? 0) - band)
+            }
         }
         .clipped()
         .allowsHitTesting(false)
-        .onAppear { withAnimation(.linear(duration: 1.7).repeatForever(autoreverses: false)) { moving = true } }
     }
 }
 
 /// 当前步骤前面呼吸的小圆点。
 struct PulseDot: View {
     var color = LauncherTheme.Colors.progress   // 和上面的状态点同色
-    @State private var on = false
     var body: some View {
         ZStack {
-            Circle().fill(color.opacity(on ? 0 : 0.35)).frame(width: on ? 16 : 8, height: on ? 16 : 8)
+            LauncherTimeline { time in
+                let left = pow(1 - (time?.turn(1.4) ?? 0), 2)   // 先快后慢地散开
+                Circle().fill(color.opacity(0.35 * left)).frame(width: 16 - 8 * left, height: 16 - 8 * left)
+            }
             Circle().fill(color).frame(width: 8, height: 8)
         }
         .frame(width: 16, height: 16)   // 和旁边的勾、空心圆一样大，左缘对齐
-        .onAppear { withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) { on = true } }
     }
 }
 

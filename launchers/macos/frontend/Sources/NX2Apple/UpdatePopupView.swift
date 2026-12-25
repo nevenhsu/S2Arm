@@ -136,7 +136,7 @@ struct UpdatePopupView: View {
         if sections.isEmpty, highlights.isEmpty {   // 只有一句话，不套框
             Text(t("update.popup.noNotes")).font(LauncherTheme.TypeStyle.body).foregroundStyle(.secondary).launcherWrap()
         } else {
-            LauncherReadingPane {
+            LauncherReadingPane(roomy: LauncherTheme.Metrics.updateNotesHeight) {
                 VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
                     if sections.isEmpty { bullets(highlights) }   // 没有分类说明才写摘要
                     ForEach(Array(sections.enumerated()), id: \.offset) { k, section in
@@ -234,9 +234,12 @@ struct UpdatePopupView: View {
         let actions = model.updateState.popupActions
         return LauncherSheetFooter {   // 选项在左、动作在右，同一行
             if actions.showsAutoRestart, !failed {
-                Toggle(t("update.popup.autoRestart"), isOn: $model.autoRestartWhenReady)
-                    .toggleStyle(PadToggleStyle(.checkbox)).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary)
-                    .controllerID("update.popup.autoRestart")
+                HStack(spacing: LauncherTheme.Space.xSmall) {
+                    Toggle(t("update.popup.autoRestart"), isOn: $model.autoRestartWhenReady)
+                        .toggleStyle(PadToggleStyle(.checkbox)).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary)
+                        .controllerID("update.popup.autoRestart")
+                    LauncherInfoTip(text: t("update.popup.autoRestart.tip"), id: "update.popup.autoRestart.info")
+                }
             }
             if failed {   // 自动下不下来时的另一条路
                 Button(t("update.download_page")) { NSWorkspace.shared.open(S2ArmLauncherModel.downloadPage) }

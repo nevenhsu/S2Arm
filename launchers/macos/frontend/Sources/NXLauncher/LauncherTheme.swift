@@ -81,6 +81,8 @@ package enum LauncherTheme {
         package static let settingsHeight: CGFloat = 700
         package static let readingPaneHeight: CGFloat = 320
         package static let readingPaneMinHeight: CGFloat = 80
+        /// 更新说明只有几条时，弹窗也不缩成一小条
+        package static let updateNotesHeight: CGFloat = 280
         package static let cardRadius: CGFloat = Radius.card
         /// 列表行左右的留白：指到时的亮框比文字宽出这么多
         package static let rowInset: CGFloat = Space.medium
@@ -656,9 +658,11 @@ private struct FittingScrollLayout: Layout {
 /// Short explanations use their natural height; long ones scroll without displacing the actions.
 package struct LauncherReadingPane<Content: View>: View {
     let content: Content
-    package init(@ViewBuilder _ content: () -> Content) { self.content = content() }
+    /// 内容不多时也留这么高，窗口放不下时照样缩
+    let roomy: CGFloat
+    package init(roomy: CGFloat = 0, @ViewBuilder _ content: () -> Content) { self.roomy = roomy; self.content = content() }
     package var body: some View {
-        ReadingPaneLayout {
+        ReadingPaneLayout(roomy: roomy) {
             LauncherScroll {
                 content.frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, LauncherTheme.Space.small).launcherScrollContent()
@@ -670,10 +674,11 @@ package struct LauncherReadingPane<Content: View>: View {
 
 /// 高度在排版当下就按内容定（最高 readingPaneHeight），不先撑满再缩：弹窗打开时不跳
 private struct ReadingPaneLayout: Layout {
+    let roomy: CGFloat
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let pane = subviews.first else { return .zero }
         let natural = pane.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
-        let most = min(natural.height, LauncherTheme.Metrics.readingPaneHeight)
+        let most = min(max(natural.height, roomy), LauncherTheme.Metrics.readingPaneHeight)
         let least = min(most, LauncherTheme.Metrics.readingPaneMinHeight)
         return CGSize(width: proposal.width ?? natural.width, height: min(most, max(least, proposal.height ?? most)))
     }

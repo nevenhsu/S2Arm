@@ -287,7 +287,6 @@ struct SGradeUpgradeBody: View {
 /// 升级中的进度（开始按钮底部的细条）：有百分比画实条，没有（排队 / 作业还没给出）画来回走的不定条
 struct SGradeUpgradeBar: View {
     let progress: Double?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
@@ -295,8 +294,8 @@ struct SGradeUpgradeBar: View {
                 if let p = progress {
                     Capsule(style: .circular).fill(SGradeCardView.gold).frame(width: max(4, g.size.width * p)).animation(.easeOut(duration: 0.3), value: p)
                 } else {
-                    TimelineView(.animation(paused: reduceMotion)) { t in
-                        let x = (t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4)) / 1.4
+                    LauncherTimeline { time in
+                        let x = time?.turn(1.4) ?? 0.5
                         Capsule(style: .circular).fill(SGradeCardView.gold).frame(width: g.size.width * 0.3).offset(x: (g.size.width * 1.3) * x - g.size.width * 0.3)
                     }
                     .clipShape(Capsule(style: .circular))

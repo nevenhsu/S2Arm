@@ -16,6 +16,7 @@ struct WelcomeDevices: View {
     @State private var pausedAt: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var windowState
+    @ObservedObject private var activity = LauncherActivity.shared
 
     var body: some View {
         Group {
@@ -28,13 +29,14 @@ struct WelcomeDevices: View {
             }
         }
         .frame(width: width, height: width * Self.size.height / Self.size.width)
-        .onAppear { follow(windowState) }
-        .onChange(of: windowState, perform: follow)
+        .onAppear { follow(paused) }
+        .onChange(of: paused, perform: follow)
         .accessibilityHidden(true)
     }
 
-    private func follow(_ state: ControlActiveState) {
-        if state == .inactive { pausedAt = pausedAt ?? Date() }
+    private var paused: Bool { windowState == .inactive || activity.gameRunning }
+    private func follow(_ paused: Bool) {
+        if paused { pausedAt = pausedAt ?? Date() }
         else if let since = pausedAt { start += Date().timeIntervalSince(since); pausedAt = nil }
     }
 }
