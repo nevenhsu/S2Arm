@@ -498,6 +498,42 @@ import SaveSync
         try await welcome("R10-X16-many", games: true)
     }
 
+    /// 手柄面板：没连、搜索、单只、失败、一对、多支、分配玩家、齿轮选单
+    func testControllerPanelFitsInEveryLanguage() async throws {
+        let fixture = try SettingsFixture()
+        defer { fixture.remove() }
+        let suite = "s2arm-gallery-pads-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite)), token = NSObject()
+        let order = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: order) }
+        func panel(_ name: String, pads: [SystemControllers.Pad] = [], act: ((NSWindow) async throws -> Void)? = nil, _ setup: (NS2LauncherController) -> Void) async throws {
+            let controller = NS2LauncherController(socketURL: URL(fileURLWithPath: "/tmp/" + suite + ".sock"), store: defaults, orderFile: order,
+                                                   systemControllers: { [] }, notifications: NotificationCenter())
+            let systems = SystemControllers(pads: pads)
+            controller.updateSystem(systems.presentKeys)
+            setup(controller)
+            try await show(name, fixture, act: act) { AnyView(InLanguage { Switch2ProConnectionPopover(controller: controller, systems: systems, lang: $0, maxHeight: 900) }) }
+        }
+        let left: [String: Any] = ["kind": 2, "id": "L1"], right: [String: Any] = ["kind": 3, "id": "R1"]
+        func connect(_ controller: NS2LauncherController, _ kind: Int, _ devices: [[String: Any]]) {
+            controller.apply(status: 4, ["status": 4, "kind": kind, "players": 1, "devices": devices])
+        }
+        let sense = SystemControllers.Pad(id: ObjectIdentifier(token), name: "DualSense Wireless Controller", family: .playstation)
+        try await panel("R11-01-off") { _ in }
+        try await panel("R11-02-searching") { $0.setPhaseForTesting(.scanning) }
+        try await panel("R11-04-failed") { $0.setPhaseForTesting(.failed) }
+        try await panel("R11-03-left") { connect($0, 2, [left]) }
+        try await panel("R11-06-pair") { connect($0, 4, [left, right]) }
+        try await panel("R11-05-many", pads: [sense]) { connect($0, 3, [right]) }
+        var assigning: NS2LauncherController?
+        try await panel("R11-07-assign", pads: [sense], act: { _ in   // 关窗会退出分配：每种语言都重新进一次
+            var players = PlayerAssignment()
+            players.reconcile(devices: [], mergedPair: true, system: [.init(name: sense.name, index: 0)])
+            assigning?.setAssignmentForTesting(players)
+        }) { assigning = $0 }
+        try await panel("R11-08-settings", act: { _ in fixture.navigation.focus("controller.settings"); fixture.navigation.handle(.confirm) }) { connect($0, 4, [left, right]) }
+    }
+
     func testSettingsPagesFitInEveryLanguage() async throws {
         let fixture = try SettingsFixture()
         defer { fixture.remove() }

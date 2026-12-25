@@ -146,8 +146,8 @@ struct Switch2ProConnectionPopover: View {
                 // 主按钮（连接 / 停止 / 断开 / 重新连接）在左、齿轮在右，不论状态都一样；两个开关收进齿轮选单（之后新设定也加进去，面板不再变高）
                 HStack(spacing: 8) {
                     let main = Button(NS2LauncherController.mainButton(status, lang: lang, bluetoothDenied: controller.bluetoothDenied)) { controller.mainAction() }
-                    Group {   // 没连上时「重新连接」是唯一要点的，用主按钮；其余状态是次要动作
-                        if status == .failed { main.buttonStyle(LauncherPrimaryButtonStyle(fill: true)) } else { main.buttonStyle(LauncherSecondaryButtonStyle(fill: true)) }
+                    Group {   // 没连时「连接」「重新连接」是要点的那颗，用主按钮；停止、断开是次要动作
+                        if status == .failed || status == .notConnected { main.buttonStyle(LauncherPrimaryButtonStyle(fill: true)) } else { main.buttonStyle(LauncherSecondaryButtonStyle(fill: true)) }
                     }
                         // ⚠️ 不要改回 controllerButtonStyle / controllerID（不要把这颗注册进手柄导航）。
                         //   连接 / 断开只给鼠标点：连着时它是「断开」，面板一开手柄焦点若落在这里，玩家按 A（例如想认手柄、看玩家行亮键）
@@ -286,9 +286,10 @@ struct Switch2ProConnectionPopover: View {
                                     .accessibilityAddTraits(currentPlayer == index ? .isSelected : [])
                                     if faceMappable {
                                         Button { selectedPlayer = index; setFaceMap(!(showFaceMap && currentPlayer == index)) } label: {
-                                            Image(systemName: "circle.grid.cross").font(.system(size: LauncherTheme.IconSize.small, weight: .semibold))
+                                            Image(systemName: "circle.grid.cross").font(.system(size: LauncherTheme.IconSize.button, weight: .semibold))
+                                                .frame(width: 28, height: 28).contentShape(Rectangle())
                                         }
-                                        .controllerButtonStyle(LauncherIconButtonStyle(size: 28, cornerRadius: LauncherTheme.Radius.small))
+                                        .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Radius.small)   // 平时只有图标，指到时才有亮框
                                         .help(faceMapTitle)
                                         .accessibilityLabel("P\(index + 1) \(faceMapTitle)")
                                         .controllerID("controller.player.\(index).faceMap")
@@ -550,7 +551,7 @@ private struct ToggleRow: View {
     let isOn: Binding<Bool>
     var body: some View {
         HStack(spacing: 16) {
-            Text(label).font(LauncherTheme.TypeStyle.body)
+            Text(label).font(LauncherTheme.TypeStyle.body).launcherWrap()
             Spacer(minLength: 8)
             Toggle("", isOn: isOn).toggleStyle(LauncherSwitchStyle()).labelsHidden().accessibilityLabel(label)
         }

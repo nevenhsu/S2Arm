@@ -38,7 +38,7 @@ struct GameSizesList: View {
                 .help(note(row.id))
             }
             if !sizes.measured {
-                Text(t("unmeasured")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
+                Text(loc.t("s2arm.space.unmeasured")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
             }
         }
         .font(LauncherTheme.TypeStyle.caption)
@@ -48,7 +48,7 @@ struct GameSizesList: View {
 /// 一组里没有内容：写淡色「-」，看得出是没有，不是没画出来
 struct EmptyValueRow: View {
     var body: some View {
-        Text("-").font(LauncherTheme.TypeStyle.body).foregroundStyle(LauncherTheme.Colors.tertiary).frame(maxWidth: .infinity, alignment: .leading)
+        Text("-").font(LauncherTheme.TypeStyle.body).foregroundStyle(LauncherTheme.Colors.tertiary).launcherGroupLine().frame(maxWidth: .infinity, alignment: .leading)
             .launcherRow()
     }
 }
@@ -62,7 +62,7 @@ struct GameUsageRow: View {
 
     var body: some View {
         let rows = GameSizesList.rows(sizes)
-        CardRow(name, detail: sizes.measured ? rows.map { t($0.id) + " " + size($0.bytes) }.joined(separator: " · ") : t("unmeasured")) {
+        CardRow(name, detail: sizes.measured ? rows.map { t($0.id) + " " + size($0.bytes) }.joined(separator: " · ") : loc.t("s2arm.space.unmeasured")) {
             Text(sizes.measured ? size(rows.reduce(0) { $0 + $1.bytes }) : "-").font(LauncherTheme.TypeStyle.detail).monospacedDigit()
                 .foregroundStyle(sizes.measured ? LauncherTheme.Colors.text : LauncherTheme.Colors.tertiary)
         }
