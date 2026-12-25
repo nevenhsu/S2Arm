@@ -25,7 +25,12 @@ enum LauncherPadSpatial {
         func verticalGap(_ frame: CGRect) -> CGFloat {
             action == .up ? frame.minY - current.maxY : current.minY - frame.maxY
         }
+        /// 小按钮的按压范围可以比整行高出一点（ⓘ 24 点高、那行字 20 点）
+        func holds(_ row: CGRect, _ small: CGRect) -> Bool { small.width * 2 < row.width && row.insetBy(dx: 0, dy: -4).contains(small) }
         let candidates = targets.compactMap { target -> (LauncherPadTarget, CGFloat, Bool)? in
+            // 整行都能按、行里又有小按钮（名字旁的 ⓘ）：往右先进里面那颗，往左回到整行
+            if horizontal, holds(current, target.frame) { return action == .right ? (target, 0, true) : nil }
+            if horizontal, holds(target.frame, current) { return action == .left ? (target, 0, true) : nil }
             let along = horizontal ? (target.frame.midX - current.midX) * sign : (target.frame.midY - current.midY) * sign
             guard along > 4 else { return nil }
             // Different-height controls in the same row still belong to left/right.

@@ -47,6 +47,15 @@ import SaveSync
             for target in fixture.navigation.controlTargets(in: window) + fixture.model.gamepad.controlTargets(in: window) {
                 XCTAssertTrue(bounds.minX <= target.frame.minX && target.frame.maxX <= bounds.maxX, "\(name)/\(language.code)：控件横向超出画面 \(target.id) \(target.frame) vs \(bounds)")
             }
+            // 每个 ⓘ 手柄都要走得到：从别的控件按一下方向键就能停上去
+            let targets = fixture.navigation.controlTargets(in: window)
+            for tip in targets where tip.id.hasSuffix(".info") {
+                XCTAssertTrue(targets.contains { from in
+                    from.id != tip.id && [LauncherPadAction.up, .down, .left, .right].contains { action in
+                        LauncherPadSpatial.next(from: from.frame, targets: targets.filter { $0.id != from.id }, action: action)?.id == tip.id
+                    }
+                }, "\(name)/\(language.code)：手柄走不到 \(tip.id)")
+            }
             if let output = ProcessInfo.processInfo.environment["S2A_SETTINGS_SHOTS"] {
                 let bitmap = try XCTUnwrap(TestPixels.render(host))
                 try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: output).appendingPathComponent("\(name)@\(language.code).png"))
@@ -218,7 +227,10 @@ import SaveSync
         m.exportPhones = []; m.appleAccount = AppleAccount()
         try await sheet("R03-X02-sheet-nodevice", sign: "appleId", layout: "shell")
         connect()
-        try await show("R03-X03-android", fixture) { AnyView(DeviceExportSheet(model: m, request: .init(kind: .android, gameID: "fixture"), refreshOnAppear: false)) }
+        try await library(fixture, [Self.game("fixture", "示例冒险", ["appleTvReady": true, "androidReady": false])])
+        try await show("R03-X03-android", fixture, act: { window in
+            XCTAssertFalse(fixture.navigation.controlTargets(in: window).contains { $0.id == "androidsheet.package" }, "没出过包：不放打开文件夹的按钮")
+        }) { AnyView(DeviceExportSheet(model: m, request: .init(kind: .android, gameID: "fixture"), refreshOnAppear: false)) }
         try await show("R03-X05-appletv", fixture) { AnyView(DeviceExportSheet(model: m, request: .init(kind: .appleTV, gameID: "fixture"), refreshOnAppear: false)) }
         // 出过包：已是最新 / 有更新 / 没接手机又有更新
         func packed(_ update: [String]) async throws {
@@ -230,10 +242,29 @@ import SaveSync
                            ["serial": "a3", "state": "device", "model": "Xperia 1", "games": on(false)]]
         let android = { AnyView(DeviceExportSheet(model: m, request: .init(kind: .android, gameID: "fixture"), refreshOnAppear: false)) }
         try await packed([])
-        try await show("R03-X09-android-latest", fixture, android)
+        try await show("R03-X09-android-latest", fixture, act: { window in
+            let navigation = fixture.navigation
+            navigation.focus("devicesheet.cancel"); navigation.handle(.left)
+            XCTAssertEqual(navigation.focusedID, "androidsheet.package", "出过包：左下角能打开游戏库里那份")
+            navigation.focus("androidsheet.phone")
+        }, android)
         try await show("R03-X11-android-menu", fixture, act: { window in
             fixture.navigation.focus("androidsheet.phone.pick"); fixture.navigation.handle(.confirm)
             try await waitForUI { fixture.navigation.controlTargets(in: window).contains { $0.id == "dropdown.a3" } }
+        }, android)
+        try await show("R03-X12-android-folder-info", fixture, act: { window in
+            let navigation = fixture.navigation
+            navigation.focus("androidsheet.folder"); navigation.handle(.right)
+            XCTAssertEqual(navigation.focusedID, "androidsheet.folder.info", "手柄从「导出到文件夹」往右先到 ⓘ")
+            func tip() -> NSWindow? { UIStage.shared.children(of: window).first { $0.identifier?.rawValue == "launcher.tooltip" && UIStage.shared.isShown($0) } }
+            try await waitForUI { tip() != nil }
+            navigation.handle(.right)
+            XCTAssertEqual(navigation.focusedID, "androidsheet.folder.choose", "再往右是「选择…」")
+            try await waitForUI { tip() == nil }
+            navigation.focus("androidsheet.folder.info"); navigation.handle(.left)
+            XCTAssertEqual(navigation.focusedID, "androidsheet.folder", "往左回到勾选")
+            navigation.handle(.right)
+            try await waitForUI { tip() != nil }
         }, android)
         m.androidPhoneChoice = "a3"
         try await show("R03-X09-android-differs", fixture, android)

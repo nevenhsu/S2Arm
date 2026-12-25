@@ -62,6 +62,8 @@ struct ExportCheckRow<Note: View, Trailing: View>: View {
     let title: String
     let on: Bool
     var enabled = true
+    /// 名字右边 ⓘ 里的补充说明
+    var info: String? = nil
     let id: String
     let toggle: () -> Void
     @ViewBuilder let note: Note
@@ -73,8 +75,7 @@ struct ExportCheckRow<Note: View, Trailing: View>: View {
                 HStack(alignment: .top, spacing: LauncherTheme.Space.medium) {
                     LauncherCheckmark(on).frame(height: 20)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(title).font(LauncherTheme.TypeStyle.section).foregroundStyle(LauncherTheme.Colors.text).frame(minHeight: 20)
-                            .launcherWrap()
+                        name.padding(.trailing, info == nil ? 0 : LauncherTheme.Space.info + 24)   // 留给 ⓘ
                         note.font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
@@ -84,9 +85,22 @@ struct ExportCheckRow<Note: View, Trailing: View>: View {
             .controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Radius.control)
             .disabled(!enabled)
             .controllerID(id).accessibilityIdentifier(id).accessibilityLabel(title).accessibilityAddTraits(on ? .isSelected : [])
+            .overlay(alignment: .topLeading) {   // 按钮里不能再放按钮：盖在上面，用同一行名字占位，ⓘ 就跟在名字后面
+                if let info {
+                    HStack(alignment: .top, spacing: LauncherTheme.Space.info) {
+                        name.hidden()
+                        LauncherInfoTip(text: info, id: id + ".info", content: LauncherTipContent(title: title, note: info)).frame(height: 20)
+                    }
+                    .padding(.leading, 16 + LauncherTheme.Space.medium)
+                }
+            }
             trailing
         }
         .padding(.vertical, LauncherTheme.Space.medium)
+    }
+
+    private var name: some View {
+        Text(title).font(LauncherTheme.TypeStyle.section).foregroundStyle(LauncherTheme.Colors.text).frame(minHeight: 20).launcherWrap()
     }
 }
 
@@ -112,11 +126,12 @@ struct ExportFolderRow: View {
     let home: String
     /// 路径下面再写一行提醒（没接手机时，「会重新出包」写在这里）
     var warning: String? = nil
+    var info: String? = nil
     let id: String
     let set: (Bool) -> Void
 
     var body: some View {
-        ExportCheckRow(title: loc.t(titleKey), on: on, id: id, toggle: { set(!on) }) {
+        ExportCheckRow(title: loc.t(titleKey), on: on, info: info, id: id, toggle: { set(!on) }) {
             VStack(alignment: .leading, spacing: 2) {
                 ShortPath(ShortPath.parts(folder ?? home, cloud: loc.t("s2arm.path.icloud")))
                 if let warning { ExportStatusLine(text: warning, symbol: "exclamationmark.triangle", color: LauncherPalette.warning) }

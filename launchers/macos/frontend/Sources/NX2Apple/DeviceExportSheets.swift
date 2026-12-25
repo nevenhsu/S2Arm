@@ -32,6 +32,8 @@ private struct DeviceSheetFrame<Badge: View, Content: View, Footer: View>: View 
     @EnvironmentObject var loc: Localizer
     let title: String
     let game: String
+    /// 底栏左下角的按钮
+    var leading: AnyView? = nil
     @ViewBuilder let badge: Badge
     @ViewBuilder let content: Content
     @ViewBuilder let footer: Footer
@@ -47,6 +49,7 @@ private struct DeviceSheetFrame<Badge: View, Content: View, Footer: View>: View 
             .launcherSheetHeader()
             LauncherSheetScroll { content }
             LauncherSheetFooter {
+                leading
                 Spacer(minLength: 0)
                 Button(loc.t("s2arm.job.cancel")) { dismiss() }.controllerButtonStyle(LauncherSecondaryButtonStyle())
                     .keyboardShortcut(.cancelAction).controllerShortcut(.back).controllerID("devicesheet.cancel")
@@ -106,9 +109,18 @@ private struct AndroidExportSheet: View {
     private var phone: String { model.androidPhone ?? phones.first?.value ?? "" }
     private var sends: Bool { !phones.isEmpty && (send ?? true) }
     private var exports: Bool { toFolder ?? phones.isEmpty }
+    /// 作业层写成品的地方：<游戏库>/Android，每款一个 <程序号> 子文件夹
+    private var packages: String { (model.provider.client.environment.library as NSString).appendingPathComponent("Android") }
+    /// 打开这款留在游戏库里的包；没出过就不放
+    private var package: AnyView? {
+        guard let game, game.androidReady else { return nil }
+        return AnyView(Button { model.revealAndroidFiles((packages as NSString).appendingPathComponent(game.id.uppercased())) } label: { Label(loc.t("androidsheet.package"), systemImage: "folder") }
+            .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("androidsheet.package")
+            .modifier(LauncherFocusTooltip(text: loc.t("androidsheet.package.tip"), id: "androidsheet.package")))
+    }
 
     var body: some View {
-        DeviceSheetFrame(title: loc.t("androidsheet.title"), game: game?.name ?? "") {
+        DeviceSheetFrame(title: loc.t("androidsheet.title"), game: game?.name ?? "", leading: package) {
             LauncherBadge.beta(LauncherTheme.Colors.secondary)
         } content: {
             VStack(alignment: .leading, spacing: 0) {
@@ -122,8 +134,8 @@ private struct AndroidExportSheet: View {
                     ExportRefreshButton(title: BackendText.launcherText("export.android.refresh", language: loc.lang.sharedCode), id: "androidsheet.refresh") { model.loadAndroidPhonesThenGames() }
                 }
                 CardDivider(full: true)
-                ExportFolderRow(on: exports, folder: $folder, home: (model.provider.client.environment.library as NSString).appendingPathComponent("Android"),
-                                warning: phones.isEmpty ? stale : nil, id: "androidsheet.folder") { toFolder = $0 }
+                ExportFolderRow(on: exports, folder: $folder, home: packages,
+                                warning: phones.isEmpty ? stale : nil, info: loc.t("androidsheet.folder.info"), id: "androidsheet.folder") { toFolder = $0 }
             }
         } footer: {
             Button { start() } label: { Label(loc.t("exportsheet.go"), systemImage: "square.and.arrow.up") }
