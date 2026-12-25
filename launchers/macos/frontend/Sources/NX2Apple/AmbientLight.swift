@@ -16,6 +16,8 @@ struct DriftingGlow: View {
     static var quiet: some View { DriftingGlow().opacity(quietOpacity).allowsHitTesting(false).accessibilityHidden(true) }
     /// 逐像素比两张画面的测试把它停在固定时刻；App 里一直是 nil
     @MainActor static var frozenTime: Double?
+    /// 沿着控件边缘量亮度的测试不画它，光尘不会被当成贴着框的内容；App 里一直是 false
+    @MainActor static var hidden = false
     /// 盖住看不见时停住，不白画
     var paused = false
     var loading = false
@@ -23,7 +25,9 @@ struct DriftingGlow: View {
     @Environment(\.controlActiveState) private var windowState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        if reduceMotion || Self.frozenTime != nil {
+        if Self.hidden {
+            Color.clear
+        } else if reduceMotion || Self.frozenTime != nil {
             if let still = AmbientLight.still { Color.clear.overlay { Image(nsImage: still).resizable().aspectRatio(contentMode: .fill) }.clipped() }
         } else {
             AmbientLightView(paused: paused || activity.gameRunning || windowState == .inactive, loading: loading)

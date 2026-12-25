@@ -269,7 +269,10 @@ private extension CoverCache {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) == 1,
               let size = NSImage(data: data)?.size,
               let picture = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { return nil }
-        return NSImage(cgImage: picture, size: size)
+        let image = NSImage(size: size), bitmap = NSBitmapImageRep(cgImage: picture)
+        bitmap.size = size
+        image.addRepresentation(bitmap)
+        return image
     }
 }
 

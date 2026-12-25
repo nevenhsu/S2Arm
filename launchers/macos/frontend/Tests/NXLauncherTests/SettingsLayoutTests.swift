@@ -15,7 +15,10 @@ import S2ArmAppleAdapter
 
 /// Real SwiftUI pages with original, asset-free job responses; never reads the player's library.
 @MainActor final class SettingsLayoutTests: XCTestCase {
-    override func setUp() async throws { DriftingGlow.frozenTime = 0 }   // 有几条逐像素比两张画面
+    override func setUp() async throws {
+        _ = NSApplication.shared   // 弹窗的定高要用到，单独跑一条时还没有
+        DriftingGlow.frozenTime = 0   // 有几条逐像素比两张画面
+    }
     override func tearDown() async throws { DriftingGlow.frozenTime = nil }
     func testHomeIconTooltipsAppearImmediatelyAndPointTowardTheirButtons() async throws {
         let fixture = try SettingsFixture()
@@ -1330,6 +1333,10 @@ import S2ArmAppleAdapter
     }
 
     func testAppleTVStepsOpenOnlyWhenNoTVIsPaired() async throws {
+        // 填过 Team ID 也会展开。别的用例会往偏好设置里写它，几份测试同时跑时会留下来；这里只在本进程里当作没填过
+        let defaults = UserDefaults.standard, arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        defaults.setVolatileDomain(arguments.merging([S2ArmLauncherModel.teamCodeKey: ""]) { $1 }, forName: UserDefaults.argumentDomain)
+        defer { defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain) }
         for paired in [false, true] {
             let fixture = try SettingsFixture()
             defer { fixture.remove() }

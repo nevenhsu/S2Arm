@@ -16,8 +16,11 @@ import S2ArmAppleAdapter
 /// 各画面 × 六种语言：控件都在画面里、手柄能走到的都登记上。设了 S2A_SETTINGS_SHOTS 就把每张存成 PNG，和设计稿对照用。
 ///   S2A_GALLERY_LANGS=zh-Hant,en 只出这几种语言；S2A_GALLERY_ONLY=R05 只出名字以它开头的画面
 @MainActor final class LauncherGalleryTests: XCTestCase {
-    override func setUp() async throws { DriftingGlow.frozenTime = 0 }
-    override func tearDown() async throws { DriftingGlow.frozenTime = nil }
+    override func setUp() async throws {
+        DriftingGlow.frozenTime = 0
+        DriftingGlow.hidden = ProcessInfo.processInfo.environment["S2A_SETTINGS_SHOTS"] == nil   // 存图时照样画背景
+    }
+    override func tearDown() async throws { DriftingGlow.frozenTime = nil; DriftingGlow.hidden = false }
 
     private var languages: [Lang] {
         let picked = ProcessInfo.processInfo.environment["S2A_GALLERY_LANGS"]?.split(separator: ",").map(String.init)
