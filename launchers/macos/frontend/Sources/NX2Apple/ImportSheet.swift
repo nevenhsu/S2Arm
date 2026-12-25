@@ -41,11 +41,15 @@ struct ImportSheet: View {
     /// 正在逐个检查，或检查完有问题：同一页换内容，不另开弹窗。
     /// 还没有密钥时添加的 NSP / XCI 不会读，只记下来等密钥：等作业层真的读到某一个才列清单
     var checking: Bool {
-        job != nil && !model.importChecks.isEmpty && (forKeys || model.keysReady == true || model.importChecks.contains { $0.state != .waiting })
+        job != nil && !model.importChecks.isEmpty && (forKeys || model.importFromKeys || job?.kind == .keys || model.keysReady == true || model.importChecks.contains { $0.state != .waiting })
     }
     private var showsList: Bool { checking || page == .results }
     /// 放密钥引起的检查，标题和按钮照放密钥的来
-    private var forKeys: Bool { model.importFromKeys || (page == .keys && !model.pendingImport.isEmpty) }
+    private var forKeys: Bool { kind == .keys && (model.importFromKeys || (page == .keys && !model.pendingImport.isEmpty)) }
+    /// 添加的游戏缺密钥：清单下面直接选，不另开弹窗
+    var needsKeys: Bool { kind == .games && !checking && page == .results && !model.importFromKeys && !model.pendingImport.isEmpty }
+    /// 每一款都在等密钥，还没有东西检查过
+    private var nothingChecked: Bool { needsKeys && !model.importChecks.contains { $0.state == .ready || $0.state == .failed } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -76,7 +80,8 @@ struct ImportSheet: View {
             LauncherSheetHeading(BackendText.launcherText(forKeys ? "welcome.sheet.keys.title" : "welcome.sheet.games.title", language: language)).launcherSheetHeader()
             VStack(alignment: .leading, spacing: LauncherTheme.Space.section) {
                 if checking { checkingHead } else { resultHead }
-                ImportChecklist(checks: model.importChecks, checking: checking, needsKeys: !model.pendingImport.isEmpty)
+                ImportChecklist(checks: model.importChecks, checking: checking, needsKeys: needsKeys)
+                if needsKeys { keyPicker }
             }
             .padding(.horizontal, LauncherTheme.Space.page).padding(.top, LauncherTheme.Space.xLarge).padding(.bottom, LauncherTheme.Space.section)
         }
@@ -98,27 +103,56 @@ struct ImportSheet: View {
     private var resultHead: some View {
         HStack(spacing: LauncherTheme.Space.medium) {
             VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
-                Text(loc.t("s2arm.import.checked")).font(LauncherTheme.TypeStyle.panelTitle)
+                Text(loc.t(nothingChecked ? "s2arm.import.unchecked" : "s2arm.import.checked")).font(LauncherTheme.TypeStyle.panelTitle)
                 Text(resultSummary).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherTheme.Colors.secondary).lineLimit(1).truncationMode(.middle).help(resultSummary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button { if Self.copyErrors(problems, loc: loc) { copyFeedback = UUID() } } label: {
-                Label(copyFeedback == nil ? loc.t("s2arm.import.copyErrors") : resultText("copied"), systemImage: copyFeedback == nil ? "doc.on.doc" : "checkmark")
-            }
-            .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("import.copyErrors")
-            .task(id: copyFeedback) {
-                guard copyFeedback != nil else { return }
-                try? await Task.sleep(for: .seconds(1.5))
-                guard !Task.isCancelled else { return }
-                copyFeedback = nil
-            }
+            if !problems.isEmpty { copyButton }
             if forKeys {
                 Button { changeKeys() } label: { Label(loc.t("s2arm.keys.change"), systemImage: "key") }
                     .controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.cream)).controllerID("import.keys.change")
-            } else {
+            } else if !needsKeys {
                 Button { model.retryImport() } label: { Label(resultText("retry"), systemImage: "arrow.clockwise") }
                     .controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.cream)).controllerID("import.retry")
             }
+        }
+    }
+
+    private var copyButton: some View {
+        Button { if Self.copyErrors(problems, loc: loc) { copyFeedback = UUID() } } label: {
+            Label(copyFeedback == nil ? loc.t("s2arm.import.copyErrors") : resultText("copied"), systemImage: copyFeedback == nil ? "doc.on.doc" : "checkmark")
+        }
+        .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("import.copyErrors")
+        .task(id: copyFeedback) {
+            guard copyFeedback != nil else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            copyFeedback = nil
+        }
+    }
+
+    /// 选密钥的一行：拖进来或按按钮，选好后写文件名
+    private var keyPicker: some View {
+        let shape = RoundedRectangle(cornerRadius: LauncherTheme.Radius.card)
+        return HStack(spacing: LauncherTheme.Space.medium) {
+            Image(systemName: "key").font(.system(size: LauncherTheme.IconSize.status)).foregroundStyle(targeted ? LauncherTheme.Colors.text : LauncherTheme.Colors.secondary)
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.info) {
+                Text(keyFile?.lastPathComponent ?? common("keys.drop")).font(LauncherTheme.TypeStyle.section).lineLimit(1).truncationMode(.middle)
+                Text(keyFile.map(folder) ?? loc.t("s2arm.import.keysFirst")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary)
+                    .lineLimit(keyFile == nil ? 2 : 1).truncationMode(.middle)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button(keyFile == nil ? common("keys.browse") : loc.t("s2arm.keys.change")) {
+                accept(pick(title: common("keys.browse"), folders: false))
+            }
+            .controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.cream)).controllerID("import.keys.browse").disabled(model.busy)
+        }
+        .padding(.leading, LauncherTheme.Space.large).padding(.trailing, LauncherTheme.Space.small).padding(.vertical, LauncherTheme.Space.small)
+        .background(targeted ? LauncherTheme.Colors.hover : LauncherTheme.Colors.card, in: shape)
+        .overlay(shape.strokeBorder(targeted ? LauncherTheme.Colors.focus : LauncherTheme.Colors.borderStrong, style: StrokeStyle(lineWidth: targeted ? 1.5 : 1, dash: [7, 5])))
+        .onDrop(of: [UTType.fileURL], isTargeted: $targeted) { providers in
+            LauncherView.fileURLs(providers) { accept($0) }
+            return true
         }
     }
 
@@ -129,6 +163,7 @@ struct ImportSheet: View {
             guard let keyFile else { return loc.t("s2arm.env.keys.done") }
             return keyFile.lastPathComponent + " · " + folder(keyFile)
         }
+        if nothingChecked { return counted(model.importChecks.count == 1 ? "s2arm.import.pickedOne" : "s2arm.import.pickedMany", model.importChecks.count) }
         let count = model.importedSourceCount
         return resultText(count == 0 ? "none" : count == 1 ? "one" : "many", count: count)
     }
@@ -163,18 +198,18 @@ struct ImportSheet: View {
                     .accessibilityIdentifier("import.notice")
             }
             Spacer(minLength: 0)
-            if !checking, page == .results, !forKeys {   // 读得了的已经收进游戏库，没有东西可以取消
+            if !checking, page == .results, !forKeys, !needsKeys {   // 读得了的已经收进游戏库，没有东西可以取消
                 Button(loc.t("free.done")) { model.finishImport() }
                     .controllerButtonStyle(LauncherPrimaryButtonStyle()).controllerID("import.done").controllerShortcut(.rightTrigger, .back)
                     .keyboardShortcut(.defaultAction)
             } else {
-                Button(common("cancel")) { cancel() }
+                Button(needsKeys ? loc.t("update.later") : common("cancel")) { cancel() }
                     .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerShortcut(.back)
                     .disabled(job?.phase == .stopping)
-                if !checking, forKeys || page == .keys {
-                    Button(loc.t("s2arm.welcome.keysAction")) { if page == .results { model.finishImport() } else { importKey() } }
+                if !checking, forKeys || needsKeys || page == .keys {
+                    Button(loc.t("s2arm.welcome.keysAction")) { if page == .results, !needsKeys { model.finishImport() } else { importKey() } }
                         .controllerButtonStyle(LauncherPrimaryButtonStyle()).controllerID("import.keys.submit").controllerShortcut(.rightTrigger)
-                        .keyboardShortcut(.defaultAction).disabled(page == .results ? nothingReadable : keyFile == nil || model.busy)
+                        .keyboardShortcut(.defaultAction).disabled(page == .results && !needsKeys ? nothingReadable : keyFile == nil || model.busy)
                 }
             }
         }
@@ -182,6 +217,11 @@ struct ImportSheet: View {
 
     private var notice: (text: String, color: Color)? {
         guard job == nil else { return nil }
+        if needsKeys {
+            if let text = dropHint ?? failure.map({ loc.backend($0) }) { return (text, LauncherPalette.danger) }
+            let count = model.pendingImport.count
+            return (counted(count == 1 ? "s2arm.import.keysMissingOne" : "s2arm.import.keysMissingMany", count), LauncherPalette.warning)
+        }
         if page == .results { return (resultNotice, model.importBatchFailure == nil ? LauncherPalette.warning : LauncherPalette.danger) }
         return page == .keys ? dropHint.map { ($0, LauncherPalette.danger) } : nil
     }
@@ -297,6 +337,7 @@ struct ImportSheet: View {
     }
 
     private func accept(_ urls: [URL]) {
+        guard !(needsKeys && urls.isEmpty) else { return }
         dropHint = urls.isEmpty ? common("dropUnreadable") : model.busy ? common("dropBusy") : nil
         guard dropHint == nil else { return }
         if page == .selection { model.importGames(urls, partialResults: true) } else { keyFile = urls[0] }
@@ -319,6 +360,7 @@ struct ImportSheet: View {
     private func cancel() {
         if job != nil { model.stop(); return }
         dropHint = nil
+        if needsKeys { model.finishImport(); return }   // 「稍后」：缺密钥的留着
         model.cancelImport()
     }
 }

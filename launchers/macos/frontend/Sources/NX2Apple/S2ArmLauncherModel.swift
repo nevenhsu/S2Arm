@@ -1021,15 +1021,7 @@ public final class S2ArmLauncherModel: ObservableObject {
                     try Task.checkCancellation()
                     let waiting = self.pendingSources.filter { $0.status == .unprocessed }.map { URL(fileURLWithPath: $0.path) }
                     self.pendingImport = waiting.isEmpty ? urls : waiting
-                    if self.pendingSources.contains(where: { $0.status == .failed }) { return nil }   // 有问题的先给玩家看，按「完成」再接着放密钥
-                    self.importSources = []   // 这几款的结果看完了；放密钥之后的检查另算
-                    if forWelcome && !self.showKeys {
-                        // The welcome flow shows the selection and offers its existing keys step.
-                        self.showAddGames = false
-                        self.importPage = nil
-                    } else {
-                        self.importPage = .keys
-                    }
+                    self.importPage = self.showKeys ? .keys : .results   // 添加游戏：同一个弹窗里标出缺密钥的几款，当场选密钥
                     return nil
                 }
                 if let imports = failure.outcome.result["imports"] as? [[String: Any]], !imports.isEmpty {
@@ -1091,7 +1083,10 @@ public final class S2ArmLauncherModel: ObservableObject {
     }
 
     func retryImport() {
-        submitImport(pendingImportURLs, partialResults: true)
+        guard !busy else { return }
+        let urls = pendingImportURLs
+        pendingImport = []
+        submitImport(urls, partialResults: true)
     }
 
     /// 「换密钥」：有问题的几款等新密钥，已经收进游戏库的不再读
@@ -1101,15 +1096,13 @@ public final class S2ArmLauncherModel: ObservableObject {
         importPage = .keys
     }
 
-    /// 结果看完了：有问题的不要了，读得了的已经在游戏库里
+    /// 结果看完了（「完成」「稍后」）：有问题的不要了，读得了的已经在游戏库里；缺密钥的留着，之后放好密钥自动接着检查
     func finishImport() {
         guard !busy else { return }
-        let waiting = pendingImport   // 添加游戏时还没有密钥的几款
+        let waiting = pendingImport
         closeImport()
         clearInlineFailure()
-        guard !waiting.isEmpty else { return }
         pendingImport = waiting
-        if !showsWelcome { showKeys = true }   // 欢迎页自己有放密钥那一步
     }
 
     private func updateImportChecks(_ event: EngineEvent) {
@@ -2330,7 +2323,7 @@ public final class S2ArmLauncherModel: ObservableObject {
         }
         if state == .cancelled, session.kind == .importGames, importFromKeys, showKeys || showAddGames {   // 检查到一半取消：没读完的接着等密钥
             pendingImport = importChecks.filter { $0.state != .ready }.map { URL(fileURLWithPath: $0.path) }
-            importPage = .keys
+            importPage = showKeys ? .keys : .results
         }
         if state == .completed && session.kind == .importGames && importUsesResults &&
             pendingImport.isEmpty && pendingSources.isEmpty && importNoBase.isEmpty {

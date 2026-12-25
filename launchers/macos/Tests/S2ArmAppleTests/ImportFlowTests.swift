@@ -112,6 +112,7 @@ import S2ArmAppleAdapter
         model.importGames([game], partialResults: true)
         XCTAssertFalse(ImportSheet(model: model, kind: .games).checking, "没有密钥：不显示「正在检查」")
         await waitForImport()
+        model.finishImport()   // 「稍后」
         XCTAssertEqual(model.pendingImport, [game])
         XCTAssertNil(model.inlineFailure, "缺密钥不算失败")
         runner.response = { _ in ("succeeded", ["sources": [self.row("a", game, "imported")]]) }
@@ -121,6 +122,27 @@ import S2ArmAppleAdapter
         XCTAssertEqual(runner.imports.map { $0["paths"] as? [String] }, [[game.path], [game.path]])
         XCTAssertTrue(model.pendingImport.isEmpty)
         XCTAssertFalse(model.showKeys)
+    }
+
+    /// 缺密钥：留在「添加游戏」弹窗里选密钥，只接着检查缺的几款；都读得了就关掉
+    func testKeysAreChosenInTheAddGamesSheet() async {
+        let folder = URL(fileURLWithPath: "/extracted"), game = URL(fileURLWithPath: "/first.nsp")
+        runner.response = { _ in ("keys_missing", ["sources": [self.row("f", folder, "imported", needsKeys: false), self.row("a", game, "unprocessed")]]) }
+        model.importGames([folder, game], partialResults: true)
+        await waitForImport()
+        XCTAssertTrue(model.showAddGames)
+        XCTAssertFalse(model.showKeys, "不另开放密钥弹窗")
+        XCTAssertTrue(ImportSheet(model: model, kind: .games).needsKeys)
+        for status in ["failed", "imported"] {
+            runner.response = { _ in ("succeeded", ["sources": [self.row("a", game, status)]]) }
+            if status == "failed" { model.importKeys(URL(fileURLWithPath: "/fixture.keys")) } else { model.retryImport() }
+            XCTAssertTrue(status == "imported" || ImportSheet(model: model, kind: .games).checking)
+            await waitForImport()
+            XCTAssertEqual(runner.imports.last?["paths"] as? [String], [game.path])
+            XCTAssertFalse(ImportSheet(model: model, kind: .games).needsKeys)
+            XCTAssertEqual(model.showAddGames, status == "failed", "有问题的留在弹窗里，都读得了就关掉")
+        }
+        XCTAssertTrue(model.pendingImport.isEmpty)
     }
 
     /// 混着添加、还没有密钥：不用密钥的先进游戏库，要密钥的等着；放好密钥只送等着的几款
@@ -133,11 +155,10 @@ import S2ArmAppleAdapter
             model.importGames([folder, game], partialResults: true)
             await waitForImport()
             XCTAssertEqual(model.pendingImport, [game])
-            if folderFails {
-                XCTAssertEqual(ImportSheet(model: model, kind: .games).page, .results, "有问题的先给玩家看")
-                model.finishImport()   // 「完成」
-                XCTAssertEqual(model.pendingImport, [game], "等密钥的不丢")
-            }
+            XCTAssertTrue(ImportSheet(model: model, kind: .games).needsKeys)
+            model.finishImport()   // 「稍后」
+            XCTAssertFalse(model.showAddGames)
+            XCTAssertEqual(model.pendingImport, [game], "等密钥的不丢")
             runner.response = { _ in ("succeeded", ["sources": [self.row("a", game, "failed")]]) }
             model.importKeys(URL(fileURLWithPath: "/fixture.keys"))
             await waitForImport()
@@ -170,6 +191,7 @@ import S2ArmAppleAdapter
         runner.response = { _ in ("keys_missing", ["sources": [self.row("a", a, "unprocessed"), self.row("b", b, "unprocessed")]]) }
         model.importGames([a, b], partialResults: true)
         await waitForImport()
+        model.finishImport()
         for (second, blocked) in [("failed", true), ("imported", false)] {
             runner.response = { _ in ("succeeded", ["sources": [self.row("a", a, "failed"), self.row("b", b, second)]]) }
             model.importKeys(URL(fileURLWithPath: "/fixture.keys"))
@@ -218,6 +240,8 @@ import S2ArmAppleAdapter
         runner.response = { _ in ("keys_missing", ["sources": [self.row("child", child, "unprocessed")]]) }
         model.importGames([folder], partialResults: true)
         await waitForImport()
+        XCTAssertTrue(ImportSheet(model: model, kind: .games).needsKeys)
+        model.finishImport()   // 「稍后」：回欢迎页，放密钥那一步接着用
         XCTAssertFalse(model.showAddGames)
         XCTAssertFalse(model.showKeys)
         XCTAssertEqual(model.pendingImport, [child])

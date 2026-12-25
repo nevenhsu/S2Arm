@@ -441,7 +441,12 @@ import SaveSync
         }
         m.importFromKeys = false; m.pendingImport = [key]   // 还没有密钥：不用密钥的检查完了，要密钥的等着
         m.importSources = ImportSource.rows(in: ["sources": try sources(3) { $0 == 0 ? ("failed", "content_invalid") : $0 == 1 ? ("imported", nil) : ("unprocessed", nil) }])
-        try await show("R07-X12-games-waiting-keys", fixture) { AnyView(ImportSheet(model: m, kind: .games)) }
+        try await show("R07-X12-games-problem-and-keys", fixture) { AnyView(ImportSheet(model: m, kind: .games)) }
+        for (name, count, file) in [("R07-X12-games-keys", 3, nil), ("R07-X12-games-keys-picked", 3, key), ("R07-X13-games-all-need-keys", 0, nil)] as [(String, Int, URL?)] {
+            m.pendingImport = [key, key.appendingPathExtension("nsp")]
+            m.importSources = ImportSource.rows(in: ["sources": try sources(count == 0 ? 2 : count) { $0 == 2 ? ("imported", nil) : ("unprocessed", nil) }])
+            try await show(name, fixture) { AnyView(ImportSheet(model: m, kind: .games, keyFile: file)) }
+        }
         m.pendingImport = []
         m.importFromKeys = true; m.keysRejected = true
         m.importSources = ImportSource.rows(in: ["sources": try sources(1) { _ in ("failed", "keys_outdated") }])
