@@ -196,7 +196,7 @@ struct LauncherView: View {
         // 换游戏库撞上认得出的风险（云盘同步目录 / 有别的文件的文件夹，S2ArmLauncherModel.libraryConfirmCodes）：讲清后果，玩家选「仍然继续」带上对应参数重来（v0.3.1）
         .alert(loc.t(libraryConfirmKey + ".title"), isPresented: Binding(get: { model.libraryConfirm != nil }, set: { if !$0 { model.libraryConfirm = nil } })) {
             Button(txt("install.drop_confirm")) { if let c = model.libraryConfirm { model.libraryConfirm = nil; model.changeLibrary(to: c.url, move: c.move, accept: c.accept) } }
-            Button(txt("phone.drop.cancel"), role: .cancel) { model.libraryConfirm = nil }
+            Button(txt("phone.drop.cancel"), role: .cancel) { model.declineLibraryConfirm() }
         } message: { Text(loc.t(libraryConfirmKey + ".body")) }
         .sheet(isPresented: $model.showAddGames) { ImportSheet(model: model, kind: .games).environmentObject(loc) }
         // 打开时最多一个更新弹窗（有新版 / 这版更新了什么），只给最新一期；关掉（含 Esc）= 这一版不再弹

@@ -893,6 +893,13 @@ public final class S2ArmLauncherModel: ObservableObject {
         }
     }
 
+    /// 换库确认里按「取消」：什么都没换，不算失败，收起那张没完成的作业页、回到设置
+    func declineLibraryConfirm() {
+        libraryConfirm = nil
+        if let session, session.kind == .setupLibrary, isFinished(session) { self.session = nil }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.showEnvironment = true }   // 等提示框收完
+    }
+
     // ---- free space ----
 
     /// 读这款的占用（spaceSurvey）。换了一款先清掉上一款的。
