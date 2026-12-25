@@ -314,7 +314,10 @@ final class LauncherTooltipBubble: NSView {
         label.maximumNumberOfLines = 6
         label.lineBreakMode = .byWordWrapping
         if let content {
-            let host = NSHostingView(rootView: LauncherTipView(content: content).frame(width: min(content.answers ? 306 : 340, maxWidth - 32)).environment(\.colorScheme, .dark))
+            // 说明有多宽气泡就多宽，长了才在上限折行；一问一答的左右对照固定宽
+            let cap = min(content.answers ? 306 : 340, maxWidth - 32)
+            let ideal = content.answers ? cap : ceil(NSHostingView(rootView: LauncherTipView(content: content).fixedSize()).fittingSize.width)
+            let host = NSHostingView(rootView: LauncherTipView(content: content).frame(width: min(ideal, cap)).environment(\.colorScheme, .dark))
             let inner = host.fittingSize
             super.init(frame: CGRect(x: 0, y: 0, width: ceil(inner.width) + 32, height: ceil(inner.height) + 32 + 7))
             self.host = host; addGlass(); addSubview(host); layoutLabel()

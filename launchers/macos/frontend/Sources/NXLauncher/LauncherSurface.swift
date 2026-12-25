@@ -118,10 +118,10 @@ private struct LauncherPadSheen: View {
 }
 
 package extension View {
-    /// 鼠标指到时的边：一段亮、其余渐渐透明的渐层，淡入淡出，`spins` 时沿着边慢慢绕。`outset`：奶油底按钮画在外面一圈（贴边看不见）
-    func launcherHoverEdge<S: InsettableShape>(_ shape: S, on: Bool, outset: CGFloat = 0, spins: Bool = true) -> some View {
+    /// 鼠标指到时的边：一段亮、其余渐渐透明的渐层，淡入淡出，沿着边慢慢绕。`outset`：奶油底按钮画在外面一圈（贴边看不见）
+    func launcherHoverEdge<S: InsettableShape>(_ shape: S, on: Bool, outset: CGFloat = 0) -> some View {
         overlay {
-            ZStack { if on { LauncherHoverEdge(shape: shape.inset(by: -outset), spins: spins).transition(.opacity) } }
+            ZStack { if on { LauncherHoverEdge(shape: shape.inset(by: -outset)).transition(.opacity) } }
                 .animation(.easeOut(duration: on ? 0.28 : 0.45), value: on)
                 .allowsHitTesting(false).accessibilityHidden(true)
         }
@@ -130,10 +130,9 @@ package extension View {
 
 private struct LauncherHoverEdge<S: InsettableShape>: View {
     let shape: S
-    let spins: Bool
     @State private var start = CACurrentMediaTime()   // 从左上角亮起
     var body: some View {
-        LauncherEdgeLight(image: LauncherEdgeLight.hover, start: spins ? start : nil).mask { shape.strokeBorder(lineWidth: LauncherTheme.Focus.hoverWidth) }
+        LauncherEdgeLight(image: LauncherEdgeLight.hover, start: start).mask { shape.strokeBorder(lineWidth: LauncherTheme.Focus.hoverWidth) }
     }
 }
 
@@ -141,7 +140,7 @@ private struct LauncherHoverEdge<S: InsettableShape>: View {
 /// 直接拿 `AngularGradient` 描边的话，每转一格整圈都由处理器重算，光这一项就占掉动画四分之一的时间
 private struct LauncherEdgeLight: View {
     let image: CGImage?
-    let start: Double?   // 从哪个时刻开始绕；nil 不绕
+    let start: Double   // 从哪个时刻开始绕
     @MainActor static let hover = make(LauncherTheme.Colors.focus, [(1, 0), (0.42, 0.22), (0.04, 0.42), (0.04, 0.62), (0.42, 0.82), (1, 1)])
     @MainActor static let focus = make(LauncherPalette.cream, [(0.92, 0), (0.64, 0.2), (0.42, 0.4), (0.42, 0.62), (0.64, 0.82), (0.92, 1)])
     /// 光晕只有亮点两侧一小段，往两边收到没有
@@ -360,8 +359,6 @@ private struct LauncherHighlight: ViewModifier {
     let interactive: Bool
     let radius: CGFloat
     var rest: Color = .clear
-    /// 整行很宽，亮边绕起来太抢眼：只有按钮大小的控件才转
-    var spins = false
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
     func body(content: Content) -> some View {
@@ -369,7 +366,7 @@ private struct LauncherHighlight: ViewModifier {
         let hot = hovered && interactive && enabled
         content
             .background(selected ? LauncherTheme.Colors.active : hot ? LauncherTheme.Colors.hover : rest, in: shape)
-            .launcherHoverEdge(shape, on: hot, spins: spins)
+            .launcherHoverEdge(shape, on: hot)
             .contentShape(shape)
             .onHover { hovered = $0 }
             .animation(.easeOut(duration: 0.12), value: hovered)
@@ -396,7 +393,7 @@ package extension View {
 
     /// 下拉、按键格这类自己画底的控件：指到时和按钮一样浮出亮边
     func launcherControlHover() -> some View {
-        modifier(LauncherHighlight(selected: false, interactive: true, radius: LauncherTheme.Metrics.controlRadius, spins: true))
+        modifier(LauncherHighlight(selected: false, interactive: true, radius: LauncherTheme.Metrics.controlRadius))
     }
 
     /// 并排的几个选项（安装方式、出包平台）：一层淡底，没有框；指到和选中的样子和列表行一样

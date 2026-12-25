@@ -381,7 +381,7 @@ import S2ArmAppleAdapter
             }
             navigation.focus("settings.tab.iphone"); navigation.handle(.confirm)
             try await settled(window, fixture.navigation, fixture.model.gamepad)
-            navigation.focus("export.sign.mode")
+            navigation.focus("export.sign.appleId")
             for step in 0..<14 {
                 navigation.handle(.scrollDown)
                 try await Task.sleep(for: .milliseconds(25))
@@ -1843,7 +1843,7 @@ import S2ArmAppleAdapter
                 let (host, window) = try await render(page, fixture: fixture, language: language)
                 defer { window.close() }
                 let controls = fixture.navigation.controlTargets(in: window)
-                let identity = try XCTUnwrap(controls.first { $0.id == "export.sign.mode" })
+                let identity = try XCTUnwrap(controls.first { $0.id == "export.sign.importCert" })
                 XCTAssertFalse(controls.contains { $0.id.hasPrefix("env.installMode.") }, "导出不再是设置中的装法选项")
                 let rightEdge = window.convertToScreen(host.bounds).maxX - 32   // 平铺的行：内容右缘就是页面右缘
                 let delta = rightEdge - identity.frame.maxX
@@ -2767,7 +2767,7 @@ import S2ArmAppleAdapter
             defer { fixture.navigation.detach(); window.close() }
             let expected: [(tab: String, controls: [String])] = [
                 ("settings.tab.general", ["settings.language", "settings.library.open", "settings.keys.import"]),
-                ("settings.tab.iphone", ["export.sign.mode", "env.cloud.sync"]),
+                ("settings.tab.iphone", ["export.sign.appleId", "export.sign.devCert", "export.sign.none", "env.cloud.sync"]),
                 ("settings.tab.environment", ["settings.tab.environment"]),
                 ("settings.tab.updates", ["settings.updates.check", "env.aiControl"]),
             ]

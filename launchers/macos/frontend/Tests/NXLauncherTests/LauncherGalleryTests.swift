@@ -615,6 +615,9 @@ import SaveSync
         fixture.runner.overrides["devCert"] = ["imported": true, "active": true, "cert": Self.cert]
         try m.provider.settings.setCloudSavesFolder(NSHomeDirectory() + "/Library/Mobile Documents/com~apple~CloudDocs/Saves/Shared between devices/S2Arm")
         try await settings("R05-03-iphone-cert", "iphone")
+        try await show("R05-X15-cert-details", fixture) { AnyView(DevCertDetailsSheet(model: m)) }
+        fixture.runner.overrides["installMode"] = ["mode": "device", "signChoice": "external", "signMode": "appleId"]
+        try await settings("R05-X16-iphone-selfsign", "iphone")
         try m.provider.settings.setCloudSavesFolder(nil)
         fixture.runner.preflightChecks = [
             ["id": "macos", "name": "macOS", "ok": true, "requiredFor": ["prepare", "launch", "ipa"]], ["id": "apple_silicon", "name": "Apple Silicon", "ok": true, "requiredFor": ["prepare", "launch", "ipa"]],

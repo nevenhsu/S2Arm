@@ -1,7 +1,6 @@
 // S2Arm（不是上游文件）：0.6.0 Mac「用 Apple ID 签名」登录面板（作业层 pack/jobs/apple_login.py，模型 S2ArmLauncherModel+AppleLogin.swift）。
 //   一个面板走到底：邮箱 + 密码 →（要两步验证时）同一面板里填 6 位验证码，能改短信就给「改用短信接收」，「没收到？再发一次」= 停掉这次重起 →
 //   成功写「已登录：账号（团队 名）」；失败写原因和下一步（作业层 RECOVERY）。不拦、不加确认：免费号这里不新建证书，签名时的确认照旧在装机流程里。
-//   AppleIdRow：设置「签名身份」下面一行，没登录给「登录 Apple ID」，登录了写账号并给「换一个 Apple ID」。
 import AppKit
 import SwiftUI
 import NXCore
@@ -165,25 +164,6 @@ struct AppleLoginSheet: View {
     private func submit(_ text: String) {
         let value = text == "sms" ? text : text.filter(\.isNumber)
         codeError = model.submitAppleLoginCode(value)
-    }
-}
-
-/// 设置「签名身份」下面一行（不用自己的开发者证书时）：没登录 → 「登录 Apple ID」；登录了 → 账号 + 「换一个 Apple ID」
-struct AppleIdRow: View {
-    @ObservedObject var model: S2ArmLauncherModel
-    @EnvironmentObject var loc: Localizer
-    let host: String
-
-    var body: some View {
-        HStack(spacing: 12) {
-            let signedIn = model.appleAccount?.signedIn == true
-            Text(signedIn ? appleAccountLine(loc, model.appleAccount!) : lx(loc, "none"))
-                .font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).launcherWrap()
-                .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("env.appleAccount")
-            Button(lx(loc, signedIn ? "switch" : "open")) { model.openAppleLogin(host: host) }
-                .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("env.appleLogin")
-        }
-        .onAppear { model.refreshAppleAccount() }
     }
 }
 

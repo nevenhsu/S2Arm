@@ -1,5 +1,5 @@
 // S2Arm（不是上游文件）：一键装到 iPhone 的签名身份（v0.3.0；11-15 维护者：导出不再是装法，游戏库「导出自签包」按钮常驻，设置里没有切换）。
-//   InstallModeCard：设置里的一张卡——一键装到 iPhone 用谁签名（Apple ID / 我的开发者证书）。0.6.0 Mac 的 Apple ID 是 S2Arm 自己登录的（AppleIdRow → 登录面板），不看 Xcode。
+//   InstallModeCard：设置里的一张卡——一键装到 iPhone 用谁签名（Apple ID / 我的证书 / 自签，SignChoiceList）。0.6.0 Mac 的 Apple ID 是 S2Arm 自己登录的（登录面板），不看 Xcode。
 //   AppleTVXcodeTeam：Apple TV 用的 Xcode 团队（引导项目 + 手填团队号），放在出包页 Apple TV 那一行下面。
 //   InstallModeLine：出包页一行只读签名身份 + 「更改」（打开设置）。
 //   PhoneUpdateButton：游戏库右上角「更新 iPhone 上的 S2Arm」（壳比本版旧才出现），有要重新出包的款先三选一。
@@ -17,18 +17,10 @@ struct InstallModeCard: View {
     @EnvironmentObject var loc: Localizer
 
     var body: some View {
-        CardGroup(ix(loc, "install.mode.device")) { identity.launcherRow() }
+        CardGroup(ix(loc, "install.mode.device")) { DevCertRow(model: model).launcherRow() }
         .onAppear { model.refreshInstallMode(); model.refreshDevCert() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("env.installMode")
-    }
-
-    /// 一键装时的签名身份：开发者证书一栏照用出包页原来那套（导入 / 换 / 删、体检）；不用证书时登录 Apple ID 在这里（不讲 Xcode）
-    @ViewBuilder private var identity: some View {
-        VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
-            DevCertRow(model: model, title: ix(loc, "install.mode.identity"), appleIdTitle: ix(loc, "export.sign.appleId"), embedded: true)
-            if model.devCert?.active != true { AppleIdRow(model: model, host: "settings") }
-        }
     }
 }
 

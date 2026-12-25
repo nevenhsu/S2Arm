@@ -1,5 +1,5 @@
 // S2Arm（不是上游文件）：出包页「签名方式」一栏 + 导入开发者证书弹窗（v0.2.4，作业层 pack/jobs/devcert.py）。
-//   一栏：Apple ID 签名 / 我的开发者证书 二选一；选了证书，下面列团队、到期、包名、设备列表核对，问题黄字（不挡）、根本签不了红字。
+//   一栏（SignChoiceList，设置和导出确认页共用）：Apple ID / 我的证书 / 自签 三选一；团队、到期、包名、设备列表在「详情」子弹窗，问题黄字（不挡）、根本签不了红字。
 //   弹窗：拖进或选 .p12 与 .mobileprovision，输密码，点导入；失败原因留在弹窗里，成了自动关。
 //   选证书窗（#487）：一台设备第一次连上、几张证书里没给它选过时，问这台用哪张；也可当场导入一张新的给它。
 //   描述文件缺权限（分发证书的 devcert_distribution 拒导入；只缺内核两项的 devcert_entitlements 照常导入）：逐条列缺项，同一页直接给
@@ -14,61 +14,175 @@ import S2ArmAppleAdapter
 
 private func sx(_ loc: Localizer, _ id: String) -> String { BackendText.launcherText("export.sign." + id, language: loc.lang.sharedCode) }
 
+/// 签名方式三选一（Apple ID / 我的证书 / 自签）：设置和导出确认页共用。每种一行，账号、证书的状态和按钮就在自己那一行；
+///   证书没导入时点这一项直接开始导入，导好才算选上。证书的明细在「详情」子弹窗里，有问题在这里直接写出来
+struct SignChoiceList: View {
+    @ObservedObject var model: S2ArmLauncherModel
+    @EnvironmentObject var loc: Localizer
+    /// appleId / devCert / none
+    let selection: String
+    /// 控件号开头；也是登录面板挂在哪一层
+    let id: String, host: String
+    /// 这次要装到设备：选了 Apple ID 却没登录，用黄字说
+    var installing = false
+    let choose: (String) -> Void
+    private enum Panel: String, Identifiable { case importing, details; var id: String { rawValue } }
+    @State private var panel: Panel?
+    /// 弹窗里点了「改用 Apple ID 登录」：等弹窗收起再开登录面板（同一层同一时刻只能弹一个）
+    @State private var loginAfter = false
+    @State private var importedBefore = false
+
+    private func t(_ key: String) -> String { BackendText.launcherText(key, language: loc.lang.sharedCode) }
+
+    var body: some View {
+        let signedIn = model.appleAccount?.signedIn == true, imported = model.devCert?.imported == true
+        VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
+            option("appleId", "Apple ID", note: accountNote, color: installing && selection == "appleId" && !signedIn ? LauncherPalette.warning : nil) {
+                button(signedIn ? "switch" : "login") { model.openAppleLogin(host: host) }
+            }
+            option("devCert", loc.t("s2arm.sign.cert"), note: certNote.text, color: certNote.color) {
+                if imported { button("details") { open(.details) } } else { button("importCert") { startImport() } }
+            }
+            option("none", loc.t("exportsheet.sign.none.title"), note: loc.t(selection == "none" ? "s2arm.sign.externalNote" : "exportsheet.sign.none.note")) { EmptyView() }
+        }
+        .sheet(item: $panel, onDismiss: closed) { p in
+            Group {
+                switch p {
+                case .importing: DevCertSheet(model: model, onAppleLogin: { loginAfter = true })
+                case .details: DevCertDetailsSheet(model: model, onAppleLogin: { loginAfter = true })
+                }
+            }
+            .environmentObject(loc)
+        }
+        .onChange(of: panel) { model.showDevCertImport = $0 != nil }
+    }
+
+    private func startImport() { open(.importing) }
+    private func open(_ p: Panel) { importedBefore = model.devCert?.imported == true; panel = p }
+
+    private func closed() {
+        if loginAfter { loginAfter = false; choose("appleId"); model.openAppleLogin(host: host); return }
+        let imported = model.devCert?.imported == true
+        if !importedBefore, imported, selection != "devCert" { choose("devCert") }   // 刚导好：选上它
+        if !imported, selection == "devCert" { choose("appleId") }                   // 证书删光了
+    }
+
+    private var accountNote: String {
+        guard let a = model.appleAccount, a.signedIn else { return installing && selection == "appleId" ? t("exportsheet.sign.notSignedIn") : loc.t("s2arm.sign.noAccount") }
+        return [a.account, a.teamName.isEmpty ? a.team : a.teamName].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// 证书那一行：签不了写红字，有提醒写黄字，都没有写团队和到期日
+    private var certNote: (text: String, color: Color?) {
+        guard model.devCert?.imported == true, let c = model.devCert?.cert else { return (loc.t("s2arm.sign.noCert"), nil) }
+        if let why = c.blocking.first { return (loc.backend(why), LauncherPalette.danger) }
+        if c.deviceListed == false, !c.allDevices { return (loc.t("s2arm.sign.notThisDevice"), LauncherPalette.warning) }
+        if let why = c.warnings.first { return (loc.backend(why), LauncherPalette.warning) }
+        let until = [c.certExpires, c.profileExpires].filter { !$0.isEmpty }.min() ?? ""   // 先到期的那个
+        return ([c.teamName.isEmpty ? c.teamId : c.teamName, until.isEmpty ? "" : loc.t("s2arm.cert.expires").replacingOccurrences(of: "{0}", with: until)]
+            .filter { !$0.isEmpty }.joined(separator: " · "), nil)
+    }
+
+    private static let labels = ["login", "switch", "importCert", "details"]
+    private func label(_ key: String) -> String { ["login", "importCert"].contains(key) ? t("exportsheet.sign." + key) : loc.t("s2arm.sign." + key) }
+    /// 几颗按钮同宽（取最长的那句），左右边都对齐
+    private func button(_ key: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            ZStack { ForEach(Self.labels, id: \.self) { Text(label($0)).opacity($0 == key ? 1 : 0).accessibilityHidden($0 != key) } }
+        }
+        .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID(id + "." + key).accessibilityLabel(label(key))
+    }
+
+    /// 名字在上，说明在它下面、和名字的字对齐，按钮在右
+    private func option<Action: View>(_ value: String, _ title: String, note: String, color: Color? = nil, @ViewBuilder action: () -> Action) -> some View {
+        HStack(spacing: LauncherTheme.Space.medium) {
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+                LauncherRadioRow(selected: selection == value, action: {
+                    if value == "devCert", model.devCert?.imported != true { startImport() } else if value != selection { choose(value) }
+                }) { Text(title).font(LauncherTheme.TypeStyle.body) }
+                    .controllerID(id + "." + value)
+                Text(note).font(LauncherTheme.TypeStyle.caption).foregroundStyle(color ?? LauncherTheme.Colors.secondary)
+                    .launcherWrap().padding(.leading, 16 + LauncherTheme.Space.small).accessibilityIdentifier(id + "." + value + ".note")
+            }
+            action()
+        }
+    }
+}
+
+/// 设置「一键装到 iPhone」里的签名方式
 struct DevCertRow: View {
     @ObservedObject var model: S2ArmLauncherModel
     @EnvironmentObject var loc: Localizer
-    /// 标题与「不用证书」那一项的叫法：环境检查「装到 iPhone 的方式」里叫「签名身份」「Apple ID 签名」（0.6.0 起 Apple ID 在 S2Arm 里登录，不经 Xcode）
-    var title: String? = nil
-    var appleIdTitle: String? = nil
-    var embedded = false
-    /// 「改用 Apple ID 登录」打开的登录面板挂在哪一层（这一栏在设置里）
-    var loginHost = "settings"
-    @State private var confirmDelete = false
-    @State private var addMode = false
-    /// 几张证书时「删除证书」只删这台在用的那张
-    private var many: Bool { (model.devCert?.certs.count ?? 0) > 1 }
-    /// 导入弹窗里点了「改用 Apple ID 登录」：等弹窗收起再开登录面板（同一层同一时刻只能弹一个）
-    @State private var loginAfterSheet = false
-
-    private var on: Bool { model.devCert?.active == true }
-    /// 选了「我自己用 AltStore / SideStore 签」（自签走查结构 6）
-    private var external: Bool { model.installMode.signChoice == "external" }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: LauncherTheme.Space.section) {
-                if !embedded { LauncherRowIcon("signature") }
-                VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
-                    HStack(spacing: LauncherTheme.Space.info) {
-                        Text(title ?? sx(loc, "title")).font(LauncherTheme.TypeStyle.section)
-                        LauncherInfoTip(text: loc.t("s2arm.env.identity.info"), id: "export.sign.info",
-                                        content: LauncherTipContent(title: title ?? sx(loc, "title"), note: loc.t("s2arm.env.identity.info"))).frame(height: LauncherTheme.IconSize.button)
-                    }
-                    .launcherGroupLine()
-                    Text(loc.t("s2arm.env.identity.detail")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
+        VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+                HStack(spacing: LauncherTheme.Space.info) {
+                    Text(loc.t("s2arm.sign.title")).font(LauncherTheme.TypeStyle.section)
+                    LauncherInfoTip(text: loc.t("s2arm.env.identity.info"), id: "export.sign.info",
+                                    content: LauncherTipContent(title: loc.t("s2arm.sign.title"), note: loc.t("s2arm.env.identity.info"))).frame(height: LauncherTheme.IconSize.button)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                LauncherDropdown(options: [("xcode", appleIdTitle ?? sx(loc, "appleId")), ("certificate", sx(loc, "devcert")), ("external", sx(loc, "external"))],
-                                 selection: external ? "external" : on ? "certificate" : "xcode", label: title ?? sx(loc, "title")) {
-                    model.setSignChoice($0)
-                }
-                .launcherRowControls().controllerID("export.sign.mode")
+                .launcherGroupLine()
+                Text(loc.t("s2arm.env.identity.detail")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
             }
-            if on && !external, let cert = model.devCert?.cert { details(cert) }
-            if external { Text(loc.t("s2arm.sign.externalNote")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap() }
+            SignChoiceList(model: model, selection: selection, id: "export.sign", host: "settings") {
+                model.setSignChoice($0 == "devCert" ? "certificate" : $0 == "none" ? "external" : "apple")
+            }
         }
-        .onAppear { model.refreshDevCert(); model.refreshInstallMode(silent: true) }
+        .onAppear { model.refreshDevCert(); model.refreshInstallMode(silent: true); model.refreshAppleAccount() }
         .onChange(of: model.selectedDevice?["udid"] as? String) { _ in model.refreshDevCert() }
-        .sheet(isPresented: $model.showDevCertImport, onDismiss: {
-            addMode = false
-            if loginAfterSheet { loginAfterSheet = false; model.switchToAppleIdLogin(host: loginHost) }
-        }) {
-            DevCertSheet(model: model, add: addMode, onAppleLogin: { loginAfterSheet = true }).environmentObject(loc)
+    }
+
+    private var selection: String { model.installMode.signChoice == "external" ? "none" : model.devCert?.active == true ? "devCert" : "appleId" }
+}
+
+/// 「我的证书」详情：团队、包名、到期、设备，换 / 加 / 删都在这里
+struct DevCertDetailsSheet: View {
+    @ObservedObject var model: S2ArmLauncherModel
+    var onAppleLogin: () -> Void = {}
+    @EnvironmentObject var loc: Localizer
+    @Environment(\.dismiss) private var dismiss
+    private enum Panel: Identifiable {
+        case add, replace, choose(DevCertChoice)
+        var id: String { switch self { case .add: "add"; case .replace: "replace"; case .choose(let c): c.id } }
+    }
+    @State private var panel: Panel?
+    @State private var confirmDelete = false
+    @State private var loginAfter = false
+    /// 几张证书时「删除证书」只删这台在用的那张
+    private var many: Bool { (model.devCert?.certs.count ?? 0) > 1 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            LauncherSheetHeading(loc.t("s2arm.sign.cert")).launcherSheetHeader()
+            LauncherSheetScroll { if let cert = model.devCert?.cert { details(cert) } }
+            LauncherSheetFooter {
+                // 这台还没选证书（几张里挑不出）：上面显示的是缺省那张，不在这里换 / 删它，免得动到别的设备在用的
+                if model.devCert?.needsChoice != true {
+                    Button(sx(loc, "delete")) { confirmDelete = true }.controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.danger))
+                        .controllerID("export.sign.delete")
+                }
+                Spacer()
+                Button(loc.t("action.close")) { dismiss() }.controllerButtonStyle(LauncherSecondaryButtonStyle())
+                    .keyboardShortcut(.cancelAction).controllerShortcut(.back).controllerID("export.sign.close")
+            }
+        }
+        .launcherSheet(.form, height: nil)
+        .sheet(item: $panel, onDismiss: { if loginAfter { loginAfter = false; onAppleLogin(); dismiss() } }) { p in
+            Group {
+                switch p {
+                case .add: DevCertSheet(model: model, add: true, onAppleLogin: { loginAfter = true })
+                case .replace: DevCertSheet(model: model, onAppleLogin: { loginAfter = true })
+                case .choose(let choice): DevCertChooseSheet(model: model, choice: choice, close: { panel = nil })
+                }
+            }
+            .environmentObject(loc)
         }
         .alert(sx(loc, many ? "deleteOneConfirm" : "deleteConfirm"), isPresented: $confirmDelete) {
             Button(sx(loc, "delete"), role: .destructive) { model.deleteDevCert(entry: many ? model.devCert?.cert?.entry : nil) }
             Button(sx(loc, "sheet.cancel"), role: .cancel) {}
         }
+        .onChange(of: model.devCert?.imported) { if $0 != true { dismiss() } }   // 删光了：没有东西可看
     }
 
     private func details(_ c: DevCertInfo) -> some View {
@@ -88,32 +202,28 @@ struct DevCertRow: View {
                 Label(loc.backend(t), systemImage: "exclamationmark.triangle").font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.warning).launcherWrap()
             }
             if !c.requestText.isEmpty || c.distribution {
-                DevCertFixActions(request: c.requestText, idPrefix: "export.sign") { model.switchToAppleIdLogin(host: loginHost) }
+                DevCertFixActions(request: c.requestText, idPrefix: "export.sign") { onAppleLogin(); dismiss() }
             }
             certActions
         }
-        .padding(.top, LauncherTheme.Space.small)
         .accessibilityIdentifier("export.sign.details")
     }
 
     private var certActions: some View {
-            HStack(spacing: 8) {
-                if (model.devCert?.certs.count ?? 0) > 1 || model.selectedDevice?["udid"] as? String != nil {
-                    Button(sx(loc, "change")) { model.openDevCertChoice() }.controllerButtonStyle(LauncherSecondaryButtonStyle())
-                        .accessibilityIdentifier("export.sign.change")
-                        .disabled(model.selectedDevice?["udid"] as? String == nil)
-                }
-                Button(sx(loc, "add")) { addMode = true; model.showDevCertImport = true }.controllerButtonStyle(LauncherSecondaryButtonStyle())
-                    .accessibilityIdentifier("export.sign.add")
-                // 这台还没选证书（几张里挑不出）：上面显示的是缺省那张，不在这里换 / 删它，免得动到别的设备在用的
-                if model.devCert?.needsChoice != true {
-                    Button(sx(loc, "replace")) { addMode = false; model.showDevCertImport = true }.controllerButtonStyle(LauncherSecondaryButtonStyle())
-                        .accessibilityIdentifier("export.sign.replace")
-                    Spacer(minLength: LauncherTheme.Space.small)
-                    Button(sx(loc, "delete")) { confirmDelete = true }.controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.danger))   // 离前两颗远一点，免得误按
-                        .accessibilityIdentifier("export.sign.delete")
-                }
+        HStack(spacing: LauncherTheme.Space.small) {
+            if many || model.selectedDevice?["udid"] as? String != nil {
+                Button(sx(loc, "change")) { chooseForDevice() }.controllerButtonStyle(LauncherSecondaryButtonStyle())
+                    .controllerID("export.sign.change").disabled(model.selectedDevice?["udid"] as? String == nil)
             }
+            Button(sx(loc, "add")) { panel = .add }.controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("export.sign.add")
+            if model.devCert?.needsChoice != true {
+                Button(sx(loc, "replace")) { panel = .replace }.controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("export.sign.replace")
+            }
+        }
+    }
+
+    private func chooseForDevice() {
+        Task { if let choice = await model.devCertChoiceForSelected() { panel = .choose(choice) } }
     }
 
     private func devices(_ c: DevCertInfo) -> String {
@@ -148,6 +258,8 @@ struct DevCertSheet: View {
     @State private var failureCode: String?
     @State private var failureRequest = ""
     @State private var adopted: String?
+    /// 文件正拖在哪一格上面
+    @State private var dropping: String?
 
     var body: some View {
         // 标题、按钮固定，中间可滚：外窗口矮（设置页约 560 pt）时弹窗被压到约 420 pt，原先整列居中被裁、标题和按钮都看不到
@@ -234,8 +346,8 @@ struct DevCertSheet: View {
                 .accessibilityIdentifier("export.sign.sheet.choose." + id)
             }
             .padding(12)
-            .launcherTile()   // 能把文件拖进来，所以看得出一块
-            .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            .launcherTile(selected: dropping == id, interactive: false)   // 能把文件拖进来，所以看得出一块；它不是按钮，指到不亮，拖着文件到上面才亮
+            .onDrop(of: [.fileURL], isTargeted: Binding(get: { dropping == id }, set: { dropping = $0 ? id : dropping == id ? nil : dropping })) { providers in
                 guard let item = providers.first else { return false }
                 _ = item.loadObject(ofClass: URL.self) { url, _ in
                     guard let url, types.contains(url.pathExtension.lowercased()) else { return }
@@ -254,6 +366,8 @@ struct DevCertSheet: View {
 struct DevCertChooseSheet: View {
     @ObservedObject var model: S2ArmLauncherModel
     let choice: DevCertChoice
+    /// 从证书详情里打开时由那一层收起；缺省是首页自动弹的那个
+    var close: (() -> Void)?
     @EnvironmentObject var loc: Localizer
     @State private var picked: String?
     @State private var working = false
@@ -289,7 +403,7 @@ struct DevCertChooseSheet: View {
             }
             LauncherSheetFooter {
                 Spacer()
-                Button(sx(loc, "choose.later")) { model.devCertChoice = nil }.controllerButtonStyle(LauncherSecondaryButtonStyle())
+                Button(sx(loc, "choose.later")) { finish() }.controllerButtonStyle(LauncherSecondaryButtonStyle())
                     .keyboardShortcut(.cancelAction).controllerShortcut(.back)
                 Button(sx(loc, "choose.use")) { if current?.deviceListed == false { confirmUnlisted = true } else { use() } }
                     .controllerButtonStyle(LauncherPrimaryButtonStyle()).keyboardShortcut(.defaultAction).controllerShortcut(.rightTrigger)
@@ -299,7 +413,7 @@ struct DevCertChooseSheet: View {
         }
         .launcherSheet(.compact, height: 233 + CGFloat(max(1, certs.count)) * 68 + (differs ? 58 : 0) + (failure == nil ? 0 : 40))   // 几张证书就几行；多到放不下时表单内滚
         .onAppear { picked = picked ?? choice.status.chosen ?? (certs.first { $0.installedHere } ?? certs.first { $0.deviceListed == true } ?? certs.first)?.entry }
-        .onChange(of: model.connectedDevices.contains { $0["udid"] as? String == choice.udid }) { here in if !here { model.devCertChoice = nil } }   // 这台拔走了：不再问
+        .onChange(of: model.connectedDevices.contains { $0["udid"] as? String == choice.udid }) { here in if !here { finish() } }   // 这台拔走了：不再问
         .alert(sx(loc, "choose.notListed"), isPresented: $confirmUnlisted) {
             Button(sx(loc, "choose.anyway"), role: .destructive) { use() }
             Button(sx(loc, "sheet.cancel"), role: .cancel) {}
@@ -307,11 +421,14 @@ struct DevCertChooseSheet: View {
         .sheet(isPresented: $importing) { DevCertSheet(model: model, add: true, device: choice.udid).environmentObject(loc) }
     }
 
+    private func finish() { if let close { close() } else { model.devCertChoice = nil } }
+
     private func use() {
         guard let entry = picked else { return }
         working = true; failure = nil
         Task {
             failure = await model.chooseDevCert(entry, for: choice.udid)
+            if failure == nil { finish() }
             working = false
         }
     }

@@ -24,7 +24,6 @@ struct ExportSheetView: View {
     @State private var toFolder: Bool?
     @State private var folder = ExportFolder.chosen
     @State private var started = false
-    @State private var importCert = false
 
     init(model: S2ArmLauncherModel, request: ExportSheetRequest, refreshOnAppear: Bool = true, sign: String? = nil, layout: String? = nil, picked: Set<String>? = nil) {
         self.model = model; self.request = request; self.refreshOnAppear = refreshOnAppear
@@ -87,8 +86,6 @@ struct ExportSheetView: View {
         .onChange(of: model.installMode) { _ in seed() }
         .onExitCommand { dismiss() }
         .appleLoginSheet(model, host: "exportSheet")   // ① 选了 Apple ID 还没登录：就地登录，不离开这页
-        .sheet(isPresented: $importCert) { DevCertSheet(model: model).environmentObject(loc) }   // ① 选我的证书还没导入：就地导入
-        .onChange(of: importCert) { open in if !open { model.refreshDevCert() } }
         .launcherSheet(.form, height: showsResults && flow?.folder == false ? min(520, 280 + CGFloat(flow?.rows.count ?? 1) * 80) : LauncherTheme.Metrics.settingsHeight)   // 结果只有几张卡，不留半屏空白
         .font(LauncherTheme.TypeStyle.detail)
         .preferredColorScheme(.dark)
@@ -105,33 +102,10 @@ struct ExportSheetView: View {
 
     // ---- 确认页 ----
 
-    /// 「登录」「导入…」靠右、同宽（取两句里长的那句），左右边都对齐
-    private func signButtonLabel(_ key: String) -> some View {
-        ZStack {
-            ForEach(["exportsheet.sign.login", "exportsheet.sign.importCert"], id: \.self) { Text(t($0)).opacity($0 == key ? 1 : 0).accessibilityHidden($0 != key) }
-        }
-    }
-
     private var form: some View {
             VStack(alignment: .leading, spacing: 0) {
             LauncherFormStep(t("exportsheet.sign.title")) {
-                let account = model.appleAccount?.account ?? "", certMissing = model.devCert?.imported != true
-                let needsLogin = sign == "appleId" && account.isEmpty   // 没登录：装到设备会失败（apple_not_signed_in）。就地给登录，不等开始后才报
-                VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
-                    signOption("appleId", t("exportsheet.sign.appleId"), note: needsLogin ? t("exportsheet.sign.notSignedIn") : account.isEmpty ? nil : account, warning: needsLogin) {
-                        if needsLogin {
-                            Button { model.openAppleLogin(host: "exportSheet") } label: { signButtonLabel("exportsheet.sign.login") }
-                                .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("exportsheet.sign.login")
-                        }
-                    }
-                    signOption("devCert", t("exportsheet.sign.devCert"), note: certMissing ? t("exportsheet.sign.devCertMissing") : nil, enabled: !certMissing) {
-                        if certMissing {   // 买了证书还没导入：就地导入，导好这一项就能选
-                            Button { importCert = true } label: { signButtonLabel("exportsheet.sign.importCert") }.controllerButtonStyle(LauncherSecondaryButtonStyle())
-                                .controllerID("exportsheet.sign.importCert")
-                        }
-                    }
-                    signOption("none", loc.t("exportsheet.sign.none.title"), note: loc.t("exportsheet.sign.none.note")) { EmptyView() }
-                }
+                SignChoiceList(model: model, selection: sign, id: "exportsheet.sign", host: "exportSheet", installing: true) { sign = $0; seeded = true }
             }
             InstallLayoutRow(model: model, gameId: id, refreshOnAppear: false, selection: $layout, exportSign: sign, title: t("exportsheet.layout.title"))
             LauncherFormStep(t("exportsheet.devices.title"), last: true) {
@@ -147,22 +121,6 @@ struct ExportSheetView: View {
                 .padding(.vertical, -LauncherTheme.Space.small)
             }
             }
-    }
-
-    /// 一种签名方式：名字在上，说明在它下面、和名字的字对齐，按钮在右
-    private func signOption<Action: View>(_ value: String, _ title: String, note: String? = nil, warning: Bool = false, enabled: Bool = true,
-                                          @ViewBuilder action: () -> Action) -> some View {
-        HStack(spacing: LauncherTheme.Space.medium) {
-            VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
-                LauncherRadioRow(selected: sign == value, action: { sign = value; seeded = true }) { Text(title).font(LauncherTheme.TypeStyle.body) }
-                    .disabled(!enabled).controllerID("exportsheet.sign." + value)
-                if let note {
-                    Text(note).font(LauncherTheme.TypeStyle.caption).foregroundStyle(warning ? LauncherPalette.warning : enabled ? LauncherTheme.Colors.secondary : LauncherTheme.Colors.tertiary)
-                        .launcherWrap().padding(.leading, 16 + LauncherTheme.Space.small)
-                }
-            }
-            action()
-        }
     }
 
     private func gameStateText(_ s: ExportDeviceRow.GameState) -> String {

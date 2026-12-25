@@ -463,7 +463,7 @@ public final class S2ArmLauncherModel: ObservableObject {
     var welcomeGames: [GameSummary] { welcomeGameIDs.compactMap { id in games.first { $0.id == id } } }
     // 装到 iPhone 前的清单
     @Published private(set) var installReadiness: InstallReadiness?
-    /// 开发者证书（v0.2.4，S2ArmLauncherModel+DevCert.swift）：现况与体检；导入弹窗开着没有
+    /// 开发者证书（v0.2.4，S2ArmLauncherModel+DevCert.swift）：现况与体检；证书的弹窗（导入、详情）开着没有，开着时不另弹「这台用哪张」
     @Published var devCert: DevCertStatus?
     var failingReads: Set<String> = []   // 被动刷新正在连续失败的那几类（reportFailure 只报头一次）
     @Published var showDevCertImport = false
