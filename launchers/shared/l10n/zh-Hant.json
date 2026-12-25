@@ -497,7 +497,7 @@
   "update.popup.restartNow": "立即重啟",
   "update.popup.retryNow": "重試",
   "update.popup.autoRestart": "下載完自動重啟",
-  "update.popup.autoRestart.tip": "玩遊戲或出包時不會自動重啟",
+  "update.popup.autoRestart.tip": "玩遊戲或出包時，不會自動重啟",
   "update.popup.kicker": "有新版",
   "update.popup.meta": "你的遊戲庫、存檔和出好的包都不受影響",
   "update.popup.noNotes": "這一版沒有附更新說明",
