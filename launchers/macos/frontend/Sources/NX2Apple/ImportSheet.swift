@@ -74,7 +74,7 @@ struct ImportSheet: View {
     private var checklist: some View {
         VStack(alignment: .leading, spacing: 0) {
             LauncherSheetHeading(BackendText.launcherText(forKeys ? "welcome.sheet.keys.title" : "welcome.sheet.games.title", language: language)).launcherSheetHeader()
-            VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.section) {
                 if checking { checkingHead } else { resultHead }
                 ImportChecklist(checks: model.importChecks, checking: checking, needsKeys: !model.pendingImport.isEmpty)
             }
