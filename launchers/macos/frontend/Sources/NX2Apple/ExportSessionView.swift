@@ -593,7 +593,7 @@ struct ExportSessionView: View {
                 if pushFailed {
                     if !onlyPushFailed { repushButton(outcome).controllerButtonStyle(LauncherPrimaryButtonStyle(capsule: true)) }   // 只有这一件事时在底栏最右
                 } else if full {
-                    Button { freeSpace(session.gameID ?? "") } label: { Label(x("fix.space"), systemImage: "internaldrive") }.controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.cream, capsule: true)).controllerShortcut(.rightTrigger, focused: true)
+                    Button { freeSpace(session.gameID ?? "") } label: { Label(x("fix.space"), systemImage: "internaldrive") }.controllerButtonStyle(LauncherSecondaryButtonStyle(capsule: true)).controllerShortcut(.rightTrigger, focused: true)
                     Button { if let game { model.export(game, platforms: [platform]) } } label: { Label(x("fail.retry"), systemImage: "arrow.clockwise") }.controllerButtonStyle(LauncherSecondaryButtonStyle(capsule: true))
                     Button { if let game { model.export(game, platforms: [platform], spaceOverride: true) } } label: { Label(x("fix.continue"), systemImage: "arrow.right") }.controllerButtonStyle(LauncherSecondaryButtonStyle(capsule: true))
                 } else {

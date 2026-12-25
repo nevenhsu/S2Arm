@@ -24,27 +24,44 @@ package struct LauncherWindowMaterial: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// `raised`：弹窗比它下面那页亮一点点，看得出浮在上面
     package init(raised: Bool = false) { self.raised = raised }
+    /// 已经盖满的那一张，垫在下面；nil 是没有画面时的深蓝柔光。换画面时新的淡入、盖满了才换掉它，中间不会露出黑底
+    @State private var settled: NSImage?
+    @State private var ready = false
+    private static let fade = 0.32
+
     package var body: some View {
         let glow = art.flatMap(LauncherGlow.image)
         ZStack {
             LauncherPalette.background
-            if let glow {
-                Color.clear.overlay { Image(nsImage: glow).resizable().interpolation(.high).aspectRatio(contentMode: .fill) }
-                    .clipped().id(ObjectIdentifier(glow)).transition(.opacity)
-            } else {
-                GeometryReader { g in
-                    let r = max(g.size.width, g.size.height)
-                    RadialGradient(colors: [Color(red: 0.13, green: 0.21, blue: 0.38), .clear], center: .init(x: 0.85, y: 0), startRadius: 0, endRadius: r * 0.9)
-                    RadialGradient(colors: [Color(red: 0.08, green: 0.13, blue: 0.26), .clear], center: .init(x: 0, y: 1), startRadius: 0, endRadius: r * 0.8)
-                }
-            }
+            light(ready ? settled : glow)
+            if ready, settled !== glow { light(glow).id(glow.map(ObjectIdentifier.init)).transition(.opacity) }
             LinearGradient(colors: [LauncherPalette.background.opacity(0.15), LauncherPalette.background.opacity(0.55)], startPoint: .top, endPoint: .bottom)
             if raised { Color.white.opacity(0.025) }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.32), value: glow.map(ObjectIdentifier.init))
+        .animation(reduceMotion ? nil : .easeInOut(duration: Self.fade), value: glow.map(ObjectIdentifier.init))
+        .task(id: glow.map(ObjectIdentifier.init)) {
+            if ready {
+                try? await Task.sleep(for: .seconds(Self.fade + 0.1))
+                guard !Task.isCancelled else { return }
+            }
+            settled = glow; ready = true
+        }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func light(_ glow: NSImage?) -> some View {
+        if let glow {
+            Color.clear.overlay { Image(nsImage: glow).resizable().interpolation(.high).aspectRatio(contentMode: .fill) }.clipped()
+        } else {
+            GeometryReader { g in
+                let r = max(g.size.width, g.size.height)
+                RadialGradient(colors: [Color(red: 0.13, green: 0.21, blue: 0.38), .clear], center: .init(x: 0.85, y: 0), startRadius: 0, endRadius: r * 0.9)
+                RadialGradient(colors: [Color(red: 0.08, green: 0.13, blue: 0.26), .clear], center: .init(x: 0, y: 1), startRadius: 0, endRadius: r * 0.8)
+            }
+            .background(LauncherPalette.background)
+        }
     }
 }
 

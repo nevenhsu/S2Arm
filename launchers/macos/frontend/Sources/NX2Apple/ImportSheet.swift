@@ -98,13 +98,15 @@ struct ImportSheet: View {
 
     private var checkingHead: some View {
         let total = model.importChecks.count
-        let current = model.importChecks.firstIndex { $0.state == .checking }
+        // 全部读完、结果还没出来的那一下没有「正在检查」的：算到最后一个，不退回第 1 个
+        let done = model.importChecks.filter { $0.state == .ready || $0.state == .failed }.count
+        let current = model.importChecks.firstIndex { $0.state == .checking } ?? min(done, total)
         return VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
             Text(counted(total == 1 ? "s2arm.import.checkingOne" : "s2arm.import.checkingMany", total)).font(LauncherTheme.TypeStyle.panelTitle)
             // 只有一个文件时没有「第几个」可算，用这个文件自己的读取进度
-            LauncherProgressBar(value: total > 1 ? Double(current ?? 0) / Double(total) : job?.progress.fraction)
+            LauncherProgressBar(value: total > 1 ? Double(current) / Double(total) : job?.progress.fraction)
             if total > 1 {
-                Text(counted("s2arm.import.position", (current ?? 0) + 1, total)).font(LauncherTheme.TypeStyle.detail).monospacedDigit().launcherProcessing()
+                Text(counted("s2arm.import.position", min(current + 1, total), total)).font(LauncherTheme.TypeStyle.detail).monospacedDigit().launcherProcessing()
             }
         }
     }
@@ -119,10 +121,10 @@ struct ImportSheet: View {
             if !problems.isEmpty { copyButton }
             if forKeys {
                 Button { changeKeys() } label: { Label(loc.t("s2arm.keys.change"), systemImage: "key") }
-                    .controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.cream)).controllerID("import.keys.change")
+                    .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("import.keys.change")
             } else if !needsKeys {
                 Button { model.retryImport() } label: { Label(resultText("retry"), systemImage: "arrow.clockwise") }
-                    .controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.cream)).controllerID("import.retry")
+                    .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("import.retry")
             }
         }
     }
@@ -153,7 +155,7 @@ struct ImportSheet: View {
             Button(common("keys.browse")) {
                 accept(pick(title: common("keys.browse"), folders: false))
             }
-            .controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.cream)).controllerID("import.keys.browse").disabled(model.busy)
+            .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("import.keys.browse").disabled(model.busy)
         }
         .padding(.leading, LauncherTheme.Space.large).padding(.trailing, LauncherTheme.Space.small).padding(.vertical, LauncherTheme.Space.small)
         .background(targeted ? LauncherTheme.Colors.hover : LauncherTheme.Colors.card, in: shape)

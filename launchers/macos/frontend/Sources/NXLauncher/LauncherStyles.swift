@@ -177,7 +177,7 @@ package struct LauncherSecondaryButtonStyle: ButtonStyle {
         self.shape = shape ?? LauncherTheme.defaultShape(self.size, capsule: capsule)
     }
     /// Text and border in this colour (the build bar's Stop); plain white otherwise.
-    /// 奶油色：页面上有问题要先按这一颗才能继续（释放空间），底再加一层很淡的奶油；一页最多一颗
+    /// 奶油色不当强调色：奶油亮边只表示指到或手柄选中，平时都是一圈淡边
     package var accent: Color? = nil
     package var fill = false
     package var size: LauncherTheme.ButtonSize = .regular
@@ -199,8 +199,7 @@ package struct LauncherSecondaryButtonStyle: ButtonStyle {
             .frame(height: spec.height)
             .frame(minWidth: spec.minWidth)
             .frame(maxWidth: fill ? .infinity : nil)
-            .launcherGlass(configuration.isPressed ? LauncherTheme.Colors.active : hovered ? LauncherTheme.Colors.hover
-                           : accent == LauncherPalette.cream && enabled ? LauncherPalette.cream.opacity(0.14) : LauncherTheme.Colors.control, in: controlShape)
+            .launcherGlass(configuration.isPressed ? LauncherTheme.Colors.active : hovered ? LauncherTheme.Colors.hover : LauncherTheme.Colors.control, in: controlShape)
             .overlay(controlShape.strokeBorder(accent?.opacity(0.75) ?? LauncherTheme.Colors.border))
             .launcherHoverEdge(controlShape, on: hovered && enabled)
             .foregroundStyle(enabled ? (accent ?? LauncherTheme.Colors.text) : .gray)
