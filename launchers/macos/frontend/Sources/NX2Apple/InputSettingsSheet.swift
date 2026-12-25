@@ -121,7 +121,7 @@ struct InputSettingsSheet: View {
                             .accessibilityIdentifier("input.defaultProblem")
                     }
                     HStack(alignment: .top, spacing: LauncherTheme.Space.section) {
-                        InputControllerMap(config: config, selected: $selected, recording: recording, names: names, text: { ["map.note", "map.home", "map.capture"].contains($0) ? loc.t("input." + $0) : t($0) }) { _ in recording = nil }
+                        InputControllerMap(config: config, selected: $selected, recording: recording, names: names, text: { ["map.home", "map.capture"].contains($0) ? loc.t("input." + $0) : t($0) }) { _ in recording = nil }
                         selectedPanel.frame(maxWidth: .infinity)
                     }.fixedSize(horizontal: false, vertical: true)   // 两张卡一样高
                     if !config.conflicts.isEmpty {

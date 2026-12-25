@@ -40,6 +40,7 @@ struct LaunchLayerPanel<Header: View, Content: View>: View {
                     LauncherSheetFooter {
                         LauncherSheetNote(note)
                         Button(closeTitle, action: close).controllerButtonStyle(LauncherSecondaryButtonStyle())
+                            .keyboardShortcut(.cancelAction)   // Esc 先给这一层；只靠 onExitCommand 的话，同一次按键底下那页也会收到，两层一起关
                             .controllerShortcut(.rightTrigger, .back).controllerID(id + ".close")
                     }
                 }

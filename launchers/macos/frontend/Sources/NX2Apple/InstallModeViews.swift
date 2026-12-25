@@ -104,7 +104,7 @@ struct InstallLayoutRow: View {
             .controllerButtonStyle(.plain).foregroundStyle(.secondary).help(ix(loc, "layout.card.why"))
             .popover(isPresented: $showWhy, arrowEdge: .bottom) {
                 whyPanel
-                    .controllerBackAction("install.layout.why.close") { showWhy = false }
+                    .controllerBackAction("install.layout.why.close") { showWhy = false }.launcherPopoverEscape { showWhy = false }
             }
             .controllerID("install.layout.why")
     }
@@ -203,10 +203,12 @@ struct AppleTVXcodeTeam: View {
         VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
             Button { withAnimation(.easeInOut(duration: 0.18)) { showTeam.toggle() } } label: {
                 HStack(spacing: LauncherTheme.Space.medium) {
-                    LauncherRowIcon("hammer").frame(width: iconWidth)
-                    VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
-                        Text(loc.t("s2arm.team.title")).font(LauncherTheme.TypeStyle.section).foregroundStyle(LauncherTheme.Colors.text)
-                        Text(loc.t("s2arm.team.note")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary).launcherWrap()
+                    HStack(alignment: .firstTextBaseline, spacing: LauncherTheme.Space.medium) {   // 图标对着标题那一行，和上面的勾选框一致
+                        LauncherRowIcon("hammer").frame(width: iconWidth)
+                        VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+                            Text(loc.t("s2arm.team.title")).font(LauncherTheme.TypeStyle.section).foregroundStyle(LauncherTheme.Colors.text)
+                            Text(loc.t("s2arm.team.note")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary).launcherWrap()
+                        }
                     }
                     Spacer(minLength: LauncherTheme.Space.small)
                     LauncherDisclosureArrow(open: showTeam)

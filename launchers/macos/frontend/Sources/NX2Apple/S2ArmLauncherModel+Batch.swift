@@ -55,6 +55,11 @@ extension S2ArmLauncherModel {
         return interrupted > 0 ? interrupted : first { ["pending", "running"].contains($0["state"] as? String ?? "") }
     }
 
+    /// 还没选存放位置时用第一款的缺省位置；位置列表读到之后再补一次（第一次打开时还没读完，会是空的）
+    func fillBatchLocation() {
+        if batchLocation.isEmpty, let first = batchDraft.first.flatMap({ row in games.first { $0.id == row.id } }) { batchLocation = defaultLocation(for: first) }
+    }
+
     /// 放进来的几款列成清单（导入完调；从游戏库多选也走这里）：勾选默认跟着出包页上次勾的平台；缺东西的款写原因
     func openBatch(_ ids: [String], unrecognized: [ImportSource] = []) {
         let picked = Set(exportTargets.compactMap(Self.batchPlatform))
@@ -68,7 +73,7 @@ extension S2ArmLauncherModel {
         if !batchRunning, batchUnfinished == 0 { batchState = nil }   // 上一批只是留着看结果：开新的一批就换成新清单
         loadAndroidPhones()   // 安卓一栏开不开、连着哪些手机（同单款出包页）
         batchUnrecognized = unrecognized
-        if batchLocation.isEmpty, let first = ids.compactMap({ id in games.first { $0.id == id } }).first { batchLocation = defaultLocation(for: first) }
+        fillBatchLocation()
         exportFor = nil
         batchShown = true
     }

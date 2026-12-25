@@ -321,7 +321,10 @@ extension S2ArmLauncherModel {
                 sink.emit(ev)
             }
             defer { Task { @MainActor in self?.consolePushing = nil; self?.refreshPhoneOverview() } }
-            do { _ = try await self?.provider.pushSelected(gameIds: order, device: device, resume: resume, events: watch) }
+            do {
+                _ = try await self?.provider.pushSelected(gameIds: order, device: device, resume: resume, events: watch)
+                self?.consoleSelection.subtract(order)   // 都更新好了：不再勾着，按钮不会还写「更新所选 N 款」
+            }
             catch let f as JobFailure {   // 装着不止一个 S2Arm、还没选：失败页就地列候选，选好重推这一轮
                 self?.notePushChoice(f) { [weak self] in self?.updateSelected(resume: resume, ids: order, device: device) }
                 throw f

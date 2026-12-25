@@ -134,6 +134,17 @@ import S2ArmAppleAdapter
         for _ in 0..<300 where m.consoleUpdating { try? await Task.sleep(for: .milliseconds(10)) }
         XCTAssertFalse(m.consoleUpdating, "停下 = 取消这一单")
         XCTAssertEqual(runner.installs.count, 0, "不再一款款排装机作业")
+        XCTAssertEqual(m.consoleSelection, ["0100A", "0100B", "0100C"], "没推完：勾着的留着")
+    }
+
+    func testUpdateSelectedClearsTheTicksOnceAllAreDone() async throws {
+        let m = try makeModel(ConsoleRunner())
+        m.refresh()
+        for _ in 0..<300 where m.games.count < 3 || m.phoneOverview == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        m.consoleSelection = ["0100A", "0100B"]
+        m.updateSelected()
+        for _ in 0..<300 where !m.consoleSelection.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(m.consoleSelection, [], "都更新好了：不再勾着")
     }
 
     // ---- 11-19 自签走查结构 4、5：别的工具（AltStore / SideStore）装的 S2Arm。期望按作业契约（host_update.phone_overview）手写 ----

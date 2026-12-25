@@ -31,7 +31,7 @@ struct DownstreamConfirmSheet: View {
                         VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
                             ForEach(text.points(for: platforms), id: \.self) { point in
                                 Label(LauncherCopy.note(point), systemImage: "checkmark")
-                                    .font(LauncherTheme.TypeStyle.detail).labelStyle(LauncherLabelStyle(iconSize: LauncherTheme.IconSize.small)).foregroundStyle(.secondary).launcherWrap()
+                                    .font(LauncherTheme.TypeStyle.detail).labelStyle(LauncherLabelStyle(iconSize: LauncherTheme.IconSize.small, firstLine: true)).foregroundStyle(.secondary).launcherWrap()
                             }
                         }
                     }

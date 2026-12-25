@@ -254,6 +254,32 @@ import S2ArmAppleAdapter
         XCTAssertEqual(ImportSheet(model: model, kind: .keys).page, .results)
     }
 
+    /// 一次放进几款新的：出包清单要等游戏库重读到它们，不能漏掉
+    func testSeveralNewGamesAllReachTheBatchList() async {
+        func game(_ id: String) -> [String: Any] { ["id": id, "name": id, "version": "1.0.0", "buildable": true, "ready": false] }
+        runner.catalog = [game("OLD")]
+        await withCheckedContinuation { done in model.refresh { done.resume() } }
+        XCTAssertEqual(model.games.map(\.id), ["OLD"])
+        let a = URL(fileURLWithPath: "/first/a.nsp"), b = URL(fileURLWithPath: "/second/b.nsp")
+        runner.response = { _ in
+            self.runner.catalog = [game("OLD"), game("NEW1"), game("NEW2")]
+            return ("succeeded", ["sources": [self.row("a", a, "imported"), self.row("b", b, "imported")], "imports": [["id": "NEW1"], ["id": "NEW2"]]])
+        }
+        model.importGames([a, b], partialResults: true)
+        await waitForImport()
+        XCTAssertTrue(model.batchShown)
+        XCTAssertEqual(model.batchDraft.map(\.id), ["NEW1", "NEW2"])
+    }
+
+    /// 停在总控台时重读游戏库（推完、更新完都会重读）：不跳到第一款游戏
+    func testRefreshKeepsTheConsoleSelected() async {
+        runner.catalog = [["id": "OLD", "name": "OLD", "version": "1.0.0", "buildable": true, "ready": true]]
+        model.selectedID = S2ArmLauncherModel.consoleID
+        await withCheckedContinuation { done in model.refresh { done.resume() } }
+        XCTAssertEqual(model.games.count, 1)
+        XCTAssertTrue(model.consoleSelected)
+    }
+
     private func row(_ id: String, _ path: URL, _ status: String, needsKeys: Bool = true,
                      diagnostic: String = "Fixture diagnostic") -> [String: Any] {
         ["id": id, "path": path.path, "name": path.lastPathComponent, "fileName": path.lastPathComponent,
@@ -274,6 +300,7 @@ private final class ImportRunner: JobProcessRunner {
     }
 
     var imports: [[String: Any]] = []
+    var catalog: [[String: Any]] = []
     var cancellations = 0
     var response: (([String: Any]) -> (state: String, result: [String: Any]))?
 
@@ -285,7 +312,7 @@ private final class ImportRunner: JobProcessRunner {
         let request = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let isImport = request["operation"] as? String == "import"
         if isImport { imports.append(request) }
-        let outcome = isImport ? (response?(request) ?? ("failed", [:])) : ("succeeded", ["games": []])
+        let outcome = isImport ? (response?(request) ?? ("failed", [:])) : ("succeeded", ["games": catalog])
         let handle = Handle()
         func finish(_ state: String, _ result: [String: Any]) {
             let failed = state == "failed" || state == "keys_missing"

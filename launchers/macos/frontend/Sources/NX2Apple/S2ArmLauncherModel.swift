@@ -780,7 +780,9 @@ public final class S2ArmLauncherModel: ObservableObject {
                     //   只用 iPhone 的玩家一开启动器就下东西不行；等玩家进出包页 / 批量页的安卓再按原流程拿 adb
                     if self.adbPresent() { self.loadAndroidPhones(games: true) }
                 }
-                if self.selectedID == nil || !games.contains(where: { $0.id == self.selectedID }) { self.selectedID = games.first?.id }
+                if !self.consoleSelected, self.selectedID == nil || !games.contains(where: { $0.id == self.selectedID }) {   // 停在总控台时重读游戏库（传完、更新完都会）不跳走
+                    self.selectedID = games.first?.id
+                }
             case .failure(let error):
                 self.libraryError = error.message
                 if error.message == LibraryProvider.noLibraryMessage {   // 没配游戏库：回欢迎页
@@ -794,7 +796,7 @@ public final class S2ArmLauncherModel: ObservableObject {
                         let path = self.provider.client.environment.library
                         self.games = self.games.map { g in var g = g; g.location.state = "offline"; if g.location.path.isEmpty { g.location.path = path }; g.location.folder = ""; return g }
                     }
-                    if self.selectedID == nil || !self.games.contains(where: { $0.id == self.selectedID }) { self.selectedID = self.games.first?.id }
+                    if !self.consoleSelected, self.selectedID == nil || !self.games.contains(where: { $0.id == self.selectedID }) { self.selectedID = self.games.first?.id }
                     self.showingSnapshot = !self.games.isEmpty
                     self.watchLibraryComesBack()
                 } else if error.code == "library_id_mismatch", !self.provider.client.environment.library.isEmpty {
@@ -1010,7 +1012,12 @@ public final class S2ArmLauncherModel: ObservableObject {
                 // 批量出包（v0.2.4）：一次放进多款、或在出包页又放进游戏 → 识别完列成清单（出包页那款排第一）；认不出的也列上、写原因
                 let seed = self.batchSeed; self.batchSeed = nil
                 let ids = (seed.map { [$0] } ?? []) + result.games.map(\.titleId).filter { $0 != seed }
-                if ids.count > 1, !forWelcome { self.openBatch(ids, unrecognized: self.pendingSources) }
+                if ids.count > 1, !forWelcome {
+                    // 清单从游戏库里取名字和状态：刚放进来的几款要等游戏库重读完才有，不等就会漏掉
+                    if !ids.allSatisfy({ id in self.games.contains { $0.id == id } }) { await withCheckedContinuation { done in self.refresh { done.resume() } } }
+                    try Task.checkCancellation()
+                    self.openBatch(ids, unrecognized: self.pendingSources)
+                }
             } catch let failure as JobFailure where partialResults {
                 try Task.checkCancellation()
                 let rows = ImportSource.rows(in: failure.outcome.result)

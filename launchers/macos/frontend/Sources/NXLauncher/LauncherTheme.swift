@@ -6,7 +6,8 @@ import SwiftUI
 package enum LauncherCopy {
     /// UI descriptions omit a final full stop; log and data strings keep their original bytes.
     package static func note(_ text: String) -> String {
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 句子中间的「。」改成换行：两句话分两行
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "。(?=[^\\n）」])", with: "\n", options: .regularExpression)
         if value.hasSuffix("。") || (value.hasSuffix(".") && !value.hasSuffix("...")) { return String(value.dropLast()) }
         return value
     }
@@ -692,11 +693,13 @@ package struct LauncherRowActions<Content: View>: View {
 package struct LauncherLabelStyle: LabelStyle {
     package var iconSize: CGFloat = 14
     package var spacing: CGFloat = LauncherTheme.Space.small
-    package init(iconSize: CGFloat = 14, spacing: CGFloat = LauncherTheme.Space.small) {
-        self.iconSize = iconSize; self.spacing = spacing
+    /// 会折行的说明：图标对着第一行，不落在两行中间
+    package var firstLine = false
+    package init(iconSize: CGFloat = 14, spacing: CGFloat = LauncherTheme.Space.small, firstLine: Bool = false) {
+        self.iconSize = iconSize; self.spacing = spacing; self.firstLine = firstLine
     }
     package func makeBody(configuration: Configuration) -> some View {
-        HStack(alignment: .center, spacing: spacing) {
+        HStack(alignment: firstLine ? .firstTextBaseline : .center, spacing: spacing) {
             configuration.icon
                 .font(.system(size: iconSize, weight: .semibold))
                 .frame(width: iconSize + 2, height: iconSize + 2)

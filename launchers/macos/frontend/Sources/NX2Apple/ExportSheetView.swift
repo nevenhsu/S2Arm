@@ -282,7 +282,7 @@ struct ExportSheetView: View {
                     if !row.next.isEmpty {   // 装好后手机上还要做的几步（打开 S2Arm / 信任开发者 / 7 天到期）：没这几句玩家会以为点开就能玩
                         Text(t("exportsheet.phone.next")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).padding(.top, 4)
                         ForEach(Array(row.next.enumerated()), id: \.offset) { _, step in
-                            Label(stepText(step), systemImage: "iphone").font(LauncherTheme.TypeStyle.detail).labelStyle(LauncherLabelStyle(iconSize: LauncherTheme.IconSize.small)).foregroundStyle(LauncherTheme.Colors.text)
+                            Label(stepText(step), systemImage: "iphone").font(LauncherTheme.TypeStyle.detail).labelStyle(LauncherLabelStyle(iconSize: LauncherTheme.IconSize.small, firstLine: true)).foregroundStyle(LauncherTheme.Colors.text)
                                 .launcherWrap()
                         }
                     }

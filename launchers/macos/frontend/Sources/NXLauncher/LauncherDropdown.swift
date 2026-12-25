@@ -383,3 +383,24 @@ package struct LauncherDropdown: View {
         }
     }
 }
+
+/// 弹窗里的说明泡泡：Esc 只关泡泡，不连底下的弹窗一起关（按键窗口还是弹窗，它会把同一次 Esc 当成「取消」）
+private struct PopoverEscape: ViewModifier {
+    let close: () -> Void
+    @State private var monitor: Any?
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                guard monitor == nil else { return }
+                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    guard event.keyCode == 53 else { return event }
+                    close(); return nil
+                }
+            }
+            .onDisappear { if let monitor { NSEvent.removeMonitor(monitor) }; monitor = nil }
+    }
+}
+package extension View {
+    /// 放在 .popover 的内容上
+    func launcherPopoverEscape(_ close: @escaping () -> Void) -> some View { modifier(PopoverEscape(close: close)) }
+}

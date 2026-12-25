@@ -78,7 +78,7 @@ struct BatchExportView: View {
                     Image(systemName: "questionmark.square.dashed").font(.system(size: LauncherTheme.IconSize.status, weight: .light)).frame(width: 70, height: 40)
                     Text((source.path as NSString).lastPathComponent).font(LauncherTheme.TypeStyle.section).lineLimit(1)
                     Spacer(minLength: 12)
-                    Text(t("unrecognized").replacingOccurrences(of: "{0}", with: loc.backend(source.reason))).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherPalette.danger).lineLimit(2)
+                    Text(ImportCheck(source).problem(loc)).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherPalette.danger).lineLimit(2)
                 }
                 .launcherRow()
                 CardDivider(always: true)
@@ -117,6 +117,7 @@ struct BatchExportView: View {
         StorageLocationRow(model: model, language: uiLanguage, id: "batch.location", selection: model.batchLocation) { model.batchLocation = $0 }
         .launcherRow()
         .onAppear { model.loadLocations() }
+        .onChange(of: model.locations) { _ in model.fillBatchLocation() }
     }
 
     // ---- 出包中 / 出完 ----

@@ -2150,7 +2150,7 @@
   "s2arm.env.xcode.none": "还没找到 Xcode",
   "s2arm.env.xcode.choose": "选择 Xcode…",
   "s2arm.env.xcode.auto": "自动查找",
-  "s2arm.env.xcode.invalid": "选的不是完整的 Xcode（要有 Contents/Developer/usr/bin/xcodebuild），没有改动。",
+  "s2arm.env.xcode.invalid": "选的不是完整的 Xcode，没有改动\n里面要有 Contents/Developer/usr/bin/xcodebuild",
   "s2arm.env.action.appleLogin": "登录 Apple ID",
   "s2arm.env.android.none": "还没有安卓包，出好后会显示在这里",
   "s2arm.env.autoDownload.detail": "在后台下载新版，重启或下次退出时安装",

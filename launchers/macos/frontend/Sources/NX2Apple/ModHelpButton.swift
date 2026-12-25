@@ -24,6 +24,7 @@ struct ModHelpButton: View {
         .popover(isPresented: $shown, arrowEdge: .bottom) {
             LauncherFadingScroll { ModHelpText(loc: loc) }
             .frame(width: 440).frame(maxHeight: 620).background(LauncherWindowMaterial(raised: true)).launcherText().preferredColorScheme(.dark)
+            .launcherPopoverEscape { shown = false }
         }
         .accessibilityLabel(label).controllerID(id)
     }

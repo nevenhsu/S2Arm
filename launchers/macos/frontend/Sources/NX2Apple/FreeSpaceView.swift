@@ -13,6 +13,8 @@ struct FreeSpaceView: View {
     @EnvironmentObject var loc: Localizer
     @Environment(\.dismiss) private var dismiss
     let gameID: String
+    /// 设置页的「存储总览」点进来：直接停在总览那一页
+    var startsInOverview = false
     @State private var chosen: Set<String> = []
     @State private var confirming = false
     @State private var overviewMode = false
@@ -112,7 +114,7 @@ struct FreeSpaceView: View {
         } message: {
             Text(confirmMessage)
         }
-        .onAppear { model.loadSpace(gameID) }
+        .onAppear { model.loadSpace(gameID); overviewMode = startsInOverview }
         .launcherSheet(.form, height: 560)
         .onDisappear { model.clearSpaceFreed() }
         .onExitCommand { dismiss() }

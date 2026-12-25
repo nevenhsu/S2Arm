@@ -60,10 +60,12 @@ struct ExportSessionView: View {
     private var exportButtonTitle: String {
         BackendText.launcherText(followUpRunning ? "exportsheet.viewProgress" : "exportsheet.open", language: uiLanguage)
     }
-    private var afterBuildNote: String {
+    /// nil = 接着做的那一单已经做完（结果在顶栏胶囊里），不再写「正在接着…」
+    private var afterBuildNote: String? {
         let gid = session.gameID ?? ""
         // 出完已经接着做了（计划交给了 exportFlows）：按那一单；还在出：按记下的计划；都没有 = 单独出的包，告诉玩家下一步点「导出…」
         let flow = model.exportFlows[gid].flatMap { $0.started >= session.started ? $0 : nil }
+        if flow != nil, !followUpRunning { return nil }
         guard let folder = model.exportAfterPack[gid].map({ $0.devices.isEmpty }) ?? flow?.folder else {
             return BackendText.launcherText("exportsheet.afterBuild", language: uiLanguage)
         }
@@ -433,7 +435,7 @@ struct ExportSessionView: View {
                 successActions(platform).frame(maxWidth: .infinity, alignment: .trailing)
             }
             if platform == .android { androidNext(o) }   // 安卓：拿到的两个文件 + 推了说打开 S2Arm、没推说怎么装到手机三步（不是 iOS 的签名 / 导出那一套）
-            if platform == .ios {   // 出好 iPhone 版后下一步：导出确认页要接着做的写它接着做什么；单独出包的告诉玩家点「导出…」
+            if platform == .ios, let afterBuildNote {   // 出好 iPhone 版后下一步：导出确认页要接着做的写它接着做什么；单独出包的告诉玩家点「导出…」
                 Text(LauncherCopy.note(afterBuildNote)).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).launcherWrap()
             }
         }

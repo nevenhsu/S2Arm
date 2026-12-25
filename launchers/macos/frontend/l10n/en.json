@@ -2149,7 +2149,7 @@
   "s2arm.env.xcode.none": "No Xcode found yet",
   "s2arm.env.xcode.choose": "Choose Xcode…",
   "s2arm.env.xcode.auto": "Find automatically",
-  "s2arm.env.xcode.invalid": "That isn't a complete Xcode (it needs Contents/Developer/usr/bin/xcodebuild). Nothing was changed.",
+  "s2arm.env.xcode.invalid": "That isn’t a complete Xcode; nothing was changed\nIt needs Contents/Developer/usr/bin/xcodebuild",
   "s2arm.env.action.appleLogin": "Sign in with Apple ID",
   "s2arm.env.android.none": "No Android package yet; it will show here once built",
   "s2arm.env.autoDownload.detail": "Downloads in the background; installs on restart or when you quit",

@@ -158,7 +158,7 @@ struct LauncherView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { model.showEnvironment = true }
             }
         })) { target in
-            FreeSpaceView(model: model, gameID: target.id).environmentObject(loc)
+            FreeSpaceView(model: model, gameID: target.id, startsInOverview: returnToEnvFromSpace).environmentObject(loc)
         }
         .sheet(item: Binding(get: { displayFor.map(OptionsTarget.init) }, set: { displayFor = $0?.id })) { target in
             LaunchSettingsSheet(model: model, gameID: target.id, openInput: {
