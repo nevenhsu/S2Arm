@@ -53,7 +53,7 @@ final class LauncherStyleTests: XCTestCase {
              "一组内容用 LauncherSection / launcherRow，并排的选项用 launcherTile，不自己画卡片底"),
             (#"TimelineView\(\.animation|repeatForever"#, ["Typography.swift", "WelcomeDevices.swift"], "「正在做」用 LauncherTimeline，装饰的光用 LauncherLoop：有游戏在跑时让出显卡"),
             (#"textFieldStyle\(\.(roundedBorder|squareBorder)"#, [], "输入框用 LauncherTextFieldStyle：和别的控件同一种底，手柄也走得到"),
-            (#"LauncherSegmented\("#, ["InputSettingsSheet.swift", "WelcomeView.swift"], "弹窗里换页用 LauncherTabs；LauncherSegmented 只给设置行里选一个值，和欢迎页标题旁选平台"),
+            (#"LauncherSegmented\("#, ["InputSettingsSheet.swift", "WelcomeView.swift", "DeviceExportSheets.swift"], "弹窗里换页用 LauncherTabs；LauncherSegmented 只给设置行里选一个值，和欢迎页标题旁选平台"),
         ]
         for (pattern, except, advice) in rules {
             let raw = try NSRegularExpression(pattern: pattern)

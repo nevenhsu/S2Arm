@@ -362,7 +362,7 @@ struct WelcomeView: View {
             ForEach(picked) { game in
                 CardDivider(full: true)
                 HStack(spacing: LauncherTheme.Space.medium) {
-                    VStack(alignment: .leading, spacing: LauncherTheme.Space.info) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(game.name).font(LauncherTheme.TypeStyle.section).lineLimit(1).truncationMode(.middle).help(game.name)
                         Text(game.detail).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary).lineLimit(1)
                     }

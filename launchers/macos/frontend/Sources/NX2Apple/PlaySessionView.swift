@@ -128,7 +128,7 @@ struct PlaySessionView: View {
             VStack(spacing: 0) {
                 Group {
                     if done { Image(systemName: "checkmark").font(.system(size: LauncherTheme.IconSize.button, weight: .semibold)).frame(width: 16, height: 16).foregroundStyle(LauncherPalette.ready) }
-                    else if running { PulseDot() }
+                    else if running { LauncherSpinner() }
                     else { Circle().strokeBorder(LauncherTheme.Colors.borderStrong, lineWidth: 1.5).frame(width: 16, height: 16) }
                 }
                 .frame(width: 16, height: 26)

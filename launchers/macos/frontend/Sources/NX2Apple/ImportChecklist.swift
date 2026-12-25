@@ -80,7 +80,7 @@ struct ImportChecklist: View {
         let reason = check.state == .failed ? LauncherCopy.note(loc.backend(check.reason)) : ""
         let detail = reason.isEmpty || reason == problem ? check.size : reason
         return HStack(spacing: LauncherTheme.Space.medium) {
-            VStack(alignment: .leading, spacing: LauncherTheme.Space.info) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(check.fileName).font(LauncherTheme.TypeStyle.section).lineLimit(1).truncationMode(.middle).help(check.fileName)
                 Text(detail).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true).help(detail)
             }

@@ -5,6 +5,7 @@ import SwiftUI
 /// Where the list of an open dropdown goes and how big it is. Pure, so the rules are tested (LauncherDropdownTests).
 package enum LauncherDropdownLayout {
     package static let rowHeight: CGFloat = 34
+    package static let tallRowHeight: CGFloat = 56   // 每项下面还有一行小字（选手机：机型、系统、怎么连着的）
     package static let rowSpacing: CGFloat = 2
     package static let padding: CGFloat = 6
     package static let gap: CGFloat = 6        // between the button and its list
@@ -13,8 +14,13 @@ package enum LauncherDropdownLayout {
     package static let minWidth: CGFloat = 180
     package static let maxWidth: CGFloat = 360
 
-    package static func contentHeight(rows: Int) -> CGFloat {
-        CGFloat(rows) * rowHeight + CGFloat(max(rows - 1, 0)) * rowSpacing + padding * 2
+    /// 「选择其他文件夹…」这类另一件事，和上面的选项隔一条线；线两边多留这么多，选中框才不贴着线
+    package static let separatorSpace: CGFloat = 8
+    package static func separated(_ value: String, at index: Int) -> Bool { index > 0 && value.hasPrefix("__") }
+    package static func separators(_ values: [String]) -> Int { values.enumerated().filter { separated($1, at: $0) }.count }
+
+    package static func contentHeight(rows: Int, tall: Bool = false, separators: Int = 0) -> CGFloat {
+        CGFloat(rows) * (tall ? tallRowHeight : rowHeight) + CGFloat(max(rows - 1, 0)) * rowSpacing + CGFloat(separators) * separatorSpace + padding * 2
     }
 
     /// As wide as the longest label needs (plus room for the checkmark), never narrower than the button.
@@ -26,8 +32,8 @@ package enum LauncherDropdownLayout {
 
     /// The list opens below the button, above it when there is no room below, and takes the bigger side when it fits on
     /// neither (then it scrolls). A button in the right half of the window gets its list aligned to its right edge.
-    package static func place(button: CGRect, container: CGSize, rows: Int, width: CGFloat) -> (origin: CGPoint, size: CGSize) {
-        let wanted = min(contentHeight(rows: rows), maxHeight)
+    package static func place(button: CGRect, container: CGSize, rows: Int, width: CGFloat, tall: Bool = false, separators: Int = 0) -> (origin: CGPoint, size: CGSize) {
+        let wanted = min(contentHeight(rows: rows, tall: tall, separators: separators), maxHeight)
         let below = container.height - margin - (button.maxY + gap)
         let above = button.minY - gap - margin
         let opensBelow = below >= wanted || below >= above
@@ -49,7 +55,8 @@ package enum LauncherDropdownLayout {
 /// One dropdown being open: what its list shows and what a pick does.
 package struct LauncherDropdownRequest {
     package init(id: UUID, options: [(value: String, label: String)], selection: String, label: String,
-                 artwork: ((String) -> AnyView)? = nil, disabledOptions: Set<String> = [], choose: @escaping (String) -> Void) {
+                 artwork: ((String) -> AnyView)? = nil, disabledOptions: Set<String> = [], details: [String: String] = [:], choose: @escaping (String) -> Void) {
+        self.details = details
         self.id = id; self.options = options; self.selection = selection; self.label = label; self.choose = choose
         self.artwork = artwork; self.disabledOptions = disabledOptions
     }
@@ -59,6 +66,7 @@ package struct LauncherDropdownRequest {
     package let label: String
     package let artwork: ((String) -> AnyView)?
     package let disabledOptions: Set<String>
+    package let details: [String: String]
     package let choose: (String) -> Void
 }
 
@@ -128,13 +136,14 @@ private struct LauncherDropdownLayer: View {
         GeometryReader { g in
             if let request = state.request, let anchor = anchors[request.id] {
                 let button = g[anchor]
-                let width = LauncherDropdownLayout.width(labels: request.options.map(\.label), button: button.width)
-                let spot = LauncherDropdownLayout.place(button: button, container: g.size, rows: request.options.count, width: width)
+                let width = LauncherDropdownLayout.width(labels: request.options.map(\.label) + request.details.values, button: button.width)
+                let spot = LauncherDropdownLayout.place(button: button, container: g.size, rows: request.options.count, width: width, tall: !request.details.isEmpty,
+                                                        separators: LauncherDropdownLayout.separators(request.options.map(\.value)))
                 ZStack(alignment: .topLeading) {
                     Color.black.opacity(0.001).contentShape(Rectangle())
                         .onTapGesture { state.close() }
                         .accessibilityHidden(true)
-                    LauncherDropdownList(options: request.options, selection: request.selection, label: request.label, artwork: request.artwork, disabledOptions: request.disabledOptions,
+                    LauncherDropdownList(options: request.options, selection: request.selection, label: request.label, artwork: request.artwork, disabledOptions: request.disabledOptions, details: request.details,
                                          choose: { value in request.choose(value); state.close() }, close: { state.close() })
                         .frame(width: spot.size.width, height: spot.size.height)
                         .launcherDropdownSurface()
@@ -155,8 +164,8 @@ package extension Notification.Name {
 
 package struct LauncherDropdownList: View {
     package init(options: [(value: String, label: String)], selection: String, label: String, artwork: ((String) -> AnyView)? = nil, disabledOptions: Set<String> = [],
-                 choose: @escaping (String) -> Void, close: @escaping () -> Void) {
-        self.options = options; self.selection = selection; self.label = label; self.choose = choose; self.close = close
+                 details: [String: String] = [:], choose: @escaping (String) -> Void, close: @escaping () -> Void) {
+        self.options = options; self.selection = selection; self.label = label; self.choose = choose; self.close = close; self.details = details
         self.artwork = artwork; self.disabledOptions = disabledOptions
     }
     package let options: [(value: String, label: String)]
@@ -164,6 +173,7 @@ package struct LauncherDropdownList: View {
     package let label: String
     package let artwork: ((String) -> AnyView)?
     package let disabledOptions: Set<String>
+    package let details: [String: String]
     package let choose: (String) -> Void
     package let close: () -> Void
     @State private var highlighted: Int?
@@ -176,10 +186,13 @@ package struct LauncherDropdownList: View {
             LauncherScroll {
                 VStack(alignment: .leading, spacing: LauncherDropdownLayout.rowSpacing) {
                     ForEach(Array(options.enumerated()), id: \.offset) { index, option in 
+                        let apart = LauncherDropdownLayout.separated(option.value, at: index)
                         row(option, index: index).id(index)
-                            .overlay(alignment: .top) {   // 不是选项、是另一件事（选择其他文件夹…）：和上面的选项隔一条线
-                                if index > 0, option.value.hasPrefix("__") {
-                                    Rectangle().fill(LauncherTheme.Colors.divider).frame(height: 1).offset(y: -LauncherDropdownLayout.rowSpacing / 2).accessibilityHidden(true)
+                            .padding(.top, apart ? LauncherDropdownLayout.separatorSpace : 0)
+                            .overlay(alignment: .top) {
+                                if apart {
+                                    Rectangle().fill(LauncherTheme.Colors.divider).frame(height: 1)
+                                        .offset(y: (LauncherDropdownLayout.separatorSpace - LauncherDropdownLayout.rowSpacing) / 2).accessibilityHidden(true)
                                 }
                             }
                     }
@@ -210,13 +223,18 @@ package struct LauncherDropdownList: View {
         return Button { choose(option.value) } label: {
             HStack(spacing: 8) {
                 if let artwork { artwork(option.value) }
-                else { Text(option.label).font(selected ? LauncherTheme.TypeStyle.detailStrong : LauncherTheme.TypeStyle.detail).lineLimit(1) }
+                else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(option.label).font(selected ? LauncherTheme.TypeStyle.detailStrong : LauncherTheme.TypeStyle.detail).lineLimit(1)
+                        if let detail = details[option.value] { Text(detail).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    }
+                }
                 Spacer(minLength: 16)
                 Image(systemName: "checkmark").font(.system(size: LauncherTheme.IconSize.small, weight: .bold)).foregroundStyle(LauncherPalette.cream)
                     .opacity(selected ? 1 : 0)
             }
             .foregroundStyle(LauncherTheme.Colors.text)
-            .padding(.horizontal, 12).frame(height: LauncherDropdownLayout.rowHeight)
+            .padding(.horizontal, 12).frame(height: details.isEmpty ? LauncherDropdownLayout.rowHeight : LauncherDropdownLayout.tallRowHeight)
             .background(highlighted == index ? LauncherTheme.Colors.hover : (selected ? LauncherTheme.Colors.card : .clear),
                         in: RoundedRectangle(cornerRadius: LauncherTheme.Radius.control))
             .contentShape(RoundedRectangle(cornerRadius: LauncherTheme.Radius.control))
@@ -229,7 +247,7 @@ package struct LauncherDropdownList: View {
             pointed = inside ? index : nil
             if inside { highlighted = index } else if highlighted == index { highlighted = nil }
         }
-        .accessibilityLabel(option.label)
+        .accessibilityLabel([option.label, details[option.value] ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityFocused($spoken, equals: index)
         .controllerID("dropdown." + option.value)
@@ -265,8 +283,8 @@ package struct LauncherDropdownList: View {
 package struct LauncherDropdown: View {
     /// `none`：一项都没有时框照样在，写这几个字（「无选项」），点开也只有这一行、点不动。不要因为没有选项就把下拉拿掉
     package init(options: [(value: String, label: String)], selection: String, label: String = "",
-                  title: String? = nil, fill: Bool = false, face: AnyView? = nil, artwork: ((String) -> AnyView)? = nil, disabledOptions: Set<String> = [], none: String? = nil, choose: @escaping (String) -> Void) {
-        self.label = label; self.fill = fill; self.bare = face; self.artwork = artwork
+                  title: String? = nil, fill: Bool = false, face: AnyView? = nil, artwork: ((String) -> AnyView)? = nil, disabledOptions: Set<String> = [], details: [String: String] = [:], none: String? = nil, choose: @escaping (String) -> Void) {
+        self.label = label; self.fill = fill; self.bare = face; self.artwork = artwork; self.details = details
         if let none, options.isEmpty {
             self.options = [("none", none)]; self.selection = ""; self.title = none; self.disabledOptions = ["none"]; self.choose = { _ in }
         } else {
@@ -283,6 +301,8 @@ package struct LauncherDropdown: View {
     package var bare: AnyView?
     package let artwork: ((String) -> AnyView)?
     package let disabledOptions: Set<String>
+    /// 每项名字下面的一行小字（选项值 → 字）；给了就整张单子都用高的行
+    package let details: [String: String]
     package let choose: (String) -> Void
     @Environment(\.launcherDropdownHost) private var host
     @State private var id = UUID()
@@ -351,7 +371,7 @@ package struct LauncherDropdown: View {
                 Button {
                     withAnimation(.easeOut(duration: 0.12)) {
                         host.request = open ? nil : LauncherDropdownRequest(id: dropdown.id, options: dropdown.options, selection: dropdown.selection,
-                                                                            label: dropdown.label, artwork: dropdown.artwork, disabledOptions: dropdown.disabledOptions, choose: dropdown.choose)
+                                                                            label: dropdown.label, artwork: dropdown.artwork, disabledOptions: dropdown.disabledOptions, details: dropdown.details, choose: dropdown.choose)
                     }
                 } label: { dropdown.face(open: open, rowWidth: rowWidth, hug: hug && rowWidth != nil) }
                 .controllerButtonStyle(.plain)
@@ -376,10 +396,10 @@ package struct LauncherDropdown: View {
                     .dropdownRing(bare: dropdown.bare != nil)
                     .opacity(enabled ? 1 : 0.55)
                     .popover(isPresented: $open, arrowEdge: .bottom) {
-                        LauncherDropdownList(options: dropdown.options, selection: dropdown.selection, label: dropdown.label, artwork: dropdown.artwork, disabledOptions: dropdown.disabledOptions,
+                        LauncherDropdownList(options: dropdown.options, selection: dropdown.selection, label: dropdown.label, artwork: dropdown.artwork, disabledOptions: dropdown.disabledOptions, details: dropdown.details,
                                              choose: { dropdown.choose($0); open = false }, close: { open = false })
-                            .frame(width: LauncherDropdownLayout.width(labels: dropdown.options.map(\.label), button: 0),
-                                   height: min(LauncherDropdownLayout.contentHeight(rows: dropdown.options.count), LauncherDropdownLayout.maxHeight))
+                            .frame(width: LauncherDropdownLayout.width(labels: dropdown.options.map(\.label) + dropdown.details.values, button: 0),
+                                   height: min(LauncherDropdownLayout.contentHeight(rows: dropdown.options.count, tall: !dropdown.details.isEmpty, separators: LauncherDropdownLayout.separators(dropdown.options.map(\.value))), LauncherDropdownLayout.maxHeight))
                             .preferredColorScheme(.dark)
                             .controllerBackAction("dropdown.pop.close") { open = false }
                     }

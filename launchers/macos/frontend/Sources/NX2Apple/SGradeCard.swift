@@ -101,7 +101,7 @@ struct SGradeCardView: View {
             SGradeHeading(x("title"), note: summary, sImage: sImage, lit: match == nil || lit, busy: loading) {
                 if let on {
                     Toggle(x("toggle"), isOn: on).toggleStyle(LauncherCheckboxStyle()).font(LauncherTheme.TypeStyle.detailStrong)
-                        .controllerControl(id: "export.sgrade.toggle", activate: { on.wrappedValue.toggle() })
+                        .controllerControl(id: "export.sgrade.toggle", activate: { on.wrappedValue.toggle() }).controllerRingOnCheckmark()
                         .accessibilityIdentifier("export.sgrade.toggle")
                 }
             }
@@ -406,6 +406,6 @@ struct SGradeSettingsRows: View {
         Button { onOpen(layer) } label: {
             CardRow(title, detail: summary(list.filter(\.on).count, list.count), open: false) { EmptyView() }.contentShape(Rectangle())
         }
-        .controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Focus.rowRadius).controllerID("launch.open." + layer.rawValue)
+        .controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Focus.rowRadius, outset: -3).controllerID("launch.open." + layer.rawValue)
     }
 }

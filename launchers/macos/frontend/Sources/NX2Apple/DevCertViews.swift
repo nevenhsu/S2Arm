@@ -233,7 +233,7 @@ struct DevCertDetailsSheet: View {
     }
 
     private func line(_ k: String, _ v: String, wraps: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: LauncherTheme.Space.info) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(k).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary)
             Text(v.isEmpty ? "-" : v).font(LauncherTheme.TypeStyle.detailStrong).textSelection(.enabled)
                 .lineLimit(wraps ? nil : 1).truncationMode(.middle).launcherWrap().help(v)

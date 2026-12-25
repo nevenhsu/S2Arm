@@ -4700,6 +4700,7 @@
   "苹果的证书列表里找不到这台电脑签名用的那张证书，没能交给 {0} 上的 S2Arm：先在电脑上「安装 S2Arm」一次。": "La liste des certificats d'Apple ne contient pas le certificat avec lequel cet ordinateur signe : il n'a donc pas été transmis à S2Arm sur votre {0}. Lancez d'abord « Installer S2Arm » une fois sur cet ordinateur.",
   "没能把证书写进 {0} 上的 S2Arm：确认它连着、已解锁，再试一次。": "Impossible d'écrire le certificat dans S2Arm sur votre {0}. Vérifiez qu'il est connecté et déverrouillé, puis réessayez.",
   "先在 {0} 上退出 S2Arm，再删这款。": "Quittez d'abord S2Arm sur l'{0}, puis supprimez ce jeu.",
+  "没能备份 {0} 上的存档：确认它连着、已解锁，再试一次。": "Impossible de copier la sauvegarde de {0} : vérifiez qu’il est connecté et déverrouillé, puis réessayez.",
   "没能删掉 {0} 上这款的数据：确认它连着、已解锁，再试一次。": "Impossible de supprimer les données de ce jeu sur l'{0}. Vérifiez qu'il est connecté et déverrouillé, puis réessayez.",
   "只选了 .p12 证书时，S2Arm 用你登录的 Apple ID 自己申请描述文件：先用 Apple ID 登录再导入；不用 Apple ID 的话，请再选上这张证书配套的描述文件（.mobileprovision）。": "Avec seulement un certificat .p12, S2Arm demande lui-même le profil de provisionnement avec l’Apple ID auquel vous êtes connecté : connectez-vous d’abord avec votre Apple ID, puis importez. Si vous n’utilisez pas d’Apple ID, choisissez aussi le profil de provisionnement (.mobileprovision) de ce certificat.",
   "这个版本的签名工具还不能沿用导入的证书：更新 S2Arm 后再导入，或者再选上这张证书配套的描述文件（.mobileprovision）。": "Cette version de l’outil de signature ne peut pas encore réutiliser un certificat importé : mettez S2Arm à jour et importez à nouveau, ou choisissez aussi le profil de provisionnement (.mobileprovision) de ce certificat.",

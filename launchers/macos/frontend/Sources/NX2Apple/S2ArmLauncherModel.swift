@@ -112,6 +112,8 @@ struct JobSession: Equatable {
     /// 手机作业（装到手机 / 续签、删除、装回、更新手机上的 S2Arm）：结局页统一用 PhoneJobPanel
     /// 手机槽里整页显示的那几单：更新 iPhone 上的 S2Arm；「更新所选」没走成（#1756：原先这单的失败哪里都不显示，玩家只看到进度条跑完——整页写原因、给「重试」）
     var wholePage: Bool { kind == .installUpdate || (kind == .pushSelected && phase == .finished(.failed)) }
+    /// 顶栏自己有一颗写着进度、点回弹窗的胶囊（装到手机、从手机删除、装回上一版）：总控台那颗不再说同一件事
+    var hasOwnPill: Bool { [.install, .installRemove, .installRestore].contains(kind) }
     var isPhoneJob: Bool { [.install, .installRemove, .installRestore, .installUpdate, .pushSelected, .phoneIdentity].contains(kind) }
 }
 
@@ -421,7 +423,8 @@ public final class S2ArmLauncherModel: ObservableObject {
     @Published var phoneResult: (gameID: String, name: String, ok: Bool)?
     /// 控制口 /show install：打开这款的装机窗（同点顶栏「查看结果」/ 游戏的「推到 iPhone」）；界面接到后清空
     @Published var showInstallFor: String?
-    static let phoneKinds: Set<JobSession.Kind> = [.install, .installRemove, .installRestore]
+    static let phoneKinds: Set<JobSession.Kind> = [.install, .installRemove]
+    @Published var phoneRestore: PhoneRestore?
     /// 连着的手机、可选机型（出包页用）；玩家选的机型（productType）。
     @Published private(set) var connectedDevices: [[String: Any]] = []
     @Published private(set) var targetModels: [[String: Any]] = []
@@ -1314,15 +1317,14 @@ public final class S2ArmLauncherModel: ObservableObject {
     /// 选过的设备此刻不在线（不在连着的列表里）：界面提示并让玩家改选
     var chosenDeviceOffline: Bool { chosenDevice != nil && selectedDevice == nil }
 
-    /// 这次实际装上的那台（装机结果的 deviceKind / deviceName）：完成页、顶部胶囊写「已装到 iPad「名字」」，不写死 iPhone
+    /// 这次实际装上的那台（装机结果的 deviceKind / deviceName）：完成页、顶部胶囊写「已装到 iPad 名字」，不写死 iPhone
     @Published var installedTo: String = ""
-    nonisolated static func deviceLabel(kind: String, name: String, language: String = Lang.initial().sharedCode) -> String {
-        named(kind.isEmpty ? "iPhone / iPad" : kind, name, language: language)
+    nonisolated static func deviceLabel(kind: String, name: String) -> String {
+        named(kind.isEmpty ? "iPhone / iPad" : kind, name)
     }
-    /// 类型 + 设备名，引号按界面语言：中文 / 日文「名字」紧跟类型，其余语言空一格加弯引号 “名字”（同英文文案里设备名的写法）
-    nonisolated static func named(_ kind: String, _ name: String, language: String) -> String {
-        if name.isEmpty { return kind }
-        return ["zh-Hans", "zh-Hant", "zh", "ja"].contains(language) ? "\(kind)「\(name)」" : "\(kind) “\(name)”"
+    /// 类型 + 设备名，中间空一格，不加引号；名字里已经写了类型（「我的 iPhone」）就只写名字
+    nonisolated static func named(_ kind: String, _ name: String) -> String {
+        name.isEmpty ? kind : name.localizedCaseInsensitiveContains(kind) ? name : "\(kind) \(name)"
     }
     /// 正在装 / 要装的那台的称呼（进度胶囊用）：选中且连着 → 类型 + 名字；否则「iPhone / iPad」
     var installTargetLabel: String {
@@ -1669,17 +1671,31 @@ public final class S2ArmLauncherModel: ObservableObject {
         performInstallAction(alt.action, gameId: d.game?.id ?? "")
     }
 
-    /// 装回上一版手机 S2Arm（只换宿主后新宿主不好用时）。
-    func restorePhone(_ game: GameSummary, device: String? = nil) {
-        guard !phoneBusy, !mainHolds(game.id) else { phoneQueue.append((game.id, { [weak self] in self?.restorePhone(game, device: device) })); return }
+    /// 正在把手机上的 S2Arm 装回上一版（总控台点的，不属于哪一款游戏）：装哪台、哪一版，开始时记下——做完总览就换成新的了
+    struct PhoneRestore: Identifiable, Equatable {
+        let device: String, name: String, kind: String?
+        /// 「v0.8.5」；读不出为空
+        let version: String
+        /// 进度弹窗开着；收起后顶栏留入口
+        var shown = true
+        var id: String { device }
+    }
+
+    /// 装回上一版手机 S2Arm（换了新版不好用时）。`device` 不给 = 要装的那台
+    func restorePhone(device: String? = nil) {
+        guard !phoneBusy else { return }
         failAction(nil, game: nil)
-        let device = device ?? game.iphoneInstallDevice ?? installDeviceID   // 装回当初那台
+        let device = device ?? installDeviceID, phone = phoneOverview?.phones.first { $0.device == device }
         phoneOutcome = PhoneOutcome(device: installTargetLabel)
-        start(.installRestore, game: game, name: game.name) { [weak self] sink in
+        phoneRestore = PhoneRestore(device: device ?? "", name: phone?.name ?? "", kind: phone?.kind, version: S2ArmLauncherModel.versionLabel(phone?.previousVersion))
+        start(.installRestore, game: nil, name: "S2Arm") { [weak self] sink in
             try await self?.provider.restorePhone(device: device, events: sink)
             return nil
         }
     }
+    nonisolated static func versionLabel(_ version: String?) -> String { version.map { $0.isEmpty ? "" : "v" + $0 } ?? "" }
+    /// 装回的那个作业：在跑的，或刚结束的
+    var restoreSession: JobSession? { [phoneSession, lastPhoneSession].compactMap { $0 }.first { $0.kind == .installRestore } }
 
     /// accept：玩家确认过的参数（同 install：container_would_drop → acceptDropped、删前没能备份存档 save_backup_failed → acceptNoBackup），逐次累积
     func removeFromPhone(_ game: GameSummary, acceptDropped: Bool = false, ask: Bool = true, device: String? = nil, accept: Set<String> = []) {
@@ -2196,7 +2212,7 @@ public final class S2ArmLauncherModel: ObservableObject {
         else if mainBusy, Self.sideKinds.contains(fresh.kind) { let side = SideJob(session: fresh); sideJobs.append(side); slot = .side(side.id) }
         else { slot = .main }
         setJob(slot, fresh)
-        if Self.phoneKinds.contains(fresh.kind) { phoneResult = nil }
+        if Self.phoneKinds.contains(fresh.kind) { phoneResult = nil; installDone = nil }
         if fresh.isPhoneJob { pushChoice = nil }   // 上一次「还没选」的失败页换成这一单了
         let sink = EventSink { [weak self] event in self?.ingest(event, slot: slot) }
         let task = Task { [weak self] in
@@ -2279,7 +2295,7 @@ public final class S2ArmLauncherModel: ObservableObject {
         session.progress.finish(succeeded: state == .completed)
         session.ended = Date()
         setJob(slot, session)
-        if session.isPhoneJob { lastPhoneSession = session; dynamicFinished(state) }
+        if session.isPhoneJob { lastPhoneSession = session; if !session.hasOwnPill { dynamicFinished(state) } }
         // 出包 / 推完 / 装完：game.json 的产物记录和设备记录才会变，建议更新和总控台再读一次（开关关着不读）
         if phoneOverview != nil, session.isPhoneJob || [.export, .prepare].contains(session.kind) { refreshUpdateHints(); refreshPhoneOverview() }
         switch slot { case .main: work = nil; case .phone: phoneWork = nil; case .game: running = nil; playWork = nil; case .side(let id): sideWork[id] = nil }
@@ -2293,7 +2309,8 @@ public final class S2ArmLauncherModel: ObservableObject {
             setJob(slot, nil)
             inlineFailure = (state == .failed || state == .interrupted) ? (session.kind, session.message, session.suggestion) : nil
         }
-        if state == .completed && session.kind == .install { installDone = session.gameID }
+        if state == .completed && Self.phoneKinds.contains(session.kind) { installDone = session.gameID }
+        if session.kind == .installRestore, state == .cancelled { phoneRestore = nil }
         if session.kind == .installUpdate { phoneUpdateEnded(completed: state == .completed) }
         // 导出确认页要先出包的款：出包没成（起不来 / 失败 / 取消）就没排进 installAfterQueue，计划清掉——
         //   否则这款以后正常出包会被接着导出、批量「更新并重新出」排进来的装机会误走导出

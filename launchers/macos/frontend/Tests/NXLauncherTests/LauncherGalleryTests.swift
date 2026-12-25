@@ -3,6 +3,7 @@
 import AppKit
 import SwiftUI
 import XCTest
+import LauncherPadBridge
 import TestPixels
 import NXCore
 import NXLauncher
@@ -56,12 +57,59 @@ import SaveSync
                     }
                 }, "\(name)/\(language.code)：手柄走不到 \(tip.id)")
             }
+            let crowded = name.hasPrefix("R11-08") ? [] : Self.crowdedRings(targets + fixture.model.gamepad.controlTargets(in: window), try XCTUnwrap(TestPixels.render(host)), host, in: window)
+            XCTAssertEqual(crowded, [], "\(name)/\(language.code)：选中框压到或贴着旁边的内容")   // R11-08 开着浮层，盖住了下面的控件
             if let output = ProcessInfo.processInfo.environment["S2A_SETTINGS_SHOTS"] {
                 let bitmap = try XCTUnwrap(TestPixels.render(host))
                 try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: output).appendingPathComponent("\(name)@\(language.code).png"))
             }
             fixture.navigation.detach()
             window.close()
+        }
+    }
+
+    /// 指到或选中时的框（画法同 LauncherPadRing）不压到、不贴着别的内容。直接看画面：沿着框外侧 2 点那一圈取样，
+    /// 背景是平滑的渐层，忽明忽暗就是压到了字、图标或别的控件
+    private static func crowdedRings(_ targets: [LauncherPadTarget], _ bitmap: NSBitmapImageRep, _ host: NSView, in window: NSWindow) -> [String] {
+        let scale = CGFloat(bitmap.pixelsWide) / host.bounds.width, area = window.convertToScreen(host.convert(host.bounds, to: nil))
+        guard let data = bitmap.bitmapData, bitmap.bitsPerSample == 8, bitmap.samplesPerPixel >= 3 else { return ["读不了画面"] }
+        let step = bitmap.bitsPerPixel / 8, first = bitmap.bitmapFormat.contains(.alphaFirst) ? 1 : 0
+        func light(_ x: Int, _ y: Int) -> Int? {
+            guard x >= 0, y >= 0, x < bitmap.pixelsWide, y < bitmap.pixelsHigh else { return nil }
+            let p = data + y * bitmap.bytesPerRow + x * step + first
+            return max(Int(p[0]), Int(p[1]), Int(p[2]))
+        }
+        return targets.compactMap { t in
+            // 封面自己画框；按键图照实物排，键和键本来就挨着；分段开关的选项在自己的外壳里
+            guard !["card.", "input.map.", "androidsheet.use.", "welcome.platform."].contains(where: t.id.hasPrefix) || t.id.hasSuffix(".info"), let own = t.unclippedFrame, t.clippingFrame.map({ $0.insetBy(dx: -1, dy: -1).contains(own) && (own.minY - $0.minY > 12 || $0.minY <= window.frame.minY + 1) }) ?? true else { return nil }   // 滚动区最下面正在淡出的不算
+            let ring = t.ringRadius == nil ? own.insetBy(dx: -LauncherTheme.Focus.plainPaddingX, dy: -LauncherTheme.Focus.plainPaddingY) : t.ringFrame.insetBy(dx: -t.ringOutset, dy: -t.ringOutset)
+            // 框线本身、往里 1 点、往外 2~3 点都要干净
+            var hits = 0, seen = 0
+            for gap in [CGFloat(-1), 0, 2, 3] {
+                let r = ring.insetBy(dx: -gap, dy: -gap)
+                let box = CGRect(x: (r.minX - area.minX) * scale, y: (area.maxY - r.maxY) * scale, width: r.width * scale, height: r.height * scale)
+                let corner = Int(min(t.ringRadius ?? 8, r.height / 2) * scale) + 4   // 圆角那一段不量
+                var lines: [[Int]] = []
+                for y in [Int(box.minY), Int(box.maxY)] { lines.append(stride(from: Int(box.minX) + corner, to: Int(box.maxX) - corner, by: 1).compactMap { light($0, y) }) }
+                for x in [Int(box.minX), Int(box.maxX)] { lines.append(stride(from: Int(box.minY) + corner, to: Int(box.maxY) - corner, by: 1).compactMap { light(x, $0) }) }
+                for line in lines where line.count > 3 {
+                    seen += 1
+                    let near = 3   // 相隔 3 像素亮度差很多：有东西的边缘
+                    hits += (near..<line.count).filter { abs(line[$0] - line[$0 - near]) > 60 }.count
+                }
+            }
+            // 和框平行的分隔线：每条边在四分之一、一半、四分之三处往外量，2 点内亮度突然变就是贴着线。背景上有星点，三处里要中两处才算
+            let mid = CGPoint(x: (ring.midX - area.minX) * scale, y: (area.maxY - ring.midY) * scale)
+            let half = CGSize(width: ring.width / 2 * scale, height: ring.height / 2 * scale)
+            for (dx, dy) in [(CGFloat(1), CGFloat(0)), (-1, 0), (0, 1), (0, -1)] {
+                let out = dx == 0 ? half.height : half.width, side = (dx == 0 ? half.width : half.height) / 2
+                let close = [-side, 0, side].filter { shift in
+                    let ray = stride(from: out + 3, through: out + 2 * scale, by: 1).compactMap { light(Int(mid.x + dx * $0 + (dx == 0 ? shift : 0)), Int(mid.y + dy * $0 + (dx == 0 ? 0 : shift))) }
+                    return (ray.max() ?? 0) - (ray.min() ?? 0) > 8
+                }
+                if close.count > 1 { hits += 100 }
+            }
+            return seen > 0 && hits > 12 ? "\(t.id) ×\(hits) @\(Int((ring.minX - area.minX) * scale)),\(Int((area.maxY - ring.maxY) * scale)),\(Int(ring.width * scale)),\(Int(ring.height * scale))" : nil
         }
     }
 
@@ -132,10 +180,12 @@ import SaveSync
         let page = { AnyView(LauncherView(model: m, brand: "S2ARM")) }
         let ids = ["fixture", "fixture-1", "fixture-2", "fixture-3"]
         try await library(fixture, [Self.game("fixture", "示例冒险：名字很长的测试游戏"), Self.game("fixture-1", "示例赛车"), Self.game("fixture-2", "示例游戏三"), Self.game("fixture-3", "示例游戏四")])
-        func phone(_ states: [PhoneOverview.GameState], candidates: [PhoneOverview.Candidate] = [], choice: Bool = false, by: PhoneOverview.InstalledBy = .launcher, actions: [String] = ["handOverIdentity"]) -> PhoneOverview {
-            PhoneOverview(phones: [.init(device: "D1", name: "我的 iPhone 17 Pro Max", installed: true, shellCurrent: true, bundleId: "io.s2arm.games.teamfixa", signedAt: nil, free: true,
+        func phone(_ states: [PhoneOverview.GameState], candidates: [PhoneOverview.Candidate] = [], choice: Bool = false, by: PhoneOverview.InstalledBy = .launcher, actions: [String] = ["handOverIdentity"], older: String? = "0.8.5") -> PhoneOverview {
+            var one = PhoneOverview.Phone(device: "D1", name: "我的 iPhone 17 Pro Max", installed: true, shellCurrent: true, bundleId: "io.s2arm.games.teamfixa", signedAt: nil, free: true,
                 expiresAtEstimate: Date().addingTimeInterval(5 * 86400 - 60), online: .some("usb"), lastSeen: nil, signMode: .appleId,
-                games: zip(ids, states).map { .init(gameId: $0.uppercased(), state: $1, reasons: $1 == .suggested ? ["rewriter"] : [], dataOnComputer: true) }, installedBy: by, actions: actions, needsChoice: choice, candidates: candidates)])
+                games: zip(ids, states).map { .init(gameId: $0.uppercased(), state: $1, reasons: $1 == .suggested ? ["rewriter"] : [], dataOnComputer: true) }, installedBy: by, actions: actions, needsChoice: choice, candidates: candidates)
+            one.version = "0.8.6"; one.previousVersion = older
+            return PhoneOverview(phones: [one])
         }
         let two: [PhoneOverview.Candidate] = [.init(bundleId: "io.s2arm.games.teamfixa", team: "TEAMFIXA", byThisLauncher: true, identityTeam: "TEAMFIXA"),
                                               .init(bundleId: "com.altstore.s2arm.TEAMFIXB", team: "TEAMFIXB", byThisLauncher: false, identityTeam: nil)]
@@ -169,6 +219,7 @@ import SaveSync
         try await console("R02-04-console-updating", wide, phone([.latest, .suggested, .suggested, .suggested]), picked: ["FIXTURE", "FIXTURE-1", "FIXTURE-2", "FIXTURE-3"])
         m.phoneSession = nil; m.consolePushing = nil
         try await console("R02-05-console-narrow", narrow, latest)
+        try await console("R02-X04-console-no-older", wide, phone([.latest], older: nil))
         try await console("R02-02-console-choose", wide, choose)
         try await console("R02-02-console-choose-narrow", narrow, choose)
         try await console("R02-02-console-external", wide, external, picked: ["FIXTURE", "FIXTURE-2"])
@@ -547,6 +598,44 @@ import SaveSync
         m.importSources = ImportSource.rows(in: ["sources": try sources(2) { ("failed", $0 == 0 ? "keys_outdated" : "content_truncated") }])
         try await show("R07-X11-keys-all-failed", fixture) { AnyView(ImportSheet(model: m, kind: .keys, keyFile: key)) }
         m.importPage = nil; m.importFromKeys = false; m.keysRejected = false; m.importSources = []
+        try await show("R06-X22-saves-phone-empty", fixture) { AnyView(SaveManageSheet(model: m, gameID: "fixture")) }
+        fixture.runner.overrides["phoneSaves"] = ["games": [["gameId": "fixture", "backups": (0..<14).map { ["id": "\($0)", "device": "示例", "deviceName": "示例 iPhone", "at": Date().timeIntervalSince1970 - Double($0) * 47_000, "bytes": 20_480] as [String: Any] }]]]
+        try await show("R06-X15-saves-phone", fixture) { AnyView(SaveManageSheet(model: m, gameID: "fixture")) }
+        fixture.runner.overrides["phoneSaves"] = nil
+        let title = "示例冒险：名字很长的测试游戏", backup = SaveRestoreSheet.Source(url: URL(fileURLWithPath: "/tmp/\(title) 20261224-2105.s2asave"))
+        func inspected(_ made: String?, all: Bool, notice: String = "") -> [String: Any] {
+            ["manifest": ["game": ["name": title, "version": 1], "createdAt": made as Any? ?? NSNull()] as [String: Any], "archiveSha256": "0", "targetFingerprint": "0", "previewLibraryId": "0", "fileCount": 3, "totalBytes": 20_480, "allPlayers": all, "notice": notice]
+        }
+        let made = "2026-12-24T21:05:00+08:00"
+        for (name, answer) in [("R06-X18-restore-ready", inspected(made, all: true)), ("R06-X20-restore-other", inspected(nil, all: false)),
+                               ("R06-X19-restore-notice", inspected(made, all: true, notice: "这份存档的目录结构和常见的不太一样。")),
+                               ("R06-X21-restore-wrong", ["failCode": "save_wrong_game"]), ("R06-X17-restore-checking", ["stayAt": 0.67])] as [(String, [String: Any])] {
+            fixture.runner.overrides["saveInspect"] = answer
+            try await show(name, fixture) { AnyView(SaveRestoreSheet(model: m, gameID: "fixture", gameName: title, source: backup) { _ in }) }
+        }
+        fixture.runner.overrides["targetDevice"] = ["connected": [["id": "D1", "udid": "D1", "name": "示例 iPhone", "model": "iPhone 17 Pro", "os": 27, "wired": true], ["id": "D2", "udid": "D2", "name": "示例 iPad", "model": "iPad Pro", "os": 27, "wired": false]]]
+        m.phoneOverview = PhoneOverview(phones: [.init(device: "D1", name: "示例 iPhone", installed: true, shellCurrent: true, bundleId: "a", signedAt: nil, free: true, expiresAtEstimate: nil, online: .some("usb"), lastSeen: nil, signMode: .appleId, games: [])])
+        let restore = S2ArmLauncherModel.PhoneRestore(device: "D1", name: "示例 iPhone", kind: "iPhone", version: "v0.8.5", shown: true)
+        m.phoneRestore = restore
+        m.phoneSession = JobSession(kind: .installRestore, gameID: nil, name: "S2Arm", progress: Self.progress(["准备", "安装"], count: 2, overall: 0.5))
+        try await show("R02-X06-phone-restoring", fixture) { AnyView(PhoneRestoreSheet(model: m, restore: restore)) }
+        m.phoneSession = nil
+        m.lastPhoneSession = JobSession(kind: .installRestore, gameID: nil, name: "S2Arm", phase: .finished(.completed), progress: Self.progress(["准备", "安装"], count: 2, overall: 1))
+        try await show("R02-X07-phone-restored", fixture) { AnyView(PhoneRestoreSheet(model: m, restore: restore)) }
+        m.phoneRestore = nil; m.lastPhoneSession = nil
+        let steps = ["找签名账号与 iPhone", "把游戏资源推进 iPhone（只推变了的文件；第一次大游戏要几分钟）"]
+        await m.refreshTargets()
+        for (name, kind) in [("R07-X15-installing", JobSession.Kind.install), ("R07-X16-removing", .installRemove)] {
+            m.phoneSession = JobSession(kind: kind, gameID: "fixture", name: title, stage: steps[1], progress: Self.progress(steps, count: 4, overall: 0.4), stages: steps)
+            try await show(name, fixture) { AnyView(InstallView(model: m, gameID: "fixture")) }
+        }
+        m.phoneSession = nil
+        for (name, kind) in [("R07-X17-install-done", JobSession.Kind.install), ("R07-X18-remove-done", .installRemove)] {
+            m.lastPhoneSession = JobSession(kind: kind, gameID: "fixture", name: title, phase: .finished(.completed), started: Date().addingTimeInterval(-90), ended: Date()); m.installDone = "fixture"
+            try await show(name, fixture) { AnyView(InstallView(model: m, gameID: "fixture")) }
+        }
+        m.lastPhoneSession = nil; m.installDone = nil
+        try await show("R07-X14-install-ready", fixture) { AnyView(InstallView(model: m, gameID: "fixture")) }
         try await show("R07-04-install", fixture) { AnyView(InstallView(model: m, gameID: "fixture")) }
         try await show("R07-05-cert", fixture) { AnyView(DevCertSheet(model: m)) }
         try await show("R07-06-report", fixture) { AnyView(UploadDiagnosticsSheet(model: m, gameID: nil, operations: nil, fallback: "") {}) }
@@ -714,11 +803,10 @@ private struct LauncherTipGallery: View {
     @EnvironmentObject private var loc: Localizer
     var body: some View {
         let d = { (k: String) in loc.t("input.deadzone." + k) }
-        let t = { (k: String) in loc.t("save.tip." + k) }
         VStack(spacing: 48) {
             LauncherTipView(content: LauncherTipContent(title: BackendText.launcherText("input.deadzone", language: loc.lang.sharedCode), value: d("default"), lead: d("use"),
                                                         rows: [(d("drift.q"), d("drift.a")), (d("slow.q"), d("slow.a"))], answers: true)).frame(width: 306)
-            LauncherTipView(content: LauncherTipContent(title: t("title"), foot: t("foot"), rows: [(t("from"), "S2Arm, JKSV, Checkpoint, yuzu, Ryujinx"), (t("format"), t("formats"))])).frame(width: 340)
+            LauncherTipView(content: LauncherTipContent(title: loc.t("console.version.tip.title"), lead: loc.t("console.version.tip"))).frame(width: 340)
             ForEach(["port", "own"], id: \.self) { k in
                 LauncherTipView(content: LauncherTipContent(title: loc.t("export.sgrade.tip.\(k).title.mac"), lead: loc.t("export.sgrade.tip.\(k).mac").replacingOccurrences(of: "{0}", with: "2.7.4"))).frame(width: 340)
             }

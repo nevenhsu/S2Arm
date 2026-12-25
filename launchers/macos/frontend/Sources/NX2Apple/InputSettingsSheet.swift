@@ -318,21 +318,21 @@ struct InputSettingsSheet: View {
     /// 键盘绑定：点一下进入录入（按新键，Esc 取消），右侧 × 清掉。
     private var keyField: some View {
         let on = recording == selected
-        return HStack(spacing: 0) {
+        return ZStack(alignment: .trailing) {   // 整个框都能点，框线也圈整个框；清除钮叠在右边
             Button { recording = on ? nil : selected } label: {
                 Text(on ? t("key.record") : names.key(config.keyboard[selected]))
                     .font(LauncherTheme.TypeStyle.button).lineLimit(1).minimumScaleFactor(0.8)
-                    .padding(.horizontal, LauncherTheme.Space.large)   // 和下面的下拉框同一条左缘
+                    .padding(.leading, LauncherTheme.Space.large).padding(.trailing, LauncherControl.height)   // 左缘和下面的下拉框对齐，右边留给清除钮
                     .frame(maxWidth: .infinity, minHeight: LauncherControl.height, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Metrics.controlRadius).controllerID("input.keyboard.record")
             .accessibilityLabel(t("keyboard")).accessibilityValue(names.key(config.keyboard[selected]))
             Button { config.keyboard[selected] = nil; recording = nil } label: {
-                Image(systemName: "xmark.circle").frame(width: LauncherControl.height, height: LauncherControl.height).contentShape(Rectangle())
+                Image(systemName: "xmark.circle").frame(width: 24, height: 24).contentShape(Rectangle().inset(by: -6))
             }
-            .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Metrics.controlRadius).foregroundStyle(.secondary).accessibilityLabel(t("key.clear"))
-            .controllerID("input.keyboard.clear")
+            .controllerButtonStyle(.plain).controllerRingRadius(.infinity).foregroundStyle(.secondary).accessibilityLabel(t("key.clear"))
+            .controllerID("input.keyboard.clear").padding(.trailing, 6)
         }
         .background(on ? LauncherTheme.Colors.active : LauncherTheme.Colors.control,
                     in: RoundedRectangle(cornerRadius: LauncherTheme.Metrics.controlRadius))
@@ -691,7 +691,7 @@ enum JoyConGeometry {
     static let clusterStep: CGFloat = 20.5
     static let buttonDiameter: CGFloat = 21
     static let stickDiameter: CGFloat = 43
-    static let shoulder = CGSize(width: 51, height: 25)
+    static let shoulder = CGSize(width: 49, height: 25)
     static let blue = Color(red: 0, green: 0.765, blue: 0.890)
     static let red = Color(red: 1, green: 0.271, blue: 0.329)
     static let ink = Color(red: 0.17, green: 0.18, blue: 0.20)
@@ -733,7 +733,7 @@ struct InputControllerMap: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
                 HStack(spacing: LauncherTheme.Space.info) {   // 少用到的限制收进 ⓘ，不在图下面再排两三行小字
                     Text(text("map.title")).launcherLabel()
                     LauncherInfoTip(text: text("map.note") + "\n" + text("player.note"), id: "input.map.info")
@@ -796,7 +796,7 @@ struct InputControllerMap: View {
     }
 
     private func stick(right: Bool) -> some View {
-        let prefix = right ? "RS" : "LS", side = JoyConGeometry.width, mid = side / 2, reach: CGFloat = 32
+        let prefix = right ? "RS" : "LS", side = JoyConGeometry.width, mid = side / 2, reach: CGFloat = 33   // 箭头的选中框不碰摇杆
         return ZStack {
             key(prefix, onStick: true).position(x: mid, y: mid)
             direction(prefix + "_UP", symbol: "arrow.up").position(x: mid, y: mid - reach)
@@ -811,7 +811,7 @@ struct InputControllerMap: View {
         let active = selected == target
         return Button { pick(target) } label: {
             Image(systemName: symbol).font(.system(size: LauncherTheme.IconSize.tiny, weight: .bold))
-                .frame(width: 24, height: 24)
+                .frame(width: 20, height: 20)
                 .foregroundStyle(config.conflictingTargets.contains(target) ? LauncherPalette.danger : JoyConGeometry.ink)
                 .background(active ? Color.white.opacity(0.95) : .clear, in: RoundedRectangle(cornerRadius: LauncherTheme.Radius.small))
                 .overlay(RoundedRectangle(cornerRadius: LauncherTheme.Radius.small).strokeBorder(active ? LauncherPalette.cream : .clear, lineWidth: 2))

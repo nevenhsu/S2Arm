@@ -216,7 +216,7 @@ import S2ArmAppleAdapter
             guard g.iphoneRestorable else { return .bad("没有可以装回的上一版手机 S2Arm") }
             if let b = phoneBusy() { return b }
             guard let device = str("device") else { return .bad(Self.deviceRequired) }
-            model.restorePhone(g, device: device); return .ok()
+            model.restorePhone(device: device); return .ok()
         case ("POST", "/uninstall"):
             guard let g = game() else { return .bad("没有这个 gameId") }
             if let b = phoneBusy() { return b }
@@ -261,7 +261,7 @@ import S2ArmAppleAdapter
             case ("install", let g?):
                 model.install(g, teamId: rs("teamId"), device: rs("device"), ask: false, export: rs("mode") == "export", sign: rs("sign")); return .ok()
             case ("installRemove", let g?): model.removeFromPhone(g, ask: false, device: rs("device")); return .ok()
-            case ("installRestore", let g?): model.restorePhone(g, device: rs("device")); return .ok()
+            case ("installRestore", _): model.restorePhone(device: rs("device")); return .ok()
             default: return .bad("这条任务（\(t["operation"] as? String ?? "?")）不能直接重试：照原样再发一次命令（keys / games 带路径）")
             }
         case ("POST", "/update"):

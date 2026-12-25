@@ -61,7 +61,7 @@ struct LocalPlayersPanel: View {
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(players) { p in divider; row(p).padding(.vertical, LauncherTheme.Space.small) }
+                ForEach(players) { p in divider; row(p).padding(.vertical, LauncherTheme.Space.medium) }
                 divider
                 Group {
                     if editing == .adding { field(loc.t("s2arm.players.add.confirm"), prompt: loc.t("s2arm.players.name")) { commit { try store.add(text) } } }
@@ -70,7 +70,7 @@ struct LocalPlayersPanel: View {
                             .controllerButtonStyle(.plain).accessibilityIdentifier("players.add")
                     }
                 }
-                .padding(.top, LauncherTheme.Space.small)
+                .padding(.top, LauncherTheme.Space.medium)
             }
         }
         .frame(width: 320).padding(LauncherTheme.Space.xLarge).launcherText().background(LauncherWindowMaterial(raised: true))
@@ -115,6 +115,7 @@ struct LocalPlayersPanel: View {
                     line(p.uid == current ? "checkmark.circle.fill" : "circle", p.uid == current ? LauncherPalette.cream : LauncherTheme.Colors.secondary,
                          name(p), note: p.uid == current ? loc.t("s2arm.players.now") : "")
                 }.controllerButtonStyle(.launcherSteady).accessibilityIdentifier("players.row." + (p.isFirst ? "first" : p.uid))
+                    .padding(.trailing, LauncherTheme.Space.medium)   // 名字的选中框往外让开一圈，不压到铅笔
                 Button { start(.renaming(p.uid), p.name) } label: { Image(systemName: "pencil") }
                     .controllerButtonStyle(ConsoleIconButtonStyle(size: 32, backgroundless: true)).help(loc.t("s2arm.players.rename")).accessibilityLabel(loc.t("s2arm.players.rename"))
                 if !p.isFirst {

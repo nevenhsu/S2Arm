@@ -383,10 +383,9 @@ package extension View {
             .modifier(LauncherHighlight(selected: false, interactive: interactive, radius: LauncherTheme.Focus.rowRadius))
     }
 
-    /// 不在 `launcherList()` 里的展开收合标题：字的左右缘不动，亮框往两侧伸；上下留白是真的占位，框不会压到前后内容。展开的内容再隔 `Space.medium`
-    func launcherExpandRow() -> some View {
-        launcherRow(interactive: true, vertical: LauncherTheme.Space.small).padding(.horizontal, -LauncherTheme.Metrics.rowInset)
-    }
+    /// 不在 `launcherList()` 里的展开收合标题：上下留白是真的占位，框不会压到前后内容。展开的内容再隔 `Space.medium`。
+    /// 按钮外面再套 `launcherList()`：字的左右缘不动，框（指到、选中都一样）往两侧伸
+    func launcherExpandRow() -> some View { launcherRow(interactive: true, vertical: LauncherTheme.Space.small) }
 
     /// 装行的一列：把行左右那点留白抵回去，行里的字就和上面的标题对齐
     func launcherList() -> some View { padding(.horizontal, -LauncherTheme.Metrics.rowInset) }
@@ -489,11 +488,12 @@ package struct LauncherTabs: View {
                     }
                     .foregroundStyle(on || hovered == o.value ? LauncherTheme.Colors.text : LauncherTheme.Colors.secondary)
                     .transaction { $0.animation = nil }   // 换页的动画里字重会变：跟着动画走，粗细两份字会叠着淡入淡出，看起来在闪
-                    .frame(height: LauncherControl.height)
-                    .overlay(alignment: .bottom) { LauncherTabUnderline(on) }
-                    .contentShape(Rectangle())
+                    .frame(height: 20)
+                    .contentShape(Rectangle().inset(by: -LauncherTheme.Space.small))   // 点得到的范围照旧是一整格
                 }
                 .controllerButtonStyle(.launcherSteady)
+                .padding(.top, 6).frame(height: LauncherControl.height, alignment: .top)   // 选中框只圈字，收在下划线上面，不碰标题和分隔线
+                .overlay(alignment: .bottom) { LauncherTabUnderline(on) }
                 .controllerID(idPrefix + o.value).accessibilityIdentifier(idPrefix + o.value)
                 .accessibilityAddTraits(on ? .isSelected : [])
                 .onHover { hovered = $0 ? o.value : (hovered == o.value ? nil : hovered) }
@@ -523,13 +523,25 @@ package struct LauncherStateTag: View {
 package struct LauncherWarning: View {
     let title: String, note: String
     package init(_ title: String, _ note: String) { self.title = title; self.note = note }
-    package var body: some View {
+    package var body: some View { LauncherStrip(title: title, note: note, titleColor: LauncherPalette.warning, bar: LauncherPalette.warning) }
+}
+
+/// 不是警告、只是要知道的一件事：样子同 LauncherWarning，左线和标题用中性色
+package struct LauncherNote: View {
+    let title: String, note: String
+    package init(_ title: String, _ note: String) { self.title = title; self.note = note }
+    package var body: some View { LauncherStrip(title: title, note: note, titleColor: LauncherTheme.Colors.text, bar: LauncherTheme.Colors.text.opacity(0.5)) }
+}
+
+private struct LauncherStrip: View {
+    let title: String, note: String, titleColor: Color, bar: Color
+    var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(LauncherTheme.TypeStyle.captionStrong).foregroundStyle(LauncherPalette.warning).launcherWrap()
+            Text(title).font(LauncherTheme.TypeStyle.captionStrong).foregroundStyle(titleColor).launcherWrap()
             Text(note).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
         }
         .padding(.leading, LauncherTheme.Space.medium).padding(.vertical, 2)
-        .overlay(alignment: .leading) { Capsule(style: .circular).fill(LauncherPalette.warning).frame(width: 3).accessibilityHidden(true) }
+        .overlay(alignment: .leading) { Capsule(style: .circular).fill(bar).frame(width: 3).accessibilityHidden(true) }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }

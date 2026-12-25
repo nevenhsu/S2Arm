@@ -26,6 +26,8 @@ package struct PadControl {
     package var ringRadius: CGFloat? = nil
     /// How far outside the edge the ring sits (0 = on the edge). A cream-filled control uses an outset, concentric ring: cream on cream is invisible.
     package var ringOutset: CGFloat = 0
+    /// 整行能点的勾选项：框只圈左边那个勾选框（见 `PadRingBox`）；nil = 圈整个控件
+    package var ringBox: PadRingBox? = nil
     /// Only answers its shortcuts (e.g. B closes a nested menu); never a focus target, never hides AX controls under it.
     package var shortcutOnly = false
     /// 鼠标点它执行的动作，只有与 activate（手柄 A）不同时才给（如首页搜索钮：鼠标原位展开、A 开屏幕键盘）；nil = 同 activate。
@@ -35,6 +37,16 @@ package struct PadControl {
     package var editsText = false
     /// 画这个控件的 SwiftUI 视图（环境值 `padToken`）；原生视图会重建，`token` 跟着换，这个不换
     package var owner: UUID? = nil
+}
+/// 框圈在控件左边的那个勾选框上，不圈整行：`size` 是勾选框边长，`line` 是它所在那一行的高（nil = 整个控件上下居中）
+package struct PadRingBox: Equatable {
+    package let size: CGFloat
+    package let line: CGFloat?
+    /// `flipped`：y 往下加（SwiftUI）；屏幕坐标是往上加
+    package func rect(in frame: CGRect, flipped: Bool) -> CGRect {
+        let inset = ((line ?? frame.height) - size) / 2
+        return CGRect(x: frame.minX, y: flipped ? frame.minY + inset : frame.maxY - inset - size, width: size, height: size)
+    }
 }
 /// Identifiers of controls the controller navigation skips, including its accessibility fallback.
 @MainActor package enum PadExclusion { package static var ids: Set<String> = [] }
@@ -46,6 +58,7 @@ package protocol PadRingShaped { var padRingRadius: CGFloat { get }; var padRing
 extension PadRingShaped { package var padRingOutset: CGFloat { 0 } }
 private struct PadRingRadiusKey: EnvironmentKey { static let defaultValue: CGFloat? = nil }
 private struct PadRingOutsetKey: EnvironmentKey { static let defaultValue: CGFloat? = nil }
+private struct PadRingBoxKey: EnvironmentKey { static let defaultValue: PadRingBox? = nil }
 /// A operates the focused control; the right trigger submits the current page.
 /// Hints follow the primary player's controller family and face-button mapping.
 package enum PadShortcut: String, CaseIterable {
@@ -83,6 +96,7 @@ extension EnvironmentValues {
     package var padControlID: String? { get { self[PadControlIDKey.self] } set { self[PadControlIDKey.self] = newValue } }
     package var padRingRadius: CGFloat? { get { self[PadRingRadiusKey.self] } set { self[PadRingRadiusKey.self] = newValue } }
     package var padRingOutset: CGFloat? { get { self[PadRingOutsetKey.self] } set { self[PadRingOutsetKey.self] = newValue } }
+    package var padRingBox: PadRingBox? { get { self[PadRingBoxKey.self] } set { self[PadRingBoxKey.self] = newValue } }
     package var padControlScope: String { get { self[PadControlScopeKey.self] } set { self[PadControlScopeKey.self] = newValue } }
     package var padPreferred: Bool { get { self[PadPreferredKey.self] } set { self[PadPreferredKey.self] = newValue } }
     package var padShortcuts: [PadShortcut] { get { self[PadShortcutsKey.self] } set { self[PadShortcutsKey.self] = newValue } }
@@ -97,6 +111,11 @@ extension View {
     /// The focus ring's corner radius for a hand-drawn control (`.plain` buttons); styled buttons take it from their style.
     package func controllerRingRadius(_ radius: CGFloat, outset: CGFloat = 0) -> some View {
         environment(\.padRingRadius, radius).environment(\.padRingOutset, outset)
+    }
+    /// 整行能点的勾选项：手柄和键盘的框都只圈左边的 `LauncherCheckmark`。`line` 是勾选框所在那一行的高，不给就是整行居中
+    package func controllerRingOnCheckmark(size: CGFloat = 16, line: CGFloat? = nil) -> some View {
+        controllerRingRadius(LauncherTheme.Focus.checkboxRadius, outset: LauncherTheme.Focus.checkboxOutset)
+            .environment(\.padRingBox, PadRingBox(size: size, line: line))
     }
     /// B on the controller runs `action` while this view is in the active window (closes a nested menu only, not its parent popover).
     package func controllerBackAction(_ id: String, _ action: @escaping () -> Void) -> some View {
@@ -128,14 +147,15 @@ extension View {
         if #available(macOS 14.0, *) { focusEffectDisabled() } else { self }
     }
     /// 键盘焦点（系统「键盘导航」开着时按 Tab）：和手柄焦点框同色、同形状。`controllerButtonStyle` / `controllerControl` 已经带上
-    package func launcherKeyboardFocus(radius: CGFloat?, outset: CGFloat = 0) -> some View {
-        modifier(LauncherKeyboardFocus(radius: radius, outset: outset))
+    package func launcherKeyboardFocus(radius: CGFloat?, outset: CGFloat = 0, box: PadRingBox? = nil) -> some View {
+        modifier(LauncherKeyboardFocus(radius: radius, outset: outset, box: box))
     }
 }
 private struct LauncherKeyboardFocus: ViewModifier {
     /// 同 PadControl.ringRadius：nil = 没有边框的文字钮，框往外让开
     let radius: CGFloat?
     let outset: CGFloat
+    let box: PadRingBox?
     @FocusState private var focused: Bool
     func body(content: Content) -> some View {
         content.focused($focused).overlay { if focused { ring.allowsHitTesting(false).accessibilityHidden(true) } }
@@ -143,10 +163,12 @@ private struct LauncherKeyboardFocus: ViewModifier {
     }
     private var ring: some View {
         GeometryReader { g in
-            let r = radius.map { min($0, g.size.height / 2, g.size.width / 2) + outset } ?? LauncherTheme.Focus.plainRadius
+            let area = CGRect(origin: .zero, size: g.size), edge = box?.rect(in: area, flipped: true) ?? area
+            let r = radius.map { min($0, edge.height / 2, edge.width / 2) + outset } ?? LauncherTheme.Focus.plainRadius
             LauncherFocusRing(radius: r)
                 .padding(.horizontal, radius == nil ? -LauncherTheme.Focus.plainPaddingX : -outset)
                 .padding(.vertical, radius == nil ? -LauncherTheme.Focus.plainPaddingY : -outset)
+                .frame(width: edge.width, height: edge.height).offset(x: edge.minX, y: edge.minY)
         }
     }
 }
@@ -230,6 +252,7 @@ private struct PadControlModifier: ViewModifier {
     /// false = 控件自己画焦点（输入框、滑杆），这里只关掉系统的蓝框
     var keyboardRing = true
     @Environment(\.padRingOutset) private var ringOutsetOverride
+    @Environment(\.padRingBox) private var ringBox
     @State private var token = UUID()
     @Environment(\.padRingRadius) private var ringRadius
     @Environment(\.padControls) private var registry
@@ -243,7 +266,7 @@ private struct PadControlModifier: ViewModifier {
     private var outset: CGFloat { ringRadius == nil ? styleOutset : (ringOutsetOverride ?? 0) }
     @ViewBuilder private func focusStyled(_ content: Content) -> some View {
         if keyboardRing, !editsText, !shortcutOnly {
-            content.launcherKeyboardFocus(radius: radius, outset: outset)
+            content.launcherKeyboardFocus(radius: radius, outset: outset, box: ringBox)
         } else {
             content.launcherSystemFocusRingHidden()
         }
@@ -258,7 +281,7 @@ private struct PadControlModifier: ViewModifier {
                 PadControlFrame(registry: registry, id: explicitID ?? identifier ?? "control." + token.uuidString,
                     scope: scope, enabled: enabled, activate: activate, adjust: adjust, preferred: preferred && !shortcutOnly, shortcuts: forcedShortcuts ?? shortcuts,
                     shortcutsRequireFocus: shortcutsRequireFocus, ringRadius: radius,
-                    ringOutset: outset, shortcutOnly: shortcutOnly, pointer: pointer, editsText: editsText, owner: token)
+                    ringOutset: outset, ringBox: ringBox, shortcutOnly: shortcutOnly, pointer: pointer, editsText: editsText, owner: token)
             }
         }
     }
@@ -308,6 +331,7 @@ private struct PadControlFrame: NSViewRepresentable {
     let shortcutsRequireFocus: Bool
     let ringRadius: CGFloat?
     let ringOutset: CGFloat
+    let ringBox: PadRingBox?
     let shortcutOnly: Bool
     var pointer: (() -> Void)? = nil
     var editsText = false
@@ -324,7 +348,7 @@ private struct PadControlFrame: NSViewRepresentable {
     func updateNSView(_ view: Host, context: Context) {
         if let previous = view.registry, previous !== registry { previous.removeControl(view.token) }
         view.registry = registry
-        registry?.register(PadControl(token: view.token, id: id, scope: scope, view: view, enabled: enabled, activate: activate, adjust: adjust, preferred: preferred, shortcuts: shortcuts, shortcutsRequireFocus: shortcutsRequireFocus, ringRadius: ringRadius, ringOutset: ringOutset, shortcutOnly: shortcutOnly, pointer: pointer, editsText: editsText, owner: owner))
+        registry?.register(PadControl(token: view.token, id: id, scope: scope, view: view, enabled: enabled, activate: activate, adjust: adjust, preferred: preferred, shortcuts: shortcuts, shortcutsRequireFocus: shortcutsRequireFocus, ringRadius: ringRadius, ringOutset: ringOutset, ringBox: ringBox, shortcutOnly: shortcutOnly, pointer: pointer, editsText: editsText, owner: owner))
     }
     static func dismantleNSView(_ view: Host, coordinator: ()) {
         view.registry?.removeControl(view.token)

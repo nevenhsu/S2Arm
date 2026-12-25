@@ -3277,11 +3277,17 @@ def phone_signing(c, ph):
 
 PHONE_SAVE_MARK = ".s2a-save-backup.json"   # 通用壳存档快照的记号（设备、内容摘要、时刻）：只有带它的备份参与「同内容不新建、每台每款留 10 份」
 PHONE_SAVE_KEEP = 10
+PHONE_SAVE_INDEX = "_saveindex_"   # 备份目录里另放存档索引和用户档案的子目录：删掉这款再装回来，手机上原来的索引没了，只放回存档文件游戏认不出
+
+
+def _save_files(d):
+    """一份备份里的存档文件（不算记号和存档索引）"""
+    return sorted(p for p in Path(d).rglob("*") if p.is_file() and p.name != PHONE_SAVE_MARK and p.relative_to(d).parts[0] != PHONE_SAVE_INDEX)
 
 
 def _save_digest(d):
     h = hashlib.sha256()
-    for p in sorted(x for x in Path(d).rglob("*") if x.is_file() and x.name != PHONE_SAVE_MARK):
+    for p in _save_files(d):
         h.update(p.relative_to(d).as_posix().encode("utf-8") + b"\0" + hashlib.sha256(p.read_bytes()).digest())
     return h.hexdigest()
 
@@ -3320,23 +3326,93 @@ def snapshot_phone_saves(c, ph, games):
         except Failure as e:   # 包括 save_backup_failed：这里不覆盖存档，备份不了只记一行
             trace(c, f"{g} 的手机存档这次没拉回电脑（不挡推送）：{str(e)[:200]}")  # 非玩家句
             continue
-        if not dest or not Path(dest).is_dir():
-            continue
-        dest = Path(dest)
-        digest = _save_digest(dest)
-        mine = sorted((d for d in dest.parent.iterdir() if d.is_dir() and d != dest and (_marked(d) or {}).get("device") == ph.key and _same_app(_marked(d), ph)),
-                      key=lambda d: d.name)
-        if mine and (_marked(mine[-1]) or {}).get("digest") == digest:
-            shutil.rmtree(dest, ignore_errors=True)
-            out[g] = mine[-1].name
-            continue
-        files = [p for p in dest.rglob("*") if p.is_file()]
-        atomic(dest / PHONE_SAVE_MARK, dict(device=ph.key, digest=digest, at=time.time(), files=len(files), bytes=sum(p.stat().st_size for p in files),
-                                            bundleId=getattr(ph, "bid", None) or "", standalone=bool(getattr(ph, "standalone", False))))
-        for old in (mine + [dest])[:-PHONE_SAVE_KEEP]:
-            shutil.rmtree(old, ignore_errors=True)
-        out[g] = dest.name
+        kept = keep_phone_save(ph, dest)
+        if kept:
+            out[g] = kept.name
     return out
+
+
+def keep_phone_save(ph, dest):
+    """刚从手机拉回的一份存档备份（ph.backup 的返回值）收进这台这款的备份里：和上一份内容相同就删掉刚拉的，变了留下并写记号，
+    只留最近 PHONE_SAVE_KEEP 份 → 留下的那份的目录；手机上没有存档 → None"""
+    if not dest or not Path(dest).is_dir():
+        return None
+    dest = Path(dest)
+    digest = _save_digest(dest)
+    mine = sorted((d for d in dest.parent.iterdir() if d.is_dir() and d != dest and (_marked(d) or {}).get("device") == ph.key and _same_app(_marked(d), ph)),
+                  key=lambda d: d.name)
+    if mine and (_marked(mine[-1]) or {}).get("digest") == digest:
+        if (dest / PHONE_SAVE_INDEX).is_dir():   # 上一份可能是推游戏时留的，没带索引：换成刚拉的这份索引
+            shutil.rmtree(mine[-1] / PHONE_SAVE_INDEX, ignore_errors=True)
+            os.replace(dest / PHONE_SAVE_INDEX, mine[-1] / PHONE_SAVE_INDEX)
+        shutil.rmtree(dest, ignore_errors=True)
+        return mine[-1]
+    files = _save_files(dest)
+    atomic(dest / PHONE_SAVE_MARK, dict(device=ph.key, deviceName=(getattr(ph, "info", None) or {}).get("deviceName") or "", digest=digest, at=time.time(),
+                                        files=len(files), bytes=sum(p.stat().st_size for p in files),
+                                        bundleId=getattr(ph, "bid", None) or "", standalone=bool(getattr(ph, "standalone", False))))
+    for old in (mine + [dest])[:-PHONE_SAVE_KEEP]:
+        shutil.rmtree(old, ignore_errors=True)
+    return dest
+
+
+def backup_with_index(c, ph, gid):
+    """拉回手机上这款的存档，连存档索引和用户档案一起 → keep_phone_save 留下的那份 | None。索引拉不到照样留存档，只记日志"""
+    dest = ph.backup(gid)
+    if not dest or not Path(dest).is_dir():
+        return None
+    index = Path(dest) / PHONE_SAVE_INDEX
+    try:
+        with tempfile.TemporaryDirectory(dir=c.private) as w:
+            cl = ph.client(w)
+            ok, out = cl.get_tree(f"{game_docs(gid)}/{SAVE_INDEX_REL}", index / "index")
+            if not ok or not any(p.is_file() for p in (index / "index").rglob("*")) or not cl.get(f"{game_docs(gid)}/{SAVE_PROFILE_REL}", index / "Profiles.json"):
+                raise OSError(str(out or "")[-200:])
+    except Exception as e:   # noqa: BLE001 —— 存档本身已经拉回，不为索引拦下备份 / 删除
+        shutil.rmtree(index, ignore_errors=True)
+        trace(c, f"{gid} 的存档索引没拉回，只留存档文件：{e}")  # 非玩家句
+    return keep_phone_save(ph, dest)
+
+
+def write_save_index(c, ph, gid, src):
+    """还原后手机上这款没有存档索引（删过再装、还没起过）：把备份里带的放回去。→ False = 手机上没有、备份里也没有，游戏可能认不出这份存档。
+    手机上已有索引就不动（它记着别的用户 / 存档号）；查不清当作已有"""
+    base = game_docs(gid) + "/"
+    index = Path(src) / PHONE_SAVE_INDEX
+    with tempfile.TemporaryDirectory(dir=c.private) as w:
+        cl = ph.client(w)
+        try:
+            if cl.get(base + SAVE_PROFILE_REL, Path(w) / "mine.json") or [x for x in (cl.ls(base + SAVE_INDEX_REL) or []) if x.strip()]:
+                return True
+        except Exception as e:   # noqa: BLE001
+            trace(c, f"查不清手机上 {gid} 的存档索引，不动它：{e}")  # 非玩家句
+            return True
+        if not (index / "Profiles.json").is_file():
+            return False
+        for f in sorted(p for p in (index / "index").rglob("*") if p.is_file()):
+            cl.put(f, base + SAVE_INDEX_REL + "/" + f.relative_to(index / "index").as_posix())
+        cl.put(index / "Profiles.json", base + SAVE_PROFILE_REL)
+    return True
+
+
+def backup_phone_save(c):
+    """玩家点「备份」：把手机上这款的存档拉回电脑一份（作业 phoneSaveBackup：gameId、device）。装成独立 App 的备份那个 App 的。
+    → backup = 留下的那份的 id（内容没变就是上一份）；手机上还没有存档 → 空串。拉不回照实报（snapshot_phone_saves 只记日志，那是推游戏途中顺手做的）"""
+    gid = (c.r.get("gameId") or "").upper()
+    c.begin("找 iPhone", 1, 2)
+    ph = phone_for(c)
+    ph.bid = phone_bid(ph)
+    app = (layout.load_device(c, ph.key).get("apps") or {}).get(gid)
+    if isinstance(app, dict) and app.get("bundleId") and chosen_layout(c, gid) == "standalone":
+        ph = app_phone(ph, app["bundleId"])
+    c.begin("备份这款的存档", 2, 2)
+    try:
+        kept = backup_with_index(c, ph, gid)
+    except Failure as e:
+        if e.code != "save_backup_failed":
+            raise
+        raise Failure(on_device("没能备份 {0} 上的存档：确认它连着、已解锁，再试一次。", device_of(c)), code="job_failed", internal=getattr(e, "internal", "") or str(e))
+    return dict(gameId=gid, backup=kept.name if kept else "")
 
 
 def phone_saves(c):
@@ -3353,11 +3429,11 @@ def phone_saves(c):
         for d in sorted((x for x in root.iterdir() if x.is_dir() and not x.name.startswith(".")), key=lambda x: x.name, reverse=True) if root.is_dir() else []:   # .pulling-* 是还没拉完的暂存
             m = _marked(d)
             if m:
-                rows.append(dict(id=d.name, device=m.get("device"), at=m.get("at"), files=m.get("files"), bytes=m.get("bytes"), legacy=False,
+                rows.append(dict(id=d.name, device=m.get("device"), deviceName=m.get("deviceName") or "", at=m.get("at"), files=m.get("files"), bytes=m.get("bytes"), legacy=False,
                                  bundleId=m.get("bundleId") or None, standalone=bool(m.get("standalone"))))
             else:
                 files = [p for p in d.rglob("*") if p.is_file()]
-                rows.append(dict(id=d.name, device=None, at=d.stat().st_mtime, files=len(files), bytes=sum(p.stat().st_size for p in files), legacy=True))
+                rows.append(dict(id=d.name, device=None, deviceName="", at=d.stat().st_mtime, files=len(files), bytes=sum(p.stat().st_size for p in files), legacy=True))
         games.append(dict(gameId=gid, backups=rows))
     return dict(games=games)
 
@@ -3386,12 +3462,13 @@ def restore_phone_save(c):
     if running is True:
         raise Failure(on_device("先在 {0} 上退出 S2Arm，再还原存档。", device_of(c)), code="phone_app_running")
     now = snapshot_phone_saves(c, ph, [gid]).get(gid)   # 还原前手机上的存档也留一份（内容和已有的一样就不多存）
-    have = {p.relative_to(root / now).as_posix() for p in (root / now).rglob("*") if p.is_file() and p.name != PHONE_SAVE_MARK} if now else set()
-    files = sorted(p for p in src.rglob("*") if p.is_file() and p.name != PHONE_SAVE_MARK)
+    have = {p.relative_to(root / now).as_posix() for p in _save_files(root / now)} if now else set()
+    files = _save_files(src)
     keep = {p.relative_to(src).as_posix() for p in files}
     c.begin("写回存档文件", 2, 2)
     write_phone_save(c, ph, gid, src, have - keep)
-    return dict(gameId=gid, restored=name, files=len(files), removed=len(have - keep), safetyBackup=now or "")
+    indexed = write_save_index(c, ph, gid, src)
+    return dict(gameId=gid, restored=name, indexed=indexed, files=len(files), removed=len(have - keep), safetyBackup=now or "")
 
 
 def write_phone_save(c, ph, gid, src, drop=()):
@@ -3403,7 +3480,7 @@ def write_phone_save(c, ph, gid, src, drop=()):
     src = Path(src)
     with tempfile.TemporaryDirectory(dir=c.private) as w:
         cl = ph.client(w)
-        for p in sorted(x for x in src.rglob("*") if x.is_file() and x.name != PHONE_SAVE_MARK):
+        for p in _save_files(src):
             rel = p.relative_to(src).as_posix()
             first_seg = rel.split("/")[0]
             if first_seg == SAVE_DATA_SUBDIR:
@@ -4625,7 +4702,7 @@ def _remove_app(c, ph, gid, app):
     if running is True:
         raise Failure(on_device("先在 {0} 上退出这款游戏，再删。", device_of(c)), code="phone_app_running")
     c.begin("备份这款的存档", 2, 3)
-    backup = ap.backup(gid)
+    backup = backup_with_index(c, ap, gid)
     c.begin("从 iPhone 上卸掉这款的独立 App", 3, 3)
     with tempfile.TemporaryDirectory(dir=c.private) as w:
         rc, out = ap.client(w).call("uninstall", "-")
@@ -4979,8 +5056,9 @@ def _restore_previous(c):
     current, previous = layout.phone_ipa(c), layout.phone_ipa(c, previous=True)
     games, old_sid = packer.ipa_games(previous)
     _, dropped = packer.ipa_games(current)
-    if not games:
+    if not old_sid:   # 按壳号判，不按款数：通用壳（0.6.0 起）不带游戏，games 本来就是空的
         raise Failure("没有可以装回的上一版手机 S2Arm。", code="job_failed")
+    version = packer.ipa_version(previous)
     c.begin("找签名账号与 iPhone", 1, 3)
     ph = phone_for(c)
     c.begin("装回上一版 S2Arm", 2, 3)
@@ -4994,8 +5072,9 @@ def _restore_previous(c):
         os.replace(tmp, previous)
     rec = layout.load_device(c, ph.key)
     failed = sorted((set(rec.get("failedShells", [])) | ({dropped} if dropped else set())) - {old_sid})   # 装回的这一版不算「不好用」：连点两次 = 换回来，那一版照常能只换宿主
-    layout.save_device(c, ph.key, dict(rec, games={g: rec["games"].get(g) or {} for g in games}, shellId=old_sid, failedShells=failed, bundleId=ph.bid or rec.get("bundleId", "")))
-    return dict(games=games, bundleId=ph.bid, restoredShell=old_sid, **ph.info)
+    kept = {g: rec["games"].get(g) or {} for g in games} if games else rec["games"]   # 通用壳：各款的程序和资源在 App 外面，记录原样留着
+    layout.save_device(c, ph.key, dict(rec, games=kept, shellId=old_sid, appVersion=version or None, failedShells=failed, bundleId=ph.bid or rec.get("bundleId", "")))
+    return dict(games=games, bundleId=ph.bid, restoredShell=old_sid, version=version, **ph.info)
 
 
 def remove_from_phone(c):
@@ -5031,7 +5110,7 @@ def _remove_from_phone(c):
     if running is True:
         raise Failure(on_device("先在 {0} 上退出 S2Arm，再删这款。", device_of(c)), code="phone_app_running")
     c.begin("备份这款的存档", 2, 3)
-    backup = ph.backup(gid)
+    backup = backup_with_index(c, ph, gid)
     c.begin("删除手机上这款", 3, 3)
     ok, out = ph.purge(gid)
     if not ok:

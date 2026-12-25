@@ -15,6 +15,9 @@ struct LauncherPadTarget {
     var clippingFrame: CGRect? = nil
     var ringRadius: CGFloat? = nil
     var ringOutset: CGFloat = 0
+    var ringBox: PadRingBox? = nil
+    /// 框圈着的那一块：整个控件，或勾选项左边的勾选框
+    var ringFrame: CGRect { let whole = unclippedFrame ?? frame; return ringBox?.rect(in: whole, flipped: false) ?? whole }
 }
 
 enum LauncherPadSpatial {
@@ -122,7 +125,7 @@ enum LauncherPadSpatial {
         let visible = full.intersection(clip)
         let frame = includeOffscreen ? full : visible
         guard frame.width > 2, frame.height > 2 else { return nil }
-        return LauncherPadTarget(id: control.id, frame: frame, role: "AXButton", element: control.view, unclippedFrame: full, clippingFrame: clip, ringRadius: control.ringRadius, ringOutset: control.ringOutset)
+        return LauncherPadTarget(id: control.id, frame: frame, role: "AXButton", element: control.view, unclippedFrame: full, clippingFrame: clip, ringRadius: control.ringRadius, ringOutset: control.ringOutset, ringBox: control.ringBox)
     }
     func controlTargets(in window: NSWindow) -> [LauncherPadTarget] {
         registeredControls(in: window).compactMap { controlTarget($0) }.sorted(by: Self.order)
@@ -410,6 +413,11 @@ enum LauncherPadSpatial {
         }
         let all = prepare(in: currentWindow)
         if let keyboard, currentWindow === keyboard.panel, keyboard.handle(action) { return }
+        if isPrompt(currentWindow) {
+            if action == .previousGroup || action == .nextGroup { return }
+            if performShortcut(action == .confirm ? .submit : action, in: currentWindow) { return }
+            if action != .back { return }
+        }
         if performShortcut(action, in: currentWindow) { return }
         if inMainContent, onAction?(action) == true { return }
         let selected = all.first { $0.id == focusedID }
@@ -463,6 +471,11 @@ enum LauncherPadSpatial {
         }
         if let focusedID { memories[scope] = focusedID }
         draw(targets(in: currentWindow).first { $0.id == focusedID }, in: currentWindow)
+    }
+    /// 系统提示框：没有我们登记的控件，每颗按钮都标着手柄上的键，按哪个键就是哪颗。不走方向键，也不画框。
+    /// 访达面板、带输入框或勾选框的窗口不算，照旧用方向键走
+    private func isPrompt(_ window: NSWindow) -> Bool {
+        !(window is NSSavePanel) && !controls.values.contains { $0.view.window === window } && nativeButtons.coversEverything(in: window)
     }
     private func performShortcut(_ action: LauncherPadAction, in window: NSWindow) -> Bool {
         let shortcut: PadShortcut
@@ -559,6 +572,7 @@ enum LauncherPadSpatial {
         for overlay in overlays.values { overlay.target = nil }
         setFocusedToken(visible ? target.flatMap { target in controls.values.first { $0.view === target.element as AnyObject }?.owner } : nil)
         guard visible, let target, !target.id.hasPrefix("card."), let container = window.contentView?.superview else { return }
+        if isPrompt(window) { return }
         let overlay: LauncherPadRing
         if let existing = overlays[window.windowNumber], existing.superview === container { overlay = existing }
         else {
@@ -573,7 +587,7 @@ enum LauncherPadSpatial {
         overlay.clip = whole ? nil : target.clippingFrame.map { overlay.convert(window.convertFromScreen($0), from: nil) }
         overlay.radius = target.ringRadius
         overlay.outset = target.ringOutset
-        overlay.target = overlay.convert(window.convertFromScreen(target.unclippedFrame ?? target.frame), from: nil)
+        overlay.target = overlay.convert(window.convertFromScreen(target.ringFrame), from: nil)
     }
 }
 

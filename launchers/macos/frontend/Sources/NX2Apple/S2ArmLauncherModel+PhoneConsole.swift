@@ -359,7 +359,7 @@ extension S2ArmLauncherModel {
 
     /// 正在跑的手机作业：进度（拿不到为 nil）+ 一行小字；没有 = 普通图标
     var dynamicJob: (fraction: Double?, label: String)? {
-        guard phoneOverview != nil, phoneBusy, let s = phoneSession else { return nil }
+        guard phoneOverview != nil, phoneBusy, let s = phoneSession, !s.hasOwnPill else { return nil }
         if s.kind == .pushSelected {   // 更新所选算一件：「推送 3/7」+ 总进度
             let p = consoleProgress, total = max(p.total, 1)
             let text = BackendText.launcherText("dynamic.batch", language: dynamicLanguage).replacingOccurrences(of: "{0}", with: "\(min(p.done + 1, total))").replacingOccurrences(of: "{1}", with: "\(total)")

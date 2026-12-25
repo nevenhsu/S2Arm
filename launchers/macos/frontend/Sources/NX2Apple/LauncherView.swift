@@ -29,6 +29,8 @@ struct LauncherView: View {
     @StateObject var covers = CoverCache()
     @State var updatePopupIsFeature = false
     @State var installFor: String?
+    /// 正在问要不要把这台手机上的 S2Arm 装回上一版（设备号）
+    @State var restoreAsk: String?
     @State var spaceFor: String?
     @State var moreFor: String?
     @State var saveFor: String?
@@ -39,6 +41,7 @@ struct LauncherView: View {
     @State var displayFor: String?
     @State var inputFor: String?
     @State var deleteFor: GameSummary?
+    @State var removeFor: GameSummary?   // 从 iPhone 删除：先问
     /// 「找不到游戏文件」的那款（点了卡片）：重新指定文件夹 / 从游戏库移除
     @State var missingFor: GameSummary?
     @State private var showController = false
@@ -183,11 +186,16 @@ struct LauncherView: View {
         }
         .background(DownstreamPromptHost(model: model))   // 下游深度方案确认页（DownstreamConfirmSheet.swift）
         .background(CrashPromptHost(model: model))
+        .background(PhoneRestoreHost(model: model, ask: $restoreAsk))   // 手机上的 S2Arm 装回上一版：确认框和进度弹窗
         .background(PreviousSavePromptHost(model: model))   // 上一局读存档出事：开始前问要不要回到上一份存档；回过去后提示可以换回来       // 上次开着金手指 / 补丁时异常退出：已当场关掉，开局时通知关了哪几条
         .alert(txt("game.delete.title").replacingOccurrences(of: "{0}", with: deleteFor?.name ?? ""), isPresented: Binding(get: { deleteFor != nil }, set: { if !$0 { deleteFor = nil } })) {
             Button(txt("game.cancel"), role: .cancel) { deleteFor = nil }
             Button(txt("game.delete.confirm"), role: .destructive) { if let g = deleteFor { model.deleteGame(g) }; deleteFor = nil }
         } message: { Text(txt("game.delete.body") + (deleteFor?.onPhone == true ? "\n\n" + txt("game.delete.onPhone") : "")) }
+        .alert(txt("install.remove_title"), isPresented: Binding(get: { removeFor != nil }, set: { if !$0 { removeFor = nil } }), presenting: removeFor) { game in
+            Button(txt("game.cancel"), role: .cancel) {}
+            Button(txt("install.remove_confirm"), role: .destructive) { model.removeFromPhone(game) }
+        } message: { _ in Text(txt("install.remove_body")) }
         .alert(txt("library.missing.title").replacingOccurrences(of: "{0}", with: missingFor?.name ?? ""), isPresented: Binding(get: { missingFor != nil }, set: { if !$0 { missingFor = nil } })) {
             Button(txt("library.missing.relink")) { if let g = missingFor { relinkGame(g) }; missingFor = nil }
             Button(txt("library.missing.forget"), role: .destructive) { if let g = missingFor { model.forgetGame(g) }; missingFor = nil }
@@ -419,6 +427,7 @@ struct LauncherView: View {
                 batchPill
                 PhoneUpdateButton(model: model, language: uiLanguage)
                 phonePill
+                restorePill
                 updateButton
                 HStack(spacing: 4) {
                     // 0.6.0 动态窗口（通用壳开关后面，iPhone 总控台「五」）：有和 App 相关的作业时出现一颗圆钮——一行小字 + 下面一条进度条，做完闪 ✓，
@@ -744,21 +753,39 @@ struct LauncherView: View {
                 Button { openPhoneResult(id) } label: {
                     HStack(spacing: 6) {
                         LauncherSpinner(size: 12)
-                        Text(txt(model.selfSigning && s.kind == .install ? "install.pill.exporting" : "install.pill.running").replacingOccurrences(of: "{0}", with: s.name).replacingOccurrences(of: "{1}", with: pillTarget(id))).lineLimit(1)
+                        Text((s.kind == .installRemove ? loc.t("install.pill.removing") : txt(model.selfSigning && s.kind == .install ? "install.pill.exporting" : "install.pill.running")).replacingOccurrences(of: "{0}", with: s.name).replacingOccurrences(of: "{1}", with: pillTarget(id))).lineLimit(1)
                         if let f = s.progress.fraction { Text("\(Int(f * 100))%").font(LauncherTheme.TypeStyle.caption).monospacedDigit().foregroundStyle(.secondary) }
                     }
                 }
                 .controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact, shape: .capsule)).accessibilityIdentifier("install.pill")
             } else if let r = model.phoneResult {
+                let removed = model.lastPhoneSession.map { $0.kind == .installRemove && $0.gameID == r.gameID } == true
                 Button { openPhoneResult(r.gameID) } label: {
                     HStack(spacing: 6) {
                         Image(systemName: r.ok ? "checkmark" : "exclamationmark.triangle").foregroundStyle(r.ok ? LauncherPalette.ready : LauncherPalette.danger)
-                        Text(txt(!r.ok ? (model.selfSigning ? "install.pill.exportFailed" : "install.pill.failed") : (model.phoneOutcome?.exportFolder ?? "").isEmpty ? "install.pill.done" : "install.pill.exported").replacingOccurrences(of: "{0}", with: r.name)
-                             .replacingOccurrences(of: "{1}", with: r.ok && !model.installedTo.isEmpty ? model.installedTo : model.installTargetLabel)).lineLimit(1)
+                        Text((removed ? loc.t(r.ok ? "install.pill.removed" : "install.pill.removeFailed")
+                              : txt(!r.ok ? (model.selfSigning ? "install.pill.exportFailed" : "install.pill.failed") : (model.phoneOutcome?.exportFolder ?? "").isEmpty ? "install.pill.done" : "install.pill.exported")).replacingOccurrences(of: "{0}", with: r.name)
+                             .replacingOccurrences(of: "{1}", with: r.ok && !removed && !model.installedTo.isEmpty ? model.installedTo : model.installTargetLabel)).lineLimit(1)
                     }
                 }
                 .controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact, shape: .capsule)).accessibilityIdentifier("install.pill")
             }
+        }
+    }
+
+    /// 装回上一版收起后的入口：在装写进度，装完写结果
+    @ViewBuilder private var restorePill: some View {
+        if let restore = model.phoneRestore, !restore.shown, let s = model.restoreSession {
+            let running = model.phoneSession?.kind == .installRestore, ok = s.phase == .finished(.completed)
+            Button { model.phoneRestore?.shown = true } label: {
+                HStack(spacing: 6) {
+                    if running { LauncherSpinner(size: 12) }
+                    else { Image(systemName: ok ? "checkmark" : "exclamationmark.triangle").foregroundStyle(ok ? LauncherPalette.ready : LauncherPalette.danger) }
+                    Text(loc.t(running ? "restore.running" : ok ? "restore.done" : "restore.failed").replacingOccurrences(of: "{0}", with: "S2Arm " + restoreLabel(restore.version, loc))).lineLimit(1)
+                    if running { Text("\(Int(s.progress.whole * 100))%").font(LauncherTheme.TypeStyle.caption).monospacedDigit().foregroundStyle(.secondary) }
+                }
+            }
+            .controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact, shape: .capsule)).controllerID("top.restore")
         }
     }
 

@@ -91,7 +91,7 @@ import S2ArmAppleAdapter
                 let playerRect = window.convertFromScreen(players[player].frame)
                 try press(players[player].id, navigation)
                 // 等选中态真画出来再判：固定等 180 ms 在整套负载下偶发取到旧色。每 50 ms 截一次取色，选中即停，最多等 3 秒
-                let point = host.convert(CGPoint(x: playerRect.midX, y: playerRect.minY + 1), from: nil)   // 分页名下面那条线
+                let point = host.convert(CGPoint(x: playerRect.midX, y: playerRect.minY - 9), from: nil)   // 分页名下面那条线
                 var red: CGFloat = 0
                 let deadline = Date().addingTimeInterval(3)
                 repeat {
@@ -2578,9 +2578,10 @@ import S2ArmAppleAdapter
         let record = try XCTUnwrap(targets.first { $0.id == "input.keyboard.record" })
         let clear = try XCTUnwrap(targets.first { $0.id == "input.keyboard.clear" })
         XCTAssertEqual(record.frame.height, 36, accuracy: 1)
-        XCTAssertEqual(clear.frame.width, 36, accuracy: 1)
-        XCTAssertEqual(clear.frame.height, 36, accuracy: 1)
-        XCTAssertLessThanOrEqual(record.frame.maxX, clear.frame.minX + 0.5, "清除与录入是两个独立点击区域")
+        XCTAssertEqual(clear.frame.width, 24, accuracy: 1)
+        XCTAssertEqual(clear.frame.height, 24, accuracy: 1)
+        XCTAssertTrue(record.frame.insetBy(dx: 5, dy: 5).contains(clear.frame), "清除钮叠在录入框里靠右，选中框不碰到录入框的边")
+        XCTAssertEqual(LauncherPadSpatial.next(from: record.frame, targets: [clear], action: .right)?.id, clear.id, "往右走得到清除钮")
         fixture.navigation.focus("input.keyboard.clear"); fixture.navigation.handle(.confirm)
         try await settled(window, fixture.navigation, fixture.model.gamepad)
         fixture.navigation.focus("input.save"); fixture.navigation.handle(.confirm)
@@ -2604,7 +2605,7 @@ import S2ArmAppleAdapter
             defer { fixture.navigation.detach(); window.close() }
             let target = fixture.navigation.controlTargets(in: window).first { $0.id == "preview.slider" }
             if enabled {
-                XCTAssertEqual(try XCTUnwrap(target).frame.height, 36, accuracy: 1)
+                XCTAssertEqual(try XCTUnwrap(target).frame.height, 20, accuracy: 1)   // 选中框只圈滑杆
                 fixture.navigation.focus("preview.slider"); fixture.navigation.handle(.right)
                 try await waitUntil { abs(value.value - 0.6) < 0.0001 }
                 XCTAssertEqual(value.value, 0.6, accuracy: 0.0001)
@@ -2938,7 +2939,7 @@ private struct SearchControlPreview: View {
 
 
 final class SettingsRunner: JobProcessRunner {
-    final class Handle: JobProcessHandle { func terminate() {} }
+    final class Handle: JobProcessHandle { var stopped: () -> Void = {}; func terminate() { stopped() } }
     private let lock = NSLock()
     private var captured: [[String: Any]] = []
     private var gameCount = 1
@@ -3093,10 +3094,19 @@ final class SettingsRunner: JobProcessRunner {
                 "kept": [["id": "saves", "bytes": 12_000_000], ["id": "logs", "bytes": 3_400_000]]]]]
         }
         if let op = request["operation"] as? String, let fixed = overrides[op] { result = fixed }
-        let failed = request["operation"] as? String == "signingProject" || (request["operation"] as? String == "catalog" && catalogFails)
+        if let part = result["stayAt"] as? Double {   // 停在这个进度不结束（出「进行中」的图），按取消才退
+            let event: [String: Any] = ["schema": 1, "taskId": request["taskId"] ?? "", "type": "progress", "message": "", "done": Int(part * 100), "total": 100, "overall": part]
+            let data = try JSONSerialization.data(withJSONObject: event), handle = Handle()
+            handle.stopped = { DispatchQueue.main.async { onExit(130) } }
+            DispatchQueue.main.async { onLine(data) }
+            return handle
+        }
+        let code = result["failCode"] as? String   // 这个操作按这个错误码失败
+        let failed = code != nil || request["operation"] as? String == "signingProject" || (request["operation"] as? String == "catalog" && catalogFails)
         let event: [String: Any] = ["schema": 1, "taskId": request["taskId"] ?? "", "type": "result",
                                   "state": failed ? "failed" : "succeeded", "result": result,
-                                  "message": failed ? "原创测试：引导项目暂不可用" : "", "code": failed ? "tool_missing" : ""]
+                                  "message": failed ? "原创测试：引导项目暂不可用" : "", "code": failed ? code ?? "tool_missing" : "",
+                                  "diagnostics": code.map { [["code": $0, "severity": "error"]] } ?? []]
         let data = try JSONSerialization.data(withJSONObject: event)
         DispatchQueue.main.async { onLine(data); onExit(0) }
         return Handle()

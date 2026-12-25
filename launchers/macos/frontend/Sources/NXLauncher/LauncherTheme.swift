@@ -37,8 +37,8 @@ package enum LauncherCopy {
 package enum LauncherTheme {
     /// 间距只用这几档；其他数字先归到最近一档（LauncherStyleTests 会查）
     package enum Space {
-        /// 标题和旁边的 ⓘ：点按范围自己已经带了留白
-        package static let info: CGFloat = 2
+        /// 标题和旁边的 ⓘ：选中时 ⓘ 外面有一圈框，要和字隔开
+        package static let info: CGFloat = 4
         package static let xSmall: CGFloat = 4
         package static let small: CGFloat = 8
         package static let medium: CGFloat = 12
@@ -74,6 +74,8 @@ package enum LauncherTheme {
         package static let settingsWidth: CGFloat = 820
         package static let formWidth: CGFloat = 680
         package static let compactWidth: CGFloat = 560
+        /// 弹窗上再弹的小表单（恢复存档）
+        package static let smallWidth: CGFloat = 480
         /// 启动设置里的金手指子弹窗：全部、启用中两页一样高，换页不跳动
         package static let layerHeight: CGFloat = 600
         /// 整页内容（作业进度、手机总控台）的最大宽度：大窗口里进度条和说明不拉成一整条
@@ -261,12 +263,13 @@ package enum LauncherTheme {
 }
 
 package enum LauncherSheetSize {
-    case settings, form, compact
+    case settings, form, compact, small
     package var width: CGFloat {
         switch self {
         case .settings: return LauncherTheme.Metrics.settingsWidth
         case .form: return LauncherTheme.Metrics.formWidth
         case .compact: return LauncherTheme.Metrics.compactWidth
+        case .small: return LauncherTheme.Metrics.smallWidth
         }
     }
     /// 弹窗窗口高度上限：AppKit beginSheet 在弹窗高度 <= 父窗口高度 - 136 pt 时才会以父窗口中心垂直居中（留出顶栏 + 对称底边距），
@@ -444,11 +447,13 @@ package extension View {
 package struct LauncherHeadingLine<Title: View, Subtitle: View>: View {
     let title: Title
     let subtitle: Subtitle
-    package init(@ViewBuilder title: () -> Title, @ViewBuilder subtitle: () -> Subtitle) {
-        self.title = title(); self.subtitle = subtitle()
+    let spacing: CGFloat
+    /// `spacing`：标题自己能点（改名字）时放宽，选中框才不贴着说明
+    package init(spacing: CGFloat = LauncherTheme.Space.xSmall, @ViewBuilder title: () -> Title, @ViewBuilder subtitle: () -> Subtitle) {
+        self.spacing = spacing; self.title = title(); self.subtitle = subtitle()
     }
     package var body: some View {
-        VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {   // 说明自成一行、放不下就折行：不和标题抢宽度，也不截断
+        VStack(alignment: .leading, spacing: spacing) {   // 说明自成一行、放不下就折行：不和标题抢宽度，也不截断
             title.lineLimit(1).truncationMode(.tail)
             subtitle.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
         }
@@ -963,7 +968,7 @@ package struct LauncherIconButtonStyle: ButtonStyle {
     private var hovered: Bool { over || lit }
     package func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        configuration.label.font(.system(size: 14, weight: .medium))
+        configuration.label.font(.system(size: size < 32 ? 12 : 14, weight: .medium))
             .frame(width: size, height: size)
             .foregroundStyle(enabled ? Color.white.opacity(0.92) : .gray)
             .launcherGlass(configuration.isPressed ? LauncherTheme.Colors.active : hovered ? LauncherTheme.Colors.hover : LauncherTheme.Colors.control,
@@ -1055,7 +1060,7 @@ package struct LauncherWebLink: View {
             }
             .font(font).contentShape(Rectangle())
         }
-        .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Radius.small).launcherHandCursor()
+        .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Radius.small, outset: LauncherTheme.Space.xSmall).launcherHandCursor()   // 框和字隔开
         .accessibilityAddTraits(.isLink).accessibilityRemoveTraits(.isButton).help(url.absoluteString)
     }
 }

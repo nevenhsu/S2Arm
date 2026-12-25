@@ -29,7 +29,7 @@ struct ExportGameHeader: View {
                 VStack(alignment: .leading, spacing: 12) {
                     let version = String(format: loc.t("s2arm.export.version"), game.display.isEmpty ? (game.version("base") ?? "-") : game.display)
                     let subtitle = game.version("update") == nil && !game.id.isEmpty ? "\(version) · \(game.id)" : version
-                    LauncherHeadingLine {
+                    LauncherHeadingLine(spacing: editable ? LauncherTheme.Space.small : LauncherTheme.Space.xSmall) {
                         if editable {
                             ExportNameControl(name: game.name, custom: game.customName) { model.customize(game, name: $0) }
                                 .id(game.id).disabled(model.busy || model.customizing)

@@ -50,6 +50,9 @@ struct PhoneJobPanel: View {
                 Text(t(exporting ? "phone.title.export" : "phone.title." + kindKey))
                     .font(ended ? LauncherTheme.TypeStyle.detail : LauncherTheme.TypeStyle.title).foregroundStyle(ended ? .secondary : .primary)
                     .accessibilityIdentifier("phone.operation")
+                if !ended, !exporting {   // 装到哪台，贴着操作名
+                    Text(device).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).padding(.top, 2 - LauncherTheme.Space.section)
+                }
             }
             switch session.phase {
             case .running, .stopping: running
@@ -68,8 +71,7 @@ struct PhoneJobPanel: View {
     private var ended: Bool { if case .finished = session.phase { return true }; return false }
 
     private var running: some View {
-        JobRunningView(session: session, status: t(exporting ? "phone.status.running.export" : "phone.status.running." + kindKey), place: exporting ? "" : device)
-            .padding(.top, showsOperation ? -LauncherTheme.Space.medium : 0)   // 和上面的操作名是一组
+        JobRunningView(session: session, status: t(exporting ? "phone.status.running.export" : "phone.status.running." + kindKey))
             .accessibilityIdentifier("phone.running")
     }
 
@@ -495,58 +497,50 @@ struct PhoneJobFact: View {
     }
 }
 
-/// 作业进行中（装到 iPhone、装到 Apple TV 共用）：状态行、整体进度（只增不减，作业层 overall）、要玩家动手的提示、步骤
+/// 进度一块：左边大字（百分比，或做完的结论），右边小字（现在做到哪一步），下面一条进度条。
+/// 只写一次：不再另外列步骤、不转圈——进度条自己就在说「还在做」
+struct JobProgressBlock: View {
+    let title: String
+    let step: String
+    let value: Double
+    /// 做完了：标题小一号写结论，整条变绿
+    var done = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
+            HStack(alignment: .lastTextBaseline, spacing: LauncherTheme.Space.section) {
+                Text(title).font(done ? LauncherTheme.TypeStyle.title : LauncherTheme.TypeStyle.hero).monospacedDigit().lineLimit(1).fixedSize()
+                    .contentTransition(.numericText()).animation(.easeOut(duration: 0.5), value: title)
+                Text(step).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).multilineTextAlignment(.trailing).lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .frame(height: 48, alignment: .bottom)   // 百分比换成结论时，进度条不上下跳
+            LauncherProgressBar(value: done ? 1 : value, tint: done ? LauncherPalette.ready : LauncherTheme.Colors.progress)
+        }
+    }
+}
+
+/// 作业进行中（装到 iPhone、装到 Apple TV 共用）：整体进度（只增不减，作业层 overall）和现在这一步、要玩家动手的提示。
+/// `status`：还没走到第一步时写的字
 struct JobRunningView: View {
     @EnvironmentObject var loc: Localizer
     let session: JobSession
     let status: String
-    let place: String
-    private func t(_ id: String) -> String { BackendText.launcherText(id, language: loc.lang.sharedCode) }
+
+    /// 步骤名里括号的补充说明不写在进度旁边：各语言都太长，详细过程里有全文
+    static func short(_ step: String) -> String {
+        guard let cut = step.firstIndex(where: { "（(".contains($0) }), cut > step.startIndex else { return step }
+        return step[..<cut].trimmingCharacters(in: .whitespaces)
+    }
 
     var body: some View {
         let p = session.progress
-        let value = p.overall ?? p.index.flatMap { i in p.count.map { Double(max(0, i - 1)) / Double(max(1, $0)) } } ?? 0
         VStack(alignment: .leading, spacing: LauncherTheme.Space.section) {
-            HStack(alignment: .firstTextBaseline, spacing: LauncherTheme.Space.small) {
-                Circle().fill(LauncherTheme.Colors.progress).frame(width: 9, height: 9)
-                Text(status).font(LauncherTheme.TypeStyle.section).launcherProcessing()
-                if !place.isEmpty { Group { Text("·"); Text(place) }.font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary) }
-            }
-            .lineLimit(1)
-            VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
-                Text("\(Int(value * 100))%").font(LauncherTheme.TypeStyle.display).tracking(-1.4).monospacedDigit()
-                    .contentTransition(.numericText()).animation(.easeOut(duration: 0.5), value: Int(value * 100))
-                    .accessibilityLabel(t("export.overall")).accessibilityValue("\(Int(value * 100))%")
-                LauncherProgressBar(value: value)
-            }
-            // 要玩家动手（钥匙串授权：作业事件 keychainPrompt）：步骤上方一块醒目的提示，不只埋在步骤列表里
+            JobProgressBlock(title: "\(Int(p.whole * 100))%", step: session.phase == .stopping ? loc.t("s2arm.job.stopping") : session.stages.last.map { Self.short(loc.backend($0)) } ?? status, value: p.whole)
+                .accessibilityElement(children: .combine)
+            // 要玩家动手（钥匙串授权：作业事件 keychainPrompt）：单独一块醒目的提示
             if p.keychainPrompt { LauncherWarning(loc.t("s2arm.job.action"), loc.t("s2arm.job.keychain")).accessibilityIdentifier("phone.action") }
-            steps
-            if p.unit == "files", !p.countText.isEmpty { Text(p.countText).font(LauncherTheme.TypeStyle.body).monospacedDigit() }
-        }
-    }
-
-    /// 走过的阶段打勾，当前这步脉冲点，后面还有几步一行带过（这类作业没有 plan，后面几步叫什么要等作业层走到才知道）。
-    /// 三种图标同一个位置、居中，走到哪一步字都不左右跳
-    private var steps: some View {
-        let names = session.stages, total = session.progress.count ?? names.count
-        return VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
-            ForEach(Array(names.enumerated()), id: \.offset) { k, name in
-                let current = k == names.count - 1
-                row(current ? AnyView(PulseDot()) : AnyView(Image(systemName: "checkmark").font(.system(size: LauncherTheme.IconSize.button, weight: .semibold)).frame(width: 16, height: 16).foregroundStyle(LauncherPalette.ready)),
-                    loc.backend(name), current: current)
-            }
-            if total > names.count {
-                row(AnyView(Circle().strokeBorder(LauncherTheme.Colors.borderStrong, lineWidth: 1.5).frame(width: 16, height: 16)),
-                    t("phone.steps.more").replacingOccurrences(of: "{0}", with: "\(total - names.count)"), current: false)
-            }
-        }
-    }
-    private func row(_ mark: AnyView, _ text: String, current: Bool) -> some View {
-        HStack(alignment: .top, spacing: LauncherTheme.Space.medium) {
-            mark.frame(width: 16, height: 20)
-            Text(text).font(current ? LauncherTheme.TypeStyle.section : LauncherTheme.TypeStyle.body).foregroundStyle(current ? .primary : .secondary)
-                .launcherWrap()
+            if p.unit == "files", !p.countText.isEmpty { Text(p.countText).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).monospacedDigit() }
         }
     }
 }
@@ -566,7 +560,7 @@ struct JobDetails: View {
                         Spacer(minLength: 0)
                         LauncherDisclosureArrow(open: open)
                     }.foregroundStyle(.secondary).launcherExpandRow()
-                }.controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Focus.rowRadius).controllerID("phone.details")
+                }.controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Focus.rowRadius).controllerID("phone.details").launcherList()
                 if open {
                     VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
                         ForEach(Array(session.log.enumerated()), id: \.offset) { _, line in

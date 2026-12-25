@@ -301,7 +301,7 @@ struct ExportSessionView: View {
                         Image(systemName: skipped ? "arrow.uturn.right" : "checkmark")
                             .font(.system(size: LauncherTheme.IconSize.button, weight: .semibold)).foregroundStyle(skipped ? LauncherPalette.unbuilt : LauncherPalette.ready)
                             .transition(.scale(scale: 0.4).combined(with: .opacity))
-                    case .running: PulseDot()
+                    case .running: LauncherSpinner()
                     default: Circle().strokeBorder(LauncherTheme.Colors.borderStrong, lineWidth: 1.5).frame(width: 14, height: 14)
                     }
                 }
@@ -639,7 +639,7 @@ struct ExportSessionView: View {
                     }
                     .launcherExpandRow()
                 }
-                .controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Focus.rowRadius)
+                .controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Focus.rowRadius).launcherList()
                 if logOpen {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(Array(session.log.suffix(80).enumerated()), id: \.offset) { _, line in

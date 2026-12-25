@@ -10444,6 +10444,10 @@
   "en": "Quit S2Arm on the {0} first, then delete this game."
  },
  {
+  "source": "没能备份 {0} 上的存档：确认它连着、已解锁，再试一次。",
+  "en": "Couldn't back up the saves on the {0}. Make sure it is connected and unlocked, then try again."
+ },
+ {
   "source": "没能删掉 {0} 上这款的数据：确认它连着、已解锁，再试一次。",
   "en": "Couldn't delete this game's data on the {0}. Make sure it is connected and unlocked, then try again."
  },

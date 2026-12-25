@@ -82,7 +82,7 @@ struct ExportCheckRow<Note: View, Trailing: View>: View {
                 }
                 .contentShape(Rectangle())
             }
-            .controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Radius.control)
+            .controllerButtonStyle(.launcherSteady).controllerRingOnCheckmark(line: 20)   // 整行能点，框只圈勾选框
             .disabled(!enabled)
             .controllerID(id).accessibilityIdentifier(id).accessibilityLabel(title).accessibilityAddTraits(on ? .isSelected : [])
             .overlay(alignment: .topLeading) {   // 按钮里不能再放按钮：盖在上面，用同一行名字占位，ⓘ 就跟在名字后面
@@ -148,7 +148,7 @@ struct ExportRefreshButton: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) { if busy { LauncherSpinner() } else { Image(systemName: "arrow.clockwise") } }
-            .controllerButtonStyle(LauncherIconButtonStyle()).controllerID(id).accessibilityLabel(title)
+            .controllerButtonStyle(LauncherIconButtonStyle(size: 28)).controllerID(id).accessibilityLabel(title)
             .modifier(LauncherFocusTooltip(text: title, id: id))
     }
 }

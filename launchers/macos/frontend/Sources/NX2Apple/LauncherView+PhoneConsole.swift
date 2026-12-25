@@ -171,7 +171,7 @@ extension LauncherView {
     private func consoleHeader<Detail: View>(symbol: String, name: String, beta: Bool = false, @ViewBuilder detail: () -> Detail) -> some View {
         HStack(alignment: .center, spacing: LauncherTheme.Space.medium) {
             Image(systemName: symbol).font(.system(size: LauncherTheme.Metrics.largeIcon, weight: .light)).foregroundStyle(.white).frame(width: 42)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {   // 名字的选中框往外让开一圈，副标题要在框外面
                 LauncherDropdown(options: consoleDeviceOptions, selection: model.consoleCurrent?.key ?? "", label: loc.t("console.device.pick"), face: AnyView(
                     HStack(spacing: LauncherTheme.Space.small) {
                         Text(name).font(LauncherTheme.TypeStyle.title).lineLimit(1)
@@ -290,7 +290,7 @@ extension LauncherView {
                     .disabled(consoleOffline && app != .exportShellIpa)
                 }
             }
-            if actions.contains(.handOverIdentity) { consoleIdentity(phone) }
+            if actions.contains(.handOverIdentity) { consoleIdentity(phone); consoleVersion(phone) }
             if consoleOffline, !phone.needsChoice, app != .exportShellIpa || actions.contains(.handOverIdentity) { offlineReason(phone).launcherRow(interactive: false) }
         }.accessibilityIdentifier("console.section.phone")
     }
@@ -393,6 +393,20 @@ extension LauncherView {
                 }
             }
         }.accessibilityIdentifier("console.identity")
+    }
+
+    /// 手机上的 S2Arm 是哪一版；新版不好用时装回上一版。没有上一版时按钮也在、点不动
+    private func consoleVersion(_ phone: PhoneOverview.Phone) -> some View {
+        let now = S2ArmLauncherModel.versionLabel(phone.version), older = phone.previousVersion.map { restoreLabel(S2ArmLauncherModel.versionLabel($0), loc) }
+        return CardRow(loc.t("console.version.title"),
+                detail: [now.isEmpty ? "" : loc.t("console.version.now").replacingOccurrences(of: "{0}", with: now),
+                         older.map { loc.t("console.version.older").replacingOccurrences(of: "{0}", with: $0) } ?? loc.t("console.version.none")].filter { !$0.isEmpty }.joined(separator: " · "),
+                accessory: AnyView(LauncherInfoTip(text: loc.t("console.version.tip.title") + "\n" + loc.t("console.version.tip"), id: "console.version.info",
+                                                   content: LauncherTipContent(title: loc.t("console.version.tip.title"), lead: loc.t("console.version.tip"))))) {
+            Button(loc.t("console.version.restore")) { restoreAsk = phone.device }
+                .controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact)).controllerID("console.version.restore")
+                .disabled(older == nil || consoleOffline || model.phoneBusy)
+        }
     }
 
     private func consolePicked(_ n: Int) -> String { loc.t("console.sync.picked").replacingOccurrences(of: "{0}", with: "\(n)") }

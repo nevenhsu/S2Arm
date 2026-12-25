@@ -14,12 +14,11 @@ struct InstallView: View {
     @Environment(\.dismiss) private var dismiss
     let gameID: String
     var onOpenSettings: (() -> Void)? = nil
-    @State private var showRemoveConfirm = false
-    @State private var showRestoreConfirm = false
 
-    /// 只有这款的装法时矮一点；在装、装完、清单还有事要做时高一点
+    /// 从 iPhone 删除：没有装法要选，矮一点；进行中和做完一样高。清单还有事要做、没成、导出自签包时高一点；其余开始前、在装、装完都一样高
     private var height: CGFloat {
-        exportJob != nil || installJob != nil || model.installDone == gameID || model.inlineFailure != nil || model.installReadiness?.items.contains { !$0.ok } == true ? 550 : game?.iphoneRestorable == true ? 538 : 472
+        if (installJob ?? (model.installDone == gameID ? model.lastPhoneSession : nil))?.kind == .installRemove { return 400 }
+        return exportJob != nil || model.inlineFailure != nil || model.installReadiness?.items.contains { !$0.ok } == true ? 550 : 500
     }
 
     private var game: GameSummary? { model.games.first { $0.id == gameID } }
@@ -29,7 +28,7 @@ struct InstallView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 // 导出自签包时标题照导出写，不写「推到 iPhone」。
-                LauncherSheetHeading(exportJob != nil ? text("library.hero.selfSign") : loc.t(model.installKey("s2arm.install.title")), game: game?.name ?? "")
+                LauncherSheetHeading(exportJob != nil ? text("library.hero.selfSign") : manageTitle ?? loc.t(model.installKey("s2arm.install.title")), game: game?.name ?? "")
                 if model.installChecking { LauncherSpinner() }
             }
             .launcherSheetHeader()
@@ -43,18 +42,23 @@ struct InstallView: View {
                 LauncherSheetScroll { PhoneJobPanel(model: model, session: job, showsOperation: false) }
             } else if model.installDone == gameID { doneContent } else if let job = installJob {
                     // 手机作业三态统一（PhoneJobPanel）：钥匙串提示只在后端标了 keychainPrompt 的阶段挂（#266），在组件里
-                    LauncherSheetScroll { PhoneJobPanel(model: model, session: job) }
+                    LauncherSheetScroll {
+                        VStack(alignment: .leading, spacing: LauncherTheme.Space.section) {
+                            TargetDeviceRow(model: model, locked: true)
+                            PhoneJobPanel(model: model, session: job, showsOperation: false)
+                        }
+                    }
             } else {
             ScrollViewReader { proxy in
             LauncherSheetScroll {
                 VStack(alignment: .leading, spacing: LauncherTheme.Space.section) {
                     // 上一次手机作业没成：同一个结局组件（原因 + 下一步 + 复制错误摘要 + 详细过程），下面照旧是清单，改好了直接再点
-                    if let failed = model.inlineFailure, [.install, .installRemove, .installRestore].contains(failed.kind),
+                    if let failed = model.inlineFailure, S2ArmLauncherModel.phoneKinds.contains(failed.kind),
                        let last = model.lastPhoneSession, last.kind == failed.kind {
                         PhoneJobPanel(model: model, session: last)
                     }
                     // 装到哪台：和出包页同一行；选过的那台不在线时如实说、让玩家改选（清单只看这台、每次现查）。清单「选设备」点过来时亮边框
-                    TargetDeviceRow(model: model, named: true).onChange(of: model.installDeviceID) { _ in model.pickDeviceFocus = false; model.checkInstall(gameID) }
+                    TargetDeviceRow(model: model).onChange(of: model.installDeviceID) { _ in model.pickDeviceFocus = false; model.checkInstall(gameID) }
                         .padding(model.pickDeviceFocus ? 8 : 0)
                         .overlay(RoundedRectangle(cornerRadius: LauncherTheme.Radius.control).strokeBorder(LauncherTheme.Colors.focus, lineWidth: model.pickDeviceFocus ? 1.5 : 0))
                         .id(Self.deviceRowID)
@@ -62,7 +66,7 @@ struct InstallView: View {
                     if let game {
                         VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
                             InstallLayoutRow(model: model, gameId: game.id)
-                            Text(loc.t("install.container.note")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
+                            if model.installMode.layout(for: game.id) == "shell" { LauncherNote(loc.t("install.container.title"), loc.t("install.container.note")) }
                         }
                     }
                     if let pending = model.installReadiness?.items.filter({ !$0.ok }), !pending.isEmpty {   // 都准备好了就不占地方，只列还差的
@@ -83,7 +87,6 @@ struct InstallView: View {
                             }
                         }
                     }
-                    if let game, game.iphoneRestorable || game.iphoneInstalledAt != nil { manage(game) }
                 }
             }
             .onChange(of: model.pickDeviceFocus) { on in if on { withAnimation { proxy.scrollTo(Self.deviceRowID, anchor: .top) } } }
@@ -167,33 +170,6 @@ struct InstallView: View {
         .tint(LauncherPalette.cream)
     }
 
-    /// 装过才有的两件事：换回上一版、从手机删掉
-    private func manage(_ game: GameSummary) -> some View {
-        CardGroup("") {
-            CardDivider(always: true)
-            if game.iphoneRestorable {   // 只换宿主后（手机上的 S2Arm 换了新版运行层）新版不好用：装回上一版
-                CardRow(text("install.restore"), detail: loc.t("install.restore.note")) {
-                    Button(loc.t("install.restore.action")) { showRestoreConfirm = true }
-                        .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("install.restore").disabled(queued)
-                        .confirmationDialog(text("install.restore_title"), isPresented: $showRestoreConfirm, titleVisibility: .visible) {
-                            Button(text("install.restore_confirm")) { model.restorePhone(game) }
-                            Button(loc.t("action.close"), role: .cancel) {}
-                        } message: { Text(text("install.restore_body")) }
-                }
-            }
-            if game.iphoneInstalledAt != nil {
-                CardRow(loc.t("install.remove.row"), detail: loc.t("install.remove.note")) {
-                    Button(text("install.remove_confirm")) { showRemoveConfirm = true }
-                        .controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.danger)).controllerID("install.remove").disabled(queued)
-                        .confirmationDialog(text("install.remove_title"), isPresented: $showRemoveConfirm, titleVisibility: .visible) {
-                            Button(text("install.remove_confirm"), role: .destructive) { model.removeFromPhone(game) }
-                            Button(loc.t("action.close"), role: .cancel) {}
-                        } message: { Text(text("install.remove_body")) }
-                }
-            }
-        }
-    }
-
     /// 这一款的「导出自签包」会话：在跑的那个，或刚结束的那个（结局卡按它画）
     private var exportJob: JobSession? {
         guard model.selfSigning else { return nil }
@@ -201,10 +177,14 @@ struct InstallView: View {
         if let s = model.lastPhoneSession, s.kind == .install, s.gameID == gameID { return s }
         return nil
     }
-    /// 这一款在手机槽里跑着的装机 / 删除 / 装回（别款的手机作业不画进这款的窗）
+    /// 这一款在手机槽里跑着的装机 / 删除（别款的手机作业不画进这款的窗）
     private var installJob: JobSession? {
-        guard let s = model.phoneSession, [.install, .installRemove, .installRestore].contains(s.kind), s.gameID == gameID else { return nil }
+        guard let s = model.phoneSession, S2ArmLauncherModel.phoneKinds.contains(s.kind), s.gameID == gameID else { return nil }
         return s
+    }
+    /// 这窗里正在看的是「从 iPhone 删除」的进度或结果：标题写那件事。没成时下面接着是装机清单，标题照旧
+    private var manageTitle: String? {
+        (installJob?.kind ?? (model.installDone == gameID ? model.lastPhoneSession?.kind : nil)) == .installRemove ? text("install.remove") : nil
     }
     private var queued: Bool { model.phoneQueued(gameID) }
     private static let deviceRowID = "install.deviceRow"
@@ -229,7 +209,7 @@ struct InstallView: View {
 
     @ViewBuilder private var doneContent: some View {
         if let last = model.lastPhoneSession, last.phase == .finished(.completed), last.gameID == gameID {
-            LauncherSheetScroll { PhoneJobPanel(model: model, session: last, notes: doneNotes) }
+            LauncherSheetScroll { PhoneJobPanel(model: model, session: last, notes: doneNotes, showsOperation: false) }
         } else { legacyDone }
     }
 

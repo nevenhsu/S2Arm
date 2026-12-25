@@ -54,9 +54,11 @@ struct AppleTVJobPage: View {
 
     private var running: some View {
         VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
-            Text(jobTitle).font(LauncherTheme.TypeStyle.title).accessibilityAddTraits(.isHeader)
-            JobRunningView(session: session, status: session.phase == .stopping ? loc.t("s2arm.job.stopping") : loc.t(installs ? "tvjob.install" : "tvjob.export"),
-                           place: installs ? run?.deviceName ?? "" : session.name)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(jobTitle).font(LauncherTheme.TypeStyle.title).accessibilityAddTraits(.isHeader)
+                Text([session.name, installs ? run?.deviceName ?? "" : ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary)
+            }
+            JobRunningView(session: session, status: loc.t(installs ? "tvjob.install" : "tvjob.export"))
             JobDetails(session: session)
         }
     }

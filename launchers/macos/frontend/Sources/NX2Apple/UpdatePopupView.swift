@@ -361,7 +361,7 @@ struct MessagesPanel: View {
                 Spacer(minLength: LauncherTheme.Space.small)
                 if m["kind"] as? String == "feature" {
                     Button { dismiss(); model.reopenFeature(m) } label: { Text(t("feature.reopen")).font(LauncherTheme.TypeStyle.captionStrong).underline() }
-                        .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Radius.small).foregroundStyle(LauncherTheme.Colors.text).accessibilityIdentifier("messages.feature.reopen")
+                        .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Radius.small, outset: LauncherTheme.Space.xSmall).foregroundStyle(LauncherTheme.Colors.text).accessibilityIdentifier("messages.feature.reopen")
                 }
             }
             Text(title).font(LauncherTheme.TypeStyle.section).launcherWrap().textSelection(.enabled)

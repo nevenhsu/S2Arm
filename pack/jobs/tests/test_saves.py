@@ -1078,6 +1078,7 @@ class ExternalImportTests(unittest.TestCase):
         preview = saves.inspect(self.context(operation="saveInspect", path=str(src)))
         self.assertEqual(preview["notice"], saves.SEED_NOTICE)
         self.assertEqual((preview["fileCount"], preview["totalBytes"]), (2, 15))
+        self.assertFalse(preview["allPlayers"], "别的工具的存档只换当前玩家的")
         c = self.context(operation="saveRestore", path=str(src), **preview)
         self.assertTrue(saves.restore(c)["committed"])
         pending = saves.pending_seed(c, GID)

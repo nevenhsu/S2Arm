@@ -102,6 +102,9 @@ extension LauncherView {
                 moreRow(txt("library.menu.reveal"), "folder") { model.reveal(game) }
             }
             menuLine
+            if game.iphoneInstalledAt != nil {
+                moreRow(txt("install.remove"), "trash", danger: true) { removeFor = game }.disabled(model.phoneQueued(game.id))
+            }
             moreRow(txt("game.delete"), "trash", danger: true) { deleteFor = game }
         }
         .padding(8).frame(width: 260).font(LauncherTheme.TypeStyle.detail).preferredColorScheme(.dark)

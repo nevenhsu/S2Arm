@@ -370,9 +370,12 @@ package struct LauncherSegmented: View {
                  dots: [String: Color] = [:], capsule: Bool = false, choose: @escaping (String) -> Void) {
         self.options = options; self.selection = selection; self.idPrefix = idPrefix; self.symbols = symbols; self.dots = dots; self.choose = choose
         radius = capsule ? LauncherControl.height / 2 : LauncherTheme.Metrics.controlRadius
+        curve = capsule ? .circular : .continuous
     }
     /// 胶囊形的用在标题右边换一页内容（欢迎页 Apple / Android）
     let radius: CGFloat
+    /// 连续曲率的圆角做不成胶囊：两端会多出一截直线，像毛边
+    private let curve: RoundedCornerStyle
     package let options: [(value: String, label: String)]
     package let selection: String
     let idPrefix: String?
@@ -397,8 +400,8 @@ package struct LauncherSegmented: View {
                     .foregroundStyle(on || hovered == o.value ? LauncherTheme.Colors.text : LauncherTheme.Colors.secondary)
                         .padding(.horizontal, 12).frame(height: LauncherControl.height - 6)
                         .frame(maxWidth: .infinity)
-                        .background(on ? LauncherTheme.Colors.active : .clear, in: RoundedRectangle(cornerRadius: radius - 3))   // neutral: cream is only for the main button
-                        .contentShape(RoundedRectangle(cornerRadius: radius - 3))
+                        .background(on ? LauncherTheme.Colors.active : .clear, in: RoundedRectangle(cornerRadius: radius - 3, style: curve))   // neutral: cream is only for the main button
+                        .contentShape(RoundedRectangle(cornerRadius: radius - 3, style: curve))
                 }
                 .controllerButtonStyle(.launcherSteady)
                 .controllerRingRadius(radius - 3)
@@ -409,8 +412,8 @@ package struct LauncherSegmented: View {
         }
         .padding(4)
         .frame(height: LauncherControl.height)
-        .launcherGlass(in: RoundedRectangle(cornerRadius: radius))
-        .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(LauncherTheme.Colors.border))
+        .launcherGlass(in: RoundedRectangle(cornerRadius: radius, style: curve))
+        .overlay(RoundedRectangle(cornerRadius: radius, style: curve).strokeBorder(LauncherTheme.Colors.border))
     }
 }
 
@@ -445,7 +448,7 @@ package struct LauncherSlider: View {
                     .offset(x: track * fraction)
             }
             .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
+            .contentShape(Rectangle().inset(by: -LauncherTheme.Space.small))
             .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                 guard enabled else { return }
                 let raw = range.lowerBound + Double(min(max(drag.location.x - knob / 2, 0), track) / max(track, 1)) * span
@@ -453,10 +456,10 @@ package struct LauncherSlider: View {
                 change(min(max(snapped, range.lowerBound), range.upperBound))
             })
         }
-        .frame(height: LauncherControl.height)
+        .frame(height: 20)   // 选中框只圈滑杆，不碰这一行上下的线
         .focusable(enabled).focused($focused)
         .overlay(RoundedRectangle(cornerRadius: LauncherTheme.Metrics.controlRadius, style: .continuous)
-            .strokeBorder(focused ? LauncherTheme.Colors.focus : .clear, lineWidth: LauncherTheme.Focus.lineWidth).allowsHitTesting(false))
+            .strokeBorder(focused ? LauncherTheme.Colors.focus : .clear, lineWidth: LauncherTheme.Focus.lineWidth).padding(-LauncherTheme.Space.xSmall).allowsHitTesting(false))
         .onMoveCommand { direction in
             if direction == .left { adjust(-1) } else if direction == .right { adjust(1) }
         }
@@ -465,7 +468,8 @@ package struct LauncherSlider: View {
             else { Slider(value: Binding(get: { value }, set: change), in: range).labelsHidden() }
         }
         .controllerControl(activate: { focused = true }, adjust: adjust, keyboardRing: false).launcherHandCursor()   // 焦点框上面自己画了
-        .controllerRingRadius(LauncherTheme.Metrics.controlRadius)
+        .controllerRingRadius(LauncherTheme.Metrics.controlRadius, outset: LauncherTheme.Space.xSmall)
+        .frame(height: LauncherControl.height)
     }
 
     private func adjust(_ direction: Int) {

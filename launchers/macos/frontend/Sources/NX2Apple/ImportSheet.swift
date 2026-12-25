@@ -133,7 +133,7 @@ struct ImportSheet: View {
         let shape = RoundedRectangle(cornerRadius: LauncherTheme.Radius.card)
         return HStack(spacing: LauncherTheme.Space.medium) {
             Image(systemName: "key").font(.system(size: LauncherTheme.IconSize.status)).foregroundStyle(targeted ? LauncherTheme.Colors.text : LauncherTheme.Colors.secondary)
-            VStack(alignment: .leading, spacing: LauncherTheme.Space.info) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(common("keys.drop")).font(LauncherTheme.TypeStyle.section).launcherWrap()
                 Text(loc.t("s2arm.import.keysFirst")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary).launcherWrap()
             }

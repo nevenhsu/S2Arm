@@ -129,7 +129,7 @@ struct InstallLayoutRow: View {
             if let (key, tone) = exportSign.map({ Self.exportNote(now: now, sign: $0, hints: m.standaloneHints, why: m.recommendWhy) }) ?? (exportSign == nil ? Self.note(now: now, why: m.recommendWhy, hint: m.standaloneHint) : nil) {
                 let code = key == "layout.card.warn.freeStandalone" ? "appleId" : String(key.split(separator: ".").last ?? "")
                 Group {
-                    if tone == "gray" { Text(LauncherCopy.note(ix(loc, key))).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap() }
+                    if tone == "gray" { LauncherNote(loc.t("layout.note.unknown.title"), loc.t("layout.note.unknown")) }
                     else { LauncherWarning(loc.t("layout.warn." + code + ".title"), loc.t("layout.warn." + code)) }
                 }
                 .accessibilityIdentifier("install.layout.note")
@@ -207,7 +207,7 @@ struct AppleTVXcodeTeam: View {
                 }
                 .launcherExpandRow()
             }
-            .controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Focus.rowRadius).controllerID("env.teamManual")
+            .controllerButtonStyle(.launcherSteady).controllerRingRadius(LauncherTheme.Focus.rowRadius).controllerID("env.teamManual").launcherList()
             if showTeam {
                 Rectangle().fill(LauncherTheme.Colors.divider).frame(height: 1)
                 VStack(alignment: .leading, spacing: 0) {
