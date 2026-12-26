@@ -254,6 +254,38 @@ import S2ArmAppleAdapter
         }) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
     }
 
+    /// 顶栏那颗手机图标：从进度变成黄点以后，手柄左右键照样走得到，按下打开失败页
+    func testControllerWalksToThePhoneFailureDot() async throws {
+        let fixture = try SettingsFixture(); defer { fixture.remove() }
+        let m = fixture.model
+        fixture.runner.overrides["phoneOverview"] = ["phones": [["device": "P1", "name": "我的 iPhone", "installed": true, "shellCurrent": true, "online": "usb"]]]
+        try await library(fixture, [Self.game("fixture", "示例冒险", [:])])
+        try await waitForUI { m.phoneOverview != nil }
+        let host = NSHostingView(rootView: LauncherView(model: m, brand: "S2ARM").frame(width: 1440, height: 848).environmentObject(Localizer(.zh)).environment(\.padControls, fixture.navigation))
+        let window = NSWindow(contentRect: CGRect(x: 80, y: 80, width: 1440, height: 848), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = host; UIStage.show(window)
+        defer { window.close() }
+        m.gamepad.source.controllers = { [] }; m.gamepad.attach(window)
+        func on(_ id: String) -> Bool { m.gamepad.controlTargets(in: window).contains { $0.id == id } }
+        func walk(_ state: String) {   // 右端往左、左端往右、从「＋」往上再往左，都要走得到
+            for (start, keys) in [("top.report", [LauncherPadAction.left]), ("top.brand", [.right]), ("top.import", [.up, .left])] {
+                m.gamepad.focus(start); var path = [start]
+                for key in [keys[0]] + Array(repeating: keys.last!, count: 12) where m.gamepad.focusedID != "top.library" { m.gamepad.handle(key); path.append(m.gamepad.focusedID ?? "-") }
+                XCTAssertEqual(m.gamepad.focusedID, "top.library", "\(state)：走过 \(path)")
+            }
+        }
+        var job = JobSession(kind: .pushSelected, gameID: nil, name: "S2Arm")
+        m.phoneSession = job
+        try await waitForUI { on("top.library") && on("top.report") }
+        walk("进行中")
+        job.phase = .finished(.failed); job.failureCode = "device_locked"; m.phoneSession = nil; m.dynamicFinished(job, .failed)
+        for _ in 0..<4 { try await settledUI(window, m.gamepad); try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(m.gamepad.focusedID, "top.library", "进度变成黄点，焦点留在原处")
+        walk("黄点")
+        m.gamepad.handle(.confirm)
+        try await waitForUI { m.phoneSession?.failureCode == "device_locked" }
+    }
+
     /// 手机作业没走成的页面：每种写好的原因都放得下；没写的照作业层原句，长句换行
     func testPhoneFailureReasonsFitInEveryLanguage() async throws {
         let fixture = try SettingsFixture(); defer { fixture.remove() }
