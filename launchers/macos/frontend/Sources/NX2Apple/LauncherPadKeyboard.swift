@@ -11,7 +11,7 @@ import LauncherPadBridge
     @Published var value: String
     @Published var uppercase = false
     @Published var symbols = false
-    static let height: CGFloat = 377
+    static let height: CGFloat = 410
     let panel: NSPanel
     private let applyValue: (String) -> Void
     private let onClose: () -> Void
@@ -19,6 +19,7 @@ import LauncherPadBridge
     private weak var navigation: LauncherPadNavigation?
     private let previousFocus: String?
     let label: String
+    let hint: String
     let secure: Bool
     private var closed = false
 
@@ -26,11 +27,11 @@ import LauncherPadBridge
         self.init(value: S2ALauncherAX.value(element) as? String ?? "", label: S2ALauncherAX.label(element) ?? "", owner: owner, navigation: navigation, protected: S2ALauncherAX.secure(element),
                   apply: { S2ALauncherAX.setValue($0, element: element) })
     }
-    init(value: String, label: String, owner: NSWindow, navigation: LauncherPadNavigation, protected: Bool = false, onClose: @escaping () -> Void = {}, apply: @escaping (String) -> Void) {
+    init(value: String, label: String, hint: String = "", owner: NSWindow, navigation: LauncherPadNavigation, protected: Bool = false, onClose: @escaping () -> Void = {}, apply: @escaping (String) -> Void) {
         self.applyValue = apply; self.owner = owner; self.navigation = navigation
         self.onClose = onClose
         previousFocus = navigation.focusedID
-        self.value = value; self.label = label
+        self.value = value; self.label = label; self.hint = hint
         secure = protected || label.localizedCaseInsensitiveContains("password") || label.contains("密码")
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: LauncherTheme.Metrics.settingsWidth, height: Self.height), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init()
@@ -75,18 +76,18 @@ import LauncherPadBridge
 
 private struct LauncherPadKeyboardView: View {
     @ObservedObject var keyboard: LauncherPadKeyboard
-    private var title: String { keyboard.label.isEmpty ? keyboard.t("home.keyboard.title") : keyboard.label }
     private var rows: [String] {
         keyboard.symbols ? ["1234567890", "!@#$%^&*()", "-_=+[]{}<>", "/\\|:;\"'`~", ",.?"]
             : ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm-_", "@./:!?+=()"]
     }
     var body: some View {
         VStack(spacing: 12) {
+            Text(keyboard.label.isEmpty ? keyboard.t("home.keyboard.title") : keyboard.label)
+                .font(LauncherTheme.TypeStyle.section).frame(maxWidth: .infinity, alignment: .leading)
             (Text((keyboard.secure ? String(repeating: "•", count: keyboard.value.count) : keyboard.value) + "│")
-                + Text(keyboard.value.isEmpty ? title : "").foregroundColor(LauncherTheme.Colors.tertiary))   // 要填什么写成框里的提示字，打了字就不见
+                + Text(keyboard.value.isEmpty ? keyboard.hint : "").foregroundColor(LauncherTheme.Colors.tertiary))   // 提示字打了字就不见
                 .font(LauncherTheme.TypeStyle.panelTitle).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(12)
-                .background(LauncherTheme.Colors.control, in: RoundedRectangle(cornerRadius: LauncherTheme.Radius.control))
-                .accessibilityElement(children: .ignore).accessibilityLabel(title)
+                .background(LauncherTheme.Colors.control, in: RoundedRectangle(cornerRadius: LauncherTheme.Radius.control)).accessibilityHidden(true)
             VStack(spacing: 8) {
                 ForEach(rows, id: \.self) { row in
                     HStack(spacing: 8) {

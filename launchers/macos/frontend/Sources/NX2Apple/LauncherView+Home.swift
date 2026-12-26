@@ -185,7 +185,7 @@ extension LauncherView {
                               width: size.width < 1000 ? min(LauncherControl.width, max(180, size.width - 520))
                                   : size.width < 1200 ? LauncherControl.width : LauncherTheme.Metrics.navigationWidth) { finished in
                 navigation.focus("home.search.field")
-                navigation.editText(value: home.search, label: loc.t("home.search"), onClose: finished) { home.search = $0 }
+                navigation.editText(value: home.search, label: loc.t("home.search.compact"), hint: loc.t("home.search"), onClose: finished) { home.search = $0 }
             }
             Button { model.sgradeUpgradeOpen = true } label: {
                 Image(nsImage: SGradeCardView.sGold).resizable().interpolation(.high).aspectRatio(contentMode: .fit).frame(width: 20, height: 20)
