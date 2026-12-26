@@ -433,7 +433,7 @@ struct StorageLocationRow: View {
     }
 }
 
-/// 推到哪台安卓手机（可选）：adb 列出的手机成下拉（androidDevices 作业），加一项「不推，只出两个文件」；没连时说不连也行。
+/// 推到哪台安卓手机（可选）：adb 列出的手机成下拉（androidDevices 作业），加一项「不传送」（只出文件）；没连时说不连也行。
 ///   批量出包、单款出包页、导出确认页、总控台共用。说明放在名称下面占满整行，不挤成右边一窄栏
 struct AndroidPhoneRow: View {
     @ObservedObject var model: S2ArmLauncherModel
@@ -459,7 +459,7 @@ struct AndroidPhoneRow: View {
                 }
             }
             Spacer(minLength: 12)
-            LauncherDropdown(options: phones.isEmpty ? [] : phones + [("", x("android.skip"))], selection: model.androidPhone ?? "", label: x("android.device"),
+            LauncherDropdown(options: phones.isEmpty ? [] : phones + [("", loc.t("batch.send.skip"))], selection: model.androidPhone ?? "", label: x("android.device"),
                              none: loc.t("dropdown.none")) { model.androidPhoneChoice = $0 }
                 .controllerID(id)
             ExportRefreshButton(title: x("android.refresh"), id: id + ".refresh") { model.loadAndroidPhones(games: games) }

@@ -2175,7 +2175,7 @@
   "batch.send.android": "Envoyé dès que c’est prêt",
   "batch.send.android.none": "Connectez par câble avec le débogage USB activé, puis actualisez",
   "batch.send.skipped": "Fichiers uniquement",
-  "batch.send.skip": "Ne pas envoyer, fichiers uniquement",
+  "batch.send.skip": "Ne pas envoyer",
   "batch.send.offline": "{0} · Hors ligne",
   "batch.send.queued": "En attente d’installation",
   "batch.send.failed": "Non installé",

@@ -2176,7 +2176,7 @@
   "batch.send.android": "出好就传过去",
   "batch.send.android.none": "用数据线接上并打开 USB 调试，再按刷新",
   "batch.send.skipped": "只出文件",
-  "batch.send.skip": "不传，只出文件",
+  "batch.send.skip": "不传送",
   "batch.send.offline": "{0} · 未连接",
   "batch.send.queued": "等待安装",
   "batch.send.failed": "没装进去",

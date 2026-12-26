@@ -2175,7 +2175,7 @@
   "batch.send.android": "完了したらすぐ転送",
   "batch.send.android.none": "ケーブルで接続し USB デバッグをオンにして、更新してください",
   "batch.send.skipped": "ファイルのみ作成",
-  "batch.send.skip": "転送せずファイルのみ",
+  "batch.send.skip": "転送しない",
   "batch.send.offline": "{0} · 未接続",
   "batch.send.queued": "インストール待ち",
   "batch.send.failed": "インストールできませんでした",

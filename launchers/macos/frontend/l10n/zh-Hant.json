@@ -2178,7 +2178,7 @@
   "batch.send.android": "出好就傳過去",
   "batch.send.android.none": "用傳輸線接上並開啟 USB 偵錯，再按重新整理",
   "batch.send.skipped": "只出檔案",
-  "batch.send.skip": "不傳，只出檔案",
+  "batch.send.skip": "不傳送",
   "batch.send.offline": "{0} · 未連線",
   "batch.send.queued": "等待安裝",
   "batch.send.failed": "沒裝進去",

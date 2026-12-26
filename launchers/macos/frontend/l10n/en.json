@@ -2175,7 +2175,7 @@
   "batch.send.android": "Sent as soon as it is ready",
   "batch.send.android.none": "Connect by cable with USB debugging on, then refresh",
   "batch.send.skipped": "Files only",
-  "batch.send.skip": "Do not send, files only",
+  "batch.send.skip": "Do not send",
   "batch.send.offline": "{0} · Offline",
   "batch.send.queued": "Waiting to install",
   "batch.send.failed": "Not installed",

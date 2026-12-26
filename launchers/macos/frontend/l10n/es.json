@@ -2175,7 +2175,7 @@
   "batch.send.android": "Se envía en cuanto está listo",
   "batch.send.android.none": "Conecta por cable con la depuración USB activada y actualiza",
   "batch.send.skipped": "Solo archivos",
-  "batch.send.skip": "No enviar, solo archivos",
+  "batch.send.skip": "No enviar",
   "batch.send.offline": "{0} · Sin conexión",
   "batch.send.queued": "En espera de instalación",
   "batch.send.failed": "No instalado",
