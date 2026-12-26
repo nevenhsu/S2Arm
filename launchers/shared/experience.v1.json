@@ -1485,7 +1485,7 @@
       {"id": "update.settings.autoDownload.detail", "zh-Hans": "开着：在后台下载新版。下好后可以重启更新，也会在下次退出启动器时安装。关着：你点了才下载", "en": "On: new versions download in the background. Once ready, restart to update or let the update install when you quit. Off: downloads start when you choose to"},
       {"id": "update.settings.manual", "zh-Hans": "手动检查更新", "en": "Check manually"},
       {"id": "update.settings.ready", "zh-Hans": "新版 v{0} 已经下好，重启就能更新", "en": "Version v{0} is downloaded; restart to update"},
-      {"id": "update.settings.checking", "zh-Hans": "正在检查有没有新版本…", "en": "Checking for updates…"},
+      {"id": "update.settings.checking", "zh-Hans": "正在检查有没有新版本", "en": "Checking for updates"},
       {"id": "update.settings.found", "zh-Hans": "有新版本 v{0}", "en": "Version v{0} is available"},
       {"id": "update.settings.upToDate", "zh-Hans": "已经是最新版本 v{0}", "en": "You're on the latest version, v{0}"},
       {"id": "update.settings.failed", "zh-Hans": "检查更新没成功，请看看网络", "en": "Couldn't check for updates. Check your network connection"},

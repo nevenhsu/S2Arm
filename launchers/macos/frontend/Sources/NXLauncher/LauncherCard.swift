@@ -99,6 +99,7 @@ package struct CardGroup<Content: View>: View {
 package struct CardRow<Trailing: View>: View {
     let title: String
     let detail: String
+    let tone: Color
     let detail2: String
     let warning: String
     let dot: Color?
@@ -112,9 +113,10 @@ package struct CardRow<Trailing: View>: View {
     @Environment(\.launcherPlainRows) private var plain
 
     /// `symbol`：有 `dot` 时用这个线条图标代替圆点；`path`：说明是一条路径，各层文件夹分开给，放不下时省略中间
+    /// `tone`：说明的颜色（没存成时用黄字）
     /// `warning`：说明下面一行黄字提醒，带三角图标
     /// `accessory`：行名旁的 ⓘ；`toggles`：右边是开关，开关对齐行名那一行，按钮和下拉则对齐整行的中线
-    package init(_ title: String, detail: String = "", detail2: String = "", warning: String = "", dot: Color? = nil, help: String = "", open: Bool? = nil,
+    package init(_ title: String, detail: String = "", tone: Color = .secondary, detail2: String = "", warning: String = "", dot: Color? = nil, help: String = "", open: Bool? = nil,
                  symbol: String? = nil, path: [String]? = nil, accessory: AnyView? = nil, toggles: Bool = false, @ViewBuilder trailing: () -> Trailing) {
         self.symbol = symbol
         self.path = path
@@ -122,6 +124,7 @@ package struct CardRow<Trailing: View>: View {
         self.toggles = toggles
         self.title = title
         self.detail = detail
+        self.tone = tone
         self.detail2 = detail2
         self.warning = warning
         self.dot = dot
@@ -160,7 +163,7 @@ package struct CardRow<Trailing: View>: View {
                         if detail.hasPrefix("/") || detail.hasPrefix("~") {
                             PathLink(detail, help: help)
                         } else {
-                            Text(LauncherCopy.note(detail)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary)
+                            Text(LauncherCopy.note(detail)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(tone)
                                 .launcherWrap().help(LauncherCopy.note(help.isEmpty ? detail : help))
                         }
                     }

@@ -97,7 +97,7 @@ package struct LauncherControlSamples: PreferenceKey {
     package static func reduce(value: inout [LauncherControlSample], nextValue: () -> [LauncherControlSample]) { value += nextValue() }
 }
 
-private struct LauncherChoicesHugKey: EnvironmentKey { static let defaultValue = false }
+private struct LauncherChoiceWidthKey: EnvironmentKey { static let defaultValue: CGFloat? = nil }
 private struct MeasuresLauncherControlsKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
@@ -138,10 +138,10 @@ private struct LauncherControlWidthKey: EnvironmentKey { static let defaultValue
 
 extension EnvironmentValues {
     /// Set inside a setting row: every dropdown there is exactly this wide.
-    /// 这一组只有一个下拉：宽度照最长的选项，不撑成整栏宽
-    package var launcherChoicesHug: Bool {
-        get { self[LauncherChoicesHugKey.self] }
-        set { self[LauncherChoicesHugKey.self] = newValue }
+    /// 这一页的下拉都用这个宽度，比整栏窄（LauncherDropdown.pageWidth 算）
+    package var launcherChoiceWidth: CGFloat? {
+        get { self[LauncherChoiceWidthKey.self] }
+        set { self[LauncherChoiceWidthKey.self] = newValue }
     }
     package var launcherControlWidth: CGFloat? {
         get { self[LauncherControlWidthKey.self] }

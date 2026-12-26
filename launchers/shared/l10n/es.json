@@ -491,7 +491,7 @@
   "update.settings.autoDownload.detail": "Activado: descarga las nuevas versiones en segundo plano. Cuando estén listas, puedes reiniciar o instalarlas al salir. Desactivado: descarga solo cuando tú lo decidas",
   "update.settings.manual": "Comprobar manualmente",
   "update.settings.ready": "La versión v{0} ya está descargada; reinicia para actualizar",
-  "update.settings.checking": "Buscando actualizaciones…",
+  "update.settings.checking": "Buscando actualizaciones",
   "update.settings.found": "Hay una versión nueva: v{0}",
   "update.settings.upToDate": "Tienes la versión más reciente, v{0}",
   "update.settings.failed": "No se pudieron buscar actualizaciones. Revisa tu conexión de red",

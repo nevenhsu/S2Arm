@@ -322,20 +322,20 @@ package struct LauncherDropdown: View {
         else { Text(title ?? current).font(LauncherTheme.TypeStyle.button) }
     }
 
-    /// 一组里只有一个下拉时的宽度：照最长的选项，最小 120，换选项时不变宽窄
-    private var longest: CGFloat {
+    /// 一页下拉共用的宽度：照最长的选项（容许它缩小一点），最小 160、最大整栏宽，换选项或换页都不变宽窄
+    package static func pageWidth(_ labels: [String]) -> CGFloat {
         guard let face = Typography.manropeFont(size: 13, weight: .semibold) else { return LauncherTheme.Metrics.choiceMinWidth }
-        let text = options.map { CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(string: $0.1, attributes: [.font: face])), nil, nil, nil)) }.max() ?? 0
-        return min(max(LauncherTheme.Metrics.choiceMinWidth, ceil(text) + 2 * LauncherTheme.Space.large + LauncherTheme.Space.small + 12), LauncherControl.width)
+        let text = labels.map { CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(string: $0, attributes: [.font: face])), nil, nil, nil)) }.max() ?? 0
+        return min(max(LauncherTheme.Metrics.choiceMinWidth, ceil(text * LauncherControl.minimumLabelScale) + 2 * LauncherTheme.Space.large + LauncherTheme.Space.small + 12), LauncherControl.width)
     }
 
-    @ViewBuilder fileprivate func face(open: Bool, rowWidth: CGFloat?, hug: Bool = false) -> some View {
-        if let bare { bare.contentShape(Rectangle()).launcherHandCursor() } else { chrome(open: open, rowWidth: rowWidth, hug: hug) }
+    @ViewBuilder fileprivate func face(open: Bool, rowWidth: CGFloat?) -> some View {
+        if let bare { bare.contentShape(Rectangle()).launcherHandCursor() } else { chrome(open: open, rowWidth: rowWidth) }
     }
 
-    private func chrome(open: Bool, rowWidth: CGFloat?, hug: Bool) -> some View {
+    private func chrome(open: Bool, rowWidth: CGFloat?) -> some View {
         let shape = RoundedRectangle(cornerRadius: LauncherTheme.Metrics.controlRadius, style: .continuous)
-        let width = fill ? nil : hug ? longest : rowWidth
+        let width = fill ? nil : rowWidth
         return HStack(spacing: LauncherTheme.Space.small) {
             choiceLabel.lineLimit(1)
                 .minimumScaleFactor(width == nil ? 1 : 0.85)
@@ -352,7 +352,7 @@ package struct LauncherDropdown: View {
         .foregroundStyle(LauncherTheme.Colors.text)
         .help(title == nil ? current : "")   // 固定写字的按钮由外面给悬停提示
         .launcherControlHover()
-        .launcherMeasured(label: choiceLabel, room: LauncherControl.choiceWidth)
+        .launcherMeasured(label: choiceLabel, room: LauncherControl.choiceWidth - LauncherControl.width + (width ?? LauncherControl.width))
     }
 
     fileprivate func accessible<V: View>(_ view: V) -> some View {
@@ -364,7 +364,7 @@ package struct LauncherDropdown: View {
         let dropdown: LauncherDropdown
         @Environment(\.isEnabled) private var enabled
         @Environment(\.launcherControlWidth) private var rowWidth
-        @Environment(\.launcherChoicesHug) private var hug
+        @Environment(\.launcherChoiceWidth) private var choiceWidth
         var body: some View {
             let open = host.request?.id == dropdown.id
             dropdown.accessible(
@@ -373,7 +373,7 @@ package struct LauncherDropdown: View {
                         host.request = open ? nil : LauncherDropdownRequest(id: dropdown.id, options: dropdown.options, selection: dropdown.selection,
                                                                             label: dropdown.label, artwork: dropdown.artwork, disabledOptions: dropdown.disabledOptions, details: dropdown.details, choose: dropdown.choose)
                     }
-                } label: { dropdown.face(open: open, rowWidth: rowWidth, hug: hug && rowWidth != nil) }
+                } label: { dropdown.face(open: open, rowWidth: rowWidth == nil ? nil : choiceWidth ?? rowWidth) }
                 .controllerButtonStyle(.plain)
                 .dropdownRing(bare: dropdown.bare != nil)
                 .opacity(enabled ? 1 : 0.55)
@@ -388,10 +388,10 @@ package struct LauncherDropdown: View {
         @State private var open = false
         @Environment(\.isEnabled) private var enabled
         @Environment(\.launcherControlWidth) private var rowWidth
-        @Environment(\.launcherChoicesHug) private var hug
+        @Environment(\.launcherChoiceWidth) private var choiceWidth
         var body: some View {
             dropdown.accessible(
-                Button { open.toggle() } label: { dropdown.face(open: open, rowWidth: rowWidth, hug: hug && rowWidth != nil) }
+                Button { open.toggle() } label: { dropdown.face(open: open, rowWidth: rowWidth == nil ? nil : choiceWidth ?? rowWidth) }
                     .controllerButtonStyle(.plain)
                     .dropdownRing(bare: dropdown.bare != nil)
                     .opacity(enabled ? 1 : 0.55)

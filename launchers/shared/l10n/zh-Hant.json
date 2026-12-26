@@ -531,7 +531,7 @@
   "update.settings.autoDownload.detail": "開著：在背景下載新版。下載完成後可以重啟更新，也會在下次退出啟動器時安裝。關著：你點了才下載",
   "update.settings.manual": "手動檢查更新",
   "update.settings.ready": "新版 v{0} 已經下載好，重啟就能更新",
-  "update.settings.checking": "正在檢查有沒有新版本…",
+  "update.settings.checking": "正在檢查有沒有新版本",
   "update.settings.found": "有新版本 v{0}",
   "update.settings.upToDate": "已經是最新版本 v{0}",
   "update.settings.failed": "檢查更新沒成功，請看看網路",

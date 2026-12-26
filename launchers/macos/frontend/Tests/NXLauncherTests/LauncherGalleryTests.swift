@@ -709,7 +709,7 @@ import S2ArmAppleAdapter
         }
         var options: [String: Any] = [:]
         for item in try GameSettingsSpec.macItems() {
-            options[item.id] = ["available": true, "hidden": item.group == "display" && !["widescreen", "fps60"].contains(item.id), "value": item.type == "choice" ? (item.options.first?.value ?? "") : true]
+            options[item.id] = ["available": true, "value": item.type == "choice" ? (item.options.first?.value ?? "") as Any : true as Any] as [String: Any]
         }
         func community(_ list: [[String: Any]]) -> [String: Any] {
             ["mac": options, "cheats": ["items": list], "graphics": [["id": "ws", "label": "全螢幕", "enabled": true], ["id": "fps", "label": "帧率", "enabled": true, "result": "这个补丁没有生效"]],
@@ -1050,6 +1050,85 @@ import S2ArmAppleAdapter
             assigning?.setAssignmentForTesting(players)
         }) { assigning = $0 }
         try await panel("R11-08-settings", act: { _ in fixture.navigation.focus("controller.settings"); fixture.navigation.handle(.confirm) }) { connect($0, 4, [left, right]) }
+    }
+
+    /// 启动设置：全部项目从头滚到底，再加联机、声音的几种状态
+    func testLaunchSettingsRowsFitInEveryLanguage() async throws {
+        let fixture = try SettingsFixture()
+        defer { fixture.remove() }
+        let m = fixture.model
+        try await library(fixture, [Self.game("fixture", "示例冒险")])
+        fixture.runner.previousTrouble = ""
+        func launch(_ name: String, _ values: [String: Any] = [:], to part: CGFloat) async throws {
+            var options: [String: Any] = [:]
+            for item in try GameSettingsSpec.macItems() {
+                let blank: Any = item.type == "choice" ? item.options.first?.value ?? "" : item.type == "text" ? "" as Any : false as Any
+                let value = values[item.id] ?? blank
+                options[item.id] = ["available": !item.id.hasPrefix("vs") || LaunchLayout.surround(device: values["audioDevice"] as? String) == item.id, "value": value]
+            }
+            fixture.runner.overrides["community"] = ["mac": options, "cheats": ["items": []], "graphics": [["id": "ws", "label": "全螢幕", "enabled": true]],
+                                                     "mods": [["name": "Texture Pack", "enabled": true, "files": 12, "bytes": 48_000_000]]]
+            try await show(name, fixture, act: { Self.scroll($0, to: part) }) { AnyView(LaunchSettingsSheet(model: m, gameID: "fixture")) }
+        }
+        for (i, part) in [0, 0.25, 0.5, 0.75, 1].enumerated() { try await launch("R06-X30-rows-\(i)", to: part) }
+        try await launch("R06-X31-headphones", ["audioDevice": "headphones", "vsHeadphones": true], to: 0.33)
+        try await launch("R06-X32-relay", ["ldnMode": "manual"], to: 0.9)
+        try await launch("R06-X33-relay-host", ["ldnMode": "manual", "ldnHost": true], to: 0.9)
+    }
+
+    /// App 设置里平常看不到的状态：更新的每一步、每种缺项、自己选的 Xcode、诊断码的结果、没存成
+    func testSettingsStatesFitInEveryLanguage() async throws {
+        let fixture = try SettingsFixture()
+        defer { fixture.remove() }
+        let m = fixture.model
+        func settings(_ name: String, _ tab: String, then: ((NSWindow) async throws -> Void)? = nil) async throws {
+            try await show(name, fixture, act: { window in
+                fixture.navigation.focus("settings.tab." + tab); fixture.navigation.handle(.confirm)
+                if let then { try await settledUI(window, fixture.navigation, m.gamepad); try await then(window) }
+            }) { AnyView(EnvironmentView(model: m)) }
+        }
+        m.autoCheckUpdates = true
+        m.upToDate = true
+        try await settings("R05-X20-update-latest", "updates")
+        m.upToDate = false; m.isCheckingForUpdates = true
+        try await settings("R05-X21-update-checking", "updates")
+        m.isCheckingForUpdates = false; m.checkError = "update_network"; m.autoCheckUpdates = false
+        try await settings("R05-X22-update-failed", "updates")
+        m.checkError = nil; m.autoCheckUpdates = true; m.availableUpdate = ["version": "0.8.6"]
+        try await settings("R05-X23-update-found", "updates")
+        m.updateState = .working("update.downloading", 45)
+        try await settings("R05-X24-update-downloading", "updates")
+        m.updateState = .ready
+        try await settings("R05-X25-update-ready", "updates")
+        m.updateState = .idle; m.availableUpdate = nil
+        func use(_ answer: [String: Any], _ window: NSWindow) async throws {
+            fixture.runner.overrides["diagCode"] = answer
+            fixture.navigation.focus("settings.diagCode.input"); fixture.navigation.handle(.confirm)
+            let keyboard = try XCTUnwrap(fixture.navigation.keyboard)
+            keyboard.value = "S2A-DIAG1-TEST"; keyboard.close(apply: true)
+            try await settledUI(window, fixture.navigation, m.gamepad)
+            fixture.navigation.focus("settings.diagCode.use"); fixture.navigation.handle(.confirm)
+            try await waitForUI { fixture.runner.requests.last?["operation"] as? String == "diagCode" }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        try await settings("R05-X26-diag-done", "updates") { try await use(["message": "已收下诊断码"], $0) }
+        try await settings("R05-X27-diag-invalid", "updates") { try await use(["failCode": "diag_code_invalid", "message": "诊断码不对"], $0) }
+        func checks(_ list: [(String, String, String, String?, [String])]) async throws {
+            fixture.runner.preflightChecks = list.map { ["id": $0.0, "name": $0.1, "ok": false, "group": $0.2, "message": $0.1, "action": $0.3 as Any? ?? NSNull(), "requiredFor": $0.4] }
+            m.checkEnvironment()
+            try await waitForUI { m.checks.count == list.count && m.checks.first?.id == list.first?.0 && !m.checking }
+        }
+        try await checks([("macos", "macOS", "system", "systemUpdate", ["prepare"]), ("metal", "Metal 编译组件", "system", "openXcode", ["prepare"]), ("xcode", "Xcode", "system", "appStoreXcode", ["prepare"]),
+                          ("ios_platform", "iOS 平台组件", "system", "downloadIosPlatform", ["ipa"]), ("apple_team", "Apple ID 团队", "apple", "appleLogin", ["install"]),
+                          ("xcode_team", "Apple TV / 独立 App 方案用的 Xcode 团队", "apple", "openXcode", ["appleTV"]), ("pack_tools", "S2Arm 游戏准备工具", "bundled", nil, ["prepare"]),
+                          ("library_disk", "游戏库所在磁盘", "storage", "library", ["prepare"])])
+        try await settings("R05-X28-missing-each", "environment")
+        try await settings("R05-X29-missing-each-end", "environment") { Self.scroll($0, to: 1) }
+        try await checks([("xcode", "Xcode", "system", "appStoreXcode", ["prepare"]), ("metal", "Metal 编译组件", "system", nil, ["prepare"])])
+        try await settings("R05-X30-no-xcode", "environment")
+        m.setXcode(URL(fileURLWithPath: "/tmp/NotXcode.app"))
+        try await checks([("ios_platform", "iOS 平台组件", "system", "recheck", ["ipa"])])
+        try await settings("R05-X31-xcode-invalid", "environment")
     }
 
     func testSettingsPagesFitInEveryLanguage() async throws {

@@ -419,10 +419,10 @@ import S2ArmAppleAdapter
         XCTAssertTrue(navigation.controlTargets(in: window).contains { $0.id == "settings.tab.updates" })
         navigation.focus("settings.diagCode.info")
         try await settled(window, navigation)
-        navigation.handle(.right)
+        navigation.handle(.down)
         XCTAssertNotEqual(navigation.focusedID, "settings.diagCode.info", "说明浮窗开着时方向键仍然在设置里走")
         XCTAssertTrue(navigation.activeWindow === window)
-        XCTAssertEqual(navigation.focusedID, "settings.diagCode.input", "ⓘ 在左栏组名旁，右边同一行就是输入框，不能跳过")
+        XCTAssertEqual(navigation.focusedID, "settings.diagCode.input", "ⓘ 在标题旁，正下方就是输入框，不能跳过")
         navigation.handle(.confirm)
         let keyboard = try XCTUnwrap(navigation.keyboard, "输入框上按 A 要打开屏幕键盘")
         keyboard.value = "S2A-DIAG1-TEST"

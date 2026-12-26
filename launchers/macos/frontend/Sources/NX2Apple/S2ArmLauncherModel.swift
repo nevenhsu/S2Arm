@@ -355,6 +355,8 @@ public final class S2ArmLauncherModel: ObservableObject {
     }
     @Published var isCheckingForUpdates = false
     @Published var checkError: String?
+    /// 查过、确实没有更新的版本：设置页才写「已经是最新版本」
+    @Published var upToDate = false
     @Published var updateRestarting = false
     let updateDefaults: UserDefaults
     let updateSimulationEnabled: Bool

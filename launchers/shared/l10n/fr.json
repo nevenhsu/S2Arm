@@ -491,7 +491,7 @@
   "update.settings.autoDownload.detail": "Activé : les nouvelles versions se téléchargent en arrière-plan. Une fois prêtes, redémarrez ou quittez pour les installer. Désactivé : le téléchargement démarre à votre demande",
   "update.settings.manual": "Vérifier manuellement",
   "update.settings.ready": "La version v{0} est téléchargée ; redémarrez pour mettre à jour",
-  "update.settings.checking": "Recherche de mises à jour…",
+  "update.settings.checking": "Recherche de mises à jour",
   "update.settings.found": "La version v{0} est disponible",
   "update.settings.upToDate": "Vous avez la dernière version, v{0}",
   "update.settings.failed": "Impossible de rechercher les mises à jour. Vérifiez votre connexion réseau",

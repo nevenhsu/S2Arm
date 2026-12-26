@@ -17,7 +17,17 @@ struct InstallModeCard: View {
     @EnvironmentObject var loc: Localizer
 
     var body: some View {
-        CardGroup(ix(loc, "install.mode.device")) { DevCertRow(model: model).launcherRow() }
+        CardGroup(ix(loc, "install.mode.device")) {
+            DevCertRow(model: model).launcherRow()
+            CardDivider()
+            // 免费签名到期提醒（11-20，缺省开）：游戏库顶部横幅点「×」即关，在这里重新打开
+            CardRow(ix(loc, "settings.freeSignReminder"), detail: loc.t("s2arm.env.expiry.detail"), toggles: true) {
+                Toggle("", isOn: $model.freeSignReminder)
+                    .toggleStyle(LauncherSwitchStyle()).labelsHidden()
+                    .accessibilityLabel(ix(loc, "settings.freeSignReminder"))
+                    .controllerID("settings.freeSignReminder")
+            }
+        }
         .onAppear { model.refreshInstallMode(); model.refreshDevCert() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("env.installMode")

@@ -38,19 +38,17 @@ struct PreviousSaveRow: View {
     @State private var working = false
     @State private var failure: String?
     var body: some View {
-        CardGroup(t("save.previous.group")) {
-            CardRow(t("save.previous.action"), detail: failure ?? t("save.previous.action.detail")) {
-                Button(t("save.previous.action.button")) {
-                    working = true
-                    Task {
-                        failure = await model.switchPreviousSave(gameID)
-                        working = false
-                    }
+        CardRow(t("save.previous.action"), detail: failure ?? t("save.previous.action.detail"), tone: failure == nil ? .secondary : LauncherPalette.warning) {
+            Button(t("save.previous.action.button")) {
+                working = true
+                Task {
+                    failure = await model.switchPreviousSave(gameID)
+                    working = false
                 }
-                .controllerButtonStyle(LauncherSecondaryButtonStyle())
-                .disabled(working || model.busy)
-                .controllerID("save.previous.switch")
             }
+            .controllerButtonStyle(LauncherSecondaryButtonStyle())
+            .disabled(working || model.busy)
+            .controllerID("save.previous.switch")
         }
     }
 }

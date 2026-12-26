@@ -491,7 +491,7 @@
   "update.settings.autoDownload.detail": "オン：新バージョンをバックグラウンドで取得します。準備ができたら再起動するか、終了時に更新できます。オフ：選択したときにダウンロードします",
   "update.settings.manual": "手動で確認",
   "update.settings.ready": "バージョン v{0} のダウンロードが完了しました。再起動すると更新されます",
-  "update.settings.checking": "アップデートを確認しています…",
+  "update.settings.checking": "アップデートを確認しています",
   "update.settings.found": "新しいバージョン v{0} があります",
   "update.settings.upToDate": "最新バージョンです v{0}",
   "update.settings.failed": "アップデートを確認できませんでした。ネットワーク接続を確認してください",

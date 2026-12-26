@@ -125,7 +125,7 @@ package enum LauncherTheme {
         /// 同一栏，中文以外的语言：组名的词长，给宽一点才不会从词中间折行
         package static let groupLabelNarrowWide: CGFloat = 148
         /// 照最长选项定宽的下拉，最窄这么宽
-        package static let choiceMinWidth: CGFloat = 120
+        package static let choiceMinWidth: CGFloat = 160
         package static let stepMark: CGFloat = 24   // 步骤的编号圆圈
         package static let libraryInset: CGFloat = 48
         package static let actionMinWidth: CGFloat = 80
@@ -785,6 +785,10 @@ package extension LauncherBadge {
     static func recommended(_ text: String) -> LauncherBadge {
         LauncherBadge(text, foreground: LauncherPalette.cream, background: LauncherPalette.cream.opacity(0.14), border: .clear,
                       font: LauncherTheme.TypeStyle.badge, horizontalPadding: LauncherTheme.Space.small, height: 18)
+    }
+    /// 行名旁的小标签：这一项管所有游戏，不只这一款
+    static func scope(_ text: String) -> LauncherBadge {
+        LauncherBadge(text, foreground: LauncherTheme.Colors.secondary, background: .clear, font: LauncherTheme.TypeStyle.tag, horizontalPadding: 6, height: 14)
     }
     /// 标题旁的 BETA：全站同一个大小和留白，只换颜色
     static func beta(_ foreground: Color = LauncherTheme.Colors.text, background: Color = .clear, border: Color = LauncherTheme.Colors.borderStrong) -> LauncherBadge {
