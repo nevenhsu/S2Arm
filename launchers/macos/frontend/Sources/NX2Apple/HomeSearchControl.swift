@@ -34,7 +34,7 @@ struct HomeSearchControl: View {
             // Keep the field mounted so focus changes target an existing native text control,
             // including while the capsule animates or the screen keyboard owns the key window.
             HStack(spacing: LauncherTheme.Space.xSmall) {
-                TextField("", text: $text, prompt: Text(loc.t("home.search.compact"))
+                TextField("", text: $text, prompt: Text(loc.t(width <= LauncherControl.width ? "home.search.compact" : "home.search"))
                     .foregroundColor(LauncherTheme.Colors.secondary))
                     .textFieldStyle(.plain).font(LauncherTheme.TypeStyle.body)
                     .focused($focused)

@@ -11,6 +11,7 @@ import LauncherPadBridge
     @Published var value: String
     @Published var uppercase = false
     @Published var symbols = false
+    static let height: CGFloat = 377
     let panel: NSPanel
     private let applyValue: (String) -> Void
     private let onClose: () -> Void
@@ -31,7 +32,7 @@ import LauncherPadBridge
         previousFocus = navigation.focusedID
         self.value = value; self.label = label
         secure = protected || label.localizedCaseInsensitiveContains("password") || label.contains("密码")
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: LauncherTheme.Metrics.settingsWidth, height: 410), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: LauncherTheme.Metrics.settingsWidth, height: Self.height), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init()
         panel.isReleasedWhenClosed = false
         panel.title = navigation.text("home.keyboard.title")
@@ -74,17 +75,18 @@ import LauncherPadBridge
 
 private struct LauncherPadKeyboardView: View {
     @ObservedObject var keyboard: LauncherPadKeyboard
+    private var title: String { keyboard.label.isEmpty ? keyboard.t("home.keyboard.title") : keyboard.label }
     private var rows: [String] {
         keyboard.symbols ? ["1234567890", "!@#$%^&*()", "-_=+[]{}<>", "/\\|:;\"'`~", ",.?"]
             : ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm-_", "@./:!?+=()"]
     }
     var body: some View {
         VStack(spacing: 12) {
-            Text(keyboard.label.isEmpty ? keyboard.t("home.keyboard.title") : keyboard.label)
-                .font(LauncherTheme.TypeStyle.section).frame(maxWidth: .infinity, alignment: .leading)
-            Text(keyboard.secure ? String(repeating: "•", count: keyboard.value.count) : keyboard.value + "│")
+            (Text((keyboard.secure ? String(repeating: "•", count: keyboard.value.count) : keyboard.value) + "│")
+                + Text(keyboard.value.isEmpty ? title : "").foregroundColor(LauncherTheme.Colors.tertiary))   // 要填什么写成框里的提示字，打了字就不见
                 .font(LauncherTheme.TypeStyle.panelTitle).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(12)
-                .background(LauncherTheme.Colors.control, in: RoundedRectangle(cornerRadius: LauncherTheme.Radius.control)).accessibilityHidden(true)
+                .background(LauncherTheme.Colors.control, in: RoundedRectangle(cornerRadius: LauncherTheme.Radius.control))
+                .accessibilityElement(children: .ignore).accessibilityLabel(title)
             VStack(spacing: 8) {
                 ForEach(rows, id: \.self) { row in
                     HStack(spacing: 8) {
@@ -110,6 +112,6 @@ private struct LauncherPadKeyboardView: View {
                 Button(keyboard.t("home.keyboard.done")) { keyboard.close(apply: true) }
                     .controllerButtonStyle(LauncherPrimaryButtonStyle()).keyboardShortcut(.defaultAction).controllerShortcut(.rightTrigger)
             }.controllerButtonStyle(LauncherSecondaryButtonStyle()).fixedSize(horizontal: true, vertical: false)
-        }.padding(LauncherTheme.Space.section).launcherSheet(.settings, height: 410)
+        }.padding(LauncherTheme.Space.section).launcherSheet(.settings, height: LauncherPadKeyboard.height)
     }
 }

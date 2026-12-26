@@ -221,7 +221,7 @@
   "settings.freeSignReminder": "無料署名の期限切れ通知",
   "settings.diagCode": "診断コード",
   "settings.diagCode.hint": "メンテナーから届いたコードを貼り付け",
-  "settings.diagCode.tip": "次にそのゲームを iPhone に転送するか、Mac で開いたときに 1 回だけ有効になります\nAndroid では使えません",
+  "settings.diagCode.tip": "1 回だけ有効で、遊び終わると無効になります\n次にそのゲームを iPhone に転送するか、Mac で開いたときに有効になります\nAndroid では使えません",
   "settings.diagCode.hint.win": "メンテナーから投稿で診断コードを受け取ったら、ここに貼り付けて使用をクリックしてください。次にそのゲームを iPhone に転送したとき1 回だけ有効になり、終わると自動で無効になります。Android 版には適用されません。",
   "settings.diagCode.use": "使用",
   "settings.freeSignReminder.detail": "無料の Apple ID で署名して iPhone にインストールした S2Arm の期限が近づくと、ライブラリ上部で更新を促します",
