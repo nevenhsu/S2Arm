@@ -1527,6 +1527,32 @@ import S2ArmAppleAdapter
         try snapshot(host, "home-search-dismissed")
     }
 
+    /// 展开后焦点框圈整个胶囊，不能只圈里面的文字（两圈框打架）
+    func testExpandedSearchRingFollowsTheWholeCapsule() async throws {
+        let fixture = try SettingsFixture()
+        defer { fixture.remove() }
+        let state = SearchControlState()
+        let (host, window) = try await render(AnyView(SearchControlPreview(state: state)), fixture: fixture, language: .zh)
+        defer { window.close() }
+        UIStage.show(window)
+        let navigation = fixture.navigation
+        state.expanded = true
+        for query in ["", "Original"] {
+            state.query = query
+            try await settled(window, navigation, fixture.model.gamepad)
+            let targets = navigation.controlTargets(in: window)
+            let icon = try XCTUnwrap(targets.first { $0.id == "home.search" }), field = try XCTUnwrap(targets.first { $0.id == "home.search.field" })
+            let capsule = CGRect(x: icon.frame.minX, y: icon.frame.minY, width: 300, height: 40), ring = field.ringFrame
+            for (a, b) in [(ring.minX, capsule.minX), (ring.maxX, capsule.maxX), (ring.minY, capsule.minY), (ring.maxY, capsule.maxY)] {
+                XCTAssertEqual(a, b, accuracy: 1, "焦点框要和胶囊重合：\(ring) / \(capsule)")
+            }
+            XCTAssertEqual(field.ringRadius, .infinity)
+            navigation.focus("home.search.field")
+            try await settled(window, navigation, fixture.model.gamepad)
+            try snapshot(try XCTUnwrap(host.superview), "home-search-ring-\(query.isEmpty ? "empty" : "query")")
+        }
+    }
+
     func testCollapsedSearchIconDoesNotChangeWhenTheQueryIsNonempty() async throws {
         let fixture = try SettingsFixture()
         defer { fixture.remove() }

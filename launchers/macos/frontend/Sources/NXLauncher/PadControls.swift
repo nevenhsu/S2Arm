@@ -42,8 +42,13 @@ package struct PadControl {
 package struct PadRingBox: Equatable {
     package let size: CGFloat
     package let line: CGFloat?
+    /// 输入框嵌在更大的胶囊里：框往左右伸到胶囊两端，高 `size`、上下居中。nil = 上面那种勾选框
+    private var reach: [CGFloat]? = nil
+    package init(size: CGFloat, line: CGFloat?) { self.size = size; self.line = line }
+    package init(height: CGFloat, leading: CGFloat, trailing: CGFloat) { size = height; line = nil; reach = [leading, trailing] }
     /// `flipped`：y 往下加（SwiftUI）；屏幕坐标是往上加
     package func rect(in frame: CGRect, flipped: Bool) -> CGRect {
+        if let reach { return CGRect(x: frame.minX - reach[0], y: frame.midY - size / 2, width: frame.width + reach[0] + reach[1], height: size) }
         let inset = ((line ?? frame.height) - size) / 2
         return CGRect(x: frame.minX, y: flipped ? frame.minY + inset : frame.maxY - inset - size, width: size, height: size)
     }

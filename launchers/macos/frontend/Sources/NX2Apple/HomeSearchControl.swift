@@ -40,13 +40,16 @@ struct HomeSearchControl: View {
                     .focused($focused)
                     .onExitCommand { focused = false; isExpanded = false }
                     .controllerControl(id: "home.search.field", activate: editFromController, keyboardRing: false)
+                    // 焦点框圈整个胶囊：左边放大镜 40，右边留白 6，有清除钮再加它的位置
+                    .controllerRingRadius(.infinity)
+                    .environment(\.padRingBox, PadRingBox(height: 40, leading: 40, trailing: 6 + (text.isEmpty ? 0 : 28 + LauncherTheme.Space.xSmall)))
                     .accessibilityLabel(loc.t("home.search")).accessibilityIdentifier("home.search.field")
                 if !text.isEmpty {
                     Button { text = ""; focused = true } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                            .frame(width: 28, height: 36).contentShape(Rectangle())
+                            .frame(width: 28, height: 28).contentShape(Circle())
                     }
-                    .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Radius.small).controllerID("home.search.clear")
+                    .controllerButtonStyle(.plain).controllerRingRadius(.infinity).controllerID("home.search.clear")
                     .launcherTooltip(loc.t("home.clearSearch"), placement: .below).accessibilityLabel(loc.t("home.clearSearch"))
                 }
             }
