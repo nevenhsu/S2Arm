@@ -293,10 +293,11 @@ private struct CursorArea: NSViewRepresentable {
     final class Host: NSView {
         var cursor = NSCursor.arrow
         private var inside = false
-        /// 正在这个输入框里打字：要看得到光标插在哪两个字中间
+        /// 正在这个输入框里打字：要看得到光标插在哪两个字中间。右边的「粘贴」不算，照样是手指
         private var typing: Bool {
-            guard let editor = window?.firstResponder as? NSTextView else { return false }
-            return bounds.intersects(convert(editor.bounds, from: editor))
+            guard let window, let editor = window.firstResponder as? NSTextView else { return false }
+            let area = convert(editor.visibleRect, from: editor)
+            return bounds.intersects(area) && convert(window.mouseLocationOutsideOfEventStream, from: nil).x <= area.maxX
         }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func isAccessibilityElement() -> Bool { false }

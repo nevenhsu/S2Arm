@@ -101,7 +101,7 @@ struct BatchExportView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: LauncherTheme.Space.info) {
                     Text(loc.t("batch.send.title")).launcherLabel()
-                    LauncherInfoTip(text: sendTip(android).text, id: "batch.send.info", content: sendTip(android))
+                    LauncherInfoTip(text: sendTip(iphone: iphone, android: android).text, id: "batch.send.info", content: sendTip(iphone: iphone, android: android))
                     Spacer(minLength: LauncherTheme.Space.medium)
                     ExportRefreshButton(title: BackendText.launcherText("export.android.refresh", language: uiLanguage), id: "batch.send.refresh", busy: refreshing) {
                         Task { refreshing = true; await model.refreshBatchPhones(); refreshing = false }
@@ -115,8 +115,10 @@ struct BatchExportView: View {
         }
     }
 
-    private func sendTip(_ android: Bool) -> LauncherTipContent {
-        LauncherTipContent(rows: (android ? ["need", "stuck", "where"] : ["need"]).map { (loc.t("batch.send.tip." + $0), loc.t("batch.send.tip." + $0 + ".body")) }, topics: true)
+    private func sendTip(iphone: Bool, android: Bool) -> LauncherTipContent {
+        let places = (iphone ? [loc.t("batch.send.tip.where.iphone")] : []) + (android ? [loc.t("batch.send.tip.where.android")] : [])
+        return LauncherTipContent(rows: [(loc.t("batch.send.tip.need"), loc.t("batch.send.tip.need.body")), (loc.t("batch.send.tip.where"), places.joined(separator: "\n")), (loc.t("batch.send.tip.again"), loc.t("batch.send.tip.again.body"))]
+                                  + (android ? [(loc.t("batch.send.tip.stuck"), loc.t("batch.send.tip.stuck.body"))] : []), topics: true)
     }
 
     private var iphoneRow: some View {

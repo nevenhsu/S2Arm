@@ -77,7 +77,7 @@ struct LaunchSwitchRow: View {
             Toggle("", isOn: Binding(get: { on }, set: set)).toggleStyle(LauncherSwitchStyle()).labelsHidden()
                 .accessibilityLabel(title).accessibilityHint(Text(detail)).accessibilityIdentifier(id)
             VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
-                Text(title).font(LauncherTheme.TypeStyle.body).frame(minHeight: LauncherTheme.Metrics.switchHeight)
+                Text(title).font(LauncherTheme.TypeStyle.body).frame(minHeight: LauncherTheme.Metrics.switchHeight).launcherGroupLine()
                 if !detail.isEmpty { Text(LauncherCopy.note(detail)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary) }
             }
             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
@@ -109,8 +109,6 @@ struct LaunchCheatSheet: View {
 
     enum Source: String, CaseIterable { case library, shared, mine }
     static func source(_ ch: LaunchCheat) -> Source { ch.shared ? .shared : ch.fromLibrary ? .library : .mine }
-    /// 条数多过这个才出搜索框
-    static let searchThreshold = 10
 
     private func t(_ key: String) -> String { loc.t("launch.cheats." + key) }
     private func n(_ key: String, _ count: Int) -> String { t(key).replacingOccurrences(of: "{0}", with: String(count)) }
@@ -131,10 +129,8 @@ struct LaunchCheatSheet: View {
             }
         } content: {
             HStack(spacing: LauncherTheme.Space.medium) {
-                if cheats.count > Self.searchThreshold {
-                    LauncherSearchField(BackendText.launcherText("display.cheats.search", language: loc.lang.sharedCode), text: $query, clearTitle: loc.t("home.clearSearch"))
-                        .controllerID("launch.cheats.search")
-                } else { Spacer(minLength: 0) }
+                LauncherSearchField(BackendText.launcherText("display.cheats.search", language: loc.lang.sharedCode), text: $query, clearTitle: loc.t("home.clearSearch"))
+                    .controllerID("launch.cheats.search")
                 Button(BackendText.launcherText("display.cheats.import", language: loc.lang.sharedCode), action: importFiles)
                     .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("launch.cheats.import").disabled(busy)
             }

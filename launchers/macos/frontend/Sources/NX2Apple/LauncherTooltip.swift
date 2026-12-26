@@ -51,7 +51,7 @@ struct LauncherTipView: View {
                     Spacer(minLength: 0)
                     if !content.value.isEmpty { Text(content.value).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary) }
                 }
-                if !content.lead.isEmpty { Text(content.lead).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.text).lineSpacing(3) }
+                if !content.lead.isEmpty { Text(content.lead).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.text).lineSpacing(LauncherTheme.Space.xSmall) }
             } }
             if content.topics { topics } else if content.answers { rule; answers } else if !content.rows.isEmpty { fields }
             if !content.foot.isEmpty { rule; Text(content.foot).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary) }
@@ -78,11 +78,26 @@ struct LauncherTipView: View {
     }
     private var topics: some View {
         ForEach(content.rows.indices, id: \.self) { i in
-            if i > 0 { rule }
-            VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+            if i > 0 { rule.padding(.vertical, LauncherTheme.Space.xSmall) }
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
                 Text(content.rows[i].0).font(LauncherTheme.TypeStyle.detailStrong).foregroundStyle(LauncherTheme.Colors.text)
-                Text(content.rows[i].1).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary).lineSpacing(3)
+                paragraphs(content.rows[i].1)
             }
+        }
+    }
+    /// 一行一段；「· 」开头的排成条列（折行对齐文字），条列前那句是小标
+    private func paragraphs(_ text: String) -> some View {
+        let lines = text.split(separator: "\n").map(String.init)
+        func item(_ i: Int) -> Bool { lines.indices.contains(i) && lines[i].hasPrefix("· ") }
+        return ForEach(lines.indices, id: \.self) { i in
+            let heading = !item(i) && item(i + 1)
+            HStack(alignment: .firstTextBaseline, spacing: LauncherTheme.Space.small) {
+                if item(i) { Text("•") }
+                Text(item(i) ? String(lines[i].dropFirst(2)) : lines[i]).lineSpacing(LauncherTheme.Space.xSmall)
+            }
+            .font(LauncherTheme.TypeStyle.caption)
+            .foregroundStyle(heading ? LauncherTheme.Colors.text : LauncherTheme.Colors.secondary)
+            .padding(.top, heading && i > 0 ? LauncherTheme.Space.small : 0)
         }
     }
     private var fields: some View {
