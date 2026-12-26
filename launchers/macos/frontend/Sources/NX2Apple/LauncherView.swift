@@ -123,6 +123,7 @@ struct LauncherView: View {
         .animation(.easeOut(duration: 0.2), value: model.updateState)
         .animation(.easeOut(duration: 0.2), value: model.checkError)
         .onChange(of: model.updateState) { _ in updateErrorDismissed = false }
+        .onChange(of: showingPhonePage && model.dynamicFailed != nil) { if $0 { model.dynamicFailed = nil } }   // 失败页就在眼前：算看过
         .padScope("main", padFocus)
         .environmentObject(padFocus)
         .launcherDropdownHost()
@@ -309,6 +310,8 @@ struct LauncherView: View {
 
     /// 眼前真的是首页，没有被手机作业的整页占着
     private var homeVisible: Bool { showingHome && !showingPhonePage }
+    /// 顶栏要亮黄点的那一单；失败页正开着就是在看，不用亮
+    private var phoneFailed: JobSession? { showingPhonePage ? nil : model.dynamicFailed }
 
     /// 只有玩家发起更新后才显示进度。可用更新由顶栏的按钮提示。
     @ViewBuilder private var phoneUpdateToast: some View {
@@ -483,8 +486,8 @@ struct LauncherView: View {
                 updateButton
                 HStack(spacing: 4) {
                     // 0.6.0 动态窗口（通用壳开关后面，iPhone 总控台「五」）：有和 App 相关的作业时出现一颗圆钮——一行小字 + 下面一条进度条，做完闪 ✓，
-                    //   失败 / 停下留橙色「!」，点它到总控台；没有作业、开关关着：不出现（顶栏照 #1402 只留玩家 → 手柄 → 消息 → 设置 → 报修）
-                    if consoleEnabled && (model.dynamicJob != nil || model.dynamicDone || model.dynamicAlert) {
+                    //   失败换成手机图标 + 黄点，点它看原因（原因页正开着时不出）；没有作业、开关关着：不出现（顶栏照 #1402 只留玩家 → 手柄 → 消息 → 设置 → 报修）
+                    if consoleEnabled && (model.dynamicJob != nil || model.dynamicDone) {
                         Button { installFor = nil; model.openConsoleFromTopBar() } label: {
                             Group {
                                 if let job = model.dynamicJob {   // 一行小字，下面一条直的进度条；拿不到进度时是走动的光
@@ -493,8 +496,7 @@ struct LauncherView: View {
                                         LauncherProgressBar(value: job.fraction)
                                     }.frame(maxWidth: 150).fixedSize(horizontal: true, vertical: false)
                                 } else {
-                                    Image(systemName: model.dynamicAlert ? "exclamationmark" : "checkmark")
-                                        .foregroundStyle(model.dynamicAlert ? LauncherPalette.warning : LauncherPalette.ready)
+                                    Image(systemName: "checkmark").foregroundStyle(LauncherPalette.ready)
                                 }
                             }
                             .accessibilityLabel(loc.t("s2arm.nav.library")).accessibilityValue(model.dynamicJob?.label ?? "")
@@ -502,6 +504,11 @@ struct LauncherView: View {
                         .controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact, shape: .capsule)).launcherTooltip(model.dynamicJob.map(\.label) ?? loc.t("s2arm.nav.library"), placement: .below)
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: model.dynamicDone)
                         .controllerID("top.library")
+                    } else if consoleEnabled, let failed = phoneFailed {
+                        let what = loc.t("s2arm.phoneFailed." + failed.kind.rawValue)
+                        Button { installFor = nil; model.openPhoneFailure() } label: { Image(systemName: "iphone").modifier(StatusDot(on: true)) }
+                            .controllerButtonStyle(ConsoleIconButtonStyle(backgroundless: true)).launcherTooltip(what, placement: .below)
+                            .accessibilityLabel(what).controllerID("top.library")
                     }
                     PlayerToolbarButton(loc: loc)   // 标题栏另起视图树，显式传入本地化对象。
                     ControllerToolbarButton(controller: model.controller, show: $showController,
@@ -763,7 +770,7 @@ struct LauncherView: View {
                 .accessibilityLabel(loc.t("home.currentTask") + " · " + play.name)
         }
         // 收起的、或被主槽整页（出包进度等）/ 一局的页面压着的「更新 iPhone 上的 S2Arm」：回到它的进度页
-        if let phone = model.phoneSession, phone.wholePage,
+        if let phone = model.phoneSession, phone.wholePage, phoneFailed == nil || model.phoneBusy,   // 没走成的由黄点带回去，不重复出
            model.phoneHidden || model.playVisible || (model.session.map { !model.sessionHidden && ($0.export != nil || !model.isInline($0)) } ?? false) {
             Button { model.phoneHidden = false; model.sessionHidden = true; model.playHidden = true } label: {
                 Label(phone.name, systemImage: "iphone").lineLimit(1)

@@ -513,12 +513,12 @@ struct HeroFitLabel: View {
         Group {
             if let symbol { Image(systemName: symbol) } else { AndroidGlyph() }
         }
-        .modifier(HeroUpdateDot(on: dot))
+        .modifier(StatusDot(on: dot))
     }
 }
 
-/// 「有更新」的黄点：在图标右上角，图标挖空一圈让按钮的底色透出来；按钮带字 / 只剩图标时位置都一样
-private struct HeroUpdateDot: ViewModifier {
+/// 黄点（有更新、手机作业没走成）：在图标右上角，图标挖空一圈让按钮的底色透出来；按钮带字 / 只剩图标时位置都一样
+struct StatusDot: ViewModifier {
     let on: Bool
     func body(content: Content) -> some View {
         if on {

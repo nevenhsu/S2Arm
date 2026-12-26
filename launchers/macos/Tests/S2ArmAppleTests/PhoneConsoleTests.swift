@@ -100,20 +100,28 @@ import S2ArmAppleAdapter
         XCTAssertEqual(m.consoleSelection, ["0100B"], "新出现的建议更新款补勾")
     }
 
-    // 顶栏动态窗口：做完闪 ✓（2 秒后收起，一轮里还有排着的不闪），失败 / 停下留橙色「!」直到点开；开关关着都不出。期望手写
+    // 顶栏动态窗口：做完闪 ✓（2 秒后收起，一轮里还有排着的不闪），失败留黄点直到点开，自己停下的不留；开关关着都不出。期望手写
     func testDynamicWindowDoneAndAlert() async throws {
-        let m = try makeModel()
-        m.dynamicFinished(.completed)
+        let m = try makeModel(), update = JobSession(kind: .installUpdate, gameID: nil, name: "S2Arm", phase: .finished(.failed))
+        m.dynamicFinished(update, .completed)
         XCTAssertFalse(m.dynamicDone, "开关关着不出")
         m.phoneOverview = PhoneOverview(phones: [phone()])
-        m.dynamicFinished(.completed)
+        m.dynamicFinished(update, .completed)
         XCTAssertTrue(m.dynamicDone, "做完闪一下")
         for _ in 0..<300 where m.dynamicDone { try? await Task.sleep(for: .milliseconds(20)) }
         XCTAssertFalse(m.dynamicDone, "2 秒后回普通图标")
-        m.dynamicFinished(.failed)
-        XCTAssertTrue(m.dynamicAlert, "失败留橙色「!」")
-        m.openConsoleFromTopBar()
-        XCTAssertFalse(m.dynamicAlert, "点开看过就收起"); XCTAssertTrue(m.consoleSelected, "点它直接到总控台")
+        m.dynamicFinished(update, .cancelled)
+        XCTAssertNil(m.dynamicFailed, "自己停下的不提醒")
+        m.dynamicFinished(update, .failed); m.batchShown = true
+        XCTAssertEqual(m.dynamicFailed?.kind, .installUpdate, "失败留黄点")
+        m.openPhoneFailure()
+        XCTAssertNil(m.dynamicFailed, "点开看过就收起")
+        XCTAssertEqual(m.phoneSession?.kind, .installUpdate, "点它看到失败页"); XCTAssertFalse(m.phoneHidden); XCTAssertFalse(m.batchShown)
+        m.backFromPhone()
+        m.dynamicFinished(JobSession(kind: .phoneIdentity, gameID: nil, name: "", phase: .finished(.failed)), .failed); m.openPhoneFailure()
+        XCTAssertNil(m.phoneSession); XCTAssertTrue(m.consoleSelected, "身份没传成的原因写在总控台")
+        m.dynamicFinished(update, .failed); m.dynamicFinished(update, .completed)
+        XCTAssertNil(m.dynamicFailed, "重试成了就不提醒")
     }
 
     func testUpdateSelectedIsOneJobInOrderToThisPhoneAndStopCancelsIt() async throws {

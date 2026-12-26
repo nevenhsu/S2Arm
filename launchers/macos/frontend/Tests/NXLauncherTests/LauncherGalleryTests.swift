@@ -223,6 +223,37 @@ import S2ArmAppleAdapter
         XCTAssertTrue(m.showAddGames, "没有作业时直接打开")
     }
 
+    /// 手机作业没走成：顶栏手机图标带黄点，按它打开失败页；失败页开着时不出黄点
+    func testPhoneFailureDotFitsInEveryLanguage() async throws {
+        let fixture = try SettingsFixture(); defer { fixture.remove() }
+        let m = fixture.model
+        fixture.runner.overrides["phoneOverview"] = ["phones": [["device": "P1", "name": "我的 iPhone", "installed": true, "shellCurrent": true, "online": "usb"]]]   // 读完库会再读一次手机
+        try await library(fixture, [Self.game("fixture", "示例冒险", [:])])
+        try await waitForUI { m.phoneOverview != nil }
+        for (name, kind) in [("R01-X37-update-failed", JobSession.Kind.installUpdate), ("R01-X38-send-failed", .pushSelected)] {
+            var failed = JobSession(kind: kind, gameID: nil, name: "S2Arm", phase: .finished(.failed))
+            failed.message = "手机没有连接"; failed.suggestion = "用数据线连接手机，再点重试"
+            try await show(name, fixture, size: CGSize(width: 1440, height: 848), act: { window in
+                m.phoneSession = nil; m.dynamicFinished(failed, .failed)
+                try await waitForUI { m.gamepad.controlTargets(in: window).contains { $0.id == "top.library" } }
+            }) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
+            try await show(name + "-reason", fixture, size: CGSize(width: 1440, height: 848), act: { window in
+                m.phoneSession = nil; m.dynamicFinished(failed, .failed)
+                try await waitForUI { m.gamepad.controlTargets(in: window).contains { $0.id == "top.library" } }
+                m.gamepad.focus("top.library"); m.gamepad.handle(.confirm)
+                try await waitForUI { m.phoneSession?.kind == kind && !m.gamepad.controlTargets(in: window).contains { $0.id == "top.library" } }
+            }) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
+        }
+        // 失败时那一页就开着：看着呢，不留黄点
+        m.phoneSession = nil
+        try await show("R01-X37-seen", fixture, size: CGSize(width: 1440, height: 848), act: { _ in
+            var failed = JobSession(kind: .installUpdate, gameID: nil, name: "S2Arm"); m.phoneSession = failed
+            failed.phase = .finished(.failed); m.phoneSession = failed; m.dynamicFinished(failed, .failed)
+            try await waitForUI { m.dynamicFailed == nil }
+            m.phoneSession = nil
+        }) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
+    }
+
     /// 右上能按 × 关的提示，点别处、按手柄 B 都要关得掉；点在提示上不收；自己冒出来的刚出现时不被顺手一点收掉
     func testEveryToastCloses() async throws {
         let fixture = try SettingsFixture(); defer { fixture.remove() }

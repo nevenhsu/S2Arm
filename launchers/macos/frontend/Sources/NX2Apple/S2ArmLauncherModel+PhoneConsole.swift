@@ -355,7 +355,7 @@ extension S2ArmLauncherModel {
     /// 「停下」：取消这一单（作业层推完的留着；没推完的那款下次续推）
     func stopUpdateSelected() { if consoleUpdating { stopPhone() } }
 
-    // ---- 顶栏动态窗口（《0.6.0 极简流程》iPhone 总控台「五」）：正在做和 App 相关的作业时显示进度，做完闪 ✓，失败留橙色「!」 ----
+    // ---- 顶栏动态窗口（《0.6.0 极简流程》iPhone 总控台「五」）：正在做和 App 相关的作业时显示进度，做完闪 ✓，失败留手机图标 + 黄点 ----
 
     /// 正在跑的手机作业：进度（拿不到为 nil）+ 一行小字；没有 = 普通图标
     var dynamicJob: (fraction: Double?, label: String)? {
@@ -371,17 +371,26 @@ extension S2ArmLauncherModel {
     /// 界面语言（setUILanguage 写进作业环境的那个，共享文案同一套语言码）
     var dynamicLanguage: String { provider.client.environment.uiLanguage.flatMap { $0.isEmpty ? nil : $0 } ?? "zh-Hans" }
 
-    func dynamicFinished(_ state: JobOutcome.State) {
+    func dynamicFinished(_ session: JobSession, _ state: JobOutcome.State) {
         guard phoneOverview != nil else { return }
+        dynamicFailed = state == .failed || state == .interrupted ? session : nil
         if state == .completed {
             dynamicDone = true
             Task { try? await Task.sleep(for: .seconds(2)); dynamicDone = false }
-        } else { dynamicAlert = true }
+        }
     }
 
-    /// 点动态窗口：直接到总控台（选中首位卡），看过就收起橙色「!」
+    /// 点黄点：打开那一单的失败页（原因、重试）。交签名身份的失败写在总控台那一行；手机上又有别的作业在跑时失败页放不下，也到总控台
+    func openPhoneFailure() {
+        guard let failed = dynamicFailed, failed.wholePage, !phoneBusy else { openConsoleFromTopBar(); return }
+        dynamicFailed = nil
+        batchShown = false; viewingResult = nil; sessionHidden = true; playHidden = true
+        phoneSession = failed; phoneHidden = false
+    }
+
+    /// 点动态窗口：直接到总控台（选中首位卡）
     func openConsoleFromTopBar() {
-        dynamicAlert = false
+        dynamicFailed = nil
         consolePlatform = .iphone   // 动态窗口报的都是 iPhone 的作业
         goToLibrary()
         selectedID = Self.consoleID
