@@ -85,7 +85,7 @@ private struct LauncherPadKeyboardView: View {
             Text(keyboard.label.isEmpty ? keyboard.t("home.keyboard.title") : keyboard.label)
                 .font(LauncherTheme.TypeStyle.section).frame(maxWidth: .infinity, alignment: .leading)
             (Text((keyboard.secure ? String(repeating: "•", count: keyboard.value.count) : keyboard.value) + "│")
-                + Text(keyboard.value.isEmpty ? keyboard.hint : "").foregroundColor(LauncherTheme.Colors.tertiary))   // 提示字打了字就不见
+                + Text(keyboard.value.isEmpty ? keyboard.hint : "").font(LauncherTheme.TypeStyle.body).foregroundColor(LauncherTheme.Colors.tertiary))   // 提示字打了字就不见
                 .font(LauncherTheme.TypeStyle.panelTitle).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(12)
                 .background(LauncherTheme.Colors.control, in: RoundedRectangle(cornerRadius: LauncherTheme.Radius.control)).accessibilityHidden(true)
             VStack(spacing: 8) {
