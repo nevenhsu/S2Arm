@@ -185,15 +185,26 @@ import S2ArmAppleAdapter
         try await show("R12-X08-cloud-conflict", fixture) { AnyView(CloudConflictSheet(conflict: Self.conflict()) { _ in }) }
     }
 
-    /// 首页「⋯」菜单：六种语言都不截字，移动和清除缓存手柄也走得到
+    /// 首页「⋯」菜单：六种语言都不截字；没出过包、没连上、找不到文件时只留用得了的项；别款在出包时点清除缓存，首页右上说在等谁
     func testMoreMenuFitsInEveryLanguage() async throws {
         let fixture = try SettingsFixture(); defer { fixture.remove() }
         let m = fixture.model
-        try await library(fixture, [Self.game("fixture", "示例冒险", ["location": ["state": "ok", "path": "/lib/Demo", "folder": "/lib/Demo"], "iphoneInstall": ["at": 1_766_000_000]])])
-        let game = try XCTUnwrap(m.games.first)
-        try await show("R01-X25-more", fixture) { AnyView(MoreMenu(model: m, game: game) { _ in }.background(Color(red: 0.1, green: 0.11, blue: 0.14))) }
+        func menu(_ name: String, _ extra: [String: Any]) async throws {
+            try await library(fixture, [Self.game("fixture", "示例冒险", extra)])
+            let game = try XCTUnwrap(m.games.first)
+            try await show(name, fixture) { AnyView(MoreMenu(model: m, game: game) { _ in }.background(Color(red: 0.1, green: 0.11, blue: 0.14))) }
+        }
+        func at(_ state: String) -> [String: Any] { ["state": state, "path": "/lib/Demo", "folder": "/lib/Demo"] }
+        try await menu("R01-X31-more-unpacked", ["ready": false, "iphoneReady": false, "needsPreparation": true, "sizes": ["measured": false]])
+        try await menu("R01-X33-more-offline", ["location": at("offline")])
+        try await menu("R01-X34-more-missing", ["location": at("missing")])
+        try await menu("R01-X30-more", ["location": at("ok"), "iphoneInstall": ["at": 1_766_000_000]])
         m.session = JobSession(kind: .export, gameID: "other", name: "示例赛车")
-        try await show("R01-X25-more-busy", fixture) { AnyView(MoreMenu(model: m, game: game) { _ in }.background(Color(red: 0.1, green: 0.11, blue: 0.14))) }
+        m.sessionHidden = true   // 出包页收起，停在首页
+        let game = try XCTUnwrap(m.games.first)
+        try await show("R01-X35-wait-notice", fixture, size: CGSize(width: 1440, height: 848), act: { _ in
+            m.libraryNotice = nil; XCTAssertTrue(m.menuMustWait("clearCache", game))   // 提示几秒后自动收起，每种语言存图前重新点一次
+        }) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
     }
 
     private static func conflict(local: Date? = Date(), remote: Date? = Date().addingTimeInterval(-86_400)) -> CloudConflict {

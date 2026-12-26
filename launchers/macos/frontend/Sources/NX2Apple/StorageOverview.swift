@@ -33,12 +33,9 @@ struct GameSizesList: View {
                 HStack {
                     Text(t(row.id)).foregroundStyle(.secondary)
                     Spacer(minLength: 8)
-                    Text(sizes.measured || row.id == "sources" ? size(row.bytes) : "-").monospacedDigit()
+                    Text(row.bytes > 0 ? size(row.bytes) : "-").monospacedDigit()
                 }
                 .help(note(row.id))
-            }
-            if !sizes.measured {
-                Text(loc.t("s2arm.space.unmeasured")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
             }
         }
         .font(LauncherTheme.TypeStyle.caption)

@@ -1053,6 +1053,7 @@ import S2ArmAppleAdapter
         let notices: [(String, Prepare)] = [
             ("none", { _, _ in }),   // 对照：同一画面再渲染一次，像素与位置都相同，下面的比较才有意义
             ("delete-running", delete(.running)), ("delete-done", delete(.done)), ("delete-failed", delete(.failed)), ("delete-queued", delete(.queued)),
+            ("waiting", { model, _ in model.libraryNotice = .init(kind: .waiting, key: "s2arm.notice.waitBusy", name: "Original UI fixture", detail: "export", action: "clearCache") }),
             ("announcement", { model, _ in model.notice = ["text": ["en": "Original announcement for the layout check"]] }),
             ("phone", { model, _ in model.start(JobSession(kind: .installUpdate, gameID: nil, name: "Original"), hold); model.phoneHidden = true; XCTAssertNotNil(model.phoneUpdatePercent) }),
             ("side", { model, _ in

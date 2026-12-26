@@ -527,7 +527,7 @@ public final class S2ArmLauncherModel: ObservableObject {
     @Published private(set) var spaceFreed: Int64?
     private var spaceGameID: String?
     /// 游戏库页顶部一条操作提示（删除游戏 / 清除缓存）：点下就有「正在…」，结束换成「已…」或失败原因；有别的作业在跑时说清楚在等什么
-    struct LibraryNotice: Equatable { enum Kind { case running, done, failed, queued }; let kind: Kind; let key: String; let name: String; var detail: String = ""; var gameID: String? = nil }
+    struct LibraryNotice: Equatable { enum Kind { case running, done, failed, queued, waiting }; let kind: Kind; let key: String; let name: String; var detail: String = ""; var gameID: String? = nil; var action = "" }
     @Published var libraryNotice: LibraryNotice?
     /// 读不到设备列表的原因（targetDevice 的 connectedError / 探测出错）：出包页设备那一行显示它，而不是「把 iPhone 插上」
     @Published var deviceProbeError: String?
@@ -1939,7 +1939,7 @@ public final class S2ArmLauncherModel: ObservableObject {
 
     /// 移动到其他位置（整个文件夹，存档跟着走）。
     func moveGame(_ game: GameSummary, to folder: URL) {
-        guard !gameJobHeld(game.id) else { return }   // 主槽在出别的款：照常搬（进按款作业槽）
+        guard !gameJobHeld(game.id) else { refuseNotice(game, then: "move"); return }   // 主槽在出别的款：照常搬（进按款作业槽）
         failAction(nil, game: nil)
         start(.moveGame, game: game, name: game.name) { [weak self] sink in
             try await self?.provider.moveGame(game.id, to: folder.path, events: sink)
@@ -1952,7 +1952,7 @@ public final class S2ArmLauncherModel: ObservableObject {
     /// 任何作业在跑都不起（整库口径，同 Windows PackHoldsAll）：后端 library.clean 拿执行锁独占（.execution.lock）+ 清单锁，
     ///   还清全体共用的编译缓存 cache/air、cache/pso（prune_build retain_compiler=False），别的款出包正读写它们
     func clearCache(_ game: GameSummary) {
-        guard !busy else { refuseNotice(game); return }
+        guard !busy else { refuseNotice(game, then: "clearCache"); return }
         failAction(nil, game: nil)
         libraryNotice = LibraryNotice(kind: .running, key: "s2arm.notice.clearCache", name: game.name)
         start(.clearCache, game: game, name: game.name) { [weak self] sink in
@@ -2058,15 +2058,15 @@ public final class S2ArmLauncherModel: ObservableObject {
 
     /// 删除 / 清缓存现在起不了：游戏库顶部那条说在等谁。那条正显示着进行中的删除 / 清缓存（如按款作业槽在删别的款）时不盖掉它——
     ///   否则那一单结束时找不到进行中的提示，结果就丢了
-    private func refuseNotice(_ game: GameSummary) {
+    func refuseNotice(_ game: GameSummary, then action: String) {
         if libraryNotice?.kind == .running { return }
-        libraryNotice = LibraryNotice(kind: .failed, key: "s2arm.notice.waitBusy", name: game.name, detail: busySession?.name ?? "")
+        libraryNotice = LibraryNotice(kind: .waiting, key: "s2arm.notice.waitBusy", name: busySession?.name ?? "", detail: busySession?.kind.rawValue ?? "", action: action)
     }
 
     /// 删这款（IPA / 资源包 / 中间产物 / 缓存；存档与原始游戏文件保留）。
     func deleteGame(_ game: GameSummary) {
         if packHolds(game.id) { queueDelete(game); return }
-        guard !gameJobHeld(game.id) else { refuseNotice(game); return }
+        guard !gameJobHeld(game.id) else { refuseNotice(game, then: "delete"); return }
         failAction(nil, game: nil)
         libraryNotice = LibraryNotice(kind: .running, key: "s2arm.notice.delete", name: game.name)
         start(.delete, game: game, name: game.name) { [weak self] sink in

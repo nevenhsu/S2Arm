@@ -294,7 +294,7 @@ struct LauncherView: View {
     /// 删除游戏 / 清除缓存的进行中与结果。
     @ViewBuilder private var libraryNoticeToast: some View {
         if let n = model.libraryNotice {
-            let text = loc.t(n.key + "." + { switch n.kind { case .running: "running"; case .done: "done"; case .failed: "failed"; case .queued: "queued" } }())
+            let text = n.kind == .waiting ? waitTitle(n) : loc.t(n.key + "." + { switch n.kind { case .running: "running"; case .done: "done"; case .failed: "failed"; case .queued: "queued"; case .waiting: "title" } }())
                 .replacingOccurrences(of: "{0}", with: n.name).replacingOccurrences(of: "{1}", with: loc.backend(n.detail))
             HStack(spacing: 12) {
                 switch n.kind {
@@ -302,8 +302,12 @@ struct LauncherView: View {
                 case .done: ToastIcon("checkmark", LauncherPalette.ready)
                 case .failed: ToastIcon("xmark", LauncherPalette.danger)
                 case .queued: ToastIcon("clock", LauncherTheme.Colors.text)
+                case .waiting: ToastIcon("exclamationmark.triangle", LauncherPalette.warning)
                 }
-                Text(text).font(LauncherTheme.TypeStyle.detailStrong).launcherWrap().launcherProcessing(n.kind == .running)
+                VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+                    Text(text).font(LauncherTheme.TypeStyle.detailStrong).launcherWrap().launcherProcessing(n.kind == .running)
+                    if n.kind == .waiting { Text(loc.t(n.key + "." + n.action)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap() }
+                }
                 if n.kind == .queued {   // 排着等出完包再删：能取消（不删了）
                     Button(loc.t("s2arm.job.cancel")) { model.cancelQueuedDelete() }.controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact))
                         .accessibilityIdentifier("notice.library.cancel")
@@ -314,8 +318,14 @@ struct LauncherView: View {
             }
             .toastCard(n.kind == .failed ? LauncherPalette.danger : .white, fill: n.kind == .failed ? 0.10 : 0.06, border: n.kind == .failed ? 0.3 : 0.2)
             .accessibilityIdentifier("notice.library")
-            .task(id: n) { if n.kind == .done { try? await Task.sleep(nanoseconds: 6_000_000_000); if model.libraryNotice == n { model.libraryNotice = nil } } }
+            .task(id: n) { if n.kind == .done || n.kind == .waiting { try? await Task.sleep(nanoseconds: 6_000_000_000); if model.libraryNotice == n { model.libraryNotice = nil } } }
         }
+    }
+
+    /// 「示例赛车 正在出包」：哪一款、在做什么。换游戏库这类不带游戏名的作业只写在做什么
+    private func waitTitle(_ n: S2ArmLauncherModel.LibraryNotice) -> String {
+        let key = "s2arm.job.title." + n.detail, job = loc.t(key) == key ? loc.t("s2arm.job.running") : loc.t(key)
+        return n.name.isEmpty ? job : loc.t(n.key + ".title").replacingOccurrences(of: "{0}", with: n.name).replacingOccurrences(of: "{1}", with: job)
     }
 
     /// 按款作业槽（主槽出包时同时跑的别的款的搬家；删除的进度与结果走上面那条提示）：每条一行，各自的阶段、进度、取消 / 关闭，互不覆盖
