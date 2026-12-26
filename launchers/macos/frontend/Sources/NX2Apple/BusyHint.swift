@@ -85,8 +85,8 @@ extension S2ArmLauncherModel {
     /// 点了移动 / 清除缓存，但有作业占着：出一条提示说在等谁，返回 true。移动只看这款（出别的款照常搬），清除缓存是整库口径（clearCache 注释）
     func menuMustWait(_ id: String, _ game: GameSummary) -> Bool {
         switch id {
-        case "move" where gameJobHeld(game.id): refuseNotice(game, then: "move"); return true
-        case "clearCache" where busy: refuseNotice(game, then: "clearCache"); return true
+        case "move" where gameJobHeld(game.id): refuseNotice(then: "move"); return true
+        case "clearCache" where busy: refuseNotice(then: "clearCache"); return true
         default: return false
         }
     }

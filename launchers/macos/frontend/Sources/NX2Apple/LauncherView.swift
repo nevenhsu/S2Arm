@@ -48,6 +48,10 @@ struct LauncherView: View {
     @State private var showController = false
     @State private var dropTargeted = false
     @State private var showMessages = false
+    @State private var noticeTucked: String?   // 自己收起的公告 id：这次打开不再弹
+    @State private var noticeHovered = false
+    static var noticeSeconds = 10.0
+    @State private var toastSince = Date.distantPast   // 右上那叠提示上次变化的时间
     @State private var updateErrorDismissed = false   // 更新失败 toast 按 × 关掉；状态一变（重试 / 再失败）就重置
     @State private var titlebarActionsWidth: CGFloat = 0
     @State var showHomeSearch = false
@@ -253,17 +257,46 @@ struct LauncherView: View {
             libraryNoticeToast
             updateErrorToast
         }
+        // 能按 × 关的，点别处、按手柄 B 也关（规则只在 closeToasts 一处；公告例外：点别处不收，到时间自己收）。点别处那一下照样交给底下的按钮
+        .background(ClickAwayDismissal(active: resultsClosable, onResign: false, inside: ToastRegion.holds) { closeToasts(click: true) })
+        .background { if toastsClosable { Color.clear.controllerBackAction("notice.back") { closeToasts(click: false) }.controllerScope("notice") } }
+        .onChange(of: toastState) { _ in toastSince = Date() }
         .padding(.horizontal, LauncherTheme.Metrics.libraryInset).padding(.top, homeVisible ? 140 : 68)   // 标题栏 52；首页再加筛选那一排，和封面上缘齐平
         .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.82), value: toastState)
+    }
+
+    private var shownNotice: [String: Any]? {
+        guard let notice = model.notice, noticeTucked == nil || notice["id"] as? String != noticeTucked else { return nil }
+        return notice
+    }
+    private var updateFailed: Bool { if case .failed = model.updateState { return !updateErrorDismissed }; return false }
+    private var noticeClosable: Bool { model.libraryNotice.map { $0.kind != .running && $0.kind != .queued } ?? false }
+    private func closable(_ s: JobSession) -> Bool { if case .finished = s.phase { return !model.isInline(s) }; return false }
+
+    /// 右上有没有能关的提示：正在做的（带进度、取消）和「显示的是上次的列表」是现状，不算
+    private var toastsClosable: Bool { resultsClosable || shownNotice != nil }
+    private var resultsClosable: Bool {
+        noticeClosable || model.sideJobs.contains { closable($0.session) } || model.updatePopup == nil && (model.checkError != nil || updateFailed)
+    }
+
+    /// 点别处 / 手柄 B：把能关的都收起来。结果和错误是自己冒出来的，刚出现 1 秒内的点击多半不是冲它来的，不收；「在等谁」是刚点出来的，随时收。
+    ///   公告点别处不收；到时间或按 B 收起只到下次打开，「消息」里仍是未读，按 × 才算看过
+    private func closeToasts(click: Bool) {
+        if model.libraryNotice?.kind == .waiting { model.libraryNotice = nil }
+        guard !click || Date().timeIntervalSince(toastSince) > 1 else { return }
+        if noticeClosable { model.libraryNotice = nil }
+        for side in model.sideJobs where closable(side.session) { model.dismissSide(side.id) }
+        if !click, let id = shownNotice?["id"] as? String { noticeTucked = id }
+        if model.updatePopup == nil { model.checkError = nil; if updateFailed { updateErrorDismissed = true } }
     }
 
     /// 决定哪些卡片在场、各是什么状态的全部输入：一变就播滑入 / 滑出，其余卡片平顺让位（进度数字不算，免得一直在动）
     private var toastState: [AnyHashable] {
         var updateFailure = ""
         if case .failed(let code) = model.updateState { updateFailure = code }
-        return [model.notice == nil, showingHome, model.showingSnapshot, model.libraryError ?? "", model.phoneUpdatePercent == nil, showingPhonePage,
+        return [shownNotice == nil, showingHome, model.showingSnapshot, model.libraryError ?? "", model.phoneUpdatePercent == nil, showingPhonePage,
                 model.sideJobs.map(\.id), model.libraryNotice.map { "\($0.kind)" + $0.key + $0.name } ?? "",
-                model.checkError ?? "", updateFailure, model.updatePopup == nil]
+                model.checkError ?? "", updateFailure, updateErrorDismissed, model.updatePopup == nil]
     }
 
     /// 整页就是更新 iPhone 的进度（presentedContent 里排在它前面的页都没占着）：不再叠一张同样的进度卡片，免得盖住那页的「取消」
@@ -318,7 +351,10 @@ struct LauncherView: View {
             }
             .toastCard(n.kind == .failed ? LauncherPalette.danger : .white, fill: n.kind == .failed ? 0.10 : 0.06, border: n.kind == .failed ? 0.3 : 0.2)
             .accessibilityIdentifier("notice.library")
-            .task(id: n) { if n.kind == .done || n.kind == .waiting { try? await Task.sleep(nanoseconds: 6_000_000_000); if model.libraryNotice == n { model.libraryNotice = nil } } }
+            .task(id: n) {   // 提前关掉的不再清：马上又出一条一样的时会误清新的那条
+                guard n.kind == .done || n.kind == .waiting, (try? await Task.sleep(for: .seconds(6))) != nil else { return }
+                if model.libraryNotice == n { model.libraryNotice = nil }
+            }
         }
     }
 
@@ -572,7 +608,7 @@ struct LauncherView: View {
 
     /// 顶部公告条（v0.2.3）：醒目的琥珀色底、整条宽，压在内容上方但不盖住任何按钮；× 关掉后同一条不再出现。文字取自 notice.json，代码里不写公告内容
     @ViewBuilder private var announcementToast: some View {
-        if let notice = model.notice, let text = (notice["text"] as? [String: String])?[uiLanguage] {
+        if let notice = shownNotice, let text = (notice["text"] as? [String: String])?[uiLanguage] {
             HStack(spacing: 12) {
                 ToastIcon("exclamationmark.triangle", LauncherPalette.warning)
                 (Text(txt("notice.label") + " · ").font(LauncherTheme.TypeStyle.detailStrong) + Text(text).font(LauncherTheme.TypeStyle.detail))
@@ -584,6 +620,12 @@ struct LauncherView: View {
                 ToastCloseButton(label: txt("notice.close")) { model.dismissNotice() }
             }
             .toastCard(LauncherPalette.warning, fill: 0.10, border: 0.3)
+            .onHover { noticeHovered = $0 }
+            .onDisappear { noticeHovered = false }   // 指着时按 × 关掉：不影响下一条计时
+            .task(id: [notice["id"] as? String ?? "", noticeHovered ? "hover" : ""]) {   // 指着的时候不计时，读完移开再收
+                guard !noticeHovered, let id = notice["id"] as? String, (try? await Task.sleep(for: .seconds(Self.noticeSeconds))) != nil else { return }
+                noticeTucked = id
+            }
         }
     }
 
@@ -937,6 +979,18 @@ struct ToastIcon: View {
     }
 }
 
+/// 登记每张提示卡片的范围：点在任何一张上都不算「点别处」；点在弹窗、菜单这些别的窗口里也不算
+struct ToastRegion: NSViewRepresentable {
+    @MainActor private static let all = NSHashTable<NSView>.weakObjects()
+    @MainActor static func holds(_ event: NSEvent) -> Bool {
+        let cards = all.allObjects.filter { $0.window != nil && $0.window === event.window }
+        return cards.isEmpty || cards.contains { $0.bounds.contains($0.convert(event.locationInWindow, from: nil)) }
+    }
+    final class Host: NSView { override func hitTest(_ point: NSPoint) -> NSView? { nil }; override func isAccessibilityElement() -> Bool { false } }
+    func makeNSView(context: Context) -> Host { let v = Host(); Self.all.add(v); return v }
+    func updateNSView(_ view: Host, context: Context) {}
+}
+
 private struct ToastCloseButton: View {
     let label: String
     let action: () -> Void
@@ -954,6 +1008,7 @@ extension View {
         let shape = RoundedRectangle(cornerRadius: LauncherTheme.Radius.card, style: .continuous)
         return padding(.horizontal, 16).padding(.vertical, 12)
             .background(color.opacity(fill), in: shape)
+            .background(ToastRegion())
             .launcherFloatingSurface(radius: LauncherTheme.Radius.card)
             .overlay(shape.strokeBorder(color.opacity(border), lineWidth: 1).allowsHitTesting(false))
             .launcherFloatingShadow()

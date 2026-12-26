@@ -60,8 +60,8 @@ import S2ArmAppleAdapter
                     }
                 }, "\(name)/\(language.code)：手柄走不到 \(tip.id)")
             }
-            let crowded = name.hasPrefix("R11-08") ? [] : Self.crowdedRings(targets + fixture.model.gamepad.controlTargets(in: window), try XCTUnwrap(TestPixels.render(host)), host, in: window)
-            XCTAssertEqual(crowded, [], "\(name)/\(language.code)：选中框压到或贴着旁边的内容")   // R11-08 开着浮层，盖住了下面的控件
+            let crowded = name.hasPrefix("R11-08") || !DriftingGlow.hidden ? [] : Self.crowdedRings(targets + fixture.model.gamepad.controlTargets(in: window), try XCTUnwrap(TestPixels.render(host)), host, in: window)
+            XCTAssertEqual(crowded, [], "\(name)/\(language.code)：选中框压到或贴着旁边的内容")   // R11-08 开着浮层，盖住了下面的控件；存图时画了背景光尘，量不准
             if let output = ProcessInfo.processInfo.environment["S2A_SETTINGS_SHOTS"] {
                 let bitmap = try XCTUnwrap(TestPixels.render(host))
                 try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: output).appendingPathComponent("\(name)@\(language.code).png"))
@@ -205,6 +205,80 @@ import S2ArmAppleAdapter
         try await show("R01-X35-wait-notice", fixture, size: CGSize(width: 1440, height: 848), act: { _ in
             m.libraryNotice = nil; XCTAssertTrue(m.menuMustWait("clearCache", game))   // 提示几秒后自动收起，每种语言存图前重新点一次
         }) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
+    }
+
+    /// 首页「＋」：别款在出包时不变灰，点了右上说在等谁，不打开添加游戏
+    func testAddGamesWhileBusyFitsInEveryLanguage() async throws {
+        let fixture = try SettingsFixture(); defer { fixture.remove() }
+        let m = fixture.model
+        try await library(fixture, [Self.game("fixture", "示例冒险", [:])])
+        m.session = JobSession(kind: .export, gameID: "other", name: "示例赛车")
+        m.sessionHidden = true
+        try await show("R01-X36-plus-busy", fixture, size: CGSize(width: 1440, height: 848), act: { window in
+            XCTAssertTrue(m.gamepad.controlTargets(in: window).contains { $0.id == "top.import" }, "有作业在跑时「＋」要能点")
+            m.libraryNotice = nil; m.openAddGames()
+            XCTAssertEqual(m.libraryNotice?.kind, .waiting); XCTAssertFalse(m.showAddGames)
+        }) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
+        m.session = nil; m.openAddGames()
+        XCTAssertTrue(m.showAddGames, "没有作业时直接打开")
+    }
+
+    /// 右上能按 × 关的提示，点别处、按手柄 B 都要关得掉；点在提示上不收；自己冒出来的刚出现时不被顺手一点收掉
+    func testEveryToastCloses() async throws {
+        let fixture = try SettingsFixture(); defer { fixture.remove() }
+        let m = fixture.model
+        try await library(fixture, [Self.game("fixture", "示例冒险", [:])])
+        let host = NSHostingView(rootView: LauncherView(model: m, brand: "S2ARM").frame(width: 1440, height: 848).environmentObject(Localizer(.zh)).environment(\.padControls, fixture.navigation))
+        let window = ClickCountingWindow(contentRect: CGRect(x: 80, y: 80, width: 1440, height: 848), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = host; UIStage.show(window)
+        defer { window.close() }
+        func cards() -> [CGRect] {   // 提示卡片在窗口里的位置
+            func find(_ v: NSView) -> [ToastRegion.Host] { (v as? ToastRegion.Host).map { [$0] } ?? v.subviews.flatMap(find) }
+            return find(host).map { $0.convert($0.bounds, to: nil) }
+        }
+        func click(_ at: CGPoint) async throws {
+            let e = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                     windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            NSApp.sendEvent(e)
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        let away = CGPoint(x: 700, y: 350)
+        func side(_ phase: JobSession.Phase) { m.sideJobs = [.init(session: JobSession(kind: .moveGame, gameID: "other", name: "示例赛车", phase: phase))] }
+        let toasts: [(name: String, show: () -> Void, gone: () -> Bool)] = [
+            ("等别的作业", { m.libraryNotice = .init(kind: .waiting, key: "s2arm.notice.waitBusy", name: "示例赛车", detail: "export", action: "addGames") }, { m.libraryNotice == nil }),
+            ("删除失败", { m.libraryNotice = .init(kind: .failed, key: "s2arm.notice.delete", name: "示例赛车") }, { m.libraryNotice == nil }),
+            ("搬家做完", { side(.finished(.completed)) }, { m.sideJobs.isEmpty }),
+            ("检查更新失败", { m.checkError = "network" }, { m.checkError == nil }),
+        ]
+        for toast in toasts {
+            for pad in [false, true] {
+                toast.show()
+                try await waitForUI { !cards().isEmpty }
+                try await settledUI(window, fixture.navigation, m.gamepad)
+                let card = try XCTUnwrap(cards().first)
+                try await click(CGPoint(x: card.midX, y: card.midY)); XCTAssertFalse(toast.gone(), "\(toast.name)：点在提示上不收")
+                if toast.name != "等别的作业" { try await Task.sleep(for: .milliseconds(1100)) }
+                if pad { m.gamepad.handle(.back) } else { try await click(away) }
+                try await waitForUI { toast.gone() && cards().isEmpty }
+            }
+        }
+        // 公告：点别处不收，手柄 B 收，不管它也会自己收
+        func announce() async throws { m.notice = ["id": UUID().uuidString, "text": ["zh": "公告", "zh-Hans": "公告"]]; try await waitForUI { !cards().isEmpty } }
+        try await announce(); try await Task.sleep(for: .milliseconds(1100)); try await click(away); try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(cards().isEmpty, "公告点别处不收")
+        m.gamepad.handle(.back); try await waitForUI { cards().isEmpty }
+        let seconds = LauncherView.noticeSeconds; defer { LauncherView.noticeSeconds = seconds }
+        LauncherView.noticeSeconds = 1
+        try await announce(); try await waitForUI { cards().isEmpty }; XCTAssertNotNil(m.notice, "自己收起的不算看过")
+        // 点别处收提示的那一下照样往下传，不挡底下的按钮（不上屏的窗口里 SwiftUI 按钮不接合成鼠标，只看窗口有没有收到）
+        toasts[0].show(); try await waitForUI { !cards().isEmpty }
+        window.clicks = 0; try await click(away)
+        XCTAssertNil(m.libraryNotice); XCTAssertEqual(window.clicks, 1, "点别处的那一下被提示吃掉了")
+        m.checkError = "network"; try await waitForUI { !cards().isEmpty }
+        try await click(away); XCTAssertNotNil(m.checkError, "刚冒出来的不被顺手一点收掉")
+        m.checkError = nil
+        side(.running); try await waitForUI { !cards().isEmpty }
+        try await Task.sleep(for: .milliseconds(1100)); try await click(away); XCTAssertFalse(m.sideJobs.isEmpty, "正在做的不收")
     }
 
     private static func conflict(local: Date? = Date(), remote: Date? = Date().addingTimeInterval(-86_400)) -> CloudConflict {
@@ -359,6 +433,10 @@ import S2ArmAppleAdapter
     }
 
     func testExportPagesFitInEveryLanguage() async throws {
+        // 「出包时打入」勾着是缺省。别的用例会改它、几份测试同时跑时会串过来；这里只在本进程里当作勾着
+        let defaults = UserDefaults.standard, arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        defaults.setVolatileDomain(arguments.merging(["S2ASGradeOff.fixture": false]) { $1 }, forName: UserDefaults.argumentDomain)
+        defer { defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain) }
         let fixture = try SettingsFixture()
         defer { fixture.remove() }
         let m = fixture.model, wide = CGSize(width: 1440, height: 900), narrow = CGSize(width: 800, height: 680)
@@ -970,4 +1048,9 @@ private struct InLanguage<Page: View>: View {
     @EnvironmentObject private var loc: Localizer
     @ViewBuilder let page: (String) -> Page
     var body: some View { page(loc.lang.sharedCode) }
+}
+
+private final class ClickCountingWindow: NSWindow {
+    var clicks = 0
+    override func sendEvent(_ event: NSEvent) { if event.type == .leftMouseDown { clicks += 1 }; super.sendEvent(event) }
 }

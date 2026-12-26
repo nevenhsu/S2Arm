@@ -2059,6 +2059,7 @@
   "s2arm.notice.waitBusy.clearCache": "終わってからキャッシュをクリアしてください",
   "s2arm.notice.waitBusy.delete": "終わってから削除してください",
   "s2arm.notice.waitBusy.move": "終わってから移動してください",
+  "s2arm.notice.waitBusy.addGames": "終わってからゲームを追加してください",
   "s2arm.space.sharedNote": "%@ は上の複数の項目で共用しています。すべて選ぶと解放されます",
   "s2arm.space.shaders.detail": "次回の書き出しでシェーダーを再変換、大きいゲームは時間がかかります",
   "s2arm.space.warn": "削除すると元に戻せません。ゴミ箱にも入りません",

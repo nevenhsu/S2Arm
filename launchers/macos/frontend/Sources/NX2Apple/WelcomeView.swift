@@ -172,7 +172,7 @@ struct WelcomeView: View {
                 }
                 step(.games, title: gamesTitle, detail: gamesDetail, open: gameCount == 0 ? nil : gamesOpen, toggle: { gamesOpen.toggle() }) {
                     // Xcode 下载很久：不是当前步骤也能先把游戏选了
-                    actionButton(w("step.games.action"), symbol: "plus", primary: current == .games, enabled: !model.busy) { model.showAddGames = true }.controllerID("welcome.addGames")
+                    actionButton(w("step.games.action"), symbol: "plus", primary: current == .games, enabled: true) { model.openAddGames() }.controllerID("welcome.addGames")
                 } below: {
                     if gamesOpen, gameCount > 0 { gameList }
                 }

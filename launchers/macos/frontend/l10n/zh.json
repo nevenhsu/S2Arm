@@ -2060,6 +2060,7 @@
   "s2arm.notice.waitBusy.clearCache": "完成后再清除缓存",
   "s2arm.notice.waitBusy.delete": "完成后再删除",
   "s2arm.notice.waitBusy.move": "完成后再移动",
+  "s2arm.notice.waitBusy.addGames": "完成后再添加游戏",
   "s2arm.space.sharedNote": "有 %@ 是上面几项共用的文件，全都勾上才会腾出",
   "s2arm.space.shaders.detail": "下次出包会重新翻译着色器，大游戏要花较长时间",
   "s2arm.space.warn": "删除后无法恢复，不会移到废纸篓",

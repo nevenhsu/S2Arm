@@ -49,12 +49,12 @@ extension LauncherView {
             HStack(spacing: LauncherTheme.Space.small) {
                 if !model.pendingImport.isEmpty {
                     Button { model.showKeys = true } label: { Label(loc.t("s2arm.welcome.keysAction"), systemImage: "key") }
-                        .controllerButtonStyle(LauncherSecondaryButtonStyle(capsule: true)).controllerID("home.addKeys")
+                        .controllerButtonStyle(LauncherSecondaryButtonStyle(capsule: true)).controllerID("home.addKeys").disabled(model.busy)
                 }
-                Button { model.showAddGames = true } label: { Label(txt("welcome.step.games.action"), systemImage: "plus") }
+                Button { model.openAddGames() } label: { Label(txt("welcome.step.games.action"), systemImage: "plus") }
                     .controllerButtonStyle(LauncherPrimaryButtonStyle(capsule: true)).controllerID("home.addFirst")
             }
-            .disabled(model.busy).padding(.top, LauncherTheme.Space.small)
+            .padding(.top, LauncherTheme.Space.small)
             if let error = model.actionError(for: nil) ?? (model.libraryError == LibraryProvider.noLibraryMessage ? nil : model.libraryError) {
                 Text(loc.backend(error)).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherPalette.danger).launcherWrap()
             }
@@ -193,11 +193,10 @@ extension LauncherView {
             }.controllerButtonStyle(ConsoleIconButtonStyle()).disabled(model.games.isEmpty)   // 有局 / 装机在跑也能打开：升级在作业层排队、玩游戏时降到 1 路，按款锁兜底（11-18 维护者「不阻断玩家干别的」）
                 .controllerID("library.sgradeUpgrade")
                 .launcherTooltip(txt("sgrade.upgrade.button"), placement: .below).accessibilityLabel(txt("sgrade.upgrade.button"))
-            Button { model.showAddGames = true } label: {
+            Button { model.openAddGames() } label: {
                 Image(systemName: "plus")
             }
             .controllerButtonStyle(ConsoleIconButtonStyle())
-            .disabled(model.busy)
             .launcherTooltip(loc.t("s2arm.action.import"), placement: .below).accessibilityLabel(loc.t("s2arm.action.import")).controllerID("top.import")
             Button { showHomeMore.toggle() } label: { Image(systemName: "ellipsis") }
                 .controllerButtonStyle(ConsoleIconButtonStyle()).controllerID("home.more")
@@ -451,8 +450,15 @@ extension LauncherView {
     }
     /// 免费账号装过的款：主按钮写「续签」
     static func renews(_ game: GameSummary) -> Bool { game.iphoneInstalledAt != nil && game.iphoneFree }
-    /// 续签：打开导出确认页、预勾这款当初装的那台（唯一的预勾例外：续签就是重新签给原来那台；那台没连着时那一行置灰，不替玩家换）
-    func openRenew(_ game: GameSummary) { model.openExportSheet(game.id, preselect: Self.renews(game) ? game.iphoneInstallDevice : nil) }
+    /// 续签：点了就开始，重新签给当初装的那台，装机窗看进度（同总控台那颗「续签」；那台没连着时装机窗写原因、可重试）。
+    ///   不知道当初是哪台、或要先重做 iPhone 版：打开导出确认页，由玩家选
+    func openRenew(_ game: GameSummary) {
+        guard let device = Self.renewDevice(game) else { model.openExportSheet(game.id, preselect: Self.renews(game) ? game.iphoneInstallDevice : nil); return }
+        installFor = game.id; model.install(game, device: device)
+    }
+    static func renewDevice(_ game: GameSummary) -> String? {
+        renews(game) && game.iphoneExportable ? game.iphoneInstallDevice.flatMap { $0.isEmpty ? nil : $0 } : nil
+    }
     /// 角标点了：选中这款，焦点移到「更新这款」
     func focusUpdate(_ game: GameSummary) {
         model.selectedID = game.id

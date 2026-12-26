@@ -497,7 +497,7 @@ enum LauncherPadSpatial {
                 && (!dropdown || $0.scope == "dropdown") && controlTarget($0) != nil
                 && (shortcut != .rightTrigger || !$0.shortcutsRequireFocus || $0.id == focusedID)
         }
-        let layered = matches.filter { $0.scope == "layer" }   // 浮层自己有「返回」「确认」时用它的，不落到底下那页
+        let layered = matches.filter { $0.scope == "notice" } + matches.filter { $0.scope == "layer" }   // 右上提示先收，再是浮层自己的「返回」「确认」，都不落到底下那页
         // A disabled submit/cancel must not fall through to Escape or to the page underneath.
         guard let control = matches.first(where: { $0.id == focusedID }) ?? layered.first ?? matches.first else {
             guard !controls.values.contains(where: { $0.view.window === window }),

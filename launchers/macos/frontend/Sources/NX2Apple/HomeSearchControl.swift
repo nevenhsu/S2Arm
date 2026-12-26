@@ -67,7 +67,7 @@ struct HomeSearchControl: View {
         .clipShape(Capsule(style: .circular))
         .contentShape(Capsule(style: .circular))
         .onHover { hovered = $0 }   // 展开前后都是整个胶囊一起亮，不只亮放大镜那一格
-        .background(HomeSearchDismissal(isExpanded: isExpanded && !editingWithController) {
+        .background(ClickAwayDismissal(active: isExpanded && !editingWithController) {
             guard !editingWithController else { return }
             focused = false; isExpanded = false
         })
@@ -95,19 +95,25 @@ struct HomeSearchControl: View {
 }
 
 /// Blank areas and most macOS buttons do not take text focus when clicked.
-/// Observe those clicks without intercepting the action at their destination.
-private struct HomeSearchDismissal: NSViewRepresentable {
-    let isExpanded: Bool
+/// Observe those clicks without intercepting the action at their destination. Shared by the home search field and the notices.
+struct ClickAwayDismissal: NSViewRepresentable {
+    let active: Bool
+    var onResign = true
+    /// Which clicks count as inside. Default: the bounds of this view.
+    var inside: ((NSEvent) -> Bool)? = nil
     let dismiss: () -> Void
     func makeNSView(context: Context) -> Host { Host() }
     func updateNSView(_ view: Host, context: Context) {
-        view.isExpanded = isExpanded
+        view.active = active
+        view.onResign = onResign
+        view.inside = inside
         view.dismiss = dismiss
     }
     static func dismantleNSView(_ view: Host, coordinator: ()) { view.stopObserving() }
 
     final class Host: NSView {
-        var isExpanded = false
+        var active = false, onResign = true
+        var inside: ((NSEvent) -> Bool)?
         var dismiss: () -> Void = {}
         private var monitor: Any?
         private var resignation: NSObjectProtocol?
@@ -118,15 +124,15 @@ private struct HomeSearchDismissal: NSViewRepresentable {
             stopObserving()
             guard let window else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
-                guard let self, self.isExpanded else { return event }
-                if event.window !== self.window || !self.bounds.contains(self.convert(event.locationInWindow, from: nil)) {
+                guard let self, self.active else { return event }
+                if !(self.inside?(event) ?? (event.window === self.window && self.bounds.contains(self.convert(event.locationInWindow, from: nil)))) {
                     self.dismiss()
                 }
                 return event
             }
             resignation = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification,
                 object: window, queue: .main) { [weak self] _ in
-                    guard let self, self.isExpanded else { return }
+                    guard let self, self.active, self.onResign else { return }
                     self.dismiss()
                 }
         }

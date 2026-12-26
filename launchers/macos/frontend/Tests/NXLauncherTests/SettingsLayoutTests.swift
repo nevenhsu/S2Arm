@@ -844,6 +844,7 @@ import S2ArmAppleAdapter
                 if !modRow.isEmpty { XCTAssertTrue(navigation.focusedID.map(modRow.contains) == true, "向下先进 mod 一行"); navigation.handle(.down) }
                 XCTAssertTrue(platforms.contains { $0.id == navigation.focusedID }, "向下应离开复选框进入可选平台")
                 let before = fixture.model.sgradeOn(game.id)
+                defer { fixture.model.setSgrade(game.id, before) }   // 存在共用的偏好设置里，不还原会影响别的用例
                 navigation.focus(checkbox.id); navigation.handle(.confirm)
                 try await waitUntil { fixture.model.sgradeOn(game.id) != before }
                 XCTAssertEqual(fixture.model.sgradeOn(game.id), !before)
@@ -1278,6 +1279,10 @@ import S2ArmAppleAdapter
             defer { window.close() }
             try snapshot(host, "library-empty-" + language.code)
             XCTAssertTrue(fixture.model.gamepad.controlTargets(in: window).contains { $0.id == "home.addFirst" })
+            fixture.model.session = JobSession(kind: .keys, gameID: nil, name: ""); fixture.model.sessionHidden = true
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertTrue(fixture.model.gamepad.controlTargets(in: window).contains { $0.id == "home.addFirst" }, "有作业在跑时也能点")
+            fixture.model.session = nil
         }
         fixture.model.welcomeHome = true
         XCTAssertTrue(fixture.model.showsWelcome)
@@ -1302,6 +1307,10 @@ import S2ArmAppleAdapter
         defer { fixture.navigation.detach(); window.close() }
         func ids() -> Set<String> { Set(fixture.navigation.controlTargets(in: window).map(\.id)) }
         XCTAssertTrue(ids().isSuperset(of: ["welcome.platform.apple", "welcome.platform.android", "welcome.tools", "tools.xcode", "welcome.addGames", "welcome.keys", "welcome.library"]), "\(ids())")
+        fixture.model.session = JobSession(kind: .downloadMetal, gameID: nil, name: ""); fixture.model.sessionHidden = true
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(ids().contains("welcome.addGames"), "有作业在跑时也能点")
+        fixture.model.session = nil
         fixture.navigation.focus("welcome.tools"); fixture.navigation.handle(.confirm)
         try await waitUntil { !ids().contains("tools.xcode") }
     }

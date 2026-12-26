@@ -2059,6 +2059,7 @@
   "s2arm.notice.waitBusy.clearCache": "Limpia la caché cuando termine",
   "s2arm.notice.waitBusy.delete": "Elimina cuando termine",
   "s2arm.notice.waitBusy.move": "Mueve cuando termine",
+  "s2arm.notice.waitBusy.addGames": "Añade juegos cuando termine",
   "s2arm.space.sharedNote": "%@ se comparte entre varios elementos; solo se libera si los marcas todos",
   "s2arm.space.shaders.detail": "La próxima exportación traduce los sombreadores de nuevo, los juegos grandes tardan más",
   "s2arm.space.warn": "Se borra para siempre; no pasa por la papelera",
