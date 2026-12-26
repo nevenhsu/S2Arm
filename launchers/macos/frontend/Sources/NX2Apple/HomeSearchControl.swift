@@ -27,6 +27,7 @@ struct HomeSearchControl: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain).controllerControl(id: "home.search", activate: editFromController, pointer: toggleFromPointer).controllerRingRadius(.infinity)
+            .environment(\.padRingBox, isExpanded ? PadRingBox(height: 40, leading: 0, trailing: width - 40) : nil)   // 展开后和输入框共用整个胶囊那一圈
             .controllerID("home.search")
             .launcherTooltip(loc.t(isExpanded ? "home.collapseSearch" : "home.search"), placement: .below)
             .accessibilityLabel(loc.t(isExpanded ? "home.collapseSearch" : "home.search"))

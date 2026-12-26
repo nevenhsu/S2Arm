@@ -1542,12 +1542,14 @@ import S2ArmAppleAdapter
             try await settled(window, navigation, fixture.model.gamepad)
             let targets = navigation.controlTargets(in: window)
             let icon = try XCTUnwrap(targets.first { $0.id == "home.search" }), field = try XCTUnwrap(targets.first { $0.id == "home.search.field" })
-            let capsule = CGRect(x: icon.frame.minX, y: icon.frame.minY, width: 300, height: 40), ring = field.ringFrame
-            for (a, b) in [(ring.minX, capsule.minX), (ring.maxX, capsule.maxX), (ring.minY, capsule.minY), (ring.maxY, capsule.maxY)] {
+            let capsule = CGRect(x: icon.frame.minX, y: icon.frame.minY, width: 300, height: 40)
+            for ring in [icon.ringFrame, field.ringFrame] { for (a, b) in [(ring.minX, capsule.minX), (ring.maxX, capsule.maxX), (ring.minY, capsule.minY), (ring.maxY, capsule.maxY)] {
                 XCTAssertEqual(a, b, accuracy: 1, "焦点框要和胶囊重合：\(ring) / \(capsule)")
-            }
+            } }
             XCTAssertEqual(field.ringRadius, .infinity)
-            navigation.focus("home.search.field")
+            navigation.focus("home.search"); navigation.handle(.right)
+            XCTAssertNotEqual(navigation.focusedID, "home.search.field", "放大镜和输入框同一圈，方向键不能空走一步")
+            navigation.focus("home.search")
             try await settled(window, navigation, fixture.model.gamepad)
             try snapshot(try XCTUnwrap(host.superview), "home-search-ring-\(query.isEmpty ? "empty" : "query")")
         }

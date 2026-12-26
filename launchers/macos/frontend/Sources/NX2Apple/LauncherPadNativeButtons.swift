@@ -74,7 +74,7 @@ import NXLauncher
     private static var glyphs: [String: NSImage] = [:]
     private func glyph(_ symbol: String) -> NSImage? {
         if let known = Self.glyphs[symbol] { return known }
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        let image = PadKeyArt.image(symbol)
         image?.setName(symbol)
         Self.glyphs[symbol] = image
         return image

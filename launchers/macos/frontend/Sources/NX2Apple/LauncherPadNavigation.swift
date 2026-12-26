@@ -17,6 +17,11 @@ struct LauncherPadTarget {
     var ringOutset: CGFloat = 0
     var ringBox: PadRingBox? = nil
     /// 框圈着的那一块：整个控件，或勾选项左边的勾选框
+    /// 两个控件共用同一圈焦点框（展开的搜索：放大镜和输入框）：方向键不在它们之间走，不然按了看不出动
+    func sharesRing(with other: LauncherPadTarget) -> Bool {
+        let a = ringFrame, b = other.ringFrame
+        return ringBox != nil && other.ringBox != nil && abs(a.minX - b.minX) < 2 && abs(a.maxX - b.maxX) < 2 && abs(a.midY - b.midY) < 2
+    }
     var ringFrame: CGRect { let whole = unclippedFrame ?? frame; return ringBox?.rect(in: whole, flipped: false) ?? whole }
 }
 
@@ -450,7 +455,7 @@ enum LauncherPadSpatial {
             if let selected, ["AXSlider", "AXIncrementor"].contains(selected.role), action == .left || action == .right,
                S2ALauncherAX.adjust(selected.element, step: step) { break }
             if let selected, let next = nextInScroll(from: selected, visible: all, action: action, window: currentWindow)
-                ?? LauncherPadSpatial.next(from: selected.frame, targets: all.filter { $0.id != selected.id }, action: action) {
+                ?? LauncherPadSpatial.next(from: selected.frame, targets: all.filter { $0.id != selected.id && !$0.sharesRing(with: selected) }, action: action) {
                 focus(landing(next.id, from: selected.id))
                 if next.role == "AXRow" { _ = S2ALauncherAX.pick(next.element) }
             } else if let selected, action == .up || action == .down,

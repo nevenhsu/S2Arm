@@ -568,7 +568,7 @@ private struct HomeControllerHint: View {
     let title: String
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: presentation.symbols[shortcut.displayed] ?? shortcut.displayed.symbol).font(.system(size: LauncherTheme.IconSize.row))
+            PadGlyph(presentation.symbols[shortcut.displayed] ?? shortcut.displayed.symbol).font(.system(size: LauncherTheme.IconSize.row))
             Text(title).font(LauncherTheme.TypeStyle.caption)
         }.fixedSize()
     }

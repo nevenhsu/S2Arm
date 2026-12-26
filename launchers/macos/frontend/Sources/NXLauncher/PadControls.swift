@@ -222,7 +222,7 @@ private struct PadConnectedButtonLabel<Label: View>: View {
     @ViewBuilder var body: some View {
         if presentation.connected {
             HStack(spacing: 6) {
-                Image(systemName: presentation.symbols[shortcut.displayed] ?? shortcut.displayed.symbol)
+                PadGlyph(presentation.symbols[shortcut.displayed] ?? shortcut.displayed.symbol)
                     .font(.system(size: LauncherTheme.IconSize.row, weight: .medium)).accessibilityHidden(true)
                 label
             }
