@@ -36,6 +36,26 @@ package struct AppleTVGlyph: View {
     }
 }
 
+/// 系统图标里没有 Android：半圆脑袋、两根天线、两只眼睛
+private struct AndroidGlyph: View {
+    var body: some View {
+        Canvas { context, size in
+            let w = size.width, h = size.height, r = w / 2, top = h * 0.2
+            var head = Path()
+            head.move(to: CGPoint(x: 0, y: h))
+            head.addCurve(to: CGPoint(x: r, y: top), control1: CGPoint(x: w * 0.02, y: h * 0.5), control2: CGPoint(x: w * 0.22, y: top))
+            head.addCurve(to: CGPoint(x: w, y: h), control1: CGPoint(x: w * 0.78, y: top), control2: CGPoint(x: w * 0.98, y: h * 0.5))
+            head.closeSubpath()
+            for x in [0.28, 0.72] { head.addEllipse(in: CGRect(x: w * x - w * 0.045, y: h * 0.64, width: w * 0.09, height: w * 0.09)) }
+            context.fill(head, with: .foreground, style: FillStyle(eoFill: true))
+            var antennas = Path()
+            antennas.move(to: CGPoint(x: w * 0.17, y: h * 0.04)); antennas.addLine(to: CGPoint(x: w * 0.29, y: h * 0.4))
+            antennas.move(to: CGPoint(x: w * 0.83, y: h * 0.04)); antennas.addLine(to: CGPoint(x: w * 0.71, y: h * 0.4))
+            context.stroke(antennas, with: .foreground, style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+        }
+    }
+}
+
 package struct LauncherRowIcon: View {
     package static let width: CGFloat = 22
     let symbol: String
@@ -43,7 +63,7 @@ package struct LauncherRowIcon: View {
     package init(_ symbol: String, color: Color = LauncherTheme.Colors.secondary) { self.symbol = symbol; self.color = color }
     package var body: some View {
         Group {
-            if symbol == "appletv" { AppleTVGlyph(width: Self.width) } else { Image(systemName: symbol).font(.system(size: 16, weight: .light)) }
+            if symbol == "appletv" { AppleTVGlyph(width: Self.width) } else if symbol == "android" { AndroidGlyph().frame(width: 18, height: 11) } else { Image(systemName: symbol).font(.system(size: 16, weight: .light)) }
         }
             .foregroundStyle(color)
             .frame(width: Self.width, alignment: .center)

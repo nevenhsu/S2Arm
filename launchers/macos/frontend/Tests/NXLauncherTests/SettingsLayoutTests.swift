@@ -3116,8 +3116,8 @@ final class SettingsRunner: JobProcessRunner {
         let failed = code != nil || request["operation"] as? String == "signingProject" || (request["operation"] as? String == "catalog" && catalogFails)
         let event: [String: Any] = ["schema": 1, "taskId": request["taskId"] ?? "", "type": "result",
                                   "state": failed ? "failed" : "succeeded", "result": result,
-                                  "message": failed ? "原创测试：引导项目暂不可用" : "", "code": failed ? code ?? "tool_missing" : "",
-                                  "diagnostics": code.map { [["code": $0, "severity": "error"]] } ?? []]
+                                  "message": failed ? result["message"] ?? "原创测试：引导项目暂不可用" : "", "code": failed ? code ?? "tool_missing" : "",
+                                  "diagnostics": code.map { [["code": $0, "severity": "error", "suggestion": result["suggestion"] ?? ""]] } ?? []]
         let data = try JSONSerialization.data(withJSONObject: event)
         DispatchQueue.main.async { onLine(data); onExit(0) }
         return Handle()

@@ -72,6 +72,8 @@ extension S2ArmLauncherModel {
         }
         if !batchRunning { batchState = nil }   // 开新的一批就换成新清单；上一批没出完的，建批时一起清掉
         loadAndroidPhones()   // 安卓一栏开不开、连着哪些手机（同单款出包页）
+        batchPhoneChoice = nil
+        loadExportPhones()
         batchUnrecognized = unrecognized
         fillBatchLocation()
         exportFor = nil
@@ -79,10 +81,47 @@ extension S2ArmLauncherModel {
     }
 
     /// 点「出包（N 款）」：后端建批次，起出包编排作业
-    func startBatch() { Task { _ = await createBatch() } }
+    func startBatch() {
+        let phone = batchPhoneTarget
+        Task { _ = await createBatch(phone: phone) }
+    }
+
+    /// 「出好后传到」现在选的那台 iPhone / iPad；没连着的也能选，装的时候接上就行。缺省 = 平时装的那台，它没连着就用连着的第一台
+    var batchPhoneTarget: ExportPlan.Device? {
+        let phones = exportPhones ?? [], online = phones.filter { ($0.online ?? nil) != nil }
+        let wanted = batchPhoneChoice ?? (online.first { $0.device == installDeviceID } ?? online.first)?.device
+        return phones.first { $0.device == wanted }.map { .init(key: $0.device, kind: $0.kind, name: $0.name) }
+    }
+
+    /// 清单页那颗重新整理：两种手机一起重新找；读着的时候原来的列表留着
+    func refreshBatchPhones() async {
+        async let android: Void = refreshAndroidPhones(games: false)
+        do { exportPhones = try await provider.phoneOverview(probe: true)?.phones ?? [] }
+        catch { exportPhones = exportPhones ?? []; NSLog("S2Arm batch phones: %@", String(describing: error)) }
+        await android
+    }
+
+    /// 出好一款就排去装一款（和导出确认页同一条路：逐台一行结果，失败不挡后面的）；取消这批时，已经出好的照样装
+    func sendBatchPhones() {
+        guard let phone = batchPhone else { return }
+        let ready = batchItems.filter { ($0["results"] as? [String: [String: Any]])?["iphone"]?["state"] as? String == "completed" }
+            .compactMap { $0["gameId"] as? String }.filter { !batchPhoneSent.contains($0) }
+        guard !ready.isEmpty else { return }
+        batchPhoneSent.formUnion(ready)
+        for id in ready { exportAfterPack[id] = ExportPlan(sign: defaultExportSign(), devices: [phone]) }
+        installAfterQueue += ready
+        installNextQueued()
+    }
+
+    /// 这一款在这批里装到手机的进展；没排过 = nil
+    func batchPhoneState(_ gid: String) -> ExportFlow.State? {
+        guard batchPhoneSent.contains(gid) else { return nil }
+        return exportAfterPack[gid] != nil ? .queued : exportFlows[gid]?.rows.first?.state
+    }
 
     /// 建批次并开始出 → nil；没建成 → 原因（控制口 POST /batch 据此回 409，不先回成功，审计 P1-166）
-    func createBatch() async -> String? {
+    ///   phone：iPhone 包出好接着装到哪台；只有清单页会给，控制口和「更新并重新出」各有自己的去处
+    func createBatch(phone: ExportPlan.Device? = nil) async -> String? {
         // 出包页取消过「S 级优化（Beta）· 出包时打入」的款（按款记住）：批量出也不带社区补丁与金手指（pack/jobs/batch.py create → export_plan）
         let items = batchDraft.filter { !$0.platforms.isEmpty }.map { d -> [String: Any] in
             var item: [String: Any] = ["gameId": d.id, "name": d.name, "platforms": d.platforms]
@@ -99,6 +138,7 @@ extension S2ArmLauncherModel {
         batchState = state
         // 计划顶层 androidSerial 对这批每一款的安卓子作业都生效（export_plan._run_step → installSerial）：建批时定，继续 / 重试沿用
         batchAndroidSerial = items.contains { ($0["platforms"] as? [String] ?? []).contains("android") } ? androidPhone : nil
+        batchPhone = phone; batchPhoneSent = []
         batchDraft = []
         runBatchExport()
         return nil
@@ -157,7 +197,7 @@ extension S2ArmLauncherModel {
 
     /// 一个平台出完：重读批次（清单页各款的状态）
     func batchStepEnded() {
-        Task { if let s = await provider.client.batch("show"), s["batch"] != nil { batchState = s } }
+        Task { if let s = await provider.client.batch("show"), s["batch"] != nil { batchState = s; sendBatchPhones() } }
     }
 
     /// 当前这一款的会话收尾：有平台被取消 = 已取消；有平台没成 = 失败；否则完成

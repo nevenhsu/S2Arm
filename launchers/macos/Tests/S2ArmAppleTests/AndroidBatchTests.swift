@@ -53,6 +53,46 @@ import TestPixels
         XCTAssertEqual(BackendText.launcherText("batch.android.serial", language: "zh-Hans").hasPrefix("选了手机，这批每一款的安卓包出好后都会推到这台手机"), true)
     }
 
+    /// 清单页「出好后传到」的 iPhone：缺省挑连着的，选了就用选的（没连着也行），选「不传」就不传；
+    ///   出好一款排一款去装、同一款只排一次；没选手机的那批（控制口、「更新并重新出」）不自己装
+    func testBatchSendsFinishedGamesToPhone() async throws {
+        let ids = ["0100AAAA00000000", "0100BBBB00000000"]
+        let runner = AndroidShotRunner()
+        runner.games = [AndroidEntryShotTests.game(ids[0], "Alpha"), AndroidEntryShotTests.game(ids[1], "Beta")]
+        let model = S2ArmLauncherModel(client: JobClient(environment: JobEnvironment(
+            privateRoot: root, resources: root, library: root.appendingPathComponent("lib").path, libraryId: "batch-phone"), runner: runner))
+        model.refresh()
+        for _ in 0..<300 where model.games.count != 2 { try? await Task.sleep(for: .milliseconds(10)) }
+        func phone(_ id: String, _ online: String?) -> PhoneOverview.Phone {
+            .init(device: id, name: "Probe " + id, installed: true, shellCurrent: true, bundleId: "com.s2arm.app", signedAt: nil, free: false,
+                  expiresAtEstimate: nil, online: .some(online), lastSeen: nil, signMode: .appleId, games: [])
+        }
+        model.exportPhones = [phone("AWAY", nil), phone("USB", "usb")]
+        XCTAssertEqual(model.batchPhoneTarget?.key, "USB", "没选过：用连着的那台")
+        model.batchPhoneChoice = "AWAY"
+        XCTAssertEqual(model.batchPhoneTarget?.key, "AWAY", "没连着的也能选，不换成别的")
+        model.batchPhoneChoice = ""
+        XCTAssertNil(model.batchPhoneTarget, "不传，只出文件")
+
+        func finish(_ states: [String]) {
+            model.batchState = ["batch": ["items": zip(ids, states).map { ["gameId": $0, "platforms": ["iphone"], "results": ["iphone": ["state": $1]]] as [String: Any] }]]
+            model.sendBatchPhones()
+        }
+        model.phoneSession = JobSession(kind: .install, gameID: "OTHER", name: "Other")   // 手机槽占着：只排队，看得到排了什么
+        finish(["completed", "running"])
+        XCTAssertEqual(model.installAfterQueue, [], "这一批没选手机：不装")
+        model.batchPhone = .init(key: "USB")
+        finish(["completed", "running"])
+        XCTAssertEqual(model.installAfterQueue, [ids[0]], "出好的先去排，没出好的不排")
+        XCTAssertEqual(model.exportAfterPack[ids[0]]?.devices.map(\.key), ["USB"], "装到选的那台")
+        XCTAssertEqual(model.batchPhoneState(ids[0]), .queued)
+        XCTAssertNil(model.batchPhoneState(ids[1]))
+        finish(["completed", "failed"])
+        XCTAssertEqual(model.installAfterQueue, [ids[0]], "同一款不重复排，失败的不排")
+        finish(["completed", "completed"])
+        XCTAssertEqual(model.installAfterQueue, ids, "重试出好后接着排")
+    }
+
     /// 导出确认页「出安卓包」/ 总控台「推所选到这台安卓手机」（exportAndroidOnly）：每款一单只出安卓、计划带那台手机，一款接一款。
     ///   负对照：exportAndroidOnly 不限定平台（按出包页勾的）→ 计划平台不是只有 android，红
     func testExportAndroidOnlyPlans() async throws {

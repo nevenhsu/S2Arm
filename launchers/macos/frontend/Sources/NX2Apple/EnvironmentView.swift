@@ -45,15 +45,12 @@ struct EnvironmentView: View {
             HStack(alignment: .center, spacing: LauncherTheme.Space.large) {
                 LauncherSheetHeading(s("nav.settings"))
                 if model.checking { LauncherSpinner() }
+                else if let error = model.environmentError { LauncherSheetStatus(text: loc.t("sheet.status.check"), reason: error, hint: model.hints[error] ?? "", id: "env.status") }
+                else if let failed = model.inlineFailure, failed.kind == .keys { LauncherSheetStatus(text: loc.t("sheet.status.import"), reason: failed.message, hint: failed.suggestion, id: "env.status") }
             }
             tabBar(failing: failing)
             }
             .launcherSheetHeader(.tabs)
-            if let error = model.environmentError ?? (model.inlineFailure?.kind == .keys ? model.inlineFailure?.message : nil) {
-                Text(loc.backend(error)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.danger)
-                    .launcherWrap()
-                    .launcherSheetBanner()
-            }
             ScrollViewReader { proxy in
             LauncherSheetScroll {
                 VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {

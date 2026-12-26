@@ -523,12 +523,6 @@ package extension View {
         frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, LauncherTheme.Space.page).padding(.top, LauncherTheme.Space.xLarge).padding(.bottom, LauncherTheme.Space.section)
     }
-
-    /// 页头下面、滚动内容上面的一句结果或报错
-    func launcherSheetBanner() -> some View {
-        frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, LauncherTheme.Space.page).padding(.top, LauncherTheme.Space.large)
-    }
 }
 
 private struct LauncherSheetRule: View {

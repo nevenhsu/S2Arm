@@ -353,8 +353,8 @@ import S2ArmAppleAdapter
         try await console("R02-X03-console-help", CGSize(width: 1440, height: 1200), latest)
     }
 
-    static func device(_ id: String, _ name: String, installed: Bool = true, by: PhoneOverview.InstalledBy = .launcher) -> PhoneOverview.Phone {
-        .init(device: id, name: name, installed: installed, shellCurrent: true, bundleId: "io.s2arm.games.teamfixa", signedAt: nil, free: true, expiresAtEstimate: nil, online: .some("usb"),
+    static func device(_ id: String, _ name: String, installed: Bool = true, by: PhoneOverview.InstalledBy = .launcher, online: String? = "usb") -> PhoneOverview.Phone {
+        .init(device: id, name: name, installed: installed, shellCurrent: true, bundleId: "io.s2arm.games.teamfixa", signedAt: nil, free: true, expiresAtEstimate: nil, online: .some(online),
               lastSeen: nil, signMode: .appleId, games: [], installedBy: by, actions: [], needsChoice: false, candidates: [])
     }
 
@@ -561,7 +561,18 @@ import S2ArmAppleAdapter
              "mods": [["name": "Texture Pack", "enabled": true, "files": 12, "bytes": 48_000_000]]]
         }
         fixture.runner.overrides["community"] = community([])
+        fixture.runner.overrides["communitySave"] = ["failCode": "disk_full", "message": "磁盘空间不足"]
+        try await show("R06-X11-launch-unsaved", fixture, act: { window in   // 拨一个开关，没存成
+            let toggle = try XCTUnwrap(fixture.navigation.controlTargets(in: window).first { $0.frame.width < 50 && !$0.id.hasSuffix(".info") })
+            fixture.navigation.focus(toggle.id); fixture.navigation.handle(.confirm)
+            for _ in 0..<100 where m.hints["磁盘空间不足"] == nil { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertNotNil(m.hints["磁盘空间不足"], "存不成要走到失败那一步")
+        }) { AnyView(LaunchSettingsSheet(model: m, gameID: "fixture")) }
+        fixture.runner.overrides["communitySave"] = nil
         try await show("R06-01-launch", fixture) { AnyView(LaunchSettingsSheet(model: m, gameID: "fixture")) }
+        let failing = AnyView(LaunchSettingsSheet(model: m, gameID: "fixture"))
+        fixture.runner.overrides["community"] = ["failCode": "community_write_failed"]
+        try await show("R06-X10-launch-unread", fixture) { failing }
         fixture.runner.overrides["community"] = community(cheats)
         try await show("R06-02-launch-cheats", fixture) { AnyView(LaunchSettingsSheet(model: m, gameID: "fixture")) }
         for (name, layer) in [("R06-X05-cheats", LaunchLayer.cheats), ("R06-X04-patches", .patches)] {
@@ -603,11 +614,12 @@ import S2ArmAppleAdapter
         let sizes = [("", CGSize(width: 1440, height: 848)), ("-narrow", CGSize(width: 900, height: 600))]
         m.batchDraft = [BatchRow(id: "alpha", name: "示例冒险", iphone: true, mac: false, problem: nil, android: true), BatchRow(id: "beta", name: "示例赛车 特别长的完整名称 年度完整收藏版", iphone: false, mac: false, problem: "keys", android: true)]
         m.androidPhones = [["serial": "a1", "model": "Pixel Probe", "state": "device"]]
+        m.exportPhones = [Self.device("P1", "我的 iPhone"), Self.device("P2", "我的 iPad", online: nil)]
         m.batchUnrecognized = ImportSource.rows(in: ["sources": [["id": "bad", "path": "/x/示例损坏.nsp", "name": "示例损坏", "fileName": "示例损坏.nsp", "needsKeys": false,
                                                                   "status": "failed", "code": "source_incomplete", "reason": "", "diagnostic": ""]]])
         XCTAssertEqual(m.batchUnrecognized.count, 1)
         for (tag, size) in sizes { try await show("R09-05-batch" + tag, fixture, size: size, page) }
-        m.androidPhones = []   // 没接手机：下拉照样在，写「无选项」
+        m.androidPhones = []; m.exportPhones = []   // 没接手机：下拉照样在，写「无选项」
         try await show("R09-05-nophone", fixture, size: sizes[1].1, page)
         func batch(_ last: [String: Any], _ summary: [String: Any]) -> [String: Any] {
             ["batch": ["items": [["gameId": "alpha", "name": "示例冒险", "platforms": ["iphone", "android"], "results": ["iphone": ["state": "completed"], "android": ["state": "completed"]]],
@@ -659,6 +671,20 @@ import S2ArmAppleAdapter
         try await library(fixture, [Self.game("fixture", "示例冒险")])
         let page = { AnyView(FreeSpaceView(model: fixture.model, gameID: "fixture")) }
         try await show("R05-08-space", fixture, page)
+        let m = fixture.model
+        func free(_ answer: [String: Any]) async throws {   // 标题右边的结果：没删成、删好了
+            fixture.runner.overrides["spaceFree"] = answer
+            m.freeSpace("fixture", parts: ["shaders"])
+            for _ in 0..<200 where m.spaceFreeing || m.spaceLoading { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        try await show("R05-X17-space-failed", fixture, act: { _ in
+            try await free(["failCode": "library_busy", "message": "另一个任务正在使用游戏库", "suggestion": "等正在用游戏库的那个任务结束（或在任务列表里取消它）再重试；什么都没有改动。"])
+            XCTAssertNotNil(m.spaceError, "没删成要说得出来，不能被接着的重新读取清掉")
+        }, page)
+        try await show("R05-X18-space-freed", fixture, act: { _ in
+            try await free(["freedBytes": 3_200_000_000])
+            XCTAssertEqual(m.spaceFreed, 3_200_000_000)
+        }, page)
         try await show("R05-10-overview", fixture, act: { window in
             let modes = fixture.navigation.controlTargets(in: window).filter { $0.id.hasPrefix("space.mode.") }.sorted { $0.frame.minX < $1.frame.minX }
             fixture.navigation.focus(try XCTUnwrap(modes.last).id); fixture.navigation.handle(.confirm)

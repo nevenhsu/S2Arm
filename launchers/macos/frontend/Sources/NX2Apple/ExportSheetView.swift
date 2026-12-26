@@ -63,6 +63,8 @@ struct ExportSheetView: View {
     }
     /// 真正会导入的那几台：勾了、而且按现在的签名 / 出法还能勾（换了签名后不能勾的自动不算）
     var chosen: [ExportDeviceRow] { rows.filter { $0.selectable && picked.contains($0.device) } }
+    /// 一项都没勾：照样能导出，成品放进游戏库里原来的位置，底栏说一句
+    private var savesToDefault: Bool { !showsResults && model.exportPhones != nil && chosen.isEmpty && !exportsFolder }
     private var exportsFolder: Bool { toFolder ?? (model.exportPhones != nil && rows.isEmpty) }
     /// 没另选过时成品放哪：通用 S2Arm 在游戏库的「S2Arm 游戏包」，独立 App 在这款自己的文件夹（作业层 install.S2ARM_DIRS / app_folder）
     private var folderHome: String {
@@ -116,7 +118,7 @@ struct ExportSheetView: View {
                 }
                 VStack(spacing: 0) {
                     ForEach(rows) { row in deviceRow(row); CardDivider(full: true) }
-                    ExportFolderRow(on: exportsFolder, folder: $folder, home: folderHome, id: "exportsheet.folder") { toFolder = $0 }
+                    ExportFolderRow(on: exportsFolder, folder: exportsFolder ? $folder : Binding(get: { nil }, set: { folder = $0 }), home: folderHome, id: "exportsheet.folder") { toFolder = $0 }
                 }
                 .padding(.vertical, -LauncherTheme.Space.small)
             }
@@ -302,10 +304,16 @@ struct ExportSheetView: View {
 
     @ViewBuilder private var footer: some View {
         HStack(spacing: 12) {
-            if !showsResults, let game, !game.iphoneExportable {   // 没做好 iPhone 版：开始后先在电脑上做好再导出，按钮不擅自开始
-                Label(loc.t("exportsheet.prepare.mac"), systemImage: "exclamationmark.triangle")
-                    .font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.warning).launcherWrap()
-                    .accessibilityIdentifier("exportsheet.prepare")
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+                if !showsResults, let game, !game.iphoneExportable {   // 没做好 iPhone 版：开始后先在电脑上做好再导出，按钮不擅自开始
+                    Label(loc.t("exportsheet.prepare.mac"), systemImage: "exclamationmark.triangle")
+                        .font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.warning).launcherWrap()
+                        .accessibilityIdentifier("exportsheet.prepare")
+                }
+                if savesToDefault {
+                    Text(loc.t("exportsheet.default")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
+                        .accessibilityIdentifier("exportsheet.default")
+                }
             }
             Spacer(minLength: 8)
             if showsResults {

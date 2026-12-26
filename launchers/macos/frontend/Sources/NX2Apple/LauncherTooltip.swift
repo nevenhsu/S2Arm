@@ -20,6 +20,8 @@ struct LauncherTipContent {
     var title = "", value = "", lead = "", foot = ""
     var rows: [(String, String)] = []
     var answers = false
+    /// 一题一段：题目粗体在上、说明在下，段间一条线
+    var topics = false
     /// 说明句前面加上标题。每行都是「名目：内容」（开着 / 关着）时排成左右两栏，折行也对得齐
     init(title: String, note: String) {
         self.title = title
@@ -30,8 +32,8 @@ struct LauncherTipContent {
         }
         if pairs.count > 1, pairs.count == lines.count { rows = pairs } else { lead = note }
     }
-    init(title: String = "", value: String = "", lead: String = "", foot: String = "", rows: [(String, String)] = [], answers: Bool = false) {
-        self.title = title; self.value = value; self.lead = lead; self.foot = foot; self.rows = rows; self.answers = answers
+    init(title: String = "", value: String = "", lead: String = "", foot: String = "", rows: [(String, String)] = [], answers: Bool = false, topics: Bool = false) {
+        self.title = title; self.value = value; self.lead = lead; self.foot = foot; self.rows = rows; self.answers = answers; self.topics = topics
     }
     /// 旁白读的整段
     var text: String {
@@ -43,15 +45,15 @@ struct LauncherTipView: View {
     let content: LauncherTipContent
     var body: some View {
         VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
-            VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
+            if !content.title.isEmpty { VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
                 HStack(alignment: .firstTextBaseline, spacing: LauncherTheme.Space.large) {
                     Text(content.title).font(LauncherTheme.TypeStyle.detailStrong).foregroundStyle(LauncherTheme.Colors.text)
                     Spacer(minLength: 0)
                     if !content.value.isEmpty { Text(content.value).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary) }
                 }
                 if !content.lead.isEmpty { Text(content.lead).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.text).lineSpacing(3) }
-            }
-            if content.answers { rule; answers } else if !content.rows.isEmpty { fields }
+            } }
+            if content.topics { topics } else if content.answers { rule; answers } else if !content.rows.isEmpty { fields }
             if !content.foot.isEmpty { rule; Text(content.foot).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary) }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -71,6 +73,15 @@ struct LauncherTipView: View {
                 ForEach(content.rows.indices, id: \.self) { i in
                     VStack(alignment: .leading, spacing: 2) { question(content.rows[i].0); answer(content.rows[i].1) }
                 }
+            }
+        }
+    }
+    private var topics: some View {
+        ForEach(content.rows.indices, id: \.self) { i in
+            if i > 0 { rule }
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+                Text(content.rows[i].0).font(LauncherTheme.TypeStyle.detailStrong).foregroundStyle(LauncherTheme.Colors.text)
+                Text(content.rows[i].1).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary).lineSpacing(3)
             }
         }
     }

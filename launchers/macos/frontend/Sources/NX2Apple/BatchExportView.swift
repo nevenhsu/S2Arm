@@ -14,6 +14,7 @@ struct BatchExportView: View {
     let install: (String) -> Void
     let freeSpace: (String) -> Void
     let uiLanguage: String
+    @State private var refreshing = false
 
     var body: some View {
         ExportPageLayout {
@@ -45,7 +46,7 @@ struct BatchExportView: View {
                     Text(t("game")).launcherLabel()
                     Spacer(minLength: 12)
                     allBox("iphone", "iPhone", \.iphone)
-                    if model.androidEnabled { allBox("android", loc.t("batch.android.short"), \.android) }
+                    if model.androidEnabled { allBox("android", "Android", \.android) }
                     allBox("mac", "Mac", \.mac)
                 }
                 .padding(.top, LauncherTheme.Space.large).launcherRow()
@@ -64,7 +65,7 @@ struct BatchExportView: View {
                     column("iPhone") { Toggle("iPhone", isOn: $row.iphone) }
                         .accessibilityIdentifier("batch.iphone." + row.id)
                     if model.androidEnabled {
-                        column(loc.t("batch.android.short")) { Toggle(loc.t("batch.android.short"), isOn: $row.android) }
+                        column("Android") { Toggle("Android", isOn: $row.android) }
                             .accessibilityIdentifier("batch.android." + row.id)
                     }
                     column("Mac") { Toggle("Mac", isOn: $row.mac) }
@@ -88,18 +89,70 @@ struct BatchExportView: View {
                 .launcherRow()
                 CardDivider(always: true)
             }
-            if model.androidEnabled, model.batchDraft.contains(where: \.android) { androidRow }
+            sendRows
         }
         .launcherList()
     }
 
-    /// 勾了安卓：推到哪台手机（同单款出包页那一行）+ 说清计划顶层的手机对这批每一款都生效、推送卡住时两个文件已出好
+    /// 「出好后传到」：勾了哪种平台就出哪一行，各选一台；一颗重新整理管两种
+    @ViewBuilder private var sendRows: some View {
+        let iphone = model.batchDraft.contains(where: \.iphone), android = model.androidEnabled && model.batchDraft.contains(where: \.android)
+        if iphone || android {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: LauncherTheme.Space.info) {
+                    Text(loc.t("batch.send.title")).launcherLabel()
+                    LauncherInfoTip(text: sendTip(android).text, id: "batch.send.info", content: sendTip(android))
+                    Spacer(minLength: LauncherTheme.Space.medium)
+                    ExportRefreshButton(title: BackendText.launcherText("export.android.refresh", language: uiLanguage), id: "batch.send.refresh", busy: refreshing) {
+                        Task { refreshing = true; await model.refreshBatchPhones(); refreshing = false }
+                    }
+                }
+                .padding(.top, LauncherTheme.Space.large).launcherRow()   // 同上面「游戏」那一行表头
+                CardDivider(always: true)
+                if iphone { iphoneRow; CardDivider(always: true) }
+                if android { androidRow; CardDivider(always: true) }
+            }
+        }
+    }
+
+    private func sendTip(_ android: Bool) -> LauncherTipContent {
+        LauncherTipContent(rows: (android ? ["need", "stuck", "where"] : ["need"]).map { (loc.t("batch.send.tip." + $0), loc.t("batch.send.tip." + $0 + ".body")) }, topics: true)
+    }
+
+    private var iphoneRow: some View {
+        let phones = model.exportPhones ?? [], target = model.batchPhoneTarget
+        let offline = phones.first { $0.device == target?.key }.map { ($0.online ?? nil) == nil } ?? false
+        return sendRow(id: "batch.iphone.phone", symbol: "iphone", title: "iPhone / iPad",
+                       note: model.exportPhones == nil ? BackendText.launcherText("exportsheet.devices.loading", language: uiLanguage)
+                           : phones.isEmpty || offline ? loc.t("batch.send.iphone.none") : loc.t(target == nil ? "batch.send.skipped" : "batch.send.iphone"),
+                       options: phones.map { p in (p.device, (p.online ?? nil) == nil ? loc.t("batch.send.offline").replacingOccurrences(of: "{0}", with: p.name) : p.name) },
+                       selection: target?.key ?? "") { model.batchPhoneChoice = $0 }
+    }
+
     private var androidRow: some View {
-        VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
-            AndroidPhoneRow(model: model, language: uiLanguage, id: "batch.android.phone")
-            Text(loc.t("batch.android.note")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
-                .padding(.leading, LauncherTheme.IconSize.status + LauncherTheme.Space.medium)   // 对齐标题，不贴着图标
-                .accessibilityIdentifier("batch.android.serial")
+        let phones = model.androidPhones.compactMap { d in
+            (d["serial"] as? String).map { serial in
+                let name = S2ArmLauncherModel.androidPhoneName(d)
+                return (value: serial, label: S2ArmLauncherModel.androidUsable(d) ? name : loc.t("export.phone.unauthorized").replacingOccurrences(of: "{0}", with: name))
+            }
+        }
+        return sendRow(id: "batch.android.phone", symbol: "android", title: "Android",
+                       note: loc.t(phones.isEmpty ? "batch.send.android.none" : model.androidPhone == nil ? "batch.send.skipped" : "batch.send.android"),
+                       options: phones, selection: model.androidPhone ?? "") { model.androidPhoneChoice = $0 }
+    }
+
+    private func sendRow(id: String, symbol: String, title: String, note: String, options: [(value: String, label: String)], selection: String,
+                         choose: @escaping (String) -> Void) -> some View {
+        HStack(spacing: LauncherTheme.Space.medium) {
+            LauncherRowIcon(symbol)
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+                Text(title).font(LauncherTheme.TypeStyle.section)
+                Text(note).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
+            }
+            Spacer(minLength: LauncherTheme.Space.medium)
+            LauncherDropdown(options: options.isEmpty ? [] : options + [("__skip", loc.t("batch.send.skip"))], selection: selection.isEmpty ? "__skip" : selection, label: title,
+                             none: loc.t("dropdown.none")) { choose($0 == "__skip" ? "" : $0) }
+                .controllerID(id).accessibilityIdentifier(id)
         }
         .launcherRow()
     }
@@ -107,16 +160,24 @@ struct BatchExportView: View {
     /// 表头「全选 …」和下面的勾选框用同一个格宽（按这个语言的「全选 …」量），左缘才上下对齐
     private func column<Box: View>(_ label: String, font: Font = LauncherTheme.TypeStyle.detail, @ViewBuilder _ box: () -> Box) -> some View {
         ZStack(alignment: .leading) {
-            Toggle(allLabel(label), isOn: .constant(false)).toggleStyle(LauncherCheckboxStyle()).font(LauncherTheme.TypeStyle.detailStrong)
-                .fixedSize().frame(height: 1).hidden().accessibilityHidden(true)
+            badged(label) { Toggle(allLabel(label), isOn: .constant(false)).toggleStyle(LauncherCheckboxStyle()).font(LauncherTheme.TypeStyle.detailStrong).fixedSize() }
+                .frame(height: 1).hidden().accessibilityHidden(true)
             box().toggleStyle(PadToggleStyle(.checkbox)).font(font).fixedSize()
+        }
+    }
+    /// Android 还在 Beta：只在「全选」旁边标一次，每款那一列不重复
+    private func badged<Box: View>(_ label: String, @ViewBuilder _ box: () -> Box) -> some View {
+        HStack(spacing: LauncherTheme.Space.small) {
+            box()
+            if label == "Android" { LauncherBadge.beta(LauncherTheme.Colors.secondary).fixedSize() }
         }
     }
     private func allLabel(_ label: String) -> String { t("all") + " " + label }
     /// 全勾了显示勾、勾了一部分显示一横；点一下全勾上，已经全勾就全取消
     private func allBox(_ platform: String, _ label: String, _ key: KeyPath<Binding<BatchRow>, Binding<Bool>>) -> some View {
-        column(label, font: LauncherTheme.TypeStyle.detailStrong) { Toggle(allLabel(label), sources: $model.batchDraft, isOn: key) }
-            .accessibilityIdentifier("batch.all." + platform)
+        column(label, font: LauncherTheme.TypeStyle.detailStrong) {
+            badged(label) { Toggle(allLabel(label), sources: $model.batchDraft, isOn: key).accessibilityIdentifier("batch.all." + platform) }
+        }
     }
 
     /// 一批共用一个存放位置（游戏库结构 v3 的存放位置表，同单款出包页）
@@ -194,21 +255,33 @@ struct BatchExportView: View {
         let running = state == "running" && model.session?.gameID == gid
         // 安卓出好了、只是没推上手机（android_install_failed）：不当出包失败画红叉，写「已出好，没推到手机」+ 原因（两个文件在交付文件夹）
         let unsent = p == "android" && state == "failed" && r["code"] as? String == "android_install_failed"
-        var text = (p == "android" ? loc.t("batch.android.short") : S2ArmLauncherModel.batchPlatformName(p, language: uiLanguage)) + " · " + (unsent ? t("android.unsent") : t("state." + state))
+        var text = (p == "android" ? "Android" : S2ArmLauncherModel.batchPlatformName(p, language: uiLanguage)) + " · " + (unsent ? t("android.unsent") : t("state." + state))
         if running, let overall = model.session?.progress.overall { text += " \(Int((overall * 100).rounded(.down)))%" }
         else if running, let stage = model.session?.stage, !stage.isEmpty { text += " · " + loc.backend(stage) }
         if state == "pending", r["interrupted"] as? Bool == true { text += " · " + t("interrupted") }
+        let phone = p == "iphone" && state == "completed" ? model.batchPhoneState(gid) : nil   // 出好接着装到手机的进展
+        if let phone { text += " · " + phoneText(phone) }
         if state == "failed", !unsent, let why = r["message"] as? String, !why.isEmpty { text += "：" + loc.backend(why) }
-        let color: Color = unsent ? LauncherPalette.warning : state == "completed" ? LauncherPalette.ready : state == "failed" ? LauncherPalette.danger : .secondary
+        let color: Color = unsent || phone == .failed ? LauncherPalette.warning : state == "completed" ? LauncherPalette.ready : state == "failed" ? LauncherPalette.danger : .secondary
         return HStack(spacing: LauncherTheme.Space.small) {
             Group {
                 if state == "running" { LauncherSpinner(size: LauncherTheme.IconSize.button) } else {
-                    Image(systemName: unsent ? "exclamationmark.triangle" : state == "completed" ? "checkmark" : state == "failed" ? "xmark" : state == "cancelled" ? "minus" : "clock")
+                    Image(systemName: unsent || phone == .failed ? "exclamationmark.triangle" : state == "completed" ? "checkmark" : state == "failed" ? "xmark" : state == "cancelled" ? "minus" : "clock")
                         .font(.system(size: LauncherTheme.IconSize.button)).foregroundStyle(color)
                 }
             }.frame(width: LauncherTheme.IconSize.row).accessibilityHidden(true)
             if state == "running" { Text(text).font(LauncherTheme.TypeStyle.caption).monospacedDigit().lineLimit(2).launcherProcessing() }
             else { Text(text).font(LauncherTheme.TypeStyle.caption).foregroundStyle(state == "failed" && !unsent ? LauncherPalette.danger : .secondary).lineLimit(2) }
+        }
+    }
+
+    private func phoneText(_ state: ExportFlow.State) -> String {
+        switch state {
+        case .queued: return loc.t("batch.send.queued")
+        case .running: return loc.t("exportsheet.row.sending")
+        case .done: return BackendText.launcherText("exportsheet.row.installed", language: uiLanguage)
+        case .failed: return loc.t("batch.send.failed")
+        case .cancelled: return BackendText.launcherText("exportsheet.row.cancelled", language: uiLanguage)
         }
     }
 

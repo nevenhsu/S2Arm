@@ -33,23 +33,15 @@ struct FreeSpaceView: View {
                                      game: overviewMode ? loc.t("home.group.all") : game?.name ?? space?.name ?? gameID)
                 Spacer(minLength: 12)
                 if model.spaceFreeing, let note = model.lockWaitNote { Text(loc.backend(note)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary) }
-                if model.spaceLoading || model.spaceFreeing || model.overviewLoading { LauncherSpinner() }
+                if let error = model.spaceError { LauncherSheetStatus(text: loc.t(space == nil ? "sheet.status.read" : "sheet.status.free"), reason: error, hint: model.hints[error] ?? "", id: "space.status") }
+                else if let freed = model.spaceFreed { LauncherSheetStatus(text: String(format: loc.t("s2arm.space.freed"), Self.size(freed)), ok: true, id: "space.status") }
+                else if model.spaceLoading || model.spaceFreeing || model.overviewLoading { LauncherSpinner() }
             }
             // 切换单独一行，与页头和内容左对齐。两段都是固定的短词，不放游戏名。
             LauncherTabs(options: [("game", loc.t("s2arm.space.title")), ("overview", storage("title"))],
                               selection: overviewMode ? "overview" : "game", idPrefix: "space.mode.", symbols: ["game": "trash", "overview": "internaldrive"]) { overviewMode = $0 == "overview" }
             }
             .launcherSheetHeader(.tabs)
-            if let error = model.spaceError {
-                Text(loc.backend(error)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.danger)
-                    .launcherWrap()
-                    .launcherSheetBanner()
-            }
-            if let freed = model.spaceFreed {
-                Text(String(format: loc.t("s2arm.space.freed"), Self.size(freed))).font(LauncherTheme.TypeStyle.detailStrong)
-                    .foregroundStyle(LauncherPalette.ready)
-                    .launcherSheetBanner()
-            }
             LauncherSheetScroll {
                 LauncherGroups(label: loc.groupLabelNarrow) {
                     if overviewMode {

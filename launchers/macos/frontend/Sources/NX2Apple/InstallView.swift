@@ -30,14 +30,11 @@ struct InstallView: View {
             HStack {
                 // 导出自签包时标题照导出写，不写「推到 iPhone」。
                 LauncherSheetHeading(removing ? text("install.remove") : exportJob != nil ? text("library.hero.selfSign") : loc.t(model.installKey("s2arm.install.title")), game: game?.name ?? "")
-                if model.installChecking { LauncherSpinner() }
+                // 每隔几秒自动再查一次：上次没查成就一直写着，不和转圈换来换去
+                if let error = model.installError { LauncherSheetStatus(text: loc.t("sheet.status.check"), reason: error, hint: model.hints[error] ?? "", id: "install.status") }
+                else if model.installChecking { LauncherSpinner() }
             }
             .launcherSheetHeader()
-            if let error = model.installError {
-                Text(loc.backend(error)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.danger)
-                    .launcherWrap()
-                    .launcherSheetBanner()
-            }
             if let job = exportJob {
                 // 导出自签包（11-15 维护者：1 下开始导出，进度 / 完成 / 失败都只在这一张卡上，不出现装机清单、Apple ID、数据线、装回、删除）
                 LauncherSheetScroll { PhoneJobPanel(model: model, session: job, showsOperation: false) }

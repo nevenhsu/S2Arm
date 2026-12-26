@@ -195,15 +195,20 @@ struct LaunchSettingsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            LauncherSheetHeading(t("display.title"), game: gameName).launcherSheetHeader()
-            if let failure {
-                Label { Text(loc.backend(failure)).launcherWrap() } icon: { Image(systemName: "exclamationmark.triangle") }
-                    .font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherPalette.danger)
-                    .launcherSheetBanner()
+            HStack(spacing: LauncherTheme.Space.medium) {
+                LauncherSheetHeading(t("display.title"), game: gameName)
+                if loaded, let failure { LauncherSheetStatus(text: loc.t("sheet.status.save"), reason: failure, hint: model.hints[failure] ?? "", id: "launch.status") }
             }
-            if !loaded && failure == nil {
-                LauncherSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if loaded {
+            .launcherSheetHeader()
+            if !loaded {
+                Group {
+                    if let failure {   // 一项都没读到：下面本来就是空的，原因直接写在中间
+                        Label { Text(loc.backend(failure)).launcherWrap() } icon: { Image(systemName: "exclamationmark.triangle") }
+                            .font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherPalette.danger).padding(LauncherTheme.Space.page)
+                    } else { LauncherSpinner() }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
                 LauncherSheetScroll {
                     VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
                         // 分组顺序：画面 → S 级优化（社区补丁 + 金手指，金色卡）→ 手柄 → 其他（定义表 launchers/shared/game_settings.v1.json 的 group）
@@ -407,7 +412,7 @@ struct LaunchSettingsSheet: View {
                                     backend: { loc.backend($0) })
     }
     private func reenable(_ key: String) async {
-        do { try await model.sgradeReenable(gameID, key: key) } catch { failure = (error as? JobClientError)?.message ?? error.localizedDescription }
+        do { try await model.sgradeReenable(gameID, key: key) } catch { failure = model.explain(error) }
         await load(nil)
     }
 
@@ -510,7 +515,7 @@ struct LaunchSettingsSheet: View {
                                                                                                        modsImport: modsImport, modsRemove: modsRemove, modsEnable: modsEnable)
             failure = nil; loaded = true
         } catch {
-            failure = (error as? JobClientError)?.message ?? error.localizedDescription
+            failure = model.explain(error)
         }
     }
 }

@@ -271,6 +271,16 @@ public final class S2ArmLauncherModel: ObservableObject {
     @Published private(set) var checks: [ToolCheck] = []
     @Published private(set) var checking = false
     @Published private(set) var environmentError: String?
+    /// 失败原因 → 作业层给的「怎么办」：界面显示原因时一起取
+    private(set) var hints: [String: String] = [:]
+    nonisolated static let libraryBusy = "library_busy"
+    /// 失败原因那一句；作业层给了「怎么办」就记下
+    func explain(_ error: Error) -> String {
+        let reason = error.localizedDescription
+        // 游戏库忙是最常碰到的：作业层那句说得笼统，只记错误码，界面写自己的说法
+        hints[reason] = (error as? JobFailure)?.code == Self.libraryBusy ? Self.libraryBusy : (error as? JobFailure)?.outcome.failureDiagnostic?["suggestion"] as? String
+        return reason
+    }
     @Published var showEnvironment = false
     /// 装到 iPhone 的方式（环境检查「装到 iPhone 的方式」卡，installMode 作业）与壳比本版旧的手机（catalog phoneUpdates，库页右上角按钮）
     @Published var installMode = InstallModeInfo()
@@ -447,6 +457,11 @@ public final class S2ArmLauncherModel: ObservableObject {
     @Published var batchLocation = ""
     /// 这批安卓包出好推到哪台手机（adb 序列号，计划顶层 androidSerial）；启动器重开后为 nil（只出两个文件）
     var batchAndroidSerial: String?
+    /// 清单页「出好后传到」选的 iPhone / iPad（设备标识）：nil = 没动过，按缺省挑；"" = 不传
+    @Published var batchPhoneChoice: String?
+    /// 这一批的 iPhone 包出好装到哪台（开始那一刻定下，nil = 不装）；已经排去装过的款
+    var batchPhone: ExportPlan.Device?
+    var batchPhoneSent: Set<String> = []
     @Published var batchState: [String: Any]? { didSet { pumpQueuedDeletes() } }   // 这批里排队删的款出完了：接着删
     @Published var batchRunning = false { didSet { pumpQueuedDeletes() } }
     /// 正在跑的那个批量出包编排作业（取消 = 取消它，剃刀 H13）
@@ -849,7 +864,7 @@ public final class S2ArmLauncherModel: ObservableObject {
         checking = true; environmentError = nil
         Task {
             do { checks = try await provider.environment.check() }
-            catch { environmentError = error.localizedDescription }
+            catch { environmentError = explain(error) }
             checking = false
         }
     }
@@ -940,7 +955,7 @@ public final class S2ArmLauncherModel: ObservableObject {
                 let list = try await provider.space.survey(gameId: gameID)
                 if spaceGameID == gameID { space = list.first { $0.gameId == gameID } }
             } catch {
-                if spaceGameID == gameID { spaceError = error.localizedDescription }
+                if spaceGameID == gameID { spaceError = explain(error) }
             }
             spaceLoading = false
             if let want = spaceGameID, want != gameID { loadSpace(want) }
@@ -954,14 +969,14 @@ public final class S2ArmLauncherModel: ObservableObject {
         // 按作业层部件顺序交
         let ordered = (space?.parts.map(\.id) ?? []).filter { parts.contains($0) }
         Task {
+            var failed: String?
             do {
                 let freed = try await provider.space.free(gameId: gameID, parts: ordered, events: lockWaitSink())
                 if spaceGameID == gameID { spaceFreed = freed.freedBytes }
-            } catch {
-                if spaceGameID == gameID { spaceError = error.localizedDescription }
-            }
+            } catch { failed = explain(error) }
             spaceFreeing = false; lockWaitNote = nil
             loadSpace(gameID)
+            if let failed, spaceGameID == gameID { spaceError = failed }   // 重新读取会先清掉上一次的错误，没删成的原因留着
             refresh()   // 删了 Mac 运行版本，这款要重新准备
             if overview != nil { loadOverview() }
         }
@@ -1534,7 +1549,7 @@ public final class S2ArmLauncherModel: ObservableObject {
                 let readiness = try await provider.installReadiness(gameId: gameID, device: target)
                 if installGameID == gameID && installReadinessDevice == target { installReadiness = readiness; installError = nil }
             } catch {
-                if installGameID == gameID && installReadinessDevice == target { installError = error.localizedDescription }
+                if installGameID == gameID && installReadinessDevice == target { installError = explain(error) }
             }
             installChecking = false
             if let next = pendingInstallCheck { pendingInstallCheck = nil; checkInstall(next.game, device: next.device) }
