@@ -232,7 +232,7 @@ import S2ArmAppleAdapter
         try await waitForUI { m.phoneOverview != nil }
         for (name, kind) in [("R01-X37-update-failed", JobSession.Kind.installUpdate), ("R01-X38-send-failed", .pushSelected)] {
             var failed = JobSession(kind: kind, gameID: nil, name: "S2Arm", phase: .finished(.failed))
-            failed.message = "手机没有连接"; failed.suggestion = "用数据线连接手机，再点重试"
+            failed.failureCode = kind == .installUpdate ? "device_not_connected" : "device_locked"
             try await show(name, fixture, size: CGSize(width: 1440, height: 848), act: { window in
                 m.phoneSession = nil; m.dynamicFinished(failed, .failed)
                 try await waitForUI { m.gamepad.controlTargets(in: window).contains { $0.id == "top.library" } }
@@ -244,6 +244,12 @@ import S2ArmAppleAdapter
                 try await waitForUI { m.phoneSession?.kind == kind && !m.gamepad.controlTargets(in: window).contains { $0.id == "top.library" } }
             }) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
         }
+        // 少见的原因：照作业层原句，长句换行
+        var full = JobSession(kind: .installUpdate, gameID: nil, name: "S2Arm", phase: .finished(.failed)); full.failureCode = "device_not_visible"
+        full.message = "这台 Mac 看到手机插着，但设备服务还没列出它：解锁手机，在弹出的框里点「信任」；还不行就拔掉重插一次。"
+        full.suggestion = "用数据线把这台 iPhone 连到这台 Mac，解锁后在设备上点「信任」；打开开发者模式（设置 → 隐私与安全性 → 开发者模式，开了要重启）；等 Xcode 菜单「窗口 → 设备与模拟器」里出现这台，再点一次「推到 iPhone」。"
+        m.dynamicFailed = nil; m.phoneSession = full
+        try await show("R04-X05-long-reason", fixture, size: CGSize(width: 1440, height: 848)) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
         // 失败时那一页就开着：看着呢，不留黄点
         m.phoneSession = nil
         try await show("R01-X37-seen", fixture, size: CGSize(width: 1440, height: 848), act: { _ in

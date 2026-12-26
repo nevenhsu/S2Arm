@@ -46,7 +46,7 @@ struct PhoneJobPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: ended ? LauncherTheme.Space.small : LauncherTheme.Space.section) {
             // 这是什么操作（维护者：原先只看得到「更新中 · …」一小行）：进行中它就是标题；有了结果，标题是结果，它退成一行小字
-            if showsOperation {
+            if showsOperation, !failed {   // 没走成时标题自己就说清楚是哪件事
                 Text(t(exporting ? "phone.title.export" : "phone.title." + kindKey))
                     .font(ended ? LauncherTheme.TypeStyle.detail : LauncherTheme.TypeStyle.title).foregroundStyle(ended ? .secondary : .primary)
                     .accessibilityIdentifier("phone.operation")
@@ -67,6 +67,11 @@ struct PhoneJobPanel: View {
         }
         .padding(.leading, ended ? ResultLayout.indent : 0)
         .frame(maxWidth: LauncherTheme.Metrics.pageWidth, alignment: .leading)
+    }
+    /// 画的是失败页（不是停下问「仍然继续 / 先不」）
+    private var failed: Bool {
+        guard case .finished(let state) = session.phase else { return false }
+        return state != .completed && state != .cancelled && !(state == .failed && pendingConfirm != nil)
     }
     private var ended: Bool { if case .finished = session.phase { return true }; return false }
 
@@ -271,7 +276,7 @@ struct PhoneJobPanel: View {
                     Text(t("phone.next")).launcherLabel()
                     ForEach(Array(a.nextSteps.enumerated()), id: \.offset) { k, step in
                         HStack(alignment: .top, spacing: LauncherTheme.Space.medium) {
-                            Text("\(k + 1)").font(LauncherTheme.TypeStyle.badge).frame(width: 22, height: 22).background(LauncherTheme.Colors.control, in: Circle())
+                            NumberMark(k + 1)
                             Text(LauncherCopy.note(step)).font(LauncherTheme.TypeStyle.body).launcherWrap()
                         }
                     }
@@ -297,24 +302,17 @@ struct PhoneJobPanel: View {
         .accessibilityIdentifier(a.exported ? "app.exported" : "app.installed")
     }
 
-    // ---- 失败：红色标记、大字、原因、下一步、复制错误摘要 ----
+    // ---- 失败：红色标记、哪件事没成、原因、怎么办、按钮 ----
     /// 独立 App 已装上、资源没推完（作业失败结果 appInstalled）
     private var partial: Bool { session.kind == .install && model.phoneAppPartial != nil }
 
     private var failure: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            headline(seal: AnyView(StatusSeal(symbol: "xmark", color: LauncherPalette.danger)),
-                     title: partial ? t("app.failed.partial") : exporting ? t("phone.failed.export") : t("phone.failed." + kindKey, t("phone.failed.install")),
-                     subtitle: loc.backend(session.message))
-            if partial {   // 独立 App 装上了、资源没推完：重试只推剩下的（推送只推变了的文件）
-                PhoneJobFact(label: t("phone.next"), text: t("app.failed.partialNext"))
-            } else if !session.suggestion.isEmpty {
-                PhoneJobFact(label: t("phone.next"), text: loc.backend(session.suggestion))
-            }
+        VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
+            headline(seal: AnyView(StatusSeal(symbol: "xmark", color: LauncherPalette.danger)), title: partial ? t("app.failed.partial") : failureTitle, subtitle: "")
+            failureReason
             if let choice = model.pushChoice, session.failureCode == PhoneOverview.choiceRequiredCode, session.kind == .install || session.kind == .pushSelected {
                 chooser(choice)
             }
-            VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {   // 「解决不了」说的是上面这排按钮，跟它们是一组
             LauncherFlowRow(spacing: 12, rowSpacing: 12) {
                 // 还没用 Apple ID 登录 / 登录过期（0.6.0 Mac：S2Arm 自己登录）：就在这里登录，登录好再点一次（RECOVERY 的「登录 Apple ID」指的就是它）
                 if let code = session.failureCode, let reason = S2ArmLauncherModel.appleLoginCodes[code] {
@@ -334,16 +332,55 @@ struct PhoneJobPanel: View {
                 }
                 // 装到 iPhone / 更新没走成（没连手机、签不上…）：换另一条路——导出自签包，不连手机也能一步走完
                 if !exporting, session.kind == .install || session.kind == .installUpdate {
-                    Button { model.switchToSelfSign(session, language: language) } label: { Label(t("phone.switch_export"), systemImage: "square.and.arrow.up") }
+                    Button { model.switchToSelfSign(session, language: language) } label: { Label(loc.t("s2arm.phoneFailed.selfSign"), systemImage: "signature") }
                         .controllerButtonStyle(LauncherSecondaryButtonStyle()).disabled(model.phoneBusy).controllerID("phone.switchExport")
                         .launcherTooltip(t("phone.switch_export.tip"))
                 }
                 CopyReportButton(model: model, gameID: session.gameID, operations: [session.kind.rawValue], fallback: session.message)
             }
-            ReportHint()
-            }
         }
         .accessibilityIdentifier("phone.failed")
+    }
+
+    private var failureTitle: String {
+        switch session.kind {
+        case .installRemove: return loc.t("install.remove.failed")
+        case .installRestore: return loc.t("restore.failed.title")
+        default: return loc.t("s2arm.phoneFailed." + (exporting ? "export" : kindKey))
+        }
+    }
+
+    /// 原因 + 怎么办。最常见的两种（没连上、锁着）写成短句 / 步骤；其余照作业层原句
+    @ViewBuilder private var failureReason: some View {
+        let kind = model.deviceKind(of: model.phoneOutcome?.device ?? model.installDeviceID)
+        let say = { (key: String) in loc.t("s2arm.phoneFailed." + key).replacingOccurrences(of: "{0}", with: kind) }
+        VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
+            switch partial ? nil : session.failureCode {
+            case "device_not_connected"?:
+                reasonLine(say("missing"))
+                VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
+                    step(1, say("missing.cable")); step(2, say("missing.trust")); step(3, say("missing.developer"), place: say("missing.developer.where"))
+                }.padding(.top, LauncherTheme.Space.xSmall)
+            case "device_locked"?:
+                reasonLine(say("locked")); adviceLine(say("locked.next"))
+            default:
+                if !session.message.isEmpty { reasonLine(loc.backend(session.message)) }
+                let next = partial ? t("app.failed.partialNext") : session.suggestion.isEmpty ? "" : loc.backend(session.suggestion)   // 资源没推完：重试只推剩下的
+                if !next.isEmpty { adviceLine(next) }
+            }
+        }
+        .textSelection(.enabled).frame(maxWidth: 560, alignment: .leading)
+    }
+    private func reasonLine(_ s: String) -> some View { Text(s).font(LauncherTheme.TypeStyle.section).launcherWrap() }
+    private func adviceLine(_ s: String) -> some View { Text(s).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherTheme.Colors.secondary).lineSpacing(2).launcherWrap() }
+    private func step(_ n: Int, _ s: String, place: String = "") -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: LauncherTheme.Space.medium) {
+            NumberMark(n)
+            LauncherFlowRow(spacing: LauncherTheme.Space.medium, rowSpacing: 2) {
+                Text(s).font(LauncherTheme.TypeStyle.body).launcherWrap()
+                if !place.isEmpty { Text(place).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherTheme.Colors.secondary) }
+            }
+        }
     }
 
     private var needsLogin: Bool { session.failureCode.map { S2ArmLauncherModel.appleLoginCodes[$0] != nil } ?? false }
@@ -433,6 +470,13 @@ struct PhoneJobPanel: View {
         let s = max(0, Int(seconds.rounded()))
         return ExportSessionView.duration(seconds: s, exact: true, language: language)   // 同出包页一套写法（共享文案表 duration.*）
     }
+}
+
+/// 步骤前面的编号
+private struct NumberMark: View {
+    let n: Int
+    init(_ n: Int) { self.n = n }
+    var body: some View { Text("\(n)").font(LauncherTheme.TypeStyle.badge).frame(width: 22, height: 22).background(LauncherTheme.Colors.control, in: Circle()) }
 }
 
 /// 失败 / 取消的标记：和成功的 SuccessSeal 同尺寸，线条圆圈 + 符号，不垫底色
