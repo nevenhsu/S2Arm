@@ -350,37 +350,49 @@ struct PhoneJobPanel: View {
         }
     }
 
-    /// 原因 + 怎么办。最常见的两种（没连上、锁着）写成短句 / 步骤；其余照作业层原句
+    /// 常见原因 → 原因一句 + 要做的事（文案键 s2arm.phoneFailed.*；有 `.note` 的后面跟一句灰字：在哪里开、为什么）。其余错误码照作业层原句
+    static let failureSteps: [String: (reason: String, steps: [String])] = [
+        "device_not_connected": ("missing", ["cable", "trust", "developer"]),
+        "device_not_visible": ("unseen", ["replug", "trust", "developer"]),
+        "device_pairing_required": ("untrusted", ["replug", "trust"]),
+        "developer_mode_required": ("developerOff", ["developer", "restarted"]),
+        "device_tunnel_unavailable": ("cutOff", ["direct", "home", "restart"]),
+        "device_locked": ("locked", ["unlock"]),
+        "free_app_limit": ("appsFull", ["removeApp"]),
+        "free_appid_limit": ("idsUsed", ["waitOrSwitch"]),
+        "xcode_account_missing": ("xcodeNoAccount", ["xcodeSettings", "xcodeAdd"]),
+    ]
+
+    /// 原因 + 怎么办：两件以上编号，一件就一行
     @ViewBuilder private var failureReason: some View {
-        let kind = model.deviceKind(of: model.phoneOutcome?.device ?? model.installDeviceID)
-        let say = { (key: String) in loc.t("s2arm.phoneFailed." + key).replacingOccurrences(of: "{0}", with: kind) }
         VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
-            switch partial ? nil : session.failureCode {
-            case "device_not_connected"?:
-                reasonLine(say("missing"))
+            if !partial, let known = session.failureCode.flatMap({ Self.failureSteps[$0] }) {
+                Text(failureText(known.reason)).font(LauncherTheme.TypeStyle.section).launcherWrap()
                 VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
-                    step(1, say("missing.cable")); step(2, say("missing.trust")); step(3, say("missing.developer"), place: say("missing.developer.where"))
-                }.padding(.top, LauncherTheme.Space.xSmall)
-            case "device_locked"?:
-                reasonLine(say("locked")); adviceLine(say("locked.next"))
-            default:
-                if !session.message.isEmpty { reasonLine(loc.backend(session.message)) }
+                    ForEach(Array(known.steps.enumerated()), id: \.element) { k, step in
+                        HStack(alignment: .firstTextBaseline, spacing: LauncherTheme.Space.medium) {
+                            if known.steps.count > 1 { NumberMark(k + 1) }
+                            LauncherFlowRow(spacing: LauncherTheme.Space.medium, rowSpacing: 2) {
+                                Text(failureText(step)).font(LauncherTheme.TypeStyle.body).launcherWrap()
+                                if Self.notedSteps.contains(step) { Text(failureText(step + ".note")).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherTheme.Colors.secondary).launcherWrap() }
+                            }
+                        }
+                    }
+                }.padding(.top, known.steps.count > 1 ? LauncherTheme.Space.xSmall : 0)
+            } else {
+                if !session.message.isEmpty {   // 作业层的长句不加粗：几行粗体读不出重点
+                    Text(loc.backend(session.message)).font(session.message.count > 24 ? LauncherTheme.TypeStyle.body : LauncherTheme.TypeStyle.section).lineSpacing(2).launcherWrap()
+                }
                 let next = partial ? t("app.failed.partialNext") : session.suggestion.isEmpty ? "" : loc.backend(session.suggestion)   // 资源没推完：重试只推剩下的
-                if !next.isEmpty { adviceLine(next) }
+                if !next.isEmpty { Text(next).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherTheme.Colors.secondary).lineSpacing(2).launcherWrap() }
             }
         }
         .textSelection(.enabled).frame(maxWidth: 560, alignment: .leading)
+        .padding(.bottom, LauncherTheme.Space.small)
     }
-    private func reasonLine(_ s: String) -> some View { Text(s).font(LauncherTheme.TypeStyle.section).launcherWrap() }
-    private func adviceLine(_ s: String) -> some View { Text(s).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherTheme.Colors.secondary).lineSpacing(2).launcherWrap() }
-    private func step(_ n: Int, _ s: String, place: String = "") -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: LauncherTheme.Space.medium) {
-            NumberMark(n)
-            LauncherFlowRow(spacing: LauncherTheme.Space.medium, rowSpacing: 2) {
-                Text(s).font(LauncherTheme.TypeStyle.body).launcherWrap()
-                if !place.isEmpty { Text(place).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherTheme.Colors.secondary) }
-            }
-        }
+    private static let notedSteps: Set<String> = ["developer", "direct", "removeApp", "waitOrSwitch", "xcodeAdd"]
+    private func failureText(_ key: String) -> String {
+        loc.t("s2arm.phoneFailed." + key).replacingOccurrences(of: "{0}", with: model.deviceKind(of: model.phoneOutcome?.device ?? model.installDeviceID))
     }
 
     private var needsLogin: Bool { session.failureCode.map { S2ArmLauncherModel.appleLoginCodes[$0] != nil } ?? false }

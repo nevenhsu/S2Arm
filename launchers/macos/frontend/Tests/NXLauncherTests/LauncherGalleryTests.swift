@@ -244,12 +244,6 @@ import S2ArmAppleAdapter
                 try await waitForUI { m.phoneSession?.kind == kind && !m.gamepad.controlTargets(in: window).contains { $0.id == "top.library" } }
             }) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
         }
-        // 少见的原因：照作业层原句，长句换行
-        var full = JobSession(kind: .installUpdate, gameID: nil, name: "S2Arm", phase: .finished(.failed)); full.failureCode = "device_not_visible"
-        full.message = "这台 Mac 看到手机插着，但设备服务还没列出它：解锁手机，在弹出的框里点「信任」；还不行就拔掉重插一次。"
-        full.suggestion = "用数据线把这台 iPhone 连到这台 Mac，解锁后在设备上点「信任」；打开开发者模式（设置 → 隐私与安全性 → 开发者模式，开了要重启）；等 Xcode 菜单「窗口 → 设备与模拟器」里出现这台，再点一次「推到 iPhone」。"
-        m.dynamicFailed = nil; m.phoneSession = full
-        try await show("R04-X05-long-reason", fixture, size: CGSize(width: 1440, height: 848)) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
         // 失败时那一页就开着：看着呢，不留黄点
         m.phoneSession = nil
         try await show("R01-X37-seen", fixture, size: CGSize(width: 1440, height: 848), act: { _ in
@@ -258,6 +252,20 @@ import S2ArmAppleAdapter
             try await waitForUI { m.dynamicFailed == nil }
             m.phoneSession = nil
         }) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
+    }
+
+    /// 手机作业没走成的页面：每种写好的原因都放得下；没写的照作业层原句，长句换行
+    func testPhoneFailureReasonsFitInEveryLanguage() async throws {
+        let fixture = try SettingsFixture(); defer { fixture.remove() }
+        let m = fixture.model
+        try await library(fixture, [Self.game("fixture", "示例冒险", [:])])
+        for code in PhoneJobPanel.failureSteps.keys.sorted() + ["other"] {
+            var failed = JobSession(kind: .installUpdate, gameID: nil, name: "S2Arm", phase: .finished(.failed)); failed.failureCode = code
+            failed.message = "这台 Mac 看到手机插着，但设备服务还没列出它：解锁手机，在弹出的框里点「信任」；还不行就拔掉重插一次。"
+            failed.suggestion = "用数据线把这台 iPhone 连到这台 Mac，解锁后在设备上点「信任」；打开开发者模式（设置 → 隐私与安全性 → 开发者模式，开了要重启）；等 Xcode 菜单「窗口 → 设备与模拟器」里出现这台，再点一次「推到 iPhone」。"
+            m.phoneSession = failed
+            try await show("R04-X05-" + code, fixture, size: CGSize(width: 1440, height: 848)) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
+        }
     }
 
     /// 右上能按 × 关的提示，点别处、按手柄 B 都要关得掉；点在提示上不收；自己冒出来的刚出现时不被顺手一点收掉
