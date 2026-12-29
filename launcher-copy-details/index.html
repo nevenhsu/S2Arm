@@ -1,0 +1,47 @@
+<!DOCTYPE html><html lang="zh-Hans"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>S2Arm Mac 启动器流程补齐对照</title><style>
+:root{color-scheme:dark}*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:64px}
+body{margin:0;background:radial-gradient(120% 60vh at 85% 0,#1b2c52,transparent) no-repeat,#0b101d;color:#f2f4f8;font:15px/1.6 -apple-system,"PingFang SC",sans-serif}
+header{padding:40px 32px 24px;max-width:1500px;margin:auto}
+h1{font-size:26px;margin:0 0 10px}
+header p{color:#aeb8cc;margin:6px 0;max-width:860px}
+.links{display:flex;flex-wrap:wrap;gap:12px;margin-top:14px}
+.links a{color:#fbe9cb;text-decoration:none;font-size:13px;padding:6px 14px;border-radius:99px;background:#ffffff12;border:1px solid #ffffff26}
+.links a:hover{background:#ffffff22}
+.links .muted{color:#aeb8cc;font-size:13px;padding:6px 12px;border-radius:99px;border:1px dashed #ffffff26}
+nav{position:sticky;top:0;z-index:2;background:#0b101dee;border-bottom:1px solid #ffffff1a;padding:0 32px;display:flex;gap:20px;overflow-x:auto;white-space:nowrap;-webkit-overflow-scrolling:touch}
+nav a{color:#aeb8cc;text-decoration:none;padding:12px 0;font-size:13px}nav a:hover{color:#fff}
+main{max-width:1500px;margin:auto;padding:0 32px 96px}
+section{padding-top:48px}
+h2{font-size:21px;margin:0;padding-bottom:12px;border-bottom:1px solid #ffffff26}
+h3{font-size:15px;margin:28px 0 12px;color:#e6ebf5}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}
+figure{margin:0;min-width:0}
+figcaption{font-size:13px;color:#aeb8cc;margin-bottom:8px}
+figure+figure figcaption{color:#fbe9cb}
+img{max-width:100%;height:auto;display:block;border-radius:8px;border:1px solid #ffffff1a}
+.pair a{display:block}
+.none{color:#aeb8cc;border:1px dashed #ffffff33;border-radius:8px;padding:28px 20px;margin:0;font-size:14px}
+.top{position:fixed;right:20px;bottom:20px;padding:10px 16px;border-radius:99px;background:#1c2740;border:1px solid #ffffff33;color:#fff;text-decoration:none;font-size:13px}
+dialog{max-width:96vw;max-height:94vh;padding:0;border:0;background:transparent;overflow:auto}
+dialog::backdrop{background:#050812e6}
+dialog img{max-width:94vw;max-height:90vh;width:auto;height:auto;border-radius:10px;cursor:zoom-in}
+dialog.full img{max-width:none;max-height:none;cursor:zoom-out}
+dialog .x{position:fixed;top:16px;right:20px;width:36px;height:36px;border-radius:99px;border:1px solid #ffffff33;background:#1c2740;color:#fff;font-size:16px;cursor:pointer}
+@media(max-width:760px){.pair{grid-template-columns:1fr;gap:14px}main,header,nav{padding-left:16px;padding-right:16px}header{padding-top:24px}h1{font-size:20px}h2{font-size:18px}section{padding-top:32px}.top{right:12px;bottom:calc(12px + env(safe-area-inset-bottom))}}
+</style>
+<header><h1>S2Arm Mac 启动器流程补齐对照</h1><p>改前是 main，改后是 <code>fix/launcher-copy-details</code>。两边用同一批示例数据、同一个场景拍摄，点图放大。两边都是屏幕实拍，看得到毛玻璃。</p></header><main><section><h2>签署管理：设置没问题时应用一直能按</h2><h3></h3><div class="pair"><figure><figcaption>改前</figcaption><a href="img/sign-before.webp"><img loading="lazy" src="img/sign-before.webp" alt="签署管理：设置没问题时应用一直能按 改前"></a></figure><figure><figcaption>改后</figcaption><a href="img/sign-after.webp"><img loading="lazy" src="img/sign-after.webp" alt="签署管理：设置没问题时应用一直能按 改后"></a></figure></div></section>
+<section><h2>签署管理：认得 LiveContainer 里的 S2Arm</h2><h3></h3><div class="pair"><figure><figcaption>改前</figcaption><p class="none">没有对应画面</p></figure><figure><figcaption>改后</figcaption><a href="img/sign-lc-after.webp"><img loading="lazy" src="img/sign-lc-after.webp" alt="签署管理：认得 LiveContainer 里的 S2Arm 改后"></a></figure></div></section>
+<section><h2>单只右 Joy-Con：提示标键上印的字</h2><h3></h3><div class="pair"><figure><figcaption>改前</figcaption><a href="img/pad-side-before.webp"><img loading="lazy" src="img/pad-side-before.webp" alt="单只右 Joy-Con：提示标键上印的字 改前"></a></figure><figure><figcaption>改后</figcaption><a href="img/pad-side-after.webp"><img loading="lazy" src="img/pad-side-after.webp" alt="单只右 Joy-Con：提示标键上印的字 改后"></a></figure></div></section>
+<section><h2>登录 Apple ID 时查到新版：设置不收起</h2><h3></h3><div class="pair"><figure><figcaption>改前</figcaption><p class="none">没有对应画面</p></figure><figure><figcaption>改后</figcaption><a href="img/login-update-after.webp"><img loading="lazy" src="img/login-update-after.webp" alt="登录 Apple ID 时查到新版：设置不收起 改后"></a></figure></div></section>
+<section><h2>存档页：说明写清楚，备份清单对齐</h2><h3></h3><div class="pair"><figure><figcaption>改前</figcaption><a href="img/save-many-before.webp"><img loading="lazy" src="img/save-many-before.webp" alt="存档页：说明写清楚，备份清单对齐 改前"></a></figure><figure><figcaption>改后</figcaption><a href="img/save-many-after.webp"><img loading="lazy" src="img/save-many-after.webp" alt="存档页：说明写清楚，备份清单对齐 改后"></a></figure></div></section>
+<section><h2>致谢名单：名字墙</h2><h3></h3><div class="pair"><figure><figcaption>改前</figcaption><a href="img/credits-before.webp"><img loading="lazy" src="img/credits-before.webp" alt="致谢名单：名字墙 改前"></a></figure><figure><figcaption>改后</figcaption><a href="img/credits-after.webp"><img loading="lazy" src="img/credits-after.webp" alt="致谢名单：名字墙 改后"></a></figure></div></section>
+</main>
+<a class="top" href="#">回到顶部</a>
+<dialog aria-label="放大图片"><button class="x" aria-label="关闭">✕</button><img alt=""></dialog>
+<script>
+const dlg=document.querySelector('dialog'),big=dlg.querySelector('img');
+document.querySelectorAll('.pair a').forEach(a=>a.onclick=e=>{if(e.metaKey||e.ctrlKey)return;e.preventDefault();const i=a.querySelector('img');big.src=a.href;big.alt=i.alt;dlg.classList.remove('full');dlg.showModal();document.body.style.overflow='hidden'});
+dlg.onclick=e=>{if(e.target===big)dlg.classList.toggle('full');else dlg.close()};
+dlg.onclose=()=>{document.body.style.overflow='';big.removeAttribute('src')};
+</script>
+</html>
