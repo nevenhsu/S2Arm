@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 S2Arm contributors
-// 致谢名单的头像墙。滚动时每 48 点换一排，这一格要赶上屏幕刷新：一排是一个视图、一张图，滚出去的那排挪到前面换张图接着用。
-//   提示、手指游标、点击、键盘和手柄的焦点整面墙共用一份，按位置算出是哪个头像
+// 致谢名单的名字墙。滚动时每 30 点换一排，这一格要赶上屏幕刷新：一排是一个视图、一张图，滚出去的那排挪到前面换张图接着用。
+//   提示、手指游标、点击、键盘和手柄的焦点整面墙共用一份，按位置算出是哪个名字
 import AppKit
 import SwiftUI
 import NXCore
@@ -17,7 +17,7 @@ struct CreditsRows: View {
     var body: some View { CreditsRowsHost(wheel: wheel, registry: registry, loc: loc, pointer: pointer, open: open).modifier(CreditsCursor(pointer: pointer)) }
 }
 
-/// 鼠标是不是正指着一个头像
+/// 鼠标是不是正指着一个名字
 @MainActor private final class CreditsPointer: ObservableObject { @Published var over = false }
 private struct CreditsCursor: ViewModifier {
     @ObservedObject var pointer: CreditsPointer
@@ -42,7 +42,7 @@ final class CreditsRowsView: NSView {
     var open: (CreditsPerson) -> Void = { _ in }
     private let wheel: CreditsWheel, loc: Localizer, point: (Bool) -> Void
     private weak var registry: (any PadControlRegistry)?
-    private let token = UUID(), faces: CreditsFaces, tip = LauncherTooltipAnchor()
+    private let token = UUID(), tip = LauncherTooltipAnchor()
     private var rows: [Int: CreditsRowStrip] = [:], spare: [CreditsRowStrip] = []   // 键是 wheel.identity：挪回中间那一轮时只搬位置，不重画
     private var titles: [Int: NSView] = [:], spareTitles: [String: [NSView]] = [:]
     private var laid: (span: Range<Int>, cycle: Int?, width: CGFloat)?
@@ -55,15 +55,13 @@ final class CreditsRowsView: NSView {
 
     init(wheel: CreditsWheel, registry: (any PadControlRegistry)?, loc: Localizer, point: @escaping (Bool) -> Void) {
         self.wheel = wheel; self.registry = registry; self.loc = loc; self.point = point
-        faces = CreditsFaces(wheel.rows.flatMap { row -> [CreditsPerson] in if case .people(let people) = row.content { people } else { [] } })
         super.init(frame: .zero)
-        tip.tracks = false; tip.placement = .above; addSubview(tip)
-        faces.arrived = { [weak self] in self?.rows.values.forEach { if $0.waiting { $0.stale() } } }
+        tip.tracks = false; tip.placement = .above; tip.leading = true; addSubview(tip)
         wheel.changed = { [weak self] in self?.arrange(); self?.follow() }
         registry?.registerGroup(token) { [weak self] in self?.controls ?? [] }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    func close() { wheel.changed = nil; faces.stop(); later?.cancel(); registry?.removeControl(token) }
+    func close() { wheel.changed = nil; later?.cancel(); registry?.removeControl(token) }
 
     override var isFlipped: Bool { true }
     override func layout() { super.layout(); arrange() }
@@ -91,47 +89,52 @@ final class CreditsRowsView: NSView {
             case .people(let people):
                 let row = rows[key] ?? spare.popLast() ?? makeRow()
                 rows[key] = row; row.isHidden = false
-                row.frame = CGRect(x: 0, y: y, width: bounds.width, height: ContributorAvatar.side)
+                row.frame = CGRect(x: 0, y: y, width: bounds.width, height: CreditsName.height)
                 if resized || row.people != people { row.people = people }
             }
         }
+        let left = controls.first { $0.id == focused }
         controls = spots.map { spot, person in
-            PadControl(id: person.id, view: self, area: rect(spot), ringRadius: ContributorAvatar.side / 2 + Self.ringOutset, ringOutset: Self.ringOutset) { [weak self] in self?.open(person) }
+            PadControl(id: person.id, view: self, area: rect(spot), ringRadius: CreditsName.radius, ringOutset: 0) { [weak self] in self?.open(person) }
         }
+        // 整轮都滚走、换到下一轮时，焦点停着的那个留到导航换到旁边的名字：先拿掉的话导航找不到它，焦点框会消失一整轮
+        if let left, !controls.contains(where: { $0.id == left.id }) { controls.append(left) }
         let reachable = Set(spots.map(\.0))
         spoken = spoken.filter { reachable.contains($0.key) }
         if let typed, !reachable.contains(typed) { self.typed = nil; drawRing() }
+        light()
     }
-    private static let ringOutset: CGFloat = 2
+    /// 鼠标指着的、导航或键盘停住的那一格亮起来
+    private func light() {
+        let chosen = typed ?? focused.flatMap { id in spots.first { $0.1.id == id }?.0 }
+        for index in wheel.span {
+            rows[wheel.identity(index)]?.lit = [hovered.map { ($0, true) }, chosen.map { ($0, false) }].compactMap { $0 }.filter { $0.0.row == index && ($0.1 || $0.0 != hovered) }.map { .init(column: $0.0.column, edge: $0.1) }
+        }
+    }
 
-    /// 导航和旁白走得到的头像：由上到下、由左到右。同一个人在别的一轮里的不算
+    /// 导航和旁白走得到的名字：由上到下、由左到右。同一个人在别的一轮里的不算
     private var spots: [(Spot, CreditsPerson)] {
         wheel.span.flatMap { index -> [(Spot, CreditsPerson)] in
             guard wheel.cycle.map({ $0 == index / wheel.rows.count }) ?? true, case .people(let people) = wheel.rows[index % wheel.rows.count].content else { return [] }
             return people.enumerated().map { (Spot(row: index, column: $0.offset), $0.element) }
         }
     }
-    fileprivate static func x(_ column: Int, _ width: CGFloat) -> CGFloat {
-        let step = (width - 2 * LauncherTheme.Space.page) / CGFloat(CreditsWheel.columns)
-        return ((LauncherTheme.Space.page + step * CGFloat(column) + (step - ContributorAvatar.side) / 2) * 2).rounded() / 2
+    /// 一格多宽：窗口窄到排不下四格时一起收窄
+    fileprivate static func cell(_ width: CGFloat) -> CGFloat {
+        let columns = CGFloat(CreditsWheel.columns), room = width - 2 * (LauncherTheme.Space.page - CreditsName.inset) - (columns - 1) * CreditsName.gap
+        return min(CreditsName.width, (room / columns).rounded(.down))
     }
+    fileprivate static func x(_ column: Int, _ width: CGFloat) -> CGFloat { LauncherTheme.Space.page - CreditsName.inset + (cell(width) + CreditsName.gap) * CGFloat(column) }
     private func rect(_ spot: Spot) -> CGRect {
-        CGRect(x: Self.x(spot.column, bounds.width), y: wheel.y(spot.row) + wheel.inset(spot.row), width: ContributorAvatar.side, height: ContributorAvatar.side)
+        CGRect(x: Self.x(spot.column, bounds.width), y: wheel.y(spot.row) + wheel.inset(spot.row), width: Self.cell(bounds.width), height: CreditsName.height)
     }
     private func person(_ spot: Spot) -> CreditsPerson? {
         if case .people(let people) = wheel.rows[spot.row % wheel.rows.count].content, people.indices.contains(spot.column) { people[spot.column] } else { nil }
     }
     private func spot(at point: CGPoint) -> Spot? {
-        for row in wheel.span where person(Spot(row: row, column: 0)) != nil {
-            let top = wheel.y(row) + wheel.inset(row)
-            guard point.y >= top, point.y < top + ContributorAvatar.side else { continue }
-            return (0 ..< CreditsWheel.columns).map { Spot(row: row, column: $0) }.first {
-                let area = rect($0); return person($0) != nil && hypot(point.x - area.midX, point.y - area.midY) <= area.width / 2
-            }
-        }
-        return nil
+        wheel.span.lazy.flatMap { row in (0 ..< CreditsWheel.columns).lazy.map { Spot(row: row, column: $0) } }.first { person($0) != nil && rect($0).contains(point) }
     }
-    private func makeRow() -> CreditsRowStrip { let row = CreditsRowStrip(faces: faces); addSubview(row, positioned: .below, relativeTo: tip); return row }
+    private func makeRow() -> CreditsRowStrip { let row = CreditsRowStrip(); addSubview(row, positioned: .below, relativeTo: tip); return row }
     private func makeTitle(_ key: String, _ count: Int) -> NSView {
         let title = NSHostingView(rootView: CreditsTitle(key: key, count: count).environmentObject(loc).environment(\.colorScheme, .dark))
         addSubview(title, positioned: .below, relativeTo: tip); return title
@@ -157,19 +160,20 @@ final class CreditsRowsView: NSView {
     private func hover(_ spot: Spot?, scrolling: Bool = false) {
         let person = scrolling ? nil : spot.flatMap(person)?.id
         guard spot != hovered || !scrolling && person != wheel.hovered else { return }
-        hovered = spot; wheel.hovered = person; point(spot != nil)
+        hovered = spot; wheel.hovered = person; point(spot != nil); light()
         if let spot, !scrolling { showTip(spot, after: 0) } else { hideTip() }
     }
     /// 名单动了，或导航换了位置
     private func follow() {
         if inside, let window { hover(spot(at: convert(window.mouseLocationOutsideOfEventStream, from: nil)), scrolling: true) }
         guard wheel.focused != focused else { return }
-        focused = wheel.focused
+        focused = wheel.focused; light()
         if let focused, let spot = spots.first(where: { $0.1.id == focused })?.0 { tip.shown = true; showTip(spot, after: LauncherTooltipPresenter.settle) } else { tip.shown = false; if hovered == nil { hideTip() } }
     }
+    /// 名字写得下就不用再说一遍
     private func showTip(_ spot: Spot, after delay: Double) {
         hideTip()
-        guard let name = person(spot)?.name else { return }
+        guard let name = person(spot)?.name, CreditsRowStrip.cuts(name, bounds.width) else { return }
         let show = DispatchWorkItem { [weak self] in guard let self else { return }; tip.text = name; tip.frame = rect(spot); tip.presenter?.show(for: tip) }
         later = show
         if delay == 0 { show.perform() } else { DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: show) }
@@ -201,11 +205,11 @@ final class CreditsRowsView: NSView {
         drawRing()
     }
     private func drawRing() {
-        ring?.removeFromSuperview(); ring = nil
+        ring?.removeFromSuperview(); ring = nil; light()
         guard let typed else { return }
         let reach = LauncherFocusRing.reach
-        let view = NSHostingView(rootView: LauncherFocusRing(radius: ContributorAvatar.side / 2 + Self.ringOutset).padding(reach))
-        view.frame = rect(typed).insetBy(dx: -Self.ringOutset - reach, dy: -Self.ringOutset - reach)
+        let view = NSHostingView(rootView: LauncherFocusRing(radius: CreditsName.radius).padding(reach))
+        view.frame = rect(typed).insetBy(dx: -reach, dy: -reach)
         addSubview(view); ring = view
     }
 
@@ -225,7 +229,7 @@ final class CreditsRowsView: NSView {
     }
 }
 
-/// 旁白念到的一个头像
+/// 旁白念到的一个名字
 private final class CreditsSpoken: NSAccessibilityElement {
     var area: () -> CGRect = { .zero }, press: () -> Void = {}
     override func accessibilityFrame() -> NSRect { area() }
@@ -244,61 +248,54 @@ private struct CreditsTitle: View {
     }
 }
 
-/// 一排头像，拼成一张图。用现成的图而不是 `draw`：自动滚动每格走不到一点，系统会因为没对齐像素每一格都叫 `draw` 重画
+/// 一排名字，画成一张图。用现成的图而不是 `draw`：自动滚动每格走不到一点，系统会因为没对齐像素每一格都叫 `draw` 重画
 private final class CreditsRowStrip: NSView {
+    /// 亮起来的那一格；`edge`：鼠标指着，描一圈边。选中的边由焦点框画
+    struct Lit: Equatable { let column: Int, edge: Bool }
     var people: [CreditsPerson] = [] { didSet { stale() } }
-    /// 有头像还没解好，解好了要重拼
-    private(set) var waiting = false
-    private let faces: CreditsFaces
+    var lit: [Lit] = [] { didSet { if lit != oldValue { stale() } } }
     private var strip: CGImage?
-    init(faces: CreditsFaces) { self.faces = faces; super.init(frame: .zero); wantsLayer = true; layerContentsRedrawPolicy = .onSetNeedsDisplay }
+    override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true; layerContentsRedrawPolicy = .onSetNeedsDisplay }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func isAccessibilityElement() -> Bool { false }
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() { if strip == nil { strip = compose() }; layer?.contentsScale = Self.scale; layer?.contents = strip }
     func stale() { strip = nil; needsDisplay = true }
+
     private static let scale: CGFloat = 2
+    private static let font = Typography.manropeFont(size: 13, weight: .regular) ?? CTFontCreateUIFontForLanguage(.system, 13, nil)!
+    private static let plain = NSColor(LauncherTheme.Colors.secondary).cgColor, bright = NSColor(LauncherTheme.Colors.text).cgColor
+    private static let fill = NSColor(LauncherTheme.Colors.hover).cgColor, rim = NSColor(LauncherTheme.Colors.borderStrong).cgColor
+    private static func line(_ text: String, _ color: CGColor) -> CTLine {
+        CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.init(kCTFontAttributeName as String): font, .init(kCTForegroundColorAttributeName as String): color]))
+    }
+    /// 一格里写得下多宽的字
+    private static func room(_ width: CGFloat) -> CGFloat { CreditsRowsView.cell(width) - 2 * CreditsName.inset }
+    private static func fits(_ line: CTLine, _ width: CGFloat) -> Bool { CTLineGetTypographicBounds(line, nil, nil, nil) <= Double(room(width)) }
+    /// 在这么宽的名单里，名字写不下、尾巴收成了省略号
+    static func cuts(_ name: String, _ width: CGFloat) -> Bool { !fits(line(name, plain), width) }
+
     private func compose() -> CGImage? {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB), let canvas = CGContext(data: nil, width: Int((bounds.width * Self.scale).rounded(.up)), height: Int(bounds.height * Self.scale), bitsPerComponent: 8, bytesPerRow: 0,
                                                                                        space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        waiting = false; canvas.scaleBy(x: Self.scale, y: Self.scale)
+        canvas.scaleBy(x: Self.scale, y: Self.scale)
+        let baseline = (bounds.height - CTFontGetAscent(Self.font) + CTFontGetDescent(Self.font)) / 2
         for (column, person) in people.enumerated() {
-            let area = CGRect(x: CreditsRowsView.x(column, bounds.width), y: 0, width: ContributorAvatar.side, height: ContributorAvatar.side)
-            if let face = faces[person.login] { canvas.draw(face, in: area) }
-            else { waiting = true; canvas.setFillColor(NSColor(LauncherTheme.Colors.control).cgColor); canvas.fillEllipse(in: area) }
+            let area = CGRect(x: CreditsRowsView.x(column, bounds.width), y: 0, width: CreditsRowsView.cell(bounds.width), height: bounds.height)
+            let light = lit.first { $0.column == column }, color = light == nil ? Self.plain : Self.bright
+            if let light {
+                canvas.addPath(CGPath(roundedRect: area, cornerWidth: CreditsName.radius, cornerHeight: CreditsName.radius, transform: nil)); canvas.setFillColor(Self.fill); canvas.fillPath()
+                if light.edge {
+                    canvas.addPath(CGPath(roundedRect: area.insetBy(dx: 0.5, dy: 0.5), cornerWidth: CreditsName.radius - 0.5, cornerHeight: CreditsName.radius - 0.5, transform: nil))
+                    canvas.setStrokeColor(Self.rim); canvas.setLineWidth(1); canvas.strokePath()
+                }
+            }
+            let full = Self.line(person.name, color)
+            let shown = Self.fits(full, bounds.width) ? full : CTLineCreateTruncatedLine(full, Double(Self.room(bounds.width)), .end, Self.line("…", color)) ?? full
+            canvas.textPosition = CGPoint(x: area.minX + CreditsName.inset, y: baseline)
+            CTLineDraw(shown, canvas)
         }
         return canvas.makeImage()
-    }
-}
-
-/// 名单上所有人的圆标（首字母），先画好。开头那几排当场画，打开时不会先看到空圆；其余分批画，中间让出主线程
-@MainActor final class CreditsFaces {
-    var arrived: (() -> Void)?
-    private var images: [String: CGImage] = [:]
-    private var work: Task<Void, Never>?
-    private static let first = 8 * CreditsWheel.columns, batch = 2 * CreditsWheel.columns
-
-    init(_ people: [CreditsPerson]) {
-        for person in people.prefix(Self.first) { images[person.login] = Self.letter(person) }
-        let rest = Array(people.dropFirst(Self.first))
-        work = Task { [weak self] in
-            for start in stride(from: 0, to: rest.count, by: Self.batch) {
-                guard let self, !Task.isCancelled else { return }
-                for person in rest[start ..< min(start + Self.batch, rest.count)] {
-                    images[person.login] = Self.letter(person)
-                    await Task.yield()
-                }
-                arrived?()
-            }
-        }
-    }
-    func stop() { work?.cancel() }
-    subscript(_ login: String) -> CGImage? { images[login] }
-
-    /// 首字母，画法同 `ContributorAvatar`
-    private static func letter(_ person: CreditsPerson) -> CGImage? {
-        let renderer = ImageRenderer(content: ContributorAvatar(login: person.login, name: person.name)); renderer.scale = 2
-        return renderer.cgImage
     }
 }

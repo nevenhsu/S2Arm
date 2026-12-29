@@ -610,16 +610,24 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         try await show("R40-card-last", fixture, act: { window in
             try await at("c6")(window)
             var seen: [String] = []
-            for _ in 0 ..< 12 {
+            for _ in 0 ..< 20 {
                 nav.handle(.down); try await Task.sleep(for: .milliseconds(80))
                 guard let id = nav.focusedID, id.hasPrefix(CreditsSheet.personPrefix) else { break }
                 seen.append(String(id.dropFirst(CreditsSheet.personPrefix.count)))
             }
-            XCTAssertEqual(seen, ["c19", "c29", "r3", "r16", "r29", "r39"])
+            XCTAssertEqual(seen, ["c10", "c14", "c18", "c22", "c26", "c29"] + (0 ..< 10).map { "r\($0 * 4 + 1)" })
             XCTAssertTrue(["credits.close", "credits.disclaimer"].contains(nav.focusedID ?? ""), nav.focusedID ?? "-")
-            try await at("author.LNPANDY")(window)
-            nav.handle(.up); XCTAssertEqual(nav.focusedID, CreditsSheet.personPrefix + "author.LNPANDY", "第一排再往上也停住")
+            for _ in 0 ..< 24 { nav.handle(.up); try await Task.sleep(for: .milliseconds(80)) }
+            XCTAssertTrue(nav.focusedID?.hasPrefix(CreditsSheet.personPrefix + "author.") == true, "第一排再往上也停住：\(nav.focusedID ?? "-")")
         }, sheet)
+        // 写不下的名字收成省略号，停住才跳全名；写得下的不跳
+        let long = "Someone With A Very Long Name", mixed = { AnyView(CreditsSheet(people: [Contributor(login: "long", name: long, pr: true)] + people, moves: false)) }
+        for (name, id, tips) in [("long", "long", 1), ("short", "c0", 0)] {
+            try await show("R40-card-tip-" + name, fixture, act: { window in
+                try await at(id)(window); try await Task.sleep(for: .milliseconds(400))
+                XCTAssertEqual(UIStage.shared.children(of: window).filter { $0.identifier?.rawValue == "launcher.tooltip" }.count, tips, name)
+            }, mixed)
+        }
         try await show("R40-card-real", fixture) { AnyView(CreditsSheet(moves: false)) }
         for person in CreditsSheet.sections(Contributor.all)[0].people where ["shenxianmq", "realskyrin"].contains(person.login) {
             try await show("R40-ask-" + person.login, fixture) { AnyView(CreditsLinkSheet(person: person)) }
@@ -657,19 +665,17 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         (0 ..< code).map { Contributor(login: "c\($0)", name: "Coder \($0)", pr: true) } + (0 ..< reports).map { Contributor(login: "r\($0)", name: "Reporter \($0)", pr: false) }
     }
 
-    /// 随包的名单：每个人都有名字、首字母圆标有字；仓库和 App 里都不带任何人的头像图片（12-28）
+    /// 随包的名单：每个人都有名字；仓库和 App 里都不带任何人的头像图片（12-28）
     func testBundledCreditsAreComplete() {
         let all = Contributor.all
         XCTAssertGreaterThan(all.filter(\.pr).count, 50); XCTAssertGreaterThan(all.filter { !$0.pr }.count, 300)
         XCTAssertTrue(all.allSatisfy { !$0.name.isEmpty })
-        XCTAssertTrue(all.allSatisfy { !ContributorAvatar.initial($0.name, login: $0.login).isEmpty })
-        XCTAssertEqual(ContributorAvatar.initial("", login: "nevenhsu"), "N")
         let branding = URL(fileURLWithPath: #filePath).appendingPathComponent("../../../../Branding").standardizedFileURL
         XCTAssertFalse(FileManager.default.fileExists(atPath: branding.appendingPathComponent("avatars").path))
         XCTAssertNil(Bundle.main.url(forResource: "avatars", withExtension: nil))
     }
 
-    /// 自动滚动：等 2 秒才走；滚轮一动马上让开、停手就接着走；自己换到一个头像停 2 秒，开着弹窗不动；走完一轮接回开头；每一格都很快，不拖慢操作
+    /// 自动滚动：等 2 秒才走；滚轮一动马上让开、停手就接着走；自己换到一个名字停 2 秒，开着弹窗不动；走完一轮接回开头；每一格都很快，不拖慢操作
     func testCreditsWheelNeverGetsInTheWay() throws {
         _ = NSApplication.shared
         let wheel = CreditsWheel(CreditsSheet.sections(Contributor.all))
@@ -703,8 +709,8 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         wheel.asking = true; let asked = clip.bounds.minY; run(10); XCTAssertEqual(clip.bounds.minY, asked, accuracy: 0.01)
         wheel.asking = false; run(0.5); XCTAssertGreaterThan(clip.bounds.minY, asked)
         for pick in [{ wheel.hovered = $0 }, { wheel.focused = $0 }] as [(String?) -> Void] {
-            pick(someone); let at = clip.bounds.minY; run(1.5); XCTAssertEqual(clip.bounds.minY, at, accuracy: 0.01, "换到一个头像先停一下")
-            run(1.5); XCTAssertGreaterThan(clip.bounds.minY, at, "停一下就接着走，不用离开头像")
+            pick(someone); let at = clip.bounds.minY; run(1.5); XCTAssertEqual(clip.bounds.minY, at, accuracy: 0.01, "换到一个名字先停一下")
+            run(1.5); XCTAssertGreaterThan(clip.bounds.minY, at, "停一下就接着走，不用离开名字")
             pick(nil); let left = clip.bounds.minY; run(0.5); XCTAssertGreaterThan(clip.bounds.minY, left)
         }
         // 走一整轮：一直待在中间那一轮，画面上一直有东西；量每一格连排版的耗时
@@ -722,7 +728,7 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         cost.sort()
         print("credits wheel ms: median \(cost[cost.count / 2] * 1000) p99 \(cost[cost.count * 99 / 100] * 1000) max \(cost.last! * 1000)")
         XCTAssertLessThan(cost[cost.count / 2], 0.004, "大多数格子几乎不花时间")
-        // 滚轮：每次 24 点，两次换一排。换排那几格也要赶得上 120 Hz（12-28：中位数看不出来，慢的都在换排）
+        // 滚轮：每次 24 点，差不多每次换一排。换排那几格也要赶得上 120 Hz（12-28：中位数看不出来，慢的都在换排）
         var turning: [Double] = [], plain: [Double] = []
         for step in 0 ..< 400 {
             let before = wheel.span, from = Self.spent()
@@ -737,7 +743,7 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         // 系统开了减少动态效果：不自己走
         wheel.moves = false; let still = clip.bounds.minY; run(10); XCTAssertEqual(clip.bounds.minY, still, accuracy: 0.01)
     }
-    /// 导航停在头像上，名单带着焦点走完一轮多：滚出画面就换到旁边的头像，不停下来、不跳到底栏；焦点框每一格都贴着头像
+    /// 导航停在名字上，名单带着焦点走完一轮多：滚出画面就换到旁边的名字，不停下来、不跳到底栏；焦点框每一格都贴着名字
     func testCreditsCarryTheFocusAlong() async throws {
         _ = NSApplication.shared
         for people in [Self.people(30, 40), Contributor.all] {
@@ -755,16 +761,18 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
             let first = CreditsSheet.personPrefix + "author.nevenhsu"
             try await waitForUI { nav.controlTargets(in: window).contains { $0.id == first } }
             nav.focus(first); try await waitForUI { wheel.focused == first }
-            var now = ProcessInfo.processInfo.systemUptime + 10, moved: CGFloat = 0, stuck = 0, seen: Set<String> = [], cost: [Double] = []
+            var now = ProcessInfo.processInfo.systemUptime + 10, moved: CGFloat = 0, stuck = 0, lost = 0, seen: Set<String> = [], cost: [Double] = []
             wheel.tick(now)
             while moved < wheel.period * 1.2 {
                 now += 0.1; let before = clip.bounds.minY, from = Self.spent()
                 wheel.tick(now); let step = clip.bounds.minY - before
                 cost.append(Self.spent() - from); try await Task.sleep(for: .milliseconds(1))   // 焦点在下一轮主队列才换
-                moved += step < -wheel.period / 2 ? step + wheel.period : step; stuck = step == 0 ? stuck + 1 : 0
+                moved += step - (step / wheel.period).rounded() * wheel.period; stuck = step == 0 ? stuck + 1 : 0
                 guard stuck < 5 else { XCTFail("停住了 \(nav.focusedID ?? "-")"); break }
                 let id = try XCTUnwrap(nav.focusedID); seen.insert(id)
                 guard id.hasPrefix(CreditsSheet.personPrefix) else { XCTFail("焦点跑到 \(id)"); break }
+                lost = nav.isFullyVisible(id) ? 0 : lost + 1
+                guard lost < 5 else { XCTFail("焦点留在滚走的名字上 \(id)"); break }
                 if let ring = nav.focusRingFrame(in: window), let target = nav.controlTargets(in: window).first(where: { $0.id == id }), nav.isFullyVisible(id) {
                     XCTAssertEqual(ring.midY, target.ringFrame.midY, accuracy: 1.5)
                 }
@@ -777,7 +785,7 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
             now += 1; wheel.tick(now); XCTAssertEqual(clip.bounds.minY, at, accuracy: 0.01)
         }
     }
-    /// 头像墙：点、滑过、旁白都按位置认得出是谁；空的地方不算
+    /// 名字墙：点、滑过、旁白都按位置认得出是谁；空的地方不算
     func testCreditsWallKnowsWhoIsWhere() throws {
         _ = NSApplication.shared
         let wheel = CreditsWheel(CreditsSheet.sections(Self.people(30, 40))); wheel.moves = false
@@ -791,7 +799,7 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         XCTAssertEqual(spoken.count, 74); XCTAssertEqual(spoken[4].accessibilityLabel(), "Coder 0")
         func mouse(_ type: NSEvent.EventType, _ at: CGPoint) throws -> NSEvent { try XCTUnwrap(NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)) }
         for (index, login) in [(4, "c0"), (17, "c13"), (34, "r0")] {
-            let area = window.convertFromScreen(spoken[index].accessibilityFrame()), middle = CGPoint(x: area.midX, y: area.midY), gap = CGPoint(x: area.maxX + 4, y: area.midY)
+            let area = window.convertFromScreen(spoken[index].accessibilityFrame()), middle = CGPoint(x: area.midX, y: area.midY), gap = CGPoint(x: area.maxX + 2, y: area.midY)
             wall.mouseMoved(with: try mouse(.mouseMoved, middle)); XCTAssertEqual(wheel.hovered, CreditsSheet.personPrefix + login)
             wall.mouseDown(with: try mouse(.leftMouseDown, middle)); wall.mouseUp(with: try mouse(.leftMouseUp, gap)); XCTAssertEqual(opened, [], "按住移开再放手不算")
             wall.mouseDown(with: try mouse(.leftMouseDown, middle)); wall.mouseUp(with: try mouse(.leftMouseUp, middle)); XCTAssertEqual(opened, [login])

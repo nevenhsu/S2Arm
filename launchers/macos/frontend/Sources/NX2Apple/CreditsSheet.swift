@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 S2Arm contributors
-// 致谢卡：顶栏「致谢名单」打开。三段头像：界面作者四位、开过 PR 的、只提过 Issue 的（段内按首次贡献时间），自己慢慢往上滚（CreditsWheel）。
-//   名单和头像都随包带（tools/thanks_list.py 发版前更新），不连 GitHub
+// 致谢卡：顶栏「致谢名单」打开。三段名字：界面作者四位、开过 PR 的、只提过 Issue 的（段内按首次贡献时间），自己慢慢往上滚（CreditsWheel）。
+//   名单随包带（tools/thanks_list.py 发版前更新），不连 GitHub
 import SwiftUI
 import NXCore
 import NXModel
@@ -37,7 +37,7 @@ struct CreditsSheet: View {
     private let moves: Bool
 
     static let personPrefix = "credits.person."
-    /// 界面作者：名字（nil = 用名单上的显示名）、头像用哪个账号的、点了去哪
+    /// 界面作者：名字（nil = 用名单上的显示名）、账号、点了去哪
     private static let authors: [(name: String?, login: String, link: String)] = [
         ("NX2Apple", "LNPANDY", "https://github.com/LNPANDY/NX2Apple"), ("SkyRiN", "realskyrin", "https://x.com/skyrin1008"),
         (nil, "shenxianmq", "https://github.com/shenxianmq"), (nil, "nevenhsu", "https://github.com/nevenhsu")]
@@ -91,7 +91,7 @@ struct CreditsSheet: View {
     }
 }
 
-/// 点头像：看是谁、复制主页链接
+/// 点名字：看是谁、复制主页链接
 struct CreditsLinkSheet: View {
     @EnvironmentObject var loc: Localizer
     @Environment(\.dismiss) private var dismiss
@@ -100,13 +100,11 @@ struct CreditsLinkSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             LauncherSheetHeading(loc.t(person.link.hasPrefix("https://x.com/") ? "credits.ask.x" : "credits.ask.github")).launcherSheetHeader()
-            HStack(spacing: LauncherTheme.Space.medium) {
-                ContributorAvatar(login: person.login, name: person.name)
-                VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
-                    Text(verbatim: person.name).font(LauncherTheme.TypeStyle.detailStrong).lineLimit(1).truncationMode(.tail)
-                    Text(verbatim: person.link.replacingOccurrences(of: "https://", with: "")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary).lineLimit(1).truncationMode(.middle)
-                }
+            VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
+                Text(verbatim: person.name).font(LauncherTheme.TypeStyle.section).lineLimit(1).truncationMode(.tail)
+                Text(verbatim: person.link.replacingOccurrences(of: "https://", with: "")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary).lineLimit(1).truncationMode(.middle)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .launcherSheetBody()
             LauncherSheetFooter {
                 Spacer(minLength: 0)

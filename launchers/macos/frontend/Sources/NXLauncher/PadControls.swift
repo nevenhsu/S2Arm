@@ -9,7 +9,7 @@ import SwiftUI
     var presentation: PadPresentation { get }
     func register(_ control: PadControl)
     func removeControl(_ token: UUID)
-    /// 一个视图里的一整批控件（致谢名单的头像墙）：不逐个登记，要用时现问。用 `removeControl` 收回
+    /// 一个视图里的一整批控件（致谢名单的名字墙）：不逐个登记，要用时现问。用 `removeControl` 收回
     func registerGroup(_ token: UUID, _ controls: @escaping () -> [PadControl])
 }
 package struct PadControl {
