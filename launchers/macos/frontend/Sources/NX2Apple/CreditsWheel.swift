@@ -15,9 +15,9 @@ struct CreditsRow: Equatable {
     func holds(_ id: String) -> Bool { if case .people(let people) = content { return people.contains { $0.id == id } } else { return false } }
 }
 
-/// 名单上的一个人：名字、账号、点了去哪；`id` 是导航用的编号
+/// 名单上的一个人；`id` 是导航用的编号
 struct CreditsPerson: Equatable, Identifiable {
-    let id: String, name: String, login: String, link: String
+    let id: String, name: String
 }
 
 /// 量好每一排的位置，管自动滚动：什么时候走、走多快、走到底怎么接回来
@@ -39,8 +39,8 @@ struct CreditsPerson: Equatable, Identifiable {
     let edge = CreditsEdge()
 
     var moves = true
-    /// `typing`：键盘的焦点停在某个名字上
-    var asking = false, typing = false
+    /// `covered`：上面开着弹窗；`typing`：键盘的焦点停在某个名字上
+    var covered = false, typing = false
     /// 鼠标自己移到谁身上：停一下再走。滚动带到指针下面的不算
     var hovered: String? { didSet { if hovered != nil, hovered != oldValue { pause() } } }
     /// 滚动了，或摆出来的那几排、能走到的那一轮变了：名字墙照着重摆
@@ -55,7 +55,7 @@ struct CreditsPerson: Equatable, Identifiable {
             changed?()
         }
     }
-    private var held: Bool { asking || typing }
+    private var held: Bool { covered || typing }
     /// 一轮比画面长不了多少：同一个人会同时出现两次
     private var short: Bool { period <= 2000 }
 
@@ -202,13 +202,12 @@ struct CreditsWall: View {
     @EnvironmentObject var loc: Localizer
     @Environment(\.padControls) private var padControls
     let wheel: CreditsWheel
-    let open: (CreditsPerson) -> Void
     /// 上下缘淡出的那一段
     static let fade: CGFloat = 40
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            CreditsRows(wheel: wheel, registry: padControls, loc: loc, open: open)
+            CreditsRows(wheel: wheel, registry: padControls, loc: loc)
                 .frame(maxWidth: .infinity).frame(height: wheel.height)
                 .background(CreditsWheelDriver(wheel: wheel))
         }
