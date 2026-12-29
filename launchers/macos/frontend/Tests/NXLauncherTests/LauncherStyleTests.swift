@@ -73,6 +73,8 @@ final class LauncherStyleTests: XCTestCase {
              "悬停流光由共用按钮样式或 launcherRow / launcherTile / launcherControlHover 提供，不在业务页零散手写"),
             (#"\.controllerButtonStyle\(\.launcherSteady\)\.controllerRingRadius\("#, ["SGradeCard.swift"],
              "改用 .controllerButtonStyle(.launcherRow) 或 .controllerButtonStyle(.launcherTile)，圆角内置于样式"),
+            (#"\bLauncherTabUnderline\("#, [],
+             "分页标签一律用 LauncherTabs，不手写 LauncherTabUnderline（否则焦点框会包住下划线）"),
         ]
         for (pattern, except, advice) in rules {
             let raw = try NSRegularExpression(pattern: pattern)

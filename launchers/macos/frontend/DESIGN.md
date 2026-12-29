@@ -55,6 +55,7 @@
 | 整列可点 + 右侧动作区 | `LauncherActionRow` | `Focus.rowRadius` (8) + 自动 `launcherRowRingBox` | 自动量右侧按钮宽，悬停底和焦点框都包住整列（含右侧按钮） |
 | 清单列 + 行尾 24×24 图标钮 | `LauncherRowBox` + `LauncherRowIconStyle` | 列 `rowRadius` (8)；图标钮 `Radius.small` (6)、outset 2、支持 `tint` | 图标钮内置手柄焦点监听，不再手写 `LauncherFocusWatch`；危险钮传 `LauncherPalette.danger` |
 | 顶栏 / 标题胶囊文字钮 | `.controllerButtonStyle(.launcherPillText)` | 胶囊（高 26 / 2） / outset 0 | 平时纯文字，悬停或手柄焦点自动亮出胶囊底 |
+| 分页标签（含首页分组） | `LauncherTabs`（窄窗传 `compact: true`） | `Focus.plainRadius` (8)，框只圈字、收在下划线上面 | 全站禁止手写 `LauncherTabUnderline`，悬停底和焦点框共用同一块圆角底 |
 | 圆形小图标钮（ⓘ / ? / 清除） | `.controllerButtonStyle(.launcherInfoGlyph)` / `.launcherGlyph` | 正圆 `.infinity`；信息钮 outset `-2`，一般圆钮 `0` | 框收紧在图标外圈，不贴旁字 |
 | 会缩放／展开收合的容器（封面卡、可展开搜索胶囊） | 在动画容器自身的 `.clipShape` 之外自绘 `LauncherFocusRing`（`LauncherPadNavigation.draw` 跳过外层浮框） | 与容器同圆角 | 焦点框随容器动画同步变形，避免外层浮框卡在旧位置、动画结束后再瞬移 |
 
