@@ -9945,6 +9945,12 @@ static void rtdup_note(int i, uint32_t mi, uint32_t mj) {
 }
 static id<MTLDepthStencilState> clr_dss(int dw, unsigned sm);
 static int g_udc_precise;   // the next encode is accounted for already (see udc_encode)
+// A 4-bit RGBA channel mask (R=1, G=2, B=4, A=8) as Metal's write mask. RGB9E5Float shares one exponent between its channels: Metal's validation aborts on any partial mask of it
+//   (RGB without alpha included; only All or None is allowed), so any colour channel widens to All (upstream reference implementation (MIT) 9404c516c)
+static inline MTLColorWriteMask mtl_color_write_mask(MTLPixelFormat pf, uint32_t m) {
+    if (pf == MTLPixelFormatRGB9E5Float) return (m & 7) ? MTLColorWriteMaskAll : MTLColorWriteMaskNone;
+    return (MTLColorWriteMask)((m & 1 ? MTLColorWriteMaskRed : 0) | (m & 2 ? MTLColorWriteMaskGreen : 0) | (m & 4 ? MTLColorWriteMaskBlue : 0) | (m & 8 ? MTLColorWriteMaskAlpha : 0));
+}
 // 并回管线：全屏三角形，片元按像素读影子（同尺寸，texture.read），颜色写掩码 = 槽 i 写过的通道，不混合。按（像素格式、掩码）缓存
 static const char k_rtdup_msl[] = "#include <metal_stdlib>\nusing namespace metal;\n"
     "vertex float4 rd_vs(uint i [[vertex_id]]) { return float4(float2(float((i << 1) & 2), float(i & 2)) * 2.0 - 1.0, 0.0, 1.0); }\n"
@@ -9959,7 +9965,7 @@ static id<MTLRenderPipelineState> rtdup_pso(MTLPixelFormat pf, uint32_t mask) {
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
     d.vertexFunction = [lib newFunctionWithName:@"rd_vs"]; d.fragmentFunction = [lib newFunctionWithName:@"rd_fs"];
     d.colorAttachments[0].pixelFormat = pf;
-    d.colorAttachments[0].writeMask = (mask & 1 ? MTLColorWriteMaskRed : 0) | (mask & 2 ? MTLColorWriteMaskGreen : 0) | (mask & 4 ? MTLColorWriteMaskBlue : 0) | (mask & 8 ? MTLColorWriteMaskAlpha : 0);
+    d.colorAttachments[0].writeMask = mtl_color_write_mask(pf, mask);
     ps = [g_dev newRenderPipelineStateWithDescriptor:d error:&e];
     if (!ps) { MLOG("【红】 duplicate color slot merge: cannot create the pipeline (Metal format %lu mask %#x): %s", (unsigned long)pf, mask, e.localizedDescription.UTF8String); return nil; }
     if (!cache) cache = [NSMutableDictionary dictionary];
@@ -15135,7 +15141,7 @@ static MTLRenderPipelineDescriptor *pso_desc(const pso_key *k, NvShader *vs, NvS
         // while targets 1 (normals) and 3 (pre-lighting) have SRC_ALPHA blending and all channels enabled
         int unwritten = fs && fs->rf.color_known && !fsfn && l != 0xff && !(fs->rf.color_mask >> l & 1);
         if (unwritten) m = 0;
-        c.writeMask = (m & 1 ? MTLColorWriteMaskRed : 0) | (m & 2 ? MTLColorWriteMaskGreen : 0) | (m & 4 ? MTLColorWriteMaskBlue : 0) | (m & 8 ? MTLColorWriteMaskAlpha : 0);
+        c.writeMask = mtl_color_write_mask(c.pixelFormat, m);
         // Integer targets never blend: Maxwell ignores the blend state for them, Metal aborts on a pipeline that enables it (Xenoblade 3 G-buffer: RG32Uint / R32Uint with blending on)
         if (l != 0xff && k->blend_en >> l & 1 && !unwritten && !pf_int_kind(c.pixelFormat) && !(pb >> l & 1)) {   // #674: pb targets blend in the fragment shader
             c.blendingEnabled = YES;
@@ -26153,7 +26159,7 @@ static id<MTLRenderPipelineState> clr_pso(const clr_key *k) {
         if (!d.fragmentFunction) { MLOG("【红】 clear-triangle function unavailable: %s", name.UTF8String); return nil; }
     }
     for (int i = 0; i < 8; i++) if (k->cfmt[i]) { d.colorAttachments[i].pixelFormat = (MTLPixelFormat)k->cfmt[i]; d.colorAttachments[i].writeMask = MTLColorWriteMaskNone; }   // the other attachments stay as they are
-    if (k->slot >= 0) d.colorAttachments[k->slot].writeMask = (MTLColorWriteMask)((k->mask & 1 ? MTLColorWriteMaskRed : 0) | (k->mask & 2 ? MTLColorWriteMaskGreen : 0) | (k->mask & 4 ? MTLColorWriteMaskBlue : 0) | (k->mask & 8 ? MTLColorWriteMaskAlpha : 0));
+    if (k->slot >= 0) d.colorAttachments[k->slot].writeMask = mtl_color_write_mask((MTLPixelFormat)k->cfmt[k->slot], (uint32_t)k->mask);
     if (k->dim) {
         MTLRenderPipelineColorAttachmentDescriptor *ca=d.colorAttachments[0];
         ca.blendingEnabled=YES;
