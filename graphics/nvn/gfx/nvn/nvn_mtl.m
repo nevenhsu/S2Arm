@@ -2790,6 +2790,7 @@ static id<MTL4ComputeCommandEncoder> blit(void) {
 }
 
 void mtl_sub_copy(uint64_t src, uint64_t dst, uint64_t n) {
+    if (!n) return;
     pend_add(dst, n, 2); g_mdx_epoch++; g_binst_epoch++;
     void *sb, *db; uint64_t so, dof;
     if (!nvn_be_addr(src, n, &sb, &so) || !nvn_be_addr(dst, n, &db, &dof))
@@ -24229,6 +24230,12 @@ static int wide_draw(id en, NvProg *pr, int prim, const p_draw *dw, const p_draw
 static void wd_preblit_draw(id en, id<MTLTexture> sm);
 static void draw(const p_draw *dw, const p_draw_idx *di) {
     memset(g_ind_drv0, 0, sizeof g_ind_drv0); g_ind_binst_ent = NULL;
+    // An empty direct draw invokes no shader and changes no resources; indirect / transform-feedback counts belong to the GPU.
+    // Skipping early prevents 0-byte index lookups from triggering whole-pool promotion or opening unnecessary passes.
+    if (!g_geo_program && ((dw && !dw->ind && !dw->mdi_cnt && !dw->tfc && dw->count <= 0) || (di && !di->ind && !di->mdi_cnt && di->count <= 0))) {
+        PD("Z %llu draw skipped (before the pass begins): empty direct draw (count=%d)", g_stat_pass + !g_enc, dw ? dw->count : di->count);
+        return;
+    }
     // 多边形（9）与四边形条带（8）：Metal 没有这两种图元，按顶点顺序换成等价的三角扇（6）/ 三角条带（5）再画（同 OpenGL 的定义：凸多边形 = 以首顶点为轴的扇，
     //   四边形条带 v0 v1 v3 v2、v2 v3 v5 v4 … = 同序三角条带）。原先走到「primitive type 9 not implemented」整笔跳过（诊断 2 款）
     { int prim = dw ? dw->prim : di ? di->prim : -1;
