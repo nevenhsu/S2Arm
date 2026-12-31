@@ -138,6 +138,20 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             public Operation RawGroupHead { get; set; }
             public BasicBlock RawGroupBlock { get; set; }
 
+            // S2Arm: the raw vector loads of the block being visited: first word → word count (FindRawVectorLoads), and the private words the first word's helper leaves the later ones in
+            public Dictionary<Operation, int> RawVectorLoads { get; } = [];
+            public int[] RawVectorWords { get; set; }
+            public Dictionary<int, int> RawVectorFunctions { get; } = [];
+
+            public int AddRawVectorLoad(int words, Function function)
+            {
+                int functionId = _hfm.AddFunction(function);
+
+                RawVectorFunctions.Add(words, functionId);
+
+                return functionId;
+            }
+
             private readonly Dictionary<(Instruction, StorageKind), int> _rawPieces = [];
 
             public int AddRawLookup(Function function)
@@ -303,6 +317,8 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 
             foreach (BasicBlock block in blocks)
             {
+                FindRawVectorLoads(gtsContext, resourceManager, block);
+
                 Dictionary<Operation, CxRead> reads = null;
                 for (LinkedListNode<INode> node = block.Operations.First; node != null; node = node.Next)
                 {
@@ -317,6 +333,13 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                         // stores in the rest of this block are replaced by helper calls.
                         reads ??= CollectCx(node);
                         EmitCx(gtsContext, resourceManager, gpuAccessor, block, node, operation, reads[operation]);
+                    }
+                    else if (IsRawVectorWord(gtsContext, resourceManager, operation, out int vectorWord))
+                    {
+                        // The first word's helper has read it
+                        Operand loaded = Local();
+                        node.List.AddBefore(node, new Operation(Instruction.Load, StorageKind.LocalMemory, loaded, Const(gtsContext.RawVectorWords[vectorWord - 1])));
+                        operation.TurnIntoCopy(loaded);
                     }
                     else if (IsGlobalMemory(operation.StorageKind))
                     {
@@ -377,6 +400,64 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                     }
                 }
             }
+        }
+
+        // S2Arm: the vector loads of the block whose later words follow the first one with no other global memory access or call in between: the first word's helper reads them all
+        private static void FindRawVectorLoads(GtsContext gtsContext, ResourceManager resourceManager, BasicBlock block)
+        {
+            gtsContext.RawVectorLoads.Clear();
+
+            if (resourceManager.RawVectorHeads.Count == 0)
+            {
+                return;
+            }
+
+            Operation head = null;
+
+            foreach (INode node in block.Operations)
+            {
+                if (node is not Operation operation)
+                {
+                    continue;
+                }
+
+                if (operation.Inst == Instruction.Call)
+                {
+                    head = null;
+                }
+                else if (IsGlobalMemory(operation.StorageKind))
+                {
+                    bool load = operation.Inst == Instruction.Load && operation.StorageKind == StorageKind.GlobalMemory;
+
+                    if (load && head != null && resourceManager.RawVectorHeads.TryGetValue(operation, out (Operation Head, int Word) piece) && piece.Head == head)
+                    {
+                        gtsContext.RawVectorLoads[head] = piece.Word + 1;
+                    }
+                    else
+                    {
+                        head = load ? operation : null;
+                    }
+                }
+            }
+        }
+
+        // A later word that the helper of its first word, the last raw access, has read
+        private static bool IsRawVectorWord(GtsContext gtsContext, ResourceManager resourceManager, Operation operation, out int word)
+        {
+            word = 0;
+
+            if (operation.Inst != Instruction.Load ||
+                operation.StorageKind != StorageKind.GlobalMemory ||
+                !resourceManager.RawVectorHeads.TryGetValue(operation, out (Operation Head, int Word) piece) ||
+                piece.Head != gtsContext.RawGroupHead ||
+                !gtsContext.RawVectorLoads.TryGetValue(piece.Head, out int words))
+            {
+                return false;
+            }
+
+            word = piece.Word;
+
+            return word < words;
         }
 
         private static bool IsGlobalMemory(StorageKind storageKind)
@@ -929,12 +1010,15 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             // A later word of a vector access right after the access's earlier words (the same block, no other raw access in between): the cache holds the entry its first word chose,
             // or says that word was skipped. A naturally aligned vector fits in one 16-byte block.
             // Both gmem_map and gm_plan keep entry boundaries aligned to at least 16 bytes.
-            bool piece = resourceManager.RawVectorHeads.TryGetValue(operation, out Operation head) && gtsContext.RawGroupBlock == block && gtsContext.RawGroupHead == head;
+            bool piece = resourceManager.RawVectorHeads.TryGetValue(operation, out (Operation Head, int Word) vector) && gtsContext.RawGroupBlock == block && gtsContext.RawGroupHead == vector.Head;
+            int words = !piece && gtsContext.RawVectorLoads.TryGetValue(operation, out int vectorWords) ? vectorWords : 1;
 
             gtsContext.RawGroupBlock = block;
-            gtsContext.RawGroupHead = piece ? head : operation;
+            gtsContext.RawGroupHead = piece ? vector.Head : operation;
 
-            if (piece ? gtsContext.TryGetRawPieceId(operation, out functionId) : gtsContext.TryGetFunctionId(operation, isMultiTarget: true, [], out functionId))
+            if (words > 1 ? gtsContext.RawVectorFunctions.TryGetValue(words, out functionId) :
+                piece ? gtsContext.TryGetRawPieceId(operation, out functionId) :
+                gtsContext.TryGetFunctionId(operation, isMultiTarget: true, [], out functionId))
             {
                 return true;
             }
@@ -978,6 +1062,11 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 
             int lookupId = GetRawLookup(gtsContext, resourceManager, mapBinding);
             int[] cache = gtsContext.RawCache;
+
+            if (words > 1 && gtsContext.RawVectorWords == null)
+            {
+                gtsContext.RawVectorWords = [resourceManager.AddRawLastEntryMemory(), resourceManager.AddRawLastEntryMemory(), resourceManager.AddRawLastEntryMemory()];
+            }
 
             EmitterContext context = new();
 
@@ -1035,6 +1124,12 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             {
                 resultValue = context.Load(StorageKind.GlobalMemory, hostLow, hostHigh);
 
+                // A vector access is naturally aligned: its later words carry nothing into the high word
+                for (int word = 1; word < words; word++)
+                {
+                    context.Store(StorageKind.LocalMemory, gtsContext.RawVectorWords[word - 1], context.Load(StorageKind.GlobalMemory, context.IAdd(hostLow, Const(word * 4)), hostHigh));
+                }
+
                 if (isSmall)
                 {
                     Operand bitOffset = HelperFunctionManager.GetBitOffset(context, addrLow);
@@ -1091,6 +1186,11 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 
             context.MarkLabel(lblSkip);
 
+            for (int word = 1; word < words; word++)
+            {
+                context.Store(StorageKind.LocalMemory, gtsContext.RawVectorWords[word - 1], Const(0));
+            }
+
             bool returnsValue = operation.Dest != null;
 
             if (returnsValue)
@@ -1104,12 +1204,14 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 
             Function function = new(
                 ControlFlowGraph.Create(context.GetOperations()).Blocks,
-                GetFunctionName(operation, isMultiTarget: true, []) + (piece ? "RawPiece" : "Raw"),
+                GetFunctionName(operation, isMultiTarget: true, []) + (words > 1 ? $"Raw{words}" : piece ? "RawPiece" : "Raw"),
                 returnsValue,
                 inArgumentsCount,
                 0);
 
-            functionId = piece ? gtsContext.AddRawPiece(operation, function) : gtsContext.AddFunction(operation, isMultiTarget: true, [], function);
+            functionId = words > 1 ? gtsContext.AddRawVectorLoad(words, function) :
+                piece ? gtsContext.AddRawPiece(operation, function) :
+                gtsContext.AddFunction(operation, isMultiTarget: true, [], function);
 
             return true;
         }
