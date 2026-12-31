@@ -3421,9 +3421,13 @@ static uint64_t gpu_ticks(void) { uint64_t g = guest_ns(); if (!g) { struct time
 // so a game that waits for the fence reads one submission's reports together; a segment whose feedback has not arrived by then takes the last segment's times
 #define SEG_CLK_N 1024
 struct seg_clk { _Atomic int refs; _Atomic uint64_t t[SEG_CLK_N][2]; uint32_t nb, ncm; uint16_t b[SEG_CLK_N + 1], cm[SEG_CLK_N]; };   // per submission (g_sclk, allocated at its first cut or report): guest ns of each cut segment's GPU start / end (0 = no feedback yet); b: with ts_on, the timestamp heap slots of the segment boundaries, segment k from b[k] to b[k + 1]; cm: the segments that ended a command buffer sub_cut committed, in order (seg_idle_before)
-// 0 one time for the whole submission, 1 segment times without the GPU's idle gaps between command buffers (seg_idle_before), 2 segment times with the gaps kept (DM_NVN_GPU_TS=segment_gaps, for A/B runs), 3 one monotonic time per game frame (gpu_timestamps frame)
-static int ts_mode(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_NVN_GPU_TS"); v = e && *e ? (!strcmp(e, "segment") ? 1 : !strcmp(e, "segment_gaps") ? 2 : 0) : DM_GAME_GPU_TS_SEGMENT ? 1 : 0;
-    MLOG("counter timestamps: %s (profile key gpu_timestamps; DM_NVN_GPU_TS=segment / segment_gaps / submission)", v == 1 ? "GPU start / end time of their segment, without the GPU's idle time between command buffers" : v == 2 ? "GPU start / end time of their segment, the GPU's idle time between command buffers included" : "one time for the whole submission"); } return v; }
+// 0 one time for the whole submission, 1 segment times without the GPU's idle gaps between command buffers (seg_idle_before), 2 segment times with the gaps kept (DM_NVN_GPU_TS=segment_gaps, for A/B runs), 3 segment times without the gaps inside a submission, the GPU's waits before submissions kept (DM_NVN_GPU_TS=segment_submit_gaps, sub_place)
+static int ts_mode(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("DM_NVN_GPU_TS"); v = e && *e ? (!strcmp(e, "segment") ? 1 : !strcmp(e, "segment_gaps") ? 2 : !strcmp(e, "segment_submit_gaps") ? 3 : 0) : DM_GAME_GPU_TS_SEGMENT ? 1 : 0;
+        MLOG("counter timestamps: %s (profile key gpu_timestamps; DM_NVN_GPU_TS=segment / segment_submit_gaps / segment_gaps / submission)", v == 1 ? "GPU start / end time of their segment, without the GPU's idle time the host's translation caused (between command buffers and between submissions)" : v == 3 ? "GPU start / end time of their segment, without the GPU's idle time between command buffers" : v == 2 ? "GPU start / end time of their segment, the GPU's idle time between command buffers included" : "one time for the whole submission"); }
+    return v;
+}
 static int seg_ts(void) { return ts_mode() > 0; }
 static void seg_clk_put(seg_clk *c) { if (c && atomic_fetch_sub(&c->refs, 1) == 1) free(c); }
 static uint64_t gpu_s_guest_ns(double s) {   // a feedback GPU time (seconds on the mach absolute time base) on the guest clock; 0 when unknown
@@ -3447,7 +3451,34 @@ static uint64_t seg_idle_before(seg_clk *sc, uint64_t ns, uint64_t c0) {
     }
     return idle;
 }
-static uint64_t rep_ticks(const post_op *o, seg_clk *sc, uint32_t last, uint64_t c0, uint64_t c1) {   // the time a counter report records (19.2 MHz); c0 / c1: the last segment's GPU start / end on the guest clock
+// The GPU's wait before a submission (upstream reference implementation (MIT) c4aa24c57). A Switch GPU starts a submission as soon as the one before it ends, or once it is ready if that is
+//   later; here it also waits while the host translates a submission the game had handed over long before. A game that steers its render size by the span between its frame-start and
+//   frame-end reports read that wait as GPU time and stepped the size down, which cannot shorten the translation. So the reports follow one timeline in commit order: a submission starts at the
+//   later of the timeline's end and its ready time, and its reports move back by how much later the real GPU started its first command buffer (the gaps inside it are seg_idle_before's).
+//   A report never moves before its submission was ready, so the game's own waits (its CPU work, the present, its pacing) stay in, nor later than the real GPU ran it.
+//   A submission stays where it is when it cannot be placed: no ready time (tools, tests), a GPU-side wait in or before it (sub_held), no GPU times yet, or the main-queue submission before
+//   it not reported yet (the feedback handlers are not promised in order; prev). It still sets the timeline's end to its own, so no later report reads earlier than one of it.
+//   Second-queue pieces (XQ2) are on no timeline: they run beside the main queue
+static uint64_t g_sub_ready;   // guest ns the submission being encoded was ready to run: its nvnQueueSubmitCommands, or, for work a queue held behind a wait, the time it was released (nvn_xqueue.inc). 0 = not known
+static _Atomic int g_sub_held;   // the main queue waits on the GPU for an event since the last main submission was committed
+static void sub_held(void) { atomic_store_explicit(&g_sub_held, 1, memory_order_relaxed); }
+static os_unfair_lock g_line_lk = OS_UNFAIR_LOCK_INIT;
+static uint64_t g_line_fence, g_line_end, g_line_commit;   // under g_line_lk: the last main submission on the timeline, and the timeline's end (guest ns); submit thread: the last main submission committed
+static _Atomic uint64_t g_ts_place_n;   // 只读计数（同 g_ts_idle_cut_n，单测用）：往回挪过的提交数。不改行为
+static uint64_t sub_place(seg_clk *sc, uint64_t fence, uint64_t prev, uint64_t ready, uint64_t c0, uint64_t c1) {   // how far this submission's reports move back, besides its own gaps
+    if (ts_mode() != 1 || !c0 || c1 < c0) return 0;
+    uint64_t s = c0, gaps = 0, off = 0;   // its first command buffer's GPU start; the gaps between its command buffers
+    if (sc && sc->ncm) { s = atomic_load(&sc->t[sc->cm[0]][0]); gaps = seg_idle_before(sc, c1, c0); }
+    uint64_t end = gaps < c1 ? c1 - gaps : c1;
+    hl_unfair_lock(&g_line_lk);
+    if (ready && s && g_line_fence == prev) { uint64_t at = g_line_end > ready ? g_line_end : ready; if (at < s) { off = s - at; end -= off; } }
+    if (end > g_line_end) g_line_end = end;
+    if (fence > g_line_fence) g_line_fence = fence;
+    os_unfair_lock_unlock(&g_line_lk);
+    if (off) atomic_fetch_add_explicit(&g_ts_place_n, 1, memory_order_relaxed);
+    return off;
+}
+static uint64_t rep_ticks(const post_op *o, seg_clk *sc, uint32_t last, uint64_t c0, uint64_t c1, uint64_t off) {   // the time a counter report records (19.2 MHz); c0 / c1: the last segment's GPU start / end on the guest clock; off: sub_place's
     int top = o->type == 0x10; uint64_t ns = 0;
     uint32_t bi = o->seg + !top;
     if (sc && bi < sc->nb && g_ts_heap) if (@available(macOS 26.0, iOS 26.0, *)) {   // the boundary's own GPU timestamp, on the guest clock through a pair of samples: how long ago it was on the GPU's clock, back from the guest clock now
@@ -3458,7 +3489,10 @@ static uint64_t rep_ticks(const post_op *o, seg_clk *sc, uint32_t last, uint64_t
     }
     if (!ns && sc && o->seg < last && o->seg < SEG_CLK_N) ns = atomic_load(&sc->t[o->seg][!top]);
     if (!ns) ns = top ? c0 : c1;
-    if (ns && sc && ts_mode() == 1) { uint64_t idle = seg_idle_before(sc, ns, c0); if (idle < ns) { ns -= idle; if (idle) atomic_fetch_add(&g_ts_idle_cut_n, 1); } }
+    if (ns) {
+        int m = ts_mode(); uint64_t idle = sc && (m == 1 || m == 3) ? seg_idle_before(sc, ns, c0) : 0;
+        if (idle + off < ns) { ns -= idle + off; if (idle) atomic_fetch_add(&g_ts_idle_cut_n, 1); }
+    }
     return ns ? ns * 12 / 625 : gpu_ticks();
 }
 
@@ -3776,9 +3810,12 @@ uint64_t nvn_be_sub_commit(void) {
     NSString *cctx = @(cctx_snap());
     seg_clk *sc = g_sclk; uint32_t seg_last = g_seg; g_sclk = NULL;
     int xq2c = g_xq_tgt && xq2_on();   // XQ2: a second-queue piece
+    uint64_t ready = g_sub_ready, line_prev = g_line_commit; g_sub_ready = 0;   // its place on the GPU timeline (sub_place)
+    if (!xq2c) { if (atomic_exchange_explicit(&g_sub_held, 0, memory_order_relaxed)) ready = 0; g_line_commit = fence; }
     fb_add(o, ^(id<MTL4CommitFeedback> cb) {
         gpu_tag_done(gpu_f, 0, gpu_sub, cb.GPUStartTime, cb.GPUEndTime);
         uint64_t c0 = 0, c1 = 0; if (seg_ts()) { c0 = gpu_s_guest_ns(cb.GPUStartTime); c1 = gpu_s_guest_ns(cb.GPUEndTime); }
+        uint64_t off = xq2c ? 0 : sub_place(sc, fence, line_prev, ready, c0, c1);
         if (cb.error) { atomic_store(&g_last_commit_error, 1); atomic_fetch_add(&g_commit_error_n, 1); if (mtl_gpu_halted()) mtl_gpu_cb_error(cb.error, "main replay", fence); else { static int n, nv; int victim = [cb.error.description containsString:@"InnocentVictim"]; if (!victim) { quar_fault(qf, qsus, cb.error); qf_report(qf, "main replay", fence); } if (victim ? nv++ < 1 : n++ < 8) MLOG("【红】 command buffer error details fence=%llu: %s | GPU %.3f→%.3f", (unsigned long long)fence, cb.error.description.UTF8String, cb.GPUStartTime, cb.GPUEndTime); if (!victim) MLOG("【红】 state of the failed submission fence=%llu: %s", (unsigned long long)fence, cctx.UTF8String); MLOG("【红】 command buffer execution error: %s", cb.error.localizedDescription.UTF8String); mtl_gpu_cb_error(cb.error, "main replay", fence); s2a_direct_gpu_error(cb.error.localizedDescription.UTF8String); } }
         free(qf);   // the in-flight set is only read above
         for (int i = 0; i < n; i++) {
@@ -3788,7 +3825,7 @@ uint64_t nvn_be_sub_commit(void) {
                 for (int k = 0; k < l->n; k++) { sum += ((const uint64_t *)((__bridge id<MTLBuffer>)l->s[k].buf).contents)[l->s[k].slot]; CFRelease(l->s[k].buf); }
                 sum = vis_report_value(sum, l); free(l); uint64_t rec[2] = {sum, gpu_ticks()}; memcpy((void *)ops[i].addr, rec, sizeof rec);
             }
-            else { uint64_t t = rep_ticks(&ops[i], sc, seg_last, c0, c1), rec[2] = {(ops[i].type == 0 || ops[i].type == 0x10) && !DM_GAME_RENDER_COND ? t : 0, t}; memcpy((void *)ops[i].addr, rec, sizeof rec); }   // render_cond: a timestamp report's counter field is 0, as on the GPU (see rc_value)
+            else { uint64_t t = rep_ticks(&ops[i], sc, seg_last, c0, c1, off), rec[2] = {(ops[i].type == 0 || ops[i].type == 0x10) && !DM_GAME_RENDER_COND ? t : 0, t}; memcpy((void *)ops[i].addr, rec, sizeof rec); }   // render_cond: a timestamp report's counter field is 0, as on the GPU (see rc_value)
         }
         free(ops); seg_clk_put(sc);
         hl_mutex_lock(&g_mu); xq2_done(fence, xq2c); pthread_cond_broadcast(&g_cv); pthread_mutex_unlock(&g_mu);
@@ -3804,7 +3841,7 @@ uint64_t nvn_be_sub_commit(void) {
         if (xq2_on()) xq2_pre_commit(g_xq_tgt);
         rec_commit(g_cb, o);
         if (xq2_on()) { xq2_post_commit(g_xq_tgt);
-            if (g_xq_tgt) { rec_qwait(g_xev[1], g_xev_n[1], 0); if (g_xev_n[1] > g_xq2_waited[0]) g_xq2_waited[0] = g_xev_n[1]; } }   // ⑤ g_q4 goes on after this piece
+            if (g_xq_tgt) { sub_held(); rec_qwait(g_xev[1], g_xev_n[1], 0); if (g_xev_n[1] > g_xq2_waited[0]) g_xq2_waited[0] = g_xev_n[1]; } }   // ⑤ g_q4 goes on after this piece
         rec_signal(g_ev, fence);
         rec_drain();
     }
@@ -3853,6 +3890,7 @@ static id<MTLSharedEvent> g_qw_ev; static os_unfair_lock g_qw_mu = OS_UNFAIR_LOC
 static void queue_wait_event(void *ev, uint64_t v) {   // the wait itself; the replay calls it while encoding a submission (OP_WAIT_SYNC), whose command buffer commits after it
     id<MTLSharedEvent> e = (__bridge id<MTLSharedEvent>)ev;
     if (e.signaledValue >= v) return;
+    if (!g_xq_tgt) sub_held();
     hl_unfair_lock(&g_qw_mu); g_qw_ev = e; g_qw_v = v; g_qw_n++; g_qw_frame = atomic_load(&g_cur_frame); os_unfair_lock_unlock(&g_qw_mu);
     if (mtl_gpu_halted()) return;   // GPU 安全停后不再往队列放东西
     if (g_m3) { id<MTLCommandBuffer> cb = m3_cb(); [cb encodeWaitForEvent:e value:v]; [cb commit]; }
@@ -26028,6 +26066,7 @@ static void xq2_wait_now(volatile uint32_t *a, int at_begin) {
     uint64_t v = r->pending ? g_xev_n[r->qi] + 1 : r->v;   // pending: the other queue's next commit carries it (only main commits count g_xev[0]; uploads have g_xevu)
     if (v <= g_xq2_waited[qi]) return;
     if (!at_begin) xq2_cut();
+    if (!qi) sub_held();
     rec_qwait(g_xev[r->qi], v, qi); g_xq2_waited[qi] = v; g_xq2_qwaits++;
 }
 typedef struct { void *q; uint64_t pieces, pass_pieces, disp; volatile uint32_t *pend; } xq2_qs;
@@ -28195,7 +28234,7 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
 typedef struct { tex_t t; double period; uint64_t frame; int crop[4]; double t_in; uint64_t ev_val; } pq_item;   // t_in: the time the game handed this frame into the present queue (CACurrentMediaTime); ev_val: see g_ext_ev
 // External producer (the Vulkan layer, dm/gfx/vk) renders on its own queue and signals this event when a frame's rendering is done: the present of that frame waits for the value on g_q4
 static uint64_t g_ext_pend3;   // Metal 3: the value ext_wait asked for, encoded into the next present command buffer (an old queue waits only inside a command buffer)
-static void ext_wait(uint64_t v) { g_ext_cur = v; if (g_m3) { if (v) g_ext_pend3 = v; return; } if (v && g_ext_ev) [g_q4 waitForEvent:g_ext_ev value:v]; }
+static void ext_wait(uint64_t v) { g_ext_cur = v; if (v) sub_held(); if (g_m3) { if (v) g_ext_pend3 = v; return; } if (v && g_ext_ev) [g_q4 waitForEvent:g_ext_ev value:v]; }
 static void ext_wait3(id<MTLCommandBuffer> cb) { if (g_ext_pend3 && g_ext_ev) [cb encodeWaitForEvent:g_ext_ev value:g_ext_pend3]; g_ext_pend3 = 0; }
 static pq_item g_pq[PQ];
 static uint64_t g_pq_in;

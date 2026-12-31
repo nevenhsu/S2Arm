@@ -3762,7 +3762,13 @@ static void aq_hook_thread_start(void) {
 }
 static void aq_hook_busy(void) { if (g_aq_part && s2a_android_host_participant_busy) s2a_android_host_participant_busy(g_aq_part); }
 static void aq_hook_idle(void) { if (g_aq_part && s2a_android_host_participant_idle) s2a_android_host_participant_idle(g_aq_part); }
-static void aq_hook_replay(void *q, const uint64_t *h, int n) { if (!dm_gfx_session_stopping()) nvn_be_submit((NVNqueue *)q, h, n); }
+static uint64_t g_aq_item_ns;   // 定义在 nvn_aq.inc（先行声明）
+static void aq_hook_replay(void *q, const uint64_t *h, int n) {
+    if (dm_gfx_session_stopping()) return;
+    uint64_t g = guest_ns(), ago = now_ns() - g_aq_item_ns;   // 入队时刻换到客体时钟
+    nvn_be_sub_submitted(g > ago ? g - ago : 0);
+    nvn_be_submit((NVNqueue *)q, h, n);
+}
 static void aq_hook_left(void) { hl_mutex_lock(&g_susp_mu); g_inflight_api--; pthread_cond_broadcast(&g_susp_cv); pthread_mutex_unlock(&g_susp_mu); }   // 入队时记的在途调用到这里才算完
 static uint64_t aq_hook_now_ns(void) { return now_ns(); }
 static uint64_t aq_hook_cpu_ns(void) { return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID); }
@@ -4187,7 +4193,7 @@ NVN(nvnQueueSubmitCommands, void, NVNqueue *q, int n, const NVNcommandHandle *h)
     aq_on(); queued = aq_enqueue(q, (const uint64_t *)h, n);   // 拷句柄数组、入队、叫醒回放线程就返回（提交点不跑空，见 nvn_aq.inc）
     if (!queued) aq_wait_drained_locked(AQ_SITE_SUBMIT);   // 分配不到（内存耗尽的出错处理）：先跑空，再在本线程按序回放这一次
 #endif
-    if (!queued) nvn_be_submit(q, (const uint64_t *)h, n);
+    if (!queued) { nvn_be_sub_submitted(guest_ns()); nvn_be_submit(q, (const uint64_t *)h, n); }
     if (handles && handles != local) free(handles);
     pthread_mutex_unlock(&g_sub_mu);
     uint64_t dw = now_ns() - t0; atomic_store(&g_sub_open_ns, 0);

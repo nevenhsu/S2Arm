@@ -31,7 +31,8 @@
 #define AQ_CAP 256
 #endif
 static pthread_cond_t g_aq_work = PTHREAD_COND_INITIALIZER, g_aq_done_cv = PTHREAD_COND_INITIALIZER;   // 都配 g_sub_mu
-typedef struct { uint64_t seq; void *q; int n; uint64_t *h; void (*fn)(void *, void *); void *a, *b; int present; } aq_item;   // fn != NULL = 一件事，否则一次提交
+typedef struct { uint64_t seq; void *q; int n; uint64_t *h; void (*fn)(void *, void *); void *a, *b; int present; uint64_t t; } aq_item;   // fn != NULL = 一件事，否则一次提交；t = 提交入队时的 aq_hook_now_ns
+static uint64_t g_aq_item_ns __attribute__((unused));   // 正在回放的那次提交的入队时刻：回放线程在 aq_hook_replay 之前写，只在它里面读
 static aq_item g_aq_ring[AQ_CAP];   // 持 g_sub_mu 读写；序号 s 的项在 g_aq_ring[s % AQ_CAP]
 static uint64_t g_aq_enq, g_aq_done, g_aq_last_present;   // 持 g_sub_mu：最后入队的序号、最后做完的序号、最近一次入队的上屏项序号（0 = 没有）
 // 取提交锁的唯一原语（三端同一口径，S2Arm #2495 xq_lock 同形）：先 trylock；拿不到就登记「宿主侧安全等待」再阻塞等锁空出来。
@@ -92,7 +93,7 @@ static void *aq_main(void *arg) {
             aq_lock();
 #endif
         } else {
-            void *q = it->q; int n = it->n; uint64_t *h = it->h;
+            void *q = it->q; int n = it->n; uint64_t *h = it->h; g_aq_item_ns = it->t;
 #ifndef AQ_MUTANT_HOLD_LOCK
             pthread_mutex_unlock(&g_sub_mu);
 #endif
@@ -297,7 +298,7 @@ static int aq_enqueue(void *q, const uint64_t *h, int n) {
     uint64_t *hc = malloc((size_t)(n > 0 ? n : 1) * sizeof *hc);
     if (!hc) return 0;
     if (n > 0) memcpy(hc, h, (size_t)n * sizeof *hc);
-    aq_item it = {0}; it.q = q; it.n = n; it.h = hc;
+    aq_item it = {0}; it.q = q; it.n = n; it.h = hc; it.t = aq_hook_now_ns();
     aq_push_locked(&it);
     return 1;
 }

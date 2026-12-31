@@ -2175,6 +2175,7 @@ void rp_frec_note_submit(void *q, const uint64_t *h, int n) __attribute__((weak)
 #if defined(__OHOS__)
 void s2a_plat_thread_role(const char *role) __attribute__((weak));   // 放核（ohos/host/thread_place.c）：登记回放线程
 #endif
+void nvn_be_sub_submitted(uint64_t guest_ns) { (void)guest_ns; }   // 本后端不排提交间的 GPU 时间轴（nvn_mtl.m sub_place）
 void nvn_be_submit(void *q, const uint64_t *h, int n) {
 #if defined(__OHOS__)
     { static _Thread_local int said; if (!said) { said = 1; if (s2a_plat_thread_role) s2a_plat_thread_role("replay"); } }
