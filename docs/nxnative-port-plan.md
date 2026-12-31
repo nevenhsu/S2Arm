@@ -93,7 +93,48 @@ git -C <NXNATIVE_DIR> log --oneline 28ae8bfb8..HEAD -- \
 | `409be941` (#1466) | 11-15 | `host/thread`: 釋放全域鎖 `G` 後再喚醒 condvar | `DEFER` | 需確認與 `s2arm` 暫停/快照凍結邏輯相容。 |
 | `c409041e` / `43e816d8` / `736a2ecb` | 11-13 ~ 11-19 | `chain/translator`: shared-load fence 收窄、raw global 查表復用與縮短 | `DEFER` | 需先比對 `s2arm` `GlobalToStorage.cs` 及 `#3418`/`#3449`。 |
 
-### D. 已排除項目（`s2arm` 已有等效或不適用，無需重查）
+### D. 全遊戲通用高收益候選庫（從各類遊戲實測提煉出的通用 Mac / iOS 優化）
+
+> 以下皆為從各類大型 3D / UE / 動作 / 開放世界 / 競速遊戲實測提煉出的**通用宿主與著色器優化**，無需按遊戲逐一指定，接手 AI 可按收益與衝突度批次整合。
+
+#### D1. NVN Replay / 宿主 CPU 熱路徑加速（全遊戲立即受益）
+| `nxnative` 提交 | 日期 | 主題 | 狀態 | 備註 |
+| --- | --- | --- | --- | --- |
+| `5a8368853` | 12-25 | `nvn: cut bindless replay overhead` | `TODO` | 直接降 bindless 資源重放 CPU 開銷。 |
+| `39162f35c` (#4357) | 12-24 | `nvn: accelerate replay pool lookup, arg patching and vis scans` | `TODO` | 加速 pool 查表、參數修補與可見性掃描。 |
+| `4ceb4384a` | 12-24 | `nvn: add replay fast paths for format, hmap, sparse, pools, and checks` | `TODO` | 重放多處熱路徑快取與快速分支。 |
+| `71acee9c0` (#4340) | 12-23 | `nvn: bound wide pend_last probes and preserve ubo_read cache` | `TODO` | 限制大範圍 `pend_last` 掃描並保留 `ubo_read` 快取。 |
+| `92e8db3f7` (#4364) | 12-23 | `nvn: lower gw_commit wide cutoff and coalesce spans` | `TODO` | 降低 `gw_commit` 大區間門檻並合併區間，減少提交尾端 CPU 時間。 |
+| `b0ce0a639` | 12-25 | `host: guard gate fpcr/fpsr writes, fix now_ns init race, and hash wait buckets` | `TODO` | 雜湊化 wait buckets 與 guard `fpcr`/`fpsr` 寫入，減少多執行緒系統呼叫開銷。 |
+| `63947bbe0` | 12-25 | `gfx/nvn: pack deferred encode records into word stream with IMP cache` | `DEFER` | 緊湊打包 deferred encode 紀錄＋ObjC IMP 快取（改動面較大）。 |
+| `32ded3d2c` | 12-25 | `gfx/nvn: add VA directory for dirty tracking, streamline queue submit, and fuse mdx compute` | `DEFER` | VA 目錄加速 dirty 追蹤、精簡提交與融合 mdx compute。 |
+
+#### D2. TBDR 頻寬、Pass 合併與 GPU 提交優化（3D 遊戲直接降 GPU 耗時）
+| `nxnative` 提交 | 日期 | 主題 | 狀態 | 備註 |
+| --- | --- | --- | --- | --- |
+| `ae8be8fd1` | 12-30 | `nvn/mtl: coalesce across compute/syncs and trim image and PFV overhead` | `DEFER` | 跨 compute/sync 合併並削減 image 與 PFV 開銷。 |
+| `fd7f21648` | 12-30 | `gfx/nvn: release core on blocking waits, batch pool unreg, widen unused-load scan` | `DEFER` | 阻塞等待時釋放核心、批次取消註冊 pool、擴大未讀 attachment load 省略範圍。 |
+| `65ef5cb16` | 12-27 | `gfx/nvn: elide unread/fullscreen loads, index sparse maps, reuse NVN2 arg blocks` | `DEFER` | 省略未讀/全螢幕 load、索引 sparse map、重用 NVN2 參數塊。 |
+| `ea18e49cd` | 12-28 | `host/nvn: optimize Unreal allocator CPU path and fullscreen stage-in pass load elision` | `DEFER` | 優化 UE 遊戲配置器 CPU 路徑＋全螢幕 stage-in pass load 省略。 |
+| `832bc7b1f` | 12-31 | `gfx/nvn: snapshot pre-fragment depth self-feedback and cache trst prescans` | `DEFER` | 快取 `trst` prescan 並修正 depth self-feedback 快照。 |
+| `e586d8d42` | 12-28 | `gfx/nvn: GPU-encoded multi-draw ICB, trst prescan, and RT SBT pooling` | `DEFER` | GPU 端編碼 multi-draw ICB 與 `trst` prescan。 |
+| `d3e1807f3` | 12-05 | `nvn/replay: cut mesh draw overhead` | `DEFER` | 削減高頻 mesh draw 的 CPU/GPU 開銷。 |
+| `e8c93b170` | 12-23 | `gfx/nvn: per-texture ReadTexels write fences and tessellation run hoisting` | `DEFER` | 逐貼圖 ReadTexels fence 與 tessellation run 外提。 |
+
+#### D3. 著色器邊界檢查特化與 2-Level gmem_map（GPU 著色器加速）
+| `nxnative` 提交 | 日期 | 主題 | 狀態 | 備註 |
+| --- | --- | --- | --- | --- |
+| `a98616daf`、`52eda669a`、`d7e9b2c7b` | 12-18 ~ 12-27 | `dm_sb_fits` (FC 223): gate static storage-buffer bounds checks & hoist mesh function constants | `DEFER` | 當宿主確認 storage buffer 足夠大時透過 Metal function constant 跳過著色器內靜態邊界檢查，並外提 mesh function constants。 |
+| `a7d528c76` | 12-24 | `gfx/nvn, dmsh: unified 2-level gmem_map directory and loop hoisting` | `DEFER` | 兩層 `gmem_map` 目錄與迴圈外提（須核對與 `self_prs.tsv` `#3418`/`#3449` 的相容性）。 |
+
+#### D4. 記憶體壓力與常駐管理（8 GB Mac / iPhone / iPad 防 OOM 與降卡頓）
+| `nxnative` 提交 | 日期 | 主題 | 狀態 | 備註 |
+| --- | --- | --- | --- | --- |
+| `31410af68` (#4562) | 12-28 | `nvn/memory: count free pages once and release the host port` | `TODO` | 單次統計空閒頁並釋放 host port，修資源洩漏與降查詢開銷。 |
+| `913f7ca49`、`f924e9295` | 12-23 ~ 12-24 | `gfx/nvn: drain critical trims and evict live overwritten IMAGE/render targets` | `DEFER` | 記憶體常駐壓力下排空關鍵 trim 並驅逐已被覆寫的 IMAGE / RT 目標。 |
+| `e238f9e64` | 12-28 | `nvn/mtl: split block-row gsb_temp_dst bands and isolate transient residency set` | `DEFER` | 切分 `gsb_temp_dst` 條帶並隔離暫態 residency set，防止 residency OOM。 |
+
+### E. 已排除項目（`s2arm` 已有等效或不適用，無需重查）
 
 | `nxnative` 提交 | 日期 | 主題 | 排除原因 |
 | --- | --- | --- | --- |
