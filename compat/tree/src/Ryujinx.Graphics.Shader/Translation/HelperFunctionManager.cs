@@ -320,7 +320,9 @@ namespace Ryujinx.Graphics.Shader.Translation
 
             context.Return();
 
-            return new Function(ControlFlowGraph.Create(context.GetOperations()).Blocks, $"SharedStore{bitSize}_{id}", false, 2, 0);
+            // The dmsh_ prefix keeps the name in the SPIR-V: the Metal build replaces this compare-and-swap loop with one
+            // store of the byte or half-word (Dsh.cs SharedByteStores). Name, arguments and array are the contract.
+            return new Function(ControlFlowGraph.Create(context.GetOperations()).Blocks, $"dmsh_shared_store{bitSize}_{id}", false, 2, 0);
         }
 
         private static Function GenerateShuffleFunction(HelperFunctionName functionName, int subgroupSize)

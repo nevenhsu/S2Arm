@@ -213,6 +213,7 @@ namespace S2A.Dsh
                 start = $"    device spvUnsafeArray<uint, {words}>& {mem} = *(device spvUnsafeArray<uint, {words}>*)(dm_relay + dm_relay[0] + (dm_payload.tg * dm_relay[2] + {tg}) * {slicew}u);\n"
                       + $"    for (uint i = {lid}; i < {words}u; i += {thr}u) {mem}[i] = 0u;\n" + bar;
             }
+            src = DshCompiler.SharedByteStores(src);   // after the relay rewrite: the stage memory may be in device memory now
             // 宿主自跑（S2A_MESH_EMU）的网格入口：中转时阶段内存同样放设备内存，取交换缓冲 [EMU_SLICE] 起的片区里本网格组那一片（宿主按网格组上限留）；不中转照旧线程组内存
             string startEmu = relay && kind == "ms"
                 ? $"    device spvUnsafeArray<uint, {words}>& {mem} = *(device spvUnsafeArray<uint, {words}>*)(dm_xo + dm_xo[{EMU_SLICE}] + (ulong){tg} * {slicew}u);\n"

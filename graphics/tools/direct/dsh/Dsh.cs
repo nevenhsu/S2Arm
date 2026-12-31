@@ -488,6 +488,7 @@ namespace S2A.Dsh
                 if (tensorMma > 0) src = DshTensor.Lower(src);
                 uint spill = 0;   // 共享内存超过 32 KB 的计算核：最大的数组挪到设备缓冲（同 dmsh_build.py spill_fix，在 fs_lb 之前）
                 if (stage == "cs") (src, spill) = NxgalSpvCross.SpillFix(src, SPILL_SLOT);
+                src = SharedByteStores(src);   // after SpillFix: the array may be in device memory now
                 ap = AllocProbe.Add("收尾·Tensor/SpillFix", ap);
                 if (stage == "ps" && j["atlas_mask_gradient_samples"] is JsonValue maskCount && maskCount.TryGetValue<int>(out int count))
                     src = AtlasMaskGradients(src, count);
@@ -944,6 +945,30 @@ namespace S2A.Dsh
                 + $"    if (i + {n - 1}u <= min(last, 0x3fffffffu)) return {t}(*(const device packed_{t}*)&p[i]);\n"
                 + $"    if (i >= last && i + {n - 1}u <= 0x3fffffffu) return {t}(p[last]);\n"
                 + $"    return {t}({words});\n}}\n";
+        }
+        // Byte and half-word stores into shared memory (and a task / mesh shader's stage memory: primitive indices and count) reach the MSL as calls of
+        //   dmsh_shared_store8_<id> / 16_<id>(byte offset, value, the array), whose body is a compare-and-swap loop on the word, because SPIR-V has no narrower store into a uint
+        //   array. Metal takes byte stores, so the body becomes that one store, which is what the guest instruction does: not atomic, and of two threads writing the same byte one wins.
+        //   In the loop the 32 threads of a mesh workgroup writing neighbouring index bytes contend four to a word and retry. The narrow types alias the uint array (uchar by the
+        //   language, the half-word by may_alias), so word loads around the store keep their order. Runs after the passes that move the array to device memory, whose address space
+        //   it takes from the signature. A helper of any other shape is left as it is. From nxnative ffebfd593 (MIT)
+        static readonly Regex s_sharedStore = R(@"\nvoid dmsh_shared_store(8|16)_\d+\(thread const u?int& (\w+), thread const u?int& (\w+), (threadgroup|device) spvUnsafeArray<uint, \d+>& (\w+)\)\n\{");
+        internal static string SharedByteStores(string msl)
+        {
+            if (!msl.Contains("dmsh_shared_store", StringComparison.Ordinal)) return msl;
+            var sb = new StringBuilder(); int at = 0;
+            foreach (Match m in s_sharedStore.Matches(msl))
+            {
+                int open = m.Index + m.Length, e = open, depth = 1;
+                for (; e < msl.Length; e++) { if (msl[e] == '{') depth++; else if (msl[e] == '}' && --depth == 0) break; }
+                if (depth != 0) return msl;
+                string off = m.Groups[2].Value, val = m.Groups[3].Value, space = m.Groups[4].Value, mem = m.Groups[5].Value;
+                sb.Append(msl, at, open - at).Append(m.Groups[1].Value == "8"
+                    ? $"\n    (({space} uchar*)&{mem}[0])[uint({off})] = uchar(uint({val}));\n"
+                    : $"\n    typedef ushort __attribute__((may_alias)) s2a_half;\n    (({space} s2a_half*)&{mem}[0])[uint({off}) >> 1u] = ushort(uint({val}));\n");
+                at = e;
+            }
+            return sb.Append(msl, at, msl.Length - at).ToString();
         }
         internal static string WideLoads(string msl)
         {

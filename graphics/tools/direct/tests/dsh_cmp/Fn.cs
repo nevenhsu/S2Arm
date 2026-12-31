@@ -108,6 +108,7 @@ static class Fn
                     "scr_pos_locns" => DshCompiler.ScrPosLocns(S(0)),
                     "next_id" => DshCompiler.NextId(S(0)),
                     // 11-01 dsh 收敛：离线链 Python reflect / tex_scales 删了，tests/dmsh_reflect_test.sh、dmsh_tex_scales_test.sh 改测这里（经 dshfn.py）
+                    "shared_byte_stores" => DshCompiler.SharedByteStores(S(0)),   // t_shared_store.py
                     "wide_loads" => DshCompiler.WideLoads(S(0)),   // 存储缓冲逐字读合并（tests/t_dsh_wide.py）
                     "mul_extended" => DshCompiler.MulExtended(S(0)),   // 标量宽乘法离开 optnone 模板（tests/t_dsh_mulext.py）
                     "share_fma_inputs" => DshCompiler.ShareFmaInputs(S(0)),   // NoContraction 防折叠读（tests/t_dsh_fma.py）
