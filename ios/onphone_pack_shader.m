@@ -694,7 +694,7 @@ int s2a_onphone_mem_probe(long long out[2]) {
 #endif
     vm_statistics64_data_t vs; mach_msg_type_number_t m = HOST_VM_INFO64_COUNT; vm_size_t pg = 0;
     if (host_page_size(mach_host_self(), &pg) == KERN_SUCCESS && host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vs, &m) == KERN_SUCCESS)
-        out[1] = (long long)((((uint64_t)vs.free_count + vs.inactive_count + vs.speculative_count + vs.purgeable_count) * (uint64_t)pg) >> 20);
+        out[1] = (long long)((((uint64_t)vs.free_count + vs.inactive_count + vs.purgeable_count) * (uint64_t)pg) >> 20);   // free_count 已含预读页
     return 0;
 }
 // 本机核数（路数上限）：activeProcessorCount（A19 Pro = 2 性能 + 4 能效 = 6；编译在服务进程里，能效核也分担）。Mac 替身认 S2A_E2E_CORES 模拟手机
