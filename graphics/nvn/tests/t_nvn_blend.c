@@ -45,6 +45,29 @@ int main(void) {
     CHECK(s.adv_mode == 0x2E && s.adv_overlap == 2 && s.adv_premul == 1 && s.adv_normdst == 1,
           "改既有字段后 adv_* 变了");
 
+    {   // 会不会改模板（nvn_obj.h nvn_stencil_face_writes）：3 位模板值上穷举——比较 8 种 × 三个操作各 8 种 × 读写掩码 × 深度测试开关，
+        //   按 NVN 规则逐个（原值、参考值、深度过不过）算出写后值。判「不改」的状态里任何一个值变了 = 会丢写回（红）；反过来判「会改」却从没变的，只许是保守（计数打出来）
+        unsigned lost = 0, spare = 0, states = 0, elided = 0;
+        for (unsigned cmp = 1; cmp <= 8; cmp++) for (unsigned op = 0; op < 512; op++) for (unsigned mk = 0; mk < 64; mk++) for (int dt = 0; dt < 2; dt++) {
+            const unsigned f = (op & 7) + 1, zf = (op >> 3 & 7) + 1, zp = (op >> 6) + 1, wm = mk & 7, rm = mk >> 3; int changed = 0;
+            for (unsigned v = 0; v < 8 && !changed; v++) for (unsigned ref = 0; ref < 8 && !changed; ref++) for (int zpass = dt ? 0 : 1; zpass < 2; zpass++) {
+                const unsigned a = ref & rm, b = v & rm;
+                const int pass = cmp == 1 ? 0 : cmp == 2 ? a < b : cmp == 3 ? a == b : cmp == 4 ? a <= b : cmp == 5 ? a > b : cmp == 6 ? a != b : cmp == 7 ? a >= b : 1;
+                const unsigned o = !pass ? f : zpass ? zp : zf;
+                const unsigned n = o == 1 ? v : o == 2 ? 0 : o == 3 ? ref : o == 4 ? (v < 7 ? v + 1 : 7) : o == 5 ? (v ? v - 1 : 0) : o == 6 ? ~v & 7 : o == 7 ? (v + 1) & 7 : (v - 1) & 7;
+                if (((v & ~wm) | (n & wm)) != v) changed = 1;
+            }
+            const int w = nvn_stencil_face_writes(wm, rm, cmp, f, zf, zp, dt);
+            states++; lost += !w && changed; spare += w && !changed; elided += !w;
+        }
+        CHECK(NVN_STENCIL_FUNC_ALWAYS == 8 && NVN_STENCIL_FUNC_EQUAL == 3 && NVN_STENCIL_OP_REPLACE == 3, "模板枚举值与穷举用的编号不同");
+        CHECK(!lost, "模板：%u 个状态判成不改却会改（写回会被省掉）", lost);
+        CHECK(elided * 8 > states, "模板：%u 个状态里只有 %u 个判成不改", states, elided);
+        ds_st d; memset(&d, 0, sizeof d); d.dw = 1; d.df = NVN_DEPTH_FUNC_ALWAYS;
+        CHECK(!nvn_depth_writes(d), "深度测试关着时不写深度"); d.dt = 1; CHECK(nvn_depth_writes(d), "深度测试与写入都开：会写");
+        d.df = NVN_DEPTH_FUNC_NEVER; CHECK(!nvn_depth_writes(d), "深度比较恒不过：不写");
+        printf("  模板写入判定：%u 个状态，不改 %u，保守判成会改 %u\n", states, elided, spare);
+    }
     {   // 深度 / 模板状态缓存键（nvn_obj.h nvn_dss_key_of，#2393）：Metal 描述里不出现的东西不许让键不同，出现的必须让键不同
         uint32_t vm[2] = {0xff, 0xff}, wm[2] = {0xff, 0xff}, vm2[2] = {0x0f, 0xff}, wm2[2] = {0x12, 0x34};
         ds_st a; memset(&a, 0, sizeof a); a.dt = 1; a.dw = 1; a.df = 4;   // 深度测试开、模板关

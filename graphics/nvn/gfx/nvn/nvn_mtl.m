@@ -14144,10 +14144,8 @@ static void udc_note_draw(NvProg *pr) {
         sd_att *t = &g_sd[i]; int was = t->wrote;
         if (image_write) { t->wrote = 1; t->wwhy = 1; }
         else if (t->depth == 0 && t->idx >= 0 && udc_slot_writes(t->idx, pr ? pr->sh[1] : nil)) { t->wrote = 1; t->wwhy = 2; }
-        else if (t->depth == 1 && S.ds.dw) { t->wrote = 1; t->wwhy = 4; }
-        else if (t->depth == 2 && S.ds.st && (S.st_wmask[0] || S.st_wmask[1])
-                && (S.ds.fail_f != NVN_STENCIL_OP_KEEP || S.ds.zfail_f != NVN_STENCIL_OP_KEEP || S.ds.zpass_f != NVN_STENCIL_OP_KEEP
-                    || S.ds.fail_b != NVN_STENCIL_OP_KEEP || S.ds.zfail_b != NVN_STENCIL_OP_KEEP || S.ds.zpass_b != NVN_STENCIL_OP_KEEP)) { t->wrote = 1; t->wwhy = 5; }
+        else if (t->depth == 1 && nvn_depth_writes(S.ds)) { t->wrote = 1; t->wwhy = 4; }
+        else if (t->depth == 2 && nvn_stencil_writes(S.ds, S.st_vmask, S.st_wmask)) { t->wrote = 1; t->wwhy = 5; }
         if (t->lskip && !was && t->wrote) noload_witness(i, t->wwhy, 1);
     }
 }
@@ -22515,11 +22513,9 @@ static void fb_prepare_draw(NvProg *pr, uint8_t prep, int prim, int omit_depth) 
         // Stencil writes only matter to a copy read through a stencil view: the copy is a separate texture, and a depth view of it holds the depth plane, which a
         //   stencil write does not touch (a deferred lighting pass draws one light volume per draw with stencil test on and depth writes off, each sampling the depth:
         //   staling on any stencil write mask ended the pass and copied the whole depth for every light, 139 times a frame in one title). Writes are counted as the
-        //   stencil ops really writing (sd_note's wwhy 5: a write mask and an op other than KEEP). DM_NVN_DSNAP_STRICT=1: the old rule (any stencil write mask)
-        int dw = S.ds.dt && S.ds.dw && S.ds.df != NVN_DEPTH_FUNC_NEVER;
-        int wst = S.ds.st && (S.st_wmask[0] || S.st_wmask[1]) && (strict
-            || S.ds.fail_f != NVN_STENCIL_OP_KEEP || S.ds.zfail_f != NVN_STENCIL_OP_KEEP || S.ds.zpass_f != NVN_STENCIL_OP_KEEP
-            || S.ds.fail_b != NVN_STENCIL_OP_KEEP || S.ds.zfail_b != NVN_STENCIL_OP_KEEP || S.ds.zpass_b != NVN_STENCIL_OP_KEEP);
+        //   stencil ops really changing a value (nvn_stencil_writes, as udc_note_draw's wwhy 5). DM_NVN_DSNAP_STRICT=1: the old rule (any stencil write mask)
+        int dw = nvn_depth_writes(S.ds);
+        int wst = strict ? S.ds.st && (S.st_wmask[0] || S.st_wmask[1]) : nvn_stencil_writes(S.ds, S.st_vmask, S.st_wmask);
         if (R.rt.depth && (dw || wst)) {
             g_dsnap_after_t = *R.rt.depth; g_dsnap_after_valid = 1; g_dsnap_after_dw = dw; g_dsnap_after_st = wst;
         } }
