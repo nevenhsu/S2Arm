@@ -1,4 +1,5 @@
 // S2Arm modification: handle TXQ depth of a non-array 2D or cube image.
+using Ryujinx.Graphics.Shader.Instructions;
 using Ryujinx.Graphics.Shader.IntermediateRepresentation;
 using Ryujinx.Graphics.Shader.StructuredIr;
 using Ryujinx.Graphics.Shader.Translation;
@@ -96,6 +97,11 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             Add(Instruction.FindMSBU32,               GenerateFindMSBU32);
             Add(Instruction.Floor,                    GenerateFloor);
             Add(Instruction.FusedMultiplyAdd,         GenerateFusedMultiplyAdd);
+            Add(Instruction.Half2Add,                 GenerateHalf2);
+            Add(Instruction.Half2Multiply,            GenerateHalf2);
+            Add(Instruction.Half2FusedMultiplyAdd,    GenerateHalf2);
+            Add(Instruction.Half2Minimum,             GenerateHalf2);
+            Add(Instruction.Half2Maximum,             GenerateHalf2);
             Add(Instruction.GroupMemoryBarrier,       GenerateGroupMemoryBarrier);
             Add(Instruction.ImageAtomic,              GenerateImageAtomic);
             Add(Instruction.ImageLoad,                GenerateImageLoad);
@@ -1414,6 +1420,94 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             SpvInstruction result = context.GlslPackDouble2x32(context.TypeFP64(), vector);
 
             return new OperationResult(AggregateType.FP64, result);
+        }
+
+        // S2Arm: native fp16 pair arithmetic, the registers bitcast to and from f16vec2 (InstEmitAluHelper.Half2 has the layout of the flags)
+        private static OperationResult GenerateHalf2(CodeGenContext context, AstOperation operation)
+        {
+            context.AddCapability(Capability.Float16);
+
+            SpvInstruction half = context.TypeFloat(16);
+            SpvInstruction half2 = context.TypeVector(half, 2);
+            int flags = ((AstOperand)operation.GetSource(operation.SourcesCount - 1)).Value;
+
+            SpvInstruction Source(int index)
+            {
+                int modifiers = flags >> (index * 4);
+                SpvInstruction value = context.Bitcast(half2, context.GetU32(operation.GetSource(index)));
+
+                if ((modifiers & 2) != 0)
+                {
+                    value = context.VectorShuffle(half2, value, value, modifiers & 1, modifiers & 1);
+                }
+
+                if ((modifiers & 4) != 0)
+                {
+                    value = context.GlslFAbs(half2, value);
+                }
+
+                if ((modifiers & 8) != 0)
+                {
+                    value = context.FNegate(half2, value);
+                }
+
+                return value;
+            }
+
+            SpvInstruction Splat(ushort bits)
+            {
+                SpvInstruction constant = context.Constant(half, (uint)bits);
+
+                return context.ConstantComposite(half2, constant, constant);
+            }
+
+            SpvInstruction a = Source(0);
+            SpvInstruction b = Source(1);
+            SpvInstruction result;
+
+            switch (operation.Inst)
+            {
+                case Instruction.Half2Add:
+                    result = context.FAdd(half2, a, b);
+                    break;
+                case Instruction.Half2Multiply:
+                    result = context.FMul(half2, a, b);
+                    break;
+                case Instruction.Half2FusedMultiplyAdd:
+                    if ((flags & InstEmitAluHelper.Half2RotateB) != 0)
+                    {
+                        b = context.VectorShuffle(half2, context.FNegate(half2, b), b, 1, 2);
+                    }
+
+                    result = context.GlslFma(half2, a, b, Source(2));
+                    break;
+                case Instruction.Half2Minimum:
+                    result = context.GlslNMin(half2, a, b);
+                    break;
+                case Instruction.Half2Maximum:
+                    result = context.GlslNMax(half2, a, b);
+                    break;
+                default:
+                    throw new ArgumentException($"Invalid packed half instruction \"{operation.Inst}\".");
+            }
+
+            if (operation.Inst is Instruction.Half2Add or Instruction.Half2Multiply &&
+                (!context.HostCapabilities.ReducedPrecision || operation.ForcePrecise))
+            {
+                context.Decorate(result, Decoration.NoContraction);
+            }
+
+            if ((flags & InstEmitAluHelper.Half2Relu) != 0)
+            {
+                result = context.GlslNMax(half2, result, Splat(0));
+            }
+
+            if ((flags & InstEmitAluHelper.Half2Saturate) != 0)
+            {
+                result = context.GlslNClamp(half2, result, Splat(0), Splat(0x3c00));
+            }
+
+            return new OperationResult(AggregateType.U32, context.Bitcast(context.TypeU32(), result));
         }
 
         private static OperationResult GeneratePackHalf2x16(CodeGenContext context, AstOperation operation)

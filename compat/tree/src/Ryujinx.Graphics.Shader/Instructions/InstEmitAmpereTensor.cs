@@ -549,8 +549,17 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 throw AFail(context, "HMNMX2 .F32 / .NAN / .XORSIGN / .BF16");
             }
 
-            (Operand[] a, Operand[] b) = AHalfSecond(context, x);
             Operand p = APred(context, x, 87, 90);
+
+            // A constant predicate leaves one of the two unused
+            if (ATryHalf2(context, x, Instruction.Half2Minimum, three: false, out Operand min) &&
+                ATryHalf2(context, x, Instruction.Half2Maximum, three: false, out Operand max))
+            {
+                ASet(context, x, context.ConditionalSelect(p, min, max));
+                return;
+            }
+
+            (Operand[] a, Operand[] b) = AHalfSecond(context, x);
             Operand[] r = new Operand[2];
 
             for (int i = 0; i < 2; i++)

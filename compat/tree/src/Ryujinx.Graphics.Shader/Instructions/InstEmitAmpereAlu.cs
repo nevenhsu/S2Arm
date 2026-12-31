@@ -791,9 +791,74 @@ namespace Ryujinx.Graphics.Shader.Instructions
             ASet(context, x, context.PackHalf2x16(context.FPSaturate(lo, sat), context.FPSaturate(hi, sat)));
         }
 
+        // S2Arm: the packed native form of a half-pair operation (InstEmitAluHelper.Half2), the sources as AHalfSrcs / AHalfSecond read them. False leaves the instruction
+        // to the fp32 form: no fp16 on the host, a .F32 operand or result, .BF16, or .FTZ (native arithmetic keeps half denormals)
+        private static bool ATryHalf2(EmitterContext context, AmpereOp x, Instruction inst, bool three, out Operand result)
+        {
+            result = null;
+
+            if (!UseHalf2(context) || x.Bit(78) || x.Bit(80) || x.Bit(85))
+            {
+                return false;
+            }
+
+            (ASrc a, ASrc b, ASrc c) = AAluSrcs(context, x, abs: false, neg: false);
+            bool bIn32 = x.Form is 1 or 4 or 5 or 6;
+            ASrc slot32 = bIn32 ? b : c;
+            ASrc slot64 = bIn32 ? c : b;
+            bool imm = slot32.Kind == AKind.Imm;
+            int swizzleA = x.Bits(74, 76);
+            int swizzle32 = imm ? 0 : x.Bits(60, 62);
+            int swizzle64 = x.Bits(81, 83);
+
+            if (swizzleA == 1 || swizzle32 == 1 || (three && swizzle64 == 1))
+            {
+                return false;
+            }
+
+            int index32 = three && !bIn32 ? 2 : 1;
+            int flags = Half2Source(0, swizzleA, x.Bit(73), x.Bit(72)) |
+                        Half2Source(index32, swizzle32, !imm && x.Bit(62), !imm && x.Bit(63));
+
+            if (x.Bit(77) && inst is not (Instruction.Half2Minimum or Instruction.Half2Maximum))
+            {
+                flags |= Half2Saturate;
+            }
+
+            if (x.Bit(79) && (x.Opcode & 0x1ff) is 0x031 or 0x032)
+            {
+                flags |= Half2Relu;
+            }
+
+            if (three)
+            {
+                flags |= Half2Source(3 - index32, swizzle64, x.Bit(83), x.Bit(84));
+
+                if (x.Bit(86))
+                {
+                    flags |= Half2RotateB;
+                }
+
+                result = Half2(context, inst, flags, AGet(context, a), AGet(context, b), AGet(context, c));
+            }
+            else
+            {
+                result = Half2(context, inst, flags, AGet(context, a), AGet(context, slot32));
+            }
+
+            return true;
+        }
+
         public static void AHadd2(EmitterContext context)
         {
             AmpereOp x = new(context.CurrOp);
+
+            if (ATryHalf2(context, x, Instruction.Half2Add, three: false, out Operand packed))
+            {
+                ASet(context, x, packed);
+                return;
+            }
+
             (Operand[] a, Operand[] b) = AHalfSecond(context, x);
 
             AHalfResult(context, x, context.FPAdd(a[0], b[0]), context.FPAdd(a[1], b[1]));
@@ -802,6 +867,13 @@ namespace Ryujinx.Graphics.Shader.Instructions
         public static void AHmul2(EmitterContext context)
         {
             AmpereOp x = new(context.CurrOp);
+
+            if (ATryHalf2(context, x, Instruction.Half2Multiply, three: false, out Operand packed))
+            {
+                ASet(context, x, packed);
+                return;
+            }
+
             (Operand[] a, Operand[] b) = AHalfSecond(context, x);
 
             AHalfResult(context, x, context.FPMultiply(a[0], b[0]), context.FPMultiply(a[1], b[1]));
@@ -810,6 +882,13 @@ namespace Ryujinx.Graphics.Shader.Instructions
         public static void AHfma2(EmitterContext context)
         {
             AmpereOp x = new(context.CurrOp);
+
+            if (ATryHalf2(context, x, Instruction.Half2FusedMultiplyAdd, three: true, out Operand packed))
+            {
+                ASet(context, x, packed);
+                return;
+            }
+
             (Operand[] a, Operand[] b, Operand[] c) = AHalfSrcs(context, x);
 
             // .H0_NH1 (86), named high lane first: the high lane reads B's low half, the low lane B's high half negated (a rotation by 90 degrees, what cross products and 2D rotations need).

@@ -9,6 +9,28 @@ namespace Ryujinx.Graphics.Shader.Instructions
 {
     static class InstEmitAluHelper
     {
+        // S2Arm: packed half arithmetic (Half2Add / Half2Multiply / Half2FusedMultiplyAdd / Half2Minimum / Half2Maximum): the sources and the result are the 32-bit
+        // registers, the operation works on native fp16 pairs. Only where the host says so (IGpuAccessor.QueryHostSupportsFloat16). The last source is a constant:
+        // bits 4n..4n+3 are source n's swizzle (0 the pair, 2 the low half twice, 3 the high half twice), absolute value (bit 2) and negation (bit 3), then:
+        public const int Half2Saturate = 1 << 12;
+        public const int Half2Relu = 1 << 13;
+        public const int Half2RotateB = 1 << 14;   // HFMA2 .H0_NH1: B becomes (-B.high, B.low)
+
+        public static bool UseHalf2(EmitterContext context)
+        {
+            return context.TranslatorContext != null && context.TranslatorContext.GpuAccessor.QueryHostSupportsFloat16();
+        }
+
+        public static int Half2Source(int index, int swizzle, bool absolute, bool negate)
+        {
+            return ((swizzle & 3) | (absolute ? 4 : 0) | (negate ? 8 : 0)) << (index * 4);
+        }
+
+        public static Operand Half2(EmitterContext context, Instruction inst, int flags, params Operand[] sources)
+        {
+            return context.Add(inst, Local(), [.. sources, Const(flags)]);
+        }
+
         // S2Arm: an fp32 denormal becomes 0 (.FTZ of a comparison). Translation.Optimizations.FlushDenormalElimination recognizes these three operations.
         public static Operand FlushDenormal(EmitterContext context, Operand v)
         {

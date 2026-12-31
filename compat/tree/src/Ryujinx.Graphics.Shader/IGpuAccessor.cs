@@ -305,6 +305,15 @@ namespace Ryujinx.Graphics.Shader
         }
 
         /// <summary>
+        /// S2Arm: queries host about native 16-bit float arithmetic (SPIR-V Float16). When false, half pairs are computed in fp32 and packed.
+        /// </summary>
+        /// <returns>True if shaders may use 16-bit float arithmetic, false otherwise</returns>
+        bool QueryHostSupportsFloat16()
+        {
+            return false;
+        }
+
+        /// <summary>
         /// Queries host about whether to reduce precision to improve performance.
         /// </summary>
         /// <returns>True if precision is limited to vertex position, false otherwise</returns>
