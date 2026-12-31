@@ -10,7 +10,7 @@
 | 上游 `S2Arm` 倉庫（`upstream`） | `git@github.com:jhaizhou-ops/S2Arm.git` | `main` 基準以 `upstream/main` 為準 |
 | 來源 `nxnative` 倉庫 | `https://github.com/seedds/nxnative` | 另一台電腦可自行 clone 到 `<NXNATIVE_DIR>` |
 | 本次掃描起點（同源分叉點） | `86d9ba123967cfe520e556e882dcd4e0ef7ba272`（2026-10-23） | 記載於 `graphics/nvn/SOURCE.sha256` |
-| 本次掃描終點（Watermark） | **`28ae8bfb8`**（2026-12-31T08:45Z） | 已掃 10/23→11/27（2,166 筆）＋ 11/27→12/31（2,264 筆） |
+| 本次掃描終點（Watermark） | **`a6d34a0d8`**（2026-12-31） | 已掃 10/23→11/27（2,166 筆）＋ 11/27→12/31（2,264 筆）＋ `28ae8bfb8`→`a6d34a0d8` 增量（4 筆相關，見 C 區末） |
 | `s2arm` 基準提交 | `upstream/main` @ `96c8bfcd7`（2026-12-31） | 接手前先 `git fetch upstream main` |
 | 專用整合分支 | **`self-pack/nxnative-opt`** | 自打包時由 `install_main.sh` 自動併入（`branch:self-pack/nxnative-opt`） |
 
@@ -18,7 +18,7 @@
 
 ```sh
 git -C <NXNATIVE_DIR> pull --ff-only
-git -C <NXNATIVE_DIR> log --oneline 28ae8bfb8..HEAD -- \
+git -C <NXNATIVE_DIR> log --oneline a6d34a0d8..HEAD -- \
   dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/ \
   dm/gfx/nvn/ \
   dm/gfx/msl/ \
@@ -49,6 +49,8 @@ git -C <NXNATIVE_DIR> log --oneline 28ae8bfb8..HEAD -- \
 
 狀態代碼：`DONE`（已提交）｜`TODO`（優先待做）｜`DEFER`（二期/需深查）｜`SKIP`（已有等效或不適用）
 
+**`DONE*`＝程式已提交，但在沒有 Apple 工具鏈的 Windows 上寫成，從未編譯或執行；先做完第 4 節「Mac 待驗證」才算數。**
+
 ### A. 第一批核心效能優化（A1–A5 已完成；A6–A7 留待二期）
 
 | 序號 | 邏輯 Commit | `nxnative` 提交 | 日期 | 目標 `s2arm` 路徑 | 生效層 | 狀態 | 說明與注意 |
@@ -58,40 +60,44 @@ git -C <NXNATIVE_DIR> log --oneline 28ae8bfb8..HEAD -- \
 | A3 | `perf(shader): fold constant branches and prune unreachable blocks` | `45c10a737` | 12-25 | `compat/tree/src/Ryujinx.Graphics.Shader/Translation/Optimizations/Optimizer.cs`、`IntermediateRepresentation/PhiNode.cs`、`TransformContext.cs`、`TranslatorContext.cs` | 翻譯器（重譯） | `DONE` (`e9be7e0a8`) | 新增 `Optimizer.FoldConstantBranches` 與 `PhiNode.RetainBlocks`，摺疊常數條件分支、裁剪死區塊與無效 phi、重算支配樹，並將壓縮後的 `context.Blocks` 傳給 `S2AStripStorageStores`。 |
 | A4 | `perf(shader): fold constant-selector PRMT and FMNMX abs idioms` | `ae9510146`（PRMT）、`a2e949f67`（#4093 FMNMX） | 12-31 / 12-15 | `compat/tree/src/Ryujinx.Graphics.Shader/Instructions/InstEmitBitfield.cs`、`InstEmitAmpereAlu.cs`、`InstEmitFloatMinMax.cs` | 翻譯器（重譯） | `DONE` (`3eabeac12`) | Maxwell + Ampere 常數 selector `PRMT` 共用 `EmitConstPrmt`（shift+mask 分組與常數摺疊）；`EmitFPMinMaxFolded` 摺疊 `FMNMX(x,x)→x`、`FMNMX(x,-x)→±abs(x)` 與常數 predicate。 |
 | A5 | `perf(shader): lower constant-lane quad SHFL to native quad ops` | `11c9ed572` (#4116) | 12-16 | `compat/tree/src/Ryujinx.Graphics.Shader/Translation/Transforms/ShufflePass.cs`、`CodeGen/Spirv/Instructions.cs`、`Instruction.cs`、`InstructionInfo.cs` | 翻譯器（重譯） | `DONE` (`45de315f8`) | 常數 lane 的 quad `SHFL.IDX`/`SHFL.BFLY` 直接轉 `OpGroupNonUniformQuadBroadcast`/`Swap`（MSL `quad_broadcast`/`quad_shuffle_xor`）；已守衛 `S2AWarpLanes >= 4` 與 `SingleLane(context)` 相容 `c565314e6`。 |
-| A6 | `perf(shader): native half2 ops and FTZ/NaN elision` | `b39bfa851` | 12-25 | `compat/tree/src/Ryujinx.Graphics.Shader/` | 翻譯器（重譯） | `DEFER` | 原始 diff 達 1,601 行 / 16 檔且依賴多筆 `nxnative` 先行重構（`GenerateHalfFusedMultiplyAdd`、`UnifiedGmem` 等），Apple GPU 半精度吞吐可翻倍，建議拆成多個小 commit（先 `half2`、再 FTZ/NaN 省略）並核對不要與 `self_prs.tsv` `#3418`/`#3449` 衝突。 |
-| A7 | `perf(nvn): elide unused depth loads and route inline updates through arena` | `0c2e1b448`、`1c623e9c0` | 12-29 | `graphics/nvn/gfx/nvn/nvn_mtl.m` | 宿主（立即） | `DEFER` | ① `mtl_sub_update` 改走 frame arena 取代穩態 `g_ubs_buf` 配置；② `df == ALWAYS && !dw` 略過無用深度載入；③ 動態錨定 deferred uniform bitmap。需對照 `s2arm` 現有 `g_ubs_buf`/`g_sd` 拆出移植。 |
+| A6 | `perf(shader): native half2 ops and FTZ/NaN elision` | `b39bfa851` | 12-25 | `compat/tree/src/Ryujinx.Graphics.Shader/` | 翻譯器（重譯） | `DONE*` (`ed69362e8`、`c10cd12ec`、`04cb07195`) | 拆成三筆：① 省略已被比較吃掉的 FTZ；② 原生 `half2`（**預設關**，`S2A_DSH_HALF2=1` 開）；③ 取樣座標 NaN 檢查省略與共用。C# 已在 Windows 編譯並用隨機程式與基線對拍，①③ 無錯值差異，② 僅末位／零號差。開 ② 前要在 Mac GPU 驗證，且 `IntOutputs` 尚不認 `half2`。未移：signed-zero 展開（`s2arm` 的 FMNMX 沒有這段）、STG 合併（與上游 PR #3418 衝突）。 |
+| A7 | `perf(nvn): elide unused depth loads and route inline updates through arena` | `0c2e1b448`、`1c623e9c0` | 12-29 | `graphics/nvn/gfx/nvn/nvn_mtl.m` | 宿主（立即） | 部分 `DONE*` (`15ba9b25f`)，其餘 `DEFER` | 已移：深度／模板「這次繪製改不改得了內容」的判定（`1c623e9c0`），少寫回未變的附件。未移：① inline update 改走 arena：`s2arm` 會分段提交，段完成就收回 arena 塊，後段仍可能讀前段的延後更新，直接照搬會讀到被重用的記憶體；② `ALWAYS && !dw` 略過深度載入：附掛判定（`pass_ds_need`）與接續判定（`draw()` 內 `S.ds.dt` 數處）要同批改，需能在 GPU 上驗；③ uniform bitmap 錨定：`s2arm` 用自己的索引。 |
 
-### B. 動態解析度 / 畫質 / 著色器編譯補齊 / 渲染與體感體驗優化（**下一批優先實作**）
+### B. 動態解析度 / 畫質 / 著色器編譯補齊 / 渲染與體感體驗優化（C1–C10 已逐項處理）
 
 | 序號 | 邏輯 Commit 規劃 | `nxnative` 提交 | 日期 | 目標 `s2arm` 路徑 | 生效層 | 狀態 | 說明與效益 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| C1 | `perf(nvn): report timestamps on one GPU timeline to prevent false dynamic-res drops` | `c4aa24c57` (PR #2491) | 11-18 | `graphics/nvn/gfx/nvn/nvn_mtl.m` | 宿主（立即） | `TODO` | 讓 `TIMESTAMP_TOP` / `TIMESTAMP` 回報走同一條 GPU 時間軸、扣除提交間 GPU 等宿主翻譯的 1.3–2.6 ms 空等，防止動態解析度誤判過載長期鎖 480p（滿解析度維持率提升至 92%–99.4%）。已確認 `s2arm` 尚未整合。 |
-| C2 | `fix(nvn): enforce Metal whole writeMask on RGB9E5Float attachments` | `9404c516c` | 12-30 | `graphics/nvn/gfx/nvn/nvn_mtl.m` | 宿主（立即） | `TODO` | `RGB9E5Float` 渲染目標在 Metal 不支援部分通道 `writeMask`，強制使用全通道遮罩避免驗證失敗或畫面異常。已確認 `s2arm` 尚未加 `writeMask` 保護。 |
-| C3 | `feat(nvn): filter minified presents with a separable tent kernel` | `fb3ca11af` | 11-25 | `graphics/nvn/gfx/nvn/nvn_mtl.m` | 宿主（立即） | `TODO` | 1440p 畫面縮小顯示在 1080p 全螢幕或 720p 視窗時，將單次 bilinear 取樣改為可分離 tent filter，顯著減輕鋸齒與移動閃爍。已確認 `s2arm` 目前沒有。 |
-| C4 | `feat(shader): spill task shader payloads past Metal 16 KB through device buffer` | `acbb26c37` (PR #2264) | 11-23 | `compat/tree/src/Ryujinx.Graphics.Shader/`、`graphics/nvn/gfx/nvn/nvn_geometry.inc` | 翻譯器 + 宿主 | `TODO` | Task/Mesh 著色器 payload 超過 Metal 16 KB 上限（如 21 KB 水面著色器）時經 device buffer spill，讓原本編譯失敗的著色器全部編過。已確認 `s2arm` 目前沒有。 |
-| C5 | `fix(nvn): limit fullscreen drawables to native display size` | `78fde7f1e` (PR #4102) | 12-15 | `graphics/nvn/gfx/nvn/nvn_mtl.m` / `platform/` | 宿主（立即） | `TODO` | Mac 全螢幕 drawable 上限釘在螢幕原生尺寸，避免 Retina 縮放過大浪費 GPU 像素填滿率。 |
+| C1 | `perf(nvn): report timestamps on one GPU timeline to prevent false dynamic-res drops` | `c4aa24c57` (PR #2491) | 11-18 | `graphics/nvn/gfx/nvn/nvn_mtl.m` | 宿主（立即） | `DONE*` (`ba11ae2de`) | GPU 等宿主翻譯的空檔不計入時間戳回報。只作用於 profile 設 `gpu_timestamps segment` 的遊戲；沒有就緒時刻、GPU 側等待、前一筆未回報、第二佇列片段一律保守不挪。`t_nvn_cut_busy.m` ⑧ 加了五組手算案例。 |
+| C2 | `fix(nvn): enforce Metal whole writeMask on RGB9E5Float attachments` | `9404c516c` | 12-30 | `graphics/nvn/gfx/nvn/nvn_mtl.m` | 宿主（立即） | `DONE*` (`ba288a38f`) | 三處 PSO 建立點共用 `mtl_color_write_mask`；`graphics/metal/gal_state.m` 早有同等處理故不動。`gal_pass.m:621` 是否需要未確認。 |
+| C3 | `feat(nvn): filter minified presents with a separable tent kernel` | `fb3ca11af` | 11-25 | `graphics/nvn/gfx/nvn/nvn_mtl.m` | 宿主（立即） | `DONE*` (`e0e308f17`) | 可分離三角濾波，縮小 2:1 內每軸最多 3 次取樣；沒縮小、最近鄰與補幀路徑維持單次取樣（補幀混用兩種濾波會閃）。取樣配對已與精確模型對過；`t_present_aspect.m` ④ 加了期望值。 |
+| C4 | `feat(shader): spill task shader payloads past Metal 16 KB through device buffer` | `acbb26c37` (PR #2264) | 11-23 | `compat/tree/src/Ryujinx.Graphics.Shader/`、`graphics/nvn/gfx/nvn/nvn_geometry.inc` | 翻譯器 + 宿主 | `SKIP` | **先前「確認沒有」是誤判**：`s2arm` 已有等效的 payload 中轉（`graphics/tools/direct/dsh/MeshStage.cs` 的 `Relay`、`nvn_geometry.inc` 的中轉緩衝）。 |
+| C5 | `fix(nvn): limit fullscreen drawables to native display size` | `78fde7f1e` (PR #4102) | 12-15 | `graphics/nvn/gfx/nvn/nvn_mtl.m` / `platform/` | 宿主（立即） | `DONE*` (`c515b922b`) | 改在 `macos/front_mac.m` 的 `-layout`；全螢幕且 HiDPI 時按面板原生像素等比縮小，`S2A_OUT_W/H` 固定尺寸優先。純 C 判定在 `macos/drawable_fit.h`，單測 `native-test-drawable_fit`。 |
 | C6 | `fix(hid): original controller still-offset calibration and assignment fixes` | `a3b5230f2` (PR #2594)、`65df253d0` (PR #4210) | 11-18 / 12-19 | `runtime/src/pad.c` / `platform/` | 宿主（立即） | `DEFER` | 體感控制器靜止零偏自學習與配對 / `SwapNpadAssignment` 修正；需先對照 `s2arm` 現有控制器驅動架構再評估。 |
-| C7 | `perf(nvn): hash writable texture edge pages in eight lanes` | `7a2c6988c` (#4447) | 12-25 | `graphics/nvn/gfx/nvn/nvn_mtl.m` / `nvn_dirty.c` | 宿主（立即） | `TODO` | 可寫貼圖邊界頁 8 路並行雜湊，直接降低 CPU 貼圖變更偵測開銷。 |
-| C8 | `perf(nvn): flush aliases only on aliased writes & 75% residency RT sweep` | `31c4b2020`、`eeb4d2e2d` | 12-08 / 12-27 | `graphics/nvn/gfx/nvn/nvn_mtl.m` | 宿主（立即） | `TODO` | ① 只在 relaxed draw pass 碰到 alias 寫入時才 flush alias；② 常駐達 75% 時 0.5 s 快速回收被覆繪 render target，降 8 GB 機型（Mac / iPhone）記憶體壓力。 |
-| C9 | `perf(shader): fold constant subgroup shuffles in mesh shaders` | `fdf4416bd` | 12-09 | `compat/tree/src/Ryujinx.Graphics.Shader/`、`translator/` | 翻譯器（重譯） | `TODO` | 折疊 mesh 著色器中的常數 subgroup shuffle，減少額外呼叫與開銷。 |
-| C10 | `perf(nvn): swapchain oldest-active acquire & external fullscreen present queue` | `8bd608faa` (#4290)、`ad0445be2`、`2d0487121` (#4445) | 12-13 ~ 12-25 | `graphics/nvn/gfx/nvn/nvn_mtl.m`、`runtime/src/thread.c` | 宿主（立即） | `TODO` | Acquire 時選最舊活躍 swapchain 影像、Mac 外接螢幕全螢幕自動啟用 present queue、guest yield 保留執行緒優先權。 |
+| C7 | `perf(nvn): hash writable texture edge pages in eight lanes` | `7a2c6988c` (#4447) | 12-25 | `graphics/nvn/gfx/nvn/nvn_mtl.m` / `nvn_dirty.c` | 宿主（立即） | `SKIP` | 不適用：`s2arm` 以頁面寫入追蹤判斷貼圖變更，沒有每次提交的邊界頁雜湊。 |
+| C8 | `perf(nvn): flush aliases only on aliased writes & 75% residency RT sweep` | `31c4b2020`、`eeb4d2e2d` | 12-08 / 12-27 | `graphics/nvn/gfx/nvn/nvn_mtl.m` | 宿主（立即） | `DEFER` | ① `s2arm` 的寬鬆屏障只用 `VisibilityOptionDevice`，沒有來源要收窄的 alias flush，無對應開銷可省；若日後驗出 alias 可見性問題再看。② `s2arm` 沒有 `tu_pass`／分級常駐壓力，回收走自己的 `tex_idle_reclaim` 預算；是否加「75% 就快掃被覆寫 RT」要在 8 GB 機上量。 |
+| C9 | `perf(shader): fold constant subgroup shuffles in mesh shaders` | `fdf4416bd` | 12-09 | `compat/tree/src/Ryujinx.Graphics.Shader/`、`translator/` | 翻譯器（重譯） | `DONE` (`9133bb03d`) | 落點是 `graphics/tools/direct/dsh/Dsh.cs`（MSL 後處理），用途其實是避開 M1/M2 mesh 後端建管線崩潰。已在 Windows 編譯並測試：18 例手寫期望全過，與來源原函式 20,000 組隨機輸入逐字相同。會改變鏈指紋。 |
+| C10 | `perf(nvn): swapchain oldest-active acquire & external fullscreen present queue` | `8bd608faa` (#4290)、`ad0445be2`、`2d0487121` (#4445) | 12-13 ~ 12-25 | `graphics/nvn/gfx/nvn/nvn_mtl.m`、`runtime/src/thread.c` | 宿主（立即） | 部分 `DONE*` (`24aa5e814`) | 已移 yield 保留優先權（`S2A_YIELD_PRI=0` 退回舊行為）。`8bd608faa`：`SKIP`，`s2arm` 的 `AcquireTexture` 以租約避免交出在屏圖。`ad0445be2`：`DEFER`，它是「獨立上屏佇列」的自動啟用，`s2arm` 沒有該佇列，須先移植整套。 |
 
 ### C. 更多二期候選（逐項對照 `s2arm` diff 後擇優移植）
 
 | `nxnative` 提交 | 日期 | 主題 | 狀態 | 備註 |
 | --- | --- | --- | --- | --- |
-| `7973a32a1` (#4741) | 12-31 | `chain/xlate`: NVN2 內聯 fragment shader interlock 轉 Metal raster order groups | `DEFER` | 新增 `AmpereInterlock.cs`（180 行）與 `0x980`/`0x385` 解碼；修 80 支像素著色器翻譯失敗並走 Apple TBDR 原生 ROG。 |
-| `46b5a3bb2` (#4740) | 12-31 | `chain`: sparse storage helper 超過 400 次呼叫改 `noinline` | `DEFER` | 防止大型著色器在 Metal 前端編譯卡死（對應 `translator/dmsh_chain.py` 等）。 |
+| `7973a32a1` (#4741) | 12-31 | `chain/xlate`: NVN2 內聯 fragment shader interlock 轉 Metal raster order groups | `DEFER` | `s2arm` 確實沒有 `AmpereInterlock`；僅 NVN2 像素著色器受益。C# 可在任何電腦寫，但 raster order group 的輸出必須在 Mac 編 MSL 驗證。**下一批首選**。 |
+| `46b5a3bb2` (#4740) | 12-31 | `chain`: sparse storage helper 超過 400 次呼叫改 `noinline` | `SKIP` | 不適用：`s2arm` 的鏈沒有 `dmsh_sparse_storage_*` helper。 |
 | `ae9510146`（SSBO LICM） | 12-31 | `GlobalToStorage`: 迴圈外提唯讀 SSBO/CB 基底指標 DAG | `DEFER` | 需核對與 `self_prs.tsv` `#3418`/`#3449` 在 `GlobalToStorage.cs` 的合併關係。 |
-| `209da1545` | 12-30 | `nvn/mtl`: color clean-clear 省略、`bind_stages` 雜湊快取、全螢幕覆蓋載入省略 | `DEFER` | +316/-83 行，待逐段核對 `s2arm` `nvn_mtl.m` 的 `g_sd`/`bind_stages`。 |
+| `209da1545` | 12-30 | `nvn/mtl`: color clean-clear 省略、`bind_stages` 雜湊快取、全螢幕覆蓋載入省略 | `DEFER` | `s2arm` 已有載入前瞻（`noload_writes`）與寫回前瞻索引（`g_sdx`）；其餘（clean-clear 省略、全螢幕覆蓋省略）需 GPU 測試。 |
 | `6ad97d093` | 12-26 | `nvn/mtl`: mipmap copy 合併、減少 `args_dirty_all`、帶寬感知 pass split | `DEFER` | 拆出 `args_dirty_all` 與 `copy_t2t_mip_batch`（不要移 `MTLQ2` 部分）。 |
 | `b199ddb26` | 12-25 | `gfx/nvn`: SIMDgroup 向量化 `prim_restart` / `dm_tess_expand` / `fgwarp` Metal kernel | `DEFER` | 對照 `s2arm` 對應的 Metal kernel 檔案。 |
 | `ab0365ed7` | 12-24 | `host/memory`: iOS `DM_GUEST_FILE` 空間充裕時跳過 `mincore()` 掃描 | `DEFER` | iOS 專用，對照 `runtime/src/svc_mem.c`。 |
-| `7ce52bbc0` | 12-23 | `host/thread`: 20 µs 短睡死區改直呼 `nanosleep` + 4-slot yield backoff | `DEFER` | 對照 `runtime/src/thread.c`。 |
+| `7ce52bbc0` | 12-23 | `host/thread`: 20 µs 短睡死區改直呼 `nanosleep` + 4-slot yield backoff | `SKIP` | `s2arm` 的短睡走 kqueue 精確定時，沒有來源那個 20 µs 提早返回；yield 退避已用「同一呼叫點＋間隔」判輪，不靠簽章槽。 |
 | `4e4d06cd1` (#4311) | 12-22 | `nvn/pass`: 跨 shader-cache barrier 外提 compute，減少陰影 pass 切斷 | `DEFER` | 需確認 `s2arm` 對應機制。 |
 | `61b000a36` / `e227582a5` | 12-10 / 12-01 | `nvn/present`: ProMotion 全螢幕 60/30 fps 繞過 `CAMetalDisplayLink`；GPU 降頻拉升 | `DEFER` | 對照 `s2arm` `nvn_backend.h` 平台層節拍源。 |
-| `409be941` (#1466) | 11-15 | `host/thread`: 釋放全域鎖 `G` 後再喚醒 condvar | `DEFER` | 需確認與 `s2arm` 暫停/快照凍結邏輯相容。 |
+| `409be941` (#1466) | 11-15 | `host/thread`: 釋放全域鎖 `G` 後再喚醒 condvar | `SKIP` | 已有等效：`wake_flush` 在放掉 `G` 之後才發宿主喚醒。 |
 | `c409041e` / `43e816d8` / `736a2ecb` | 11-13 ~ 11-19 | `chain/translator`: shared-load fence 收窄、raw global 查表復用與縮短 | `DEFER` | 需先比對 `s2arm` `GlobalToStorage.cs` 及 `#3418`/`#3449`。 |
+| `02ecfc7be` | 12-31 | `gfx/nvn`: ClearTexture 折疊、延後未用的目標切換、回放 CPU | `DEFER` | 增量掃描新增。+419 行，建在 `lc_push_tex`／`g_unb`／`trst` 上；`s2arm` 只有 `lc_push`，需逐段拆。 |
+| `14aae4560` | 12-31 | `xlate`: raw gmem 基底 value-number 與區域內共用查表 | `DEFER` | 增量掃描新增。依賴 `UnifiedGmem`（見 D3 `a7d528c76`），須先決定是否移植該目錄。 |
+| `5c583ffc0` | 12-31 | `gfx/gl`: 補齊 ASTC 尺寸與 GL 能力查詢 | `DEFER` | 增量掃描新增。只影響走 GL 的遊戲，需對照 `s2arm` 自己的 GL 層。 |
+| `a6d34a0d8` | 12-31 | prewarm 清單 | `SKIP` | 增量掃描新增。來源專屬的預熱資料。 |
 
 ### D. 全遊戲通用高收益候選庫（從各類遊戲實測提煉出的通用 Mac / iOS 優化）
 
@@ -100,12 +106,12 @@ git -C <NXNATIVE_DIR> log --oneline 28ae8bfb8..HEAD -- \
 #### D1. NVN Replay / 宿主 CPU 熱路徑加速（全遊戲立即受益）
 | `nxnative` 提交 | 日期 | 主題 | 狀態 | 備註 |
 | --- | --- | --- | --- | --- |
-| `5a8368853` | 12-25 | `nvn: cut bindless replay overhead` | `TODO` | 直接降 bindless 資源重放 CPU 開銷。 |
-| `39162f35c` (#4357) | 12-24 | `nvn: accelerate replay pool lookup, arg patching and vis scans` | `TODO` | 加速 pool 查表、參數修補與可見性掃描。 |
-| `4ceb4384a` | 12-24 | `nvn: add replay fast paths for format, hmap, sparse, pools, and checks` | `TODO` | 重放多處熱路徑快取與快速分支。 |
-| `71acee9c0` (#4340) | 12-23 | `nvn: bound wide pend_last probes and preserve ubo_read cache` | `TODO` | 限制大範圍 `pend_last` 掃描並保留 `ubo_read` 快取。 |
-| `92e8db3f7` (#4364) | 12-23 | `nvn: lower gw_commit wide cutoff and coalesce spans` | `TODO` | 降低 `gw_commit` 大區間門檻並合併區間，減少提交尾端 CPU 時間。 |
-| `b0ce0a639` | 12-25 | `host: guard gate fpcr/fpsr writes, fix now_ns init race, and hash wait buckets` | `TODO` | 雜湊化 wait buckets 與 guard `fpcr`/`fpsr` 寫入，減少多執行緒系統呼叫開銷。 |
+| `5a8368853` | 12-25 | `nvn: cut bindless replay overhead` | `DEFER` | `s2arm` 沒有 `encode_args_patch*`（參數塊就地修補）；要先引入該機制，非單點修改。 |
+| `39162f35c` (#4357) | 12-24 | `nvn: accelerate replay pool lookup, arg patching and vis scans` | `DEFER` | 同上；`g_vbp`／`g_ibm` 也不存在。可獨立評估的只有 pool 查表 TLB。 |
+| `4ceb4384a` | 12-24 | `nvn: add replay fast paths for format, hmap, sparse, pools, and checks` | 部分 `DONE*` (`354b8a911`) | 已移 16／24 位元組雜湊鍵按字比較（深度模板狀態鍵 24 位元組，每次繪製查）。格式查表與 pool 位址索引增量維護 `s2arm` 已有；sparse 邊界框未評估。 |
+| `71acee9c0` (#4340) | 12-23 | `nvn: bound wide pend_last probes and preserve ubo_read cache` | `SKIP` | 已有等效：`g_pend_min/max` 包絡早退＋逐頁區段索引。 |
+| `92e8db3f7` (#4364) | 12-23 | `nvn: lower gw_commit wide cutoff and coalesce spans` | `SKIP` | 已有等效：`GW_PAGES` 已是 64，寬寫入以區間記錄。相鄰區間合併未移。 |
+| `b0ce0a639` | 12-25 | `host: guard gate fpcr/fpsr writes, fix now_ns init race, and hash wait buckets` | 部分 `DONE*` (`01e98b2fe`) | 已移 `fpcr`/`fpsr` 未變不寫。時基初始化 `s2arm` 是整個結構一次賦值，未改。wait buckets：`DEFER`，`g_wait` 牽涉存檔與凍結，要先量等待鏈長度。 |
 | `63947bbe0` | 12-25 | `gfx/nvn: pack deferred encode records into word stream with IMP cache` | `DEFER` | 緊湊打包 deferred encode 紀錄＋ObjC IMP 快取（改動面較大）。 |
 | `32ded3d2c` | 12-25 | `gfx/nvn: add VA directory for dirty tracking, streamline queue submit, and fuse mdx compute` | `DEFER` | VA 目錄加速 dirty 追蹤、精簡提交與融合 mdx compute。 |
 
@@ -130,7 +136,7 @@ git -C <NXNATIVE_DIR> log --oneline 28ae8bfb8..HEAD -- \
 #### D4. 記憶體壓力與常駐管理（8 GB Mac / iPhone / iPad 防 OOM 與降卡頓）
 | `nxnative` 提交 | 日期 | 主題 | 狀態 | 備註 |
 | --- | --- | --- | --- | --- |
-| `31410af68` (#4562) | 12-28 | `nvn/memory: count free pages once and release the host port` | `TODO` | 單次統計空閒頁並釋放 host port，修資源洩漏與降查詢開銷。 |
+| `31410af68` (#4562) | 12-28 | `nvn/memory: count free pages once and release the host port` | `DONE*` (`663f4e13e`) | `s2arm` 同樣的問題在 `runtime/src/hostmem_apple.c`（pool 餘量判斷）與手機端探針，一併修正。Mac 可用記憶體讀數會變小（原本多報）。 |
 | `913f7ca49`、`f924e9295` | 12-23 ~ 12-24 | `gfx/nvn: drain critical trims and evict live overwritten IMAGE/render targets` | `DEFER` | 記憶體常駐壓力下排空關鍵 trim 並驅逐已被覆寫的 IMAGE / RT 目標。 |
 | `e238f9e64` | 12-28 | `nvn/mtl: split block-row gsb_temp_dst bands and isolate transient residency set` | `DEFER` | 切分 `gsb_temp_dst` 條帶並隔離暫態 residency set，防止 residency OOM。 |
 
@@ -142,7 +148,7 @@ git -C <NXNATIVE_DIR> log --oneline 28ae8bfb8..HEAD -- \
 | `d9f05398` (#2657)、`f539b2dc` (#3060) | 11-15 / 11-21 | 整包 `MTL4Archive` 預讀與延遲寫入 | **架構不同**：`s2arm` 用 `pso_archive.h` 逐管線歸檔。 |
 | `c7e74a1f` | 11-24 | `treg_t` 快取 view type / pixel format | **已有等效**：`s2arm` `nvn_mtl.m` 已有 `treg_note_cached`。 |
 | `184fbe4c6`（gmem 回收） | 12-30 | 回收 `g_gmem_buf` | **已有等效**：`s2arm` `nvn_mtl.m` 已有 `g_gmem_rec`。 |
-| `1c623e9c0`（`ubd_hits`/stencil） | 12-29 | `ubd_hits` 排除與 `KEEP` stencil 略過 | **已有等效**：`s2arm` 已有 `g_ubx_hi` 前綴最大界與 `udc_note_draw` stencil op 判斷。 |
+| `1c623e9c0`（`ubd_hits`） | 12-29 | `ubd_hits` 排除 | **已有等效**：`s2arm` 已有 `g_ubx_hi` 前綴最大界。（同一提交的模板寫入判定比 `s2arm` 原有的細，已另行移植，見 A7。） |
 | `60ee926e9` / `6ad97d093`（MTLQ2） | 12-26 | 移除/調整 `DM_NVN_MTLQ2` | **策略不同**：`s2arm` 上游 #2474 已於 Mac 預設開啟第二條 Metal 佇列。 |
 | `1edad367a`、`8be2d719f`、`4303ffa88` | 12-21 ~ 12-26 | `own_res_t` / `nvn_owner.m` 重構 | **架構分歧過大**：`s2arm` 無 `own_res_t` 體系。 |
 
@@ -162,8 +168,8 @@ git -C <NXNATIVE_DIR> log --oneline 28ae8bfb8..HEAD -- \
    git -C <NXNATIVE_DIR> pull --ff-only
    git -C <NXNATIVE_DIR> log -n 3 --oneline
    ```
-   若 `nxnative` 已超過目前 Watermark（`28ae8bfb8`），先用第 1 節指令補掃新增提交並更新本檔。
-2. **依序實作待辦項目（優先 C1 → C5，接著 A6/A7 與 C 區高收益項）**：
+   若 `nxnative` 已超過目前 Watermark（`a6d34a0d8`），先用第 1 節指令補掃新增提交並更新本檔。
+2. **依序實作待辦項目（Mac 上先做下方「Mac 待驗證」；之後優先 `7973a32a1`、`ad0445be2` 的上屏佇列、D2、D3）**：
    - 用 `git -C <NXNATIVE_DIR> show <sha>` 核對完整 diff，解決與 `s2arm` 的架構差異與衝突。
    - 每項一個乾淨的邏輯 commit（遵守不含遊戲名／商標字樣規範）。
 3. **若有改動 `compat/tree/src/Ryujinx.Graphics.Shader/`，重出翻譯器預編產物**：
@@ -180,8 +186,22 @@ git -C <NXNATIVE_DIR> log --oneline 28ae8bfb8..HEAD -- \
 
 ---
 
+### Mac 待驗證（標 `DONE*` 的項目，自打包前先做）
+
+以下只能在有 Xcode 的 Mac 上做，請依序：
+
+1. **重出預編產物並單獨 commit**（A6 改了 `compat/tree/`，C9 改了 `Dsh.cs`，指紋都變了；未重出前自打包可能被指紋檢查擋下）：跑本節第 3 步的三條指令。Windows 重出的結果與入庫的不一致，所以沒有在 Windows 出。
+2. **補 `translator/xlate_affected.tsv` 的 `step` 行**：`xlate_affected_test` 目前是紅的（最後指紋 `a1fba2dda54a2083`，本樹 `cd48a69fbc583bfc`；算出後若又改過 `compat/tree/` 以實際值為準）。
+3. **補丁紀錄**：`compat/改動清單.md` 要求的 `compat/patch_new.sh`、`compat/verify.sh`，A3–A6 都還沒做。
+4. **編譯 Mac 與 iOS 宿主**：C1、C2、C3、C5、C10、A7、D1、D4 的宿主改動從未編譯過。
+5. **跑測試**：`native-test-drawable_fit`、`native-test-hmap`、`t_nvn_blend`（含模板判定窮舉）、`t_present_aspect`、`t_nvn_cut_busy`、`t_nvn_aq*`、`t_nvn_udc`、`t_nvn_noload*`、`t_thread`、`launchers/macos/Tests/input_test.m`、`tests/const_shuffle_test.sh`、`tests/ampere_isa_test.sh`。
+6. **實機看**：模板／深度特效（`15ba9b25f` 判錯會丟寫回）、縮小視窗畫質、縮放 HiDPI 桌面的全螢幕、高負載時的 yield。有問題各筆都可單獨 revert；yield 可先用 `S2A_YIELD_PRI=0` 排除。
+
+---
+
 ## 5. 整合進度日誌（共用紀錄）
 
 | 日期 | 執行者 / 備註 | 完成項目 | `self-pack/nxnative-opt` HEAD | `nxnative` Watermark |
 | --- | --- | --- | --- | --- |
 | 2026-12-31 | 第一批整合（本機） | 全量盤點 `86d9ba1239`→`28ae8bfb8`；完成 A1–A5（空 draw/0-byte copy、`ArbitrateLock` 短自旋、常數分支摺疊、PRMT/FMNMX 摺疊、原生 quad SHFL）並重出 `dmsh_xlate_bin`/`dmsh_chain.lock`（`0be3f28548fd`）；加入自打包配置 `branch:self-pack/nxnative-opt`；補齊 C1–C10 類別（含動態解析度、畫質濾波、16 KB payload spill、8-lane 貼圖頁雜湊、alias flush、75% 常駐 RT 回收、mesh shuffle 摺疊等）並將本共用文檔推上 `origin/self-pack/nxnative-opt` | `7aa6e621c`（+ 本次更新） | `28ae8bfb8` |
+| 2026-12-31 | 第二批整合（Windows，**宿主改動未編譯**） | 增量掃描至 `a6d34a0d8`；完成 A6（half2 預設關）、C1–C3、C5、C9、C10（yield）、A7／D1 的可獨立部分、`31410af68`；C4、C7、`8bd608faa`、`409be941`、`7ce52bbc0`、`46b5a3bb2`、`71acee9c0`、`92e8db3f7` 查明已有等效或不適用；其餘 D 區維持 `DEFER`。D2、D3 只讀過提交說明，未逐行對照 diff | `15ba9b25f`（+ 本次文檔更新） | `a6d34a0d8` |
