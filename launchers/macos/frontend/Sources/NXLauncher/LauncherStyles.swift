@@ -250,7 +250,7 @@ package struct LauncherTintTextButtonStyle: ButtonStyle, PadRingShaped {
 /// 进行中的转圈：系统的小菊花在深色底上是暗灰的、改不了颜色，这里画亮色的一圈
 package struct LauncherSpinner: View {
     let size: CGFloat, color: Color
-    package init(size: CGFloat = 16, color: Color = LauncherTheme.Colors.progress) { self.size = size; self.color = color }
+    package init(size: CGFloat = 16, color: Color = LauncherTheme.Colors.text) { self.size = size; self.color = color }
     package var body: some View {
         let line = max(1.5, size / 8)
         Circle().stroke(LauncherTheme.Colors.borderStrong, lineWidth: line)

@@ -60,7 +60,7 @@ struct DownstreamConfirmSheet: View {
                 }
             }
         }
-        .launcherSheet(.form, height: nil)
+        .launcherSheet(.form, height: nil, outsideDismiss: true)
     }
 }
 

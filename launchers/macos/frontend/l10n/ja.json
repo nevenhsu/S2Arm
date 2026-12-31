@@ -2984,5 +2984,19 @@
   "tvjob.free": "無料の Apple ID では 7 日後に再インストールが必要です。セーブデータは残ります",
   "tvjob.failed.keep": "転送済みの分は送り直しません。App とセーブデータは残ります",
   "task.step.trustNamed": "{1} でデベロッパを信頼\n設定 → 一般 → VPNとデバイス管理 → {0} → 信頼",
-  "task.afterBuild": "次へ：エクスポートを押し、署名の方法とデバイスを選びます。どれもチェックしなければフォルダにエクスポートします"
+  "task.afterBuild": "次へ：エクスポートを押し、署名の方法とデバイスを選びます。どれもチェックしなければフォルダにエクスポートします",
+  "s2arm.job.title.updateGame": "ゲームを更新",
+  "update.menu.button": "ゲームを更新",
+  "update.menu.all": "すべて更新",
+  "update.menu.autoQueue": "自動キュー待機中",
+  "update.menu.running": "更新中",
+  "update.menu.queuedShort": "待機中",
+  "update.menu.available": "更新あり",
+  "update.menu.failed": "更新失敗",
+  "update.menu.view": "表示",
+  "update.menu.retry": "再試行",
+  "update.menu.reason.shader": "シェーダー更新",
+  "update.menu.reason.program": "プログラム更新",
+  "update.menu.reason.both": "プログラムとシェーダー更新",
+  "update.menu.playingBlocked": "Mac の更新が完了するとプレイできます"
 }

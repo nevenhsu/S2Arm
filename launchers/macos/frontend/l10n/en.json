@@ -2984,5 +2984,19 @@
   "tvjob.free": "With a free Apple ID, install again after 7 days. Saves are kept",
   "tvjob.failed.keep": "What was already sent stays there. The app and saves are kept",
   "task.step.trustNamed": "Trust the developer on your {1}\nSettings → General → VPN & Device Management → tap {0} → Trust",
-  "task.afterBuild": "Next: click Export, choose how to sign and which devices to use. With none checked, it exports to a folder"
+  "task.afterBuild": "Next: click Export, choose how to sign and which devices to use. With none checked, it exports to a folder",
+  "s2arm.job.title.updateGame": "Updating game",
+  "update.menu.button": "Update game",
+  "update.menu.all": "Update all",
+  "update.menu.autoQueue": "Auto-queued",
+  "update.menu.running": "Updating",
+  "update.menu.queuedShort": "Queued",
+  "update.menu.available": "Update available",
+  "update.menu.failed": "Update failed",
+  "update.menu.view": "View",
+  "update.menu.retry": "Retry",
+  "update.menu.reason.shader": "Shader update",
+  "update.menu.reason.program": "Program update",
+  "update.menu.reason.both": "Program and shader update",
+  "update.menu.playingBlocked": "Mac update in progress, playable once finished"
 }

@@ -2984,5 +2984,19 @@
   "tvjob.free": "Con un Apple ID gratuito hay que reinstalar a los 7 días. Las partidas se conservan",
   "tvjob.failed.keep": "Lo ya enviado no se repite. La app y las partidas se conservan",
   "task.step.trustNamed": "Confiar en el desarrollador en el {1}\nAjustes → General → VPN y gestión de dispositivos → toca {0} → Confiar",
-  "task.afterBuild": "Siguiente: haz clic en Exportar y elige la firma y los dispositivos. Si no marcas ninguno, se exporta a una carpeta"
+  "task.afterBuild": "Siguiente: haz clic en Exportar y elige la firma y los dispositivos. Si no marcas ninguno, se exporta a una carpeta",
+  "s2arm.job.title.updateGame": "Actualizando juego",
+  "update.menu.button": "Actualizar juego",
+  "update.menu.all": "Actualizar todo",
+  "update.menu.autoQueue": "En cola automática",
+  "update.menu.running": "Actualizando",
+  "update.menu.queuedShort": "En cola",
+  "update.menu.available": "Actualización",
+  "update.menu.failed": "Error al actualizar",
+  "update.menu.view": "Ver",
+  "update.menu.retry": "Reintentar",
+  "update.menu.reason.shader": "Actualización de shaders",
+  "update.menu.reason.program": "Actualización de programa",
+  "update.menu.reason.both": "Programa y shaders",
+  "update.menu.playingBlocked": "Actualización de Mac en curso, jugable al terminar"
 }

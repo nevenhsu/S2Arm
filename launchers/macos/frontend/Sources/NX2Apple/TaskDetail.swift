@@ -98,8 +98,15 @@ struct TaskDetail: View {
                     TaskFigure(loc.t("s2arm.export.elapsed"), TaskFigure.exact(now.timeIntervalSince(s.started), loc))
                     if case .waiting(let w) = task.state {
                         TaskFigure(loc.t("task.wait.left"), TaskFigure.exact(max(0, w.until.timeIntervalSince(now)), loc))
-                    } else if task.push == nil, let left = s.progress.estimate(at: now).remaining ?? s.progress.estimate(at: now).stepRemainingByRate {
-                        TaskFigure(loc.t("s2arm.export.remaining"), TaskFigure.about(left, loc))
+                    } else if task.push == nil {
+                        let est = s.progress.estimate(at: now)
+                        let elapsed = max(0, now.timeIntervalSince(s.started))
+                        let linear: Double? = fraction.flatMap { f in
+                            (f >= 0.02 && f < 1 && elapsed >= 5) ? elapsed * (1 - f) / f : nil
+                        }
+                        if let left = est.remaining ?? est.stepRemainingByRate ?? s.progress.stepLeft(at: now) ?? linear {
+                            TaskFigure(loc.t("s2arm.export.remaining"), TaskFigure.about(left, loc))
+                        }
                     }
                 }
             }

@@ -2987,5 +2987,19 @@
   "tvjob.free": "免費 Apple ID 簽署的 7 天後要再裝一次，存檔會保留",
   "tvjob.failed.keep": "已經傳過去的部分不重傳，App 和存檔都保留",
   "task.step.trustNamed": "在 {1} 上信任開發者\n設定 → 一般 → VPN 與裝置管理 → 點 {0} → 信任",
-  "task.afterBuild": "下一步：點匯出，選簽署方式和裝置，都不勾就匯出到資料夾"
+  "task.afterBuild": "下一步：點匯出，選簽署方式和裝置，都不勾就匯出到資料夾",
+  "s2arm.job.title.updateGame": "更新遊戲",
+  "update.menu.button": "更新遊戲",
+  "update.menu.all": "全部更新",
+  "update.menu.autoQueue": "自動排隊中",
+  "update.menu.running": "更新中",
+  "update.menu.queuedShort": "排隊中",
+  "update.menu.available": "有更新",
+  "update.menu.failed": "更新失敗",
+  "update.menu.view": "查看",
+  "update.menu.retry": "重試",
+  "update.menu.reason.shader": "著色器更新",
+  "update.menu.reason.program": "程式更新",
+  "update.menu.reason.both": "程式與著色器更新",
+  "update.menu.playingBlocked": "Mac 正在更新，完成後即可遊玩"
 }

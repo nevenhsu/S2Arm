@@ -187,7 +187,7 @@ struct DevCertSheet: View {
                 }
             }
         }
-        .launcherSheet(.compact, height: nil)
+        .launcherSheet(.compact, height: nil, outsideDismiss: false)
         // 拖到弹窗哪里都行，两个文件一起拖也行：按扩展名放进对的那一格，别的文件不收
         .onDrop(of: [.fileURL], delegate: CertDrop(targets: $dropping, enabled: !working) { take($0) })
     }

@@ -76,7 +76,7 @@ struct UpdatePopupView: View {
                 updateBody.accessibilityIdentifier("update.popup")
             }
         }
-        .launcherSheet(.form, height: nil)
+        .launcherSheet(.form, height: nil, outsideDismiss: true)
         .onReceive(model.$updatePopup) { if let next = $0 { shown = next } }
     }
 

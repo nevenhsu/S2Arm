@@ -4265,38 +4265,47 @@ def refresh_local(c, gid, game_page=False, push=False):
 
 
 def update_game(c):
-    """作业 updateGame（11-21 维护者定：游戏页只有「更新」「导出」两件事）：「更新这款」只在电脑上做——重编这款的 iPhone 与 Mac 着色器库、
-    按本版改写器刷新程序，不找设备、不推、不签名、不二次确认。做完再判一次 → {gameId, reasons}：还剩的「建议更新」原因，空 = 已是最新。
-    做不齐（缺原料 / 约定号变了 / Mac 上正在运行）照实给黄字 update_incomplete，作业照常算成功。只有 Mac 版时直接更新 Mac 着色器库"""
+    """作业 updateGame（11-21 维护者定：游戏页只有「更新」「导出」两件事）：「更新这款」只在电脑上做——按 platform（"mac" / "ios" / 空 = 全部）
+    重编这款的 iPhone 与/或 Mac 着色器库、按本版改写器刷新程序，不找设备、不推、不签名、不二次确认。做完再判一次 → {gameId, reasons, platforms, platformReasons}。"""
     import host_update
     gid = (c.r.get("gameId") or "").upper()
+    platform = (c.r.get("platform") or "").strip().lower()
+    if platform not in ("", "mac", "ios"):
+        platform = ""
     mac_ready = (layout.image_mac(c, gid, create=False) / "manifest.json").is_file()
-    if layout.program_info(c, gid) or not mac_ready:
+    if platform == "ios" or (platform == "" and (layout.program_info(c, gid) or not mac_ready)):
         ios_pack(c, gid)
-    update_local(c, gid)
-    return dict(gameId=gid, reasons=host_update.game_reasons(c, gid))
+    update_local(c, gid, platform=platform or None)
+    by_plat = host_update.game_platform_reasons(c, gid)
+    reasons = []
+    for r in by_plat.get("mac", []) + by_plat.get("ios", []):
+        if r not in reasons:
+            reasons.append(r)
+    plats = [p for p in ("mac", "ios") if by_plat.get(p)]
+    return dict(gameId=gid, reasons=reasons, platforms=plats, platformReasons=by_plat)
 
 
-def update_local(c, gid, step=(1, 1)):
+def update_local(c, gid, step=(1, 1), platform=None):
     """「更新这款」在电脑上的那两步（updateGame 与设备没连上时的「更新所选」共用）：重编 / 刷新 iPhone 程序与着色器库，再更新 Mac 着色器库。
-    step = (第几款, 共几款)：几款连着做时步骤写成「第 k 款的…」，单款时按原来两步"""
+    platform = "mac" / "ios" 时只执行指定平台；None = 两端都做。"""
     import ipa as packer, filelock
     from errors import library_lock_failure
     k, n = step
-    # 12-09 #2875：Windows 3 分钟点 15 次（9 款）起了 10 个 worker、45 个 python 抢同一个库，metal 排队超过 180 秒整款失败。
-    #   这款已有一单在更新（在跑或在排队）→ 当场说「已在更新中」，不再起第二单；不同款按游戏库「update」锁一单一单做，后点的排队（进度写在等谁）
+    do_ios = platform in (None, "ios") and bool(layout.program_info(c, gid))
+    do_mac = platform in (None, "mac")
     with contextlib.ExitStack() as stack:
         try:
             stack.enter_context(filelock.held(c.library / (".update-" + gid + ".lock"), holder=c.lock_holder()))
         except filelock.Busy as busy:
             raise library_lock_failure(busy.holder, UPDATE_ALREADY_RUNNING, f"{gid} 已有一单「更新游戏」在跑或在排队") from None  # 非玩家句
         stack.enter_context(c.lock("update", wait=UPDATE_QUEUE_WAIT_S))
-        if layout.program_info(c, gid):
-            c.begin("更新这款的 iPhone 程序与着色器库", 2 * k - 1, 2 * n)
+        if do_ios:
+            c.begin("更新这款的 iPhone 程序与着色器库", 1 if platform == "ios" else 2 * k - 1, 1 if platform == "ios" else 2 * n)
             with packer.program_locks(c, [gid]):
                 refresh_local(c, gid, game_page=n == 1)
-        c.begin("更新这款的 Mac 着色器库", 2 * k, 2 * n)
-        update_mac_lib(c, gid)
+        if do_mac:
+            c.begin("更新这款的 Mac 着色器库", 1 if platform == "mac" else 2 * k, 1 if platform == "mac" else 2 * n)
+            update_mac_lib(c, gid)
 
 
 def push_game(c, gid, ph, steps=True):

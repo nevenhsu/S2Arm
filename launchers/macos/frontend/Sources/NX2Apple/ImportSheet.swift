@@ -565,7 +565,7 @@ struct UploadDiagnosticsSheet: View {
                 }
             }
         }
-        .launcherSheet(.compact, height: nil)
+        .launcherSheet(.compact, height: nil, outsideDismiss: false)
         .onReceive(model.$diagUploadCommand) { command in   // 控制口替玩家点（只认当前这一步有的按钮）
             guard let command else { return }
             model.diagUploadCommand = nil
