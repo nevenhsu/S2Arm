@@ -13180,7 +13180,7 @@ void nvn_be_reg_tex(int tid, const tex_t *t, const view_t *v) {
     } else if (!same) {
         int ws = (t != NULL) && (rr->was_seen || pool_seen_any(id_));
         rr->was_seen = (uint8_t)ws;
-        g_reg_gen++; pool_seen_clear(id_); pool_dirty(0, id_); rr->tt1 = 0; pool_mark_warm(2);
+        g_reg_gen++; pool_seen_clear(id_); pool_dirty(0, id_); rr->tt1 = 0;
         ptba_drop_tid(id_); treg_drop_views(rr);
         if (rr->ok) { olds = rr->t.serial; treg_ser_unlink(id_); }
         rr->ok = t != NULL; if (t) rr->t = *t; rr->has_v = v != NULL; if (v) rr->v = *v;
@@ -18257,6 +18257,7 @@ static void pool_seen_scan(void) {
 // Mac opt-in until first-use texture discovery has been exercised during live streaming.
 // Memory-pressure reclaim needs exact read timestamps and must keep the marks enabled.
 static _Atomic uint64_t g_pm_on_until = 60;
+static _Atomic uint64_t g_pm_stat_off, g_pm_stat_pleft, g_pm_stat_warm, g_pm_stat_probe;
 static char k_pm_off_fn;
 static os_unfair_lock g_pm_fn_lock = OS_UNFAIR_LOCK_INIT;
 static int pool_mark_skip_on(void) {
@@ -18285,12 +18286,14 @@ static int pool_mark_off(void) {
     if (!pool_mark_skip_on()) return 0;
     int held = t_rmu_held;
     if (!held) rmu_lock();
-    int ready = g_seen_buf && !g_pleft.n && !g_pdirty[0].n && !g_pdirty[1].n;
+    int ready = g_seen_buf && !g_pleft.n;
     if (!held) rmu_unlock();
-    if (!ready) return 0;
+    if (!ready) { atomic_fetch_add_explicit(&g_pm_stat_pleft, 1, memory_order_relaxed); return 0; }
     uint64_t f = atomic_load_explicit(&g_cur_frame, memory_order_relaxed);
-    if (f <= atomic_load_explicit(&g_pm_on_until, memory_order_relaxed)) return 0;
-    if ((f % 30) == 0) return 0;
+    if (f <= atomic_load_explicit(&g_pm_on_until, memory_order_relaxed)) { atomic_fetch_add_explicit(&g_pm_stat_warm, 1, memory_order_relaxed); return 0; }
+    if ((f % 30) == 0) { atomic_fetch_add_explicit(&g_pm_stat_probe, 1, memory_order_relaxed); return 0; }
+    if (!atomic_fetch_add_explicit(&g_pm_stat_off, 1, memory_order_relaxed))
+        MLOG("pool mark skip active at frame %llu", (unsigned long long)f);
     return 1;
 }
 static id<MTLFunction> pool_mark_off_fn(id<MTLFunction> f) {
@@ -18550,6 +18553,13 @@ static int pool_gpu_settled(void) {
 }
 // New session (nvn_be_shutdown_session, the GPU idle): the tables and their pins go, before the owners below remove what they hold from the residency set
 static void pool_session_reset(void) {
+    uint64_t pm_off = atomic_exchange_explicit(&g_pm_stat_off, 0, memory_order_relaxed);
+    uint64_t pm_pleft = atomic_exchange_explicit(&g_pm_stat_pleft, 0, memory_order_relaxed);
+    uint64_t pm_warm = atomic_exchange_explicit(&g_pm_stat_warm, 0, memory_order_relaxed);
+    uint64_t pm_probe = atomic_exchange_explicit(&g_pm_stat_probe, 0, memory_order_relaxed);
+    if (pm_off || pm_pleft || pm_warm || pm_probe)
+        MLOG("pool mark skip summary: off=%llu, kept-on: pleft=%llu warm=%llu probe=%llu",
+             (unsigned long long)pm_off, (unsigned long long)pm_pleft, (unsigned long long)pm_warm, (unsigned long long)pm_probe);
     atomic_store_explicit(&g_pm_on_until, 60, memory_order_relaxed);
     for (int k = 0; k < POOL_TABS; k++) { pool_tab *t = &g_ptab[k]; if (!t->used) continue;
         for (uint32_t i = 0; i < t->n; i++) if (t->obj[i]) CFRelease(t->obj[i]);
