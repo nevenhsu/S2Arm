@@ -23,6 +23,8 @@
 #include <unistd.h>
 #if defined(__APPLE__)
 #include <mach/mach.h>
+#include <mach/mach_traps.h>   // thread_switch（yield_cpu）
+#include <mach/thread_switch.h>
 #include <pthread/qos.h>
 #include "s2a_qos.h"   // 全进程线程调度档一张表
 #include "s2a_wg_guard.h"   // 帧间隔工作组按读数进 / 退组的判定
@@ -2400,9 +2402,23 @@ static int yf_on(void) { if (g_yf < 0) { const char *e = getenv("S2A_YIELD_FAST"
 #define SPIN_GAP_NS 20000   // 两次过闸 / 两次短睡之间游戏代码不超过这么久算同一轮等待（自旋闸、短睡轮询退避共用）
 static _Atomic uint64_t g_sl_short, g_sl_hist[4], g_sl_bo, g_sl_bo_ns;
 static void sleep_hist(int64_t ns) { atomic_fetch_add_explicit(&g_sl_hist[ns < 100000 ? 0 : ns < 1000000 ? 1 : ns < 10000000 ? 2 : 3], 1, memory_order_relaxed); }
+// 让步交出宿主核、不交出线程的优先级（照上游参考实现（MIT）2d0487121）。苹果的 sched_yield 是 swtch_pri(0)：有别的线程要核时把调用者压到最低优先级，
+//   最长压一个调度量子（10 ms），连低优先级的线程也排到它前面；整机被别的程序占满时，靠让步互等的游戏线程一次就丢掉大半帧。
+//   Horizon 的 SleepThread(0) / (-1) 只让给同级或更高级的线程 → thread_switch 不降级；只有 -2（YieldToAnyThread）让低级的跑 → 降级，限 1 ms。
+//   S2A_YIELD_PRI=0 退回 sched_yield；苹果以外照旧 sched_yield
+static void yield_cpu(int any) {
+#ifdef __APPLE__
+    static int pri = -1; if (pri < 0) { const char *e = getenv("S2A_YIELD_PRI"); pri = !(e && !strcmp(e, "0")); if (!pri) LOG("S2A_YIELD_PRI=0：游戏让步走 sched_yield（会被临时压到最低优先级）"); }
+    if (pri) { thread_switch(MACH_PORT_NULL, any ? SWITCH_OPTION_DEPRESS : SWITCH_OPTION_NONE, any ? 1 : 0); return; }
+#else
+    (void)any;
+#endif
+    sched_yield();
+}
 static void yield_bo(thr_t *me, const uint64_t *regs) {
+    int any = (int64_t)regs[0] == -2;   // YieldToAnyThread
     int64_t cap = yb_limit();
-    if (cap <= 0) { sched_yield(); return; }
+    if (cap <= 0) { yield_cpu(any); return; }
     uint64_t now = (uint64_t)now_mono_ns(), sig = 0xcbf29ce484222325ull;
     for (int i = 19; i <= 28; i++) sig = (sig ^ regs[i]) * 0x100000001b3ull;
     // 新一轮 = 中间真阻塞过（等事件 / 锁 / 条件），或寄存器变了且「换了调用点或距上次让步返回超过 SPIN_GAP_NS（20 µs）」——循环在干活。
@@ -2416,7 +2432,7 @@ static void yield_bo(thr_t *me, const uint64_t *regs) {
     atomic_fetch_add_explicit(&g_yb_yields, 1, memory_order_relaxed);
     uint64_t run = now - me->yrun_t0;
     if (fresh && yf_on()) { atomic_fetch_add_explicit(&g_yf_n, 1, memory_order_relaxed); me->y_ret = (uint64_t)now_mono_ns(); return; }
-    if (run < (uint64_t)g_yield_start) { sched_yield(); me->y_ret = (uint64_t)now_mono_ns(); return; }
+    if (run < (uint64_t)g_yield_start) { yield_cpu(any); me->y_ret = (uint64_t)now_mono_ns(); return; }
     uint64_t sl = run / 8; if (sl < 10000) sl = 10000; if (sl > (uint64_t)cap) sl = (uint64_t)cap;
     struct timespec ts = {0, (long)sl}; nanosleep(&ts, NULL);
     atomic_fetch_add_explicit(&g_yb_sleeps, 1, memory_order_relaxed); atomic_fetch_add_explicit(&g_yb_sleep_ns, sl, memory_order_relaxed);
