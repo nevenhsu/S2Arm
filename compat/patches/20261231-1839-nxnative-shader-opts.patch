@@ -1,0 +1,2097 @@
+diff --git a/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/CodeGenContext.cs b/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/CodeGenContext.cs
+index cd9d0c4c208294392f41ac8c9c7e033f768e308e..f8e3c239d5722ae90ef6cf2d42807049625b6262 100644
+--- a/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/CodeGenContext.cs
++++ b/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/CodeGenContext.cs
+@@ -59,6 +59,10 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+         private readonly Dictionary<AstOperand, Instruction> _locals = new();
+         private readonly Dictionary<int, Instruction> _funcArgs = new();
+         private readonly Dictionary<int, (StructuredFunction, Instruction)> _functions = new();
++        // S2Arm: what is known inside the current SPIR-V block about sample coordinates (Instructions.SanitizeCoordinates): fp32 locals that hold no NaN, and
++        // coordinate vectors whose NaN check has been emitted, by the locals and constants they are made of
++        private readonly HashSet<AstOperand> _nonNanLocals = [];
++        private readonly Dictionary<(bool, object, object, object, object), Instruction> _sanitizedCoords = new();
+         private Instruction _storageWindowMask;
+         private Instruction _s2aLayerSel;
+ 
+@@ -128,8 +132,46 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+             MayHaveReturned = false;
+             _locals.Clear();
+             _funcArgs.Clear();
++            ForgetCoordinates();
+         }
+ 
++        public new void AddLabel(Instruction label)
++        {
++            ForgetCoordinates();
++            base.AddLabel(label);
++        }
++
++        private void ForgetCoordinates()
++        {
++            _nonNanLocals.Clear();
++            _sanitizedCoords.Clear();
++        }
++
++        public bool IsNonNanLocal(AstOperand local) => _nonNanLocals.Contains(local);
++
++        // To be called after every write of a local.
++        public void NoteLocalWrite(AstOperand local, bool nonNan)
++        {
++            if (nonNan)
++            {
++                _nonNanLocals.Add(local);
++            }
++            else
++            {
++                _nonNanLocals.Remove(local);
++            }
++
++            foreach (var key in _sanitizedCoords.Keys)
++            {
++                if (key.Item2 == local || key.Item3 == local || key.Item4 == local || key.Item5 == local)
++                {
++                    _sanitizedCoords.Remove(key);
++                }
++            }
++        }
++
++        public Dictionary<(bool, object, object, object, object), Instruction> SanitizedCoords => _sanitizedCoords;
++
+         public void EnterBlock(AstBlock block)
+         {
+             CurrentBlock = block;
+diff --git a/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs b/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
+index 1883e7a9c178d5d235c00d719e58ccb7dc57073f..2ca60c7048c5a52bab0f63f760a1c16834921446 100644
+--- a/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
++++ b/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
+@@ -1,4 +1,5 @@
+ // S2Arm modification: handle TXQ depth of a non-array 2D or cube image.
++using Ryujinx.Graphics.Shader.Instructions;
+ using Ryujinx.Graphics.Shader.IntermediateRepresentation;
+ using Ryujinx.Graphics.Shader.StructuredIr;
+ using Ryujinx.Graphics.Shader.Translation;
+@@ -96,6 +97,11 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+             Add(Instruction.FindMSBU32,               GenerateFindMSBU32);
+             Add(Instruction.Floor,                    GenerateFloor);
+             Add(Instruction.FusedMultiplyAdd,         GenerateFusedMultiplyAdd);
++            Add(Instruction.Half2Add,                 GenerateHalf2);
++            Add(Instruction.Half2Multiply,            GenerateHalf2);
++            Add(Instruction.Half2FusedMultiplyAdd,    GenerateHalf2);
++            Add(Instruction.Half2Minimum,             GenerateHalf2);
++            Add(Instruction.Half2Maximum,             GenerateHalf2);
+             Add(Instruction.GroupMemoryBarrier,       GenerateGroupMemoryBarrier);
+             Add(Instruction.ImageAtomic,              GenerateImageAtomic);
+             Add(Instruction.ImageLoad,                GenerateImageLoad);
+@@ -132,6 +138,8 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+             Add(Instruction.ShuffleDown,              GenerateShuffleDown);
+             Add(Instruction.ShuffleUp,                GenerateShuffleUp);
+             Add(Instruction.ShuffleXor,               GenerateShuffleXor);
++            Add(Instruction.QuadBroadcast,            GenerateQuadBroadcast);
++            Add(Instruction.QuadSwap,                 GenerateQuadSwap);
+             Add(Instruction.Sine,                     GenerateSine);
+             Add(Instruction.SquareRoot,               GenerateSquareRoot);
+             Add(Instruction.Store,                    GenerateStore);
+@@ -325,7 +333,8 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+                 foreach (IAstNode node in new AstBlockVisitor(function.MainBlock).Visit())
+                 {
+                     if (node is AstOperation op && op.Inst is Instruction.Shuffle or Instruction.ShuffleDown or Instruction.ShuffleUp or
+-                        Instruction.ShuffleXor or Instruction.Ballot or Instruction.VoteAll or Instruction.VoteAllEqual or Instruction.VoteAny)
++                        Instruction.ShuffleXor or Instruction.QuadBroadcast or Instruction.QuadSwap or
++                        Instruction.Ballot or Instruction.VoteAll or Instruction.VoteAllEqual or Instruction.VoteAny)
+                     {
+                         return true;
+                     }
+@@ -653,6 +662,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+                 AstOperand local = (AstOperand)operand;
+                 Debug.Assert(local.Type == OperandType.LocalVariable);
+                 args[i] = context.GetLocalPointer(local);
++                context.NoteLocalWrite(local, nonNan: false);   // S2Arm: the function may write it
+             }
+ 
+             AggregateType retType = function.ReturnType;
+@@ -1413,6 +1423,94 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+             return new OperationResult(AggregateType.FP64, result);
+         }
+ 
++        // S2Arm: native fp16 pair arithmetic, the registers bitcast to and from f16vec2 (InstEmitAluHelper.Half2 has the layout of the flags)
++        private static OperationResult GenerateHalf2(CodeGenContext context, AstOperation operation)
++        {
++            context.AddCapability(Capability.Float16);
++
++            SpvInstruction half = context.TypeFloat(16);
++            SpvInstruction half2 = context.TypeVector(half, 2);
++            int flags = ((AstOperand)operation.GetSource(operation.SourcesCount - 1)).Value;
++
++            SpvInstruction Source(int index)
++            {
++                int modifiers = flags >> (index * 4);
++                SpvInstruction value = context.Bitcast(half2, context.GetU32(operation.GetSource(index)));
++
++                if ((modifiers & 2) != 0)
++                {
++                    value = context.VectorShuffle(half2, value, value, modifiers & 1, modifiers & 1);
++                }
++
++                if ((modifiers & 4) != 0)
++                {
++                    value = context.GlslFAbs(half2, value);
++                }
++
++                if ((modifiers & 8) != 0)
++                {
++                    value = context.FNegate(half2, value);
++                }
++
++                return value;
++            }
++
++            SpvInstruction Splat(ushort bits)
++            {
++                SpvInstruction constant = context.Constant(half, (uint)bits);
++
++                return context.ConstantComposite(half2, constant, constant);
++            }
++
++            SpvInstruction a = Source(0);
++            SpvInstruction b = Source(1);
++            SpvInstruction result;
++
++            switch (operation.Inst)
++            {
++                case Instruction.Half2Add:
++                    result = context.FAdd(half2, a, b);
++                    break;
++                case Instruction.Half2Multiply:
++                    result = context.FMul(half2, a, b);
++                    break;
++                case Instruction.Half2FusedMultiplyAdd:
++                    if ((flags & InstEmitAluHelper.Half2RotateB) != 0)
++                    {
++                        b = context.VectorShuffle(half2, context.FNegate(half2, b), b, 1, 2);
++                    }
++
++                    result = context.GlslFma(half2, a, b, Source(2));
++                    break;
++                case Instruction.Half2Minimum:
++                    result = context.GlslNMin(half2, a, b);
++                    break;
++                case Instruction.Half2Maximum:
++                    result = context.GlslNMax(half2, a, b);
++                    break;
++                default:
++                    throw new ArgumentException($"Invalid packed half instruction \"{operation.Inst}\".");
++            }
++
++            if (operation.Inst is Instruction.Half2Add or Instruction.Half2Multiply &&
++                (!context.HostCapabilities.ReducedPrecision || operation.ForcePrecise))
++            {
++                context.Decorate(result, Decoration.NoContraction);
++            }
++
++            if ((flags & InstEmitAluHelper.Half2Relu) != 0)
++            {
++                result = context.GlslNMax(half2, result, Splat(0));
++            }
++
++            if ((flags & InstEmitAluHelper.Half2Saturate) != 0)
++            {
++                result = context.GlslNClamp(half2, result, Splat(0), Splat(0x3c00));
++            }
++
++            return new OperationResult(AggregateType.U32, context.Bitcast(context.TypeU32(), result));
++        }
++
+         private static OperationResult GeneratePackHalf2x16(CodeGenContext context, AstOperation operation)
+         {
+             SpvInstruction value0 = context.GetFP32(operation.GetSource(0));
+@@ -1548,6 +1646,42 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+             return new OperationResult(AggregateType.FP32, result);
+         }
+ 
++        private static OperationResult GenerateQuadBroadcast(CodeGenContext context, AstOperation operation)
++        {
++            SpvInstruction value = context.GetFP32(operation.GetSource(0));
++
++            if (SingleLane(context))
++            {
++                return new OperationResult(AggregateType.FP32, value);
++            }
++
++            context.AddCapability(Capability.GroupNonUniformQuad);
++
++            SpvInstruction index = context.GetU32(operation.GetSource(1));
++
++            SpvInstruction result = context.GroupNonUniformQuadBroadcast(context.TypeFP32(), context.Constant(context.TypeU32(), (int)Scope.Subgroup), value, index);
++
++            return new OperationResult(AggregateType.FP32, result);
++        }
++
++        private static OperationResult GenerateQuadSwap(CodeGenContext context, AstOperation operation)
++        {
++            SpvInstruction value = context.GetFP32(operation.GetSource(0));
++
++            if (SingleLane(context))
++            {
++                return new OperationResult(AggregateType.FP32, value);
++            }
++
++            context.AddCapability(Capability.GroupNonUniformQuad);
++
++            SpvInstruction direction = context.GetU32(operation.GetSource(1));
++
++            SpvInstruction result = context.GroupNonUniformQuadSwap(context.TypeFP32(), context.Constant(context.TypeU32(), (int)Scope.Subgroup), value, direction);
++
++            return new OperationResult(AggregateType.FP32, result);
++        }
++
+         private static OperationResult GenerateSine(CodeGenContext context, AstOperation operation)
+         {
+             return GenerateUnary(context, operation, context.Delegates.GlslSin, null);
+@@ -1599,6 +1733,109 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+             return new OperationResult(AggregateType.FP32, result);
+         }
+ 
++        // S2Arm: a NaN sample coordinate reads as 0. The check is left out when no coordinate can be NaN, and shared by samples of the same coordinates in one SPIR-V
++        // block (nxnative b39bfa851, MIT). A 2D sample of a fragment shader always keeps its own check: the offline and on-device MSL rewrites recognize a read of the
++        // pixel's own position (graphics/tools/direct/dsh/Fetch.cs, framebuffer fetch) by the text select(_N, float2(0.0), isnan(_N))
++        private static SpvInstruction SanitizeCoordinates(
++            CodeGenContext context,
++            AstTextureOperation texOp,
++            ref int srcIndex,
++            int count,
++            int arrayIndexElem,
++            Func<int, SpvInstruction> assemble)
++        {
++            bool keepCheck = context.Definitions.Stage == ShaderStage.Fragment && count == 2 && arrayIndexElem < 0;
++            bool neverNan = true;
++            bool canShare = !keepCheck;
++            object[] parts = new object[4];
++
++            for (int index = 0; index < count; index++)
++            {
++                IAstNode source = texOp.GetSource(srcIndex + index);
++
++                neverNan &= index == arrayIndexElem || IsNeverNan(context, source);
++
++                if (source is AstOperand { Type: OperandType.LocalVariable or OperandType.Constant } operand)
++                {
++                    parts[index] = operand.Type == OperandType.Constant ? operand.Value : operand;
++                }
++                else
++                {
++                    canShare = false;
++                }
++            }
++
++            if (neverNan && !keepCheck)
++            {
++                return assemble(count);
++            }
++
++            (bool, object, object, object, object) key = (arrayIndexElem >= 0, parts[0], parts[1], parts[2], parts[3]);
++
++            if (canShare && context.SanitizedCoords.TryGetValue(key, out SpvInstruction shared))
++            {
++                srcIndex += count;
++                return shared;
++            }
++
++            SpvInstruction coords = assemble(count);
++            SpvInstruction nfFp32 = context.TypeFP32();
++            SpvInstruction nfType = count > 1 ? context.TypeVector(nfFp32, count) : nfFp32;
++            SpvInstruction nfZero = context.Constant(nfFp32, 0f);
++
++            if (count > 1)
++            {
++                SpvInstruction[] nfElems = new SpvInstruction[count];
++                for (int nfI = 0; nfI < count; nfI++) { nfElems[nfI] = nfZero; }
++                nfZero = context.ConstantComposite(nfType, nfElems);
++            }
++
++            SpvInstruction nfBool = count > 1 ? context.TypeVector(context.TypeBool(), count) : context.TypeBool();
++            coords = context.Select(nfType, context.IsNan(nfBool, coords), nfZero, coords);
++
++            if (canShare)
++            {
++                context.SanitizedCoords[key] = coords;
++            }
++
++            return coords;
++        }
++
++        // Whether an fp32 expression is known not to be a NaN. Clamp, minimum and maximum are the NaN-aware operations here (GlslNClamp, GlslNMin, GlslNMax).
++        public static bool IsNeverNan(CodeGenContext context, IAstNode node, int depth = 0)
++        {
++            if (node is AstOperand operand)
++            {
++                return operand.Type == OperandType.Constant
++                    ? !float.IsNaN(BitConverter.Int32BitsToSingle(operand.Value))
++                    : operand.Type == OperandType.LocalVariable && context.IsNonNanLocal(operand);
++            }
++
++            if (depth > 8 || node is not AstOperation operation)
++            {
++                return false;
++            }
++
++            bool Source(int index) => IsNeverNan(context, operation.GetSource(index), depth + 1);
++
++            return operation.Inst switch
++            {
++                Instruction.ConvertS32ToFP32 or
++                Instruction.ConvertU32ToFP32 => true,
++                Instruction.FP32 | Instruction.Floor or
++                Instruction.FP32 | Instruction.Ceiling or
++                Instruction.FP32 | Instruction.Truncate or
++                Instruction.FP32 | Instruction.Round or
++                Instruction.FP32 | Instruction.Absolute or
++                Instruction.FP32 | Instruction.Negate => Source(0),
++                Instruction.FP32 | Instruction.Minimum or
++                Instruction.FP32 | Instruction.Maximum => Source(0) || Source(1),
++                Instruction.FP32 | Instruction.Clamp or
++                Instruction.ConditionalSelect => Source(1) && Source(2),
++                _ => false,
++            };
++        }
++
+         private static OperationResult GenerateTextureSample(CodeGenContext context, AstOperation operation)
+         {
+             AstTextureOperation texOp = (AstTextureOperation)operation;
+@@ -1670,23 +1907,15 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+                 }
+             }
+ 
+-            SpvInstruction pCoords = AssemblePVector(pCount);
++            SpvInstruction pCoords;
+ 
+-            if (!intCoords)
++            if (intCoords)
+             {
+-                SpvInstruction nfFp32 = context.TypeFP32();
+-                SpvInstruction nfType = pCount > 1 ? context.TypeVector(nfFp32, pCount) : nfFp32;
+-                SpvInstruction nfZero = context.Constant(nfFp32, 0f);
+-
+-                if (pCount > 1)
+-                {
+-                    SpvInstruction[] nfElems = new SpvInstruction[pCount];
+-                    for (int nfI = 0; nfI < pCount; nfI++) { nfElems[nfI] = nfZero; }
+-                    nfZero = context.ConstantComposite(nfType, nfElems);
+-                }
+-
+-                SpvInstruction nfBool = pCount > 1 ? context.TypeVector(context.TypeBool(), pCount) : context.TypeBool();
+-                pCoords = context.Select(nfType, context.IsNan(nfBool, pCoords), nfZero, pCoords);
++                pCoords = AssemblePVector(pCount);
++            }
++            else
++            {
++                pCoords = SanitizeCoordinates(context, texOp, ref srcIndex, pCount, arrayIndexElem, AssemblePVector);
+             }
+ 
+             SpvInstruction AssembleDerivativesVector(int count)
+diff --git a/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/SpirvGenerator.cs b/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/SpirvGenerator.cs
+index 95a7a038d4f151765fe893a7415189eb321f888e..8ab17363ba23023480c319da945bb305ec7eebd5 100644
+--- a/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/SpirvGenerator.cs
++++ b/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/SpirvGenerator.cs
+@@ -603,8 +603,10 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+ 
+                     if (dest.Type == OperandType.LocalVariable)
+                     {
++                        bool nonNan = dest.VarType == AggregateType.FP32 && Instructions.IsNeverNan(context, assignment.Source);
+                         SpvInstruction source = context.Get(dest.VarType, assignment.Source);
+                         context.Store(context.GetLocalPointer(dest), source);
++                        context.NoteLocalWrite(dest, nonNan);
+                     }
+                     else if (dest.Type == OperandType.Argument)
+                     {
+diff --git a/src/Ryujinx.Graphics.Shader/Decoders/DecoderAmpere.cs b/src/Ryujinx.Graphics.Shader/Decoders/DecoderAmpere.cs
+index 01e859147cbc69c1a27ff94716e6717a64e519c9..625954e55bd60e2a805de7ddf3b2e3d50496bfd5 100644
+--- a/src/Ryujinx.Graphics.Shader/Decoders/DecoderAmpere.cs
++++ b/src/Ryujinx.Graphics.Shader/Decoders/DecoderAmpere.cs
+@@ -292,8 +292,16 @@ namespace Ryujinx.Graphics.Shader.Decoders
+                     case 0xf8c:
+                         context.SetUsedFeature(FeatureFlags.SharedMemory);
+                         break;
++                    case 0x919:
++                    case 0x9c3:
++                        if (definitions.Stage == ShaderStage.Fragment && a.Bits(72, 80) == (int)SReg.OrderingTicket)
++                        {
++                            context.SetUsedFeature(FeatureFlags.OrderingTicket);
++                        }
++                        break;
+                     case 0x986:
+                     case 0x386:
++                    case 0x385:
+                     case 0x98e:
+                     case 0x9a8:
+                     case 0x3a8:
+diff --git a/src/Ryujinx.Graphics.Shader/IGpuAccessor.cs b/src/Ryujinx.Graphics.Shader/IGpuAccessor.cs
+index 807ac7827eaec5a69a3df6a555e387f8765fb7ee..cf1fc0482e92f0670ccb72d362d0f175046ee786 100644
+--- a/src/Ryujinx.Graphics.Shader/IGpuAccessor.cs
++++ b/src/Ryujinx.Graphics.Shader/IGpuAccessor.cs
+@@ -304,6 +304,15 @@ namespace Ryujinx.Graphics.Shader
+             return 0;
+         }
+ 
++        /// <summary>
++        /// S2Arm: queries host about native 16-bit float arithmetic (SPIR-V Float16). When false, half pairs are computed in fp32 and packed.
++        /// </summary>
++        /// <returns>True if shaders may use 16-bit float arithmetic, false otherwise</returns>
++        bool QueryHostSupportsFloat16()
++        {
++            return false;
++        }
++
+         /// <summary>
+         /// Queries host about whether to reduce precision to improve performance.
+         /// </summary>
+diff --git a/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAluHelper.cs b/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAluHelper.cs
+index 4370560d7771653ebfa390bd96c73bff25861d0f..6a38d46b24d7dc9d794ac992f669e2019bb8597b 100644
+--- a/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAluHelper.cs
++++ b/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAluHelper.cs
+@@ -9,6 +9,127 @@ namespace Ryujinx.Graphics.Shader.Instructions
+ {
+     static class InstEmitAluHelper
+     {
++        // S2Arm: packed half arithmetic (Half2Add / Half2Multiply / Half2FusedMultiplyAdd / Half2Minimum / Half2Maximum): the sources and the result are the 32-bit
++        // registers, the operation works on native fp16 pairs. Only where the host says so (IGpuAccessor.QueryHostSupportsFloat16). The last source is a constant:
++        // bits 4n..4n+3 are source n's swizzle (0 the pair, 2 the low half twice, 3 the high half twice), absolute value (bit 2) and negation (bit 3), then:
++        public const int Half2Saturate = 1 << 12;
++        public const int Half2Relu = 1 << 13;
++        public const int Half2RotateB = 1 << 14;   // HFMA2 .H0_NH1: B becomes (-B.high, B.low)
++
++        public static bool UseHalf2(EmitterContext context)
++        {
++            return context.TranslatorContext != null && context.TranslatorContext.GpuAccessor.QueryHostSupportsFloat16();
++        }
++
++        public static int Half2Source(int index, int swizzle, bool absolute, bool negate)
++        {
++            return ((swizzle & 3) | (absolute ? 4 : 0) | (negate ? 8 : 0)) << (index * 4);
++        }
++
++        public static Operand Half2(EmitterContext context, Instruction inst, int flags, params Operand[] sources)
++        {
++            return context.Add(inst, Local(), [.. sources, Const(flags)]);
++        }
++
++        // S2Arm: an fp32 denormal becomes 0 (.FTZ of a comparison). Translation.Optimizations.FlushDenormalElimination recognizes these three operations.
++        public static Operand FlushDenormal(EmitterContext context, Operand v)
++        {
++            Operand denormal = context.FPCompareLess(context.FPAbsolute(v), ConstF(1.17549435e-38f));
++
++            return context.ConditionalSelect(denormal, ConstF(0), v);
++        }
++
++        public static bool TryUnwrapFlushDenormal(Operand operand, out Operand inner)
++        {
++            inner = null;
++
++            if (operand.AsgOp is not Operation { Inst: Instruction.ConditionalSelect } select ||
++                !IsConst(select.GetSource(1), 0) ||
++                select.GetSource(0).AsgOp is not Operation { Inst: Instruction.FP32 | Instruction.CompareLess } less ||
++                !IsConst(less.GetSource(1), 0x00800000) ||
++                less.GetSource(0).AsgOp is not Operation { Inst: Instruction.FP32 | Instruction.Absolute } abs)
++            {
++                return false;
++            }
++
++            Operand tested = abs.GetSource(0);
++            Operand value = select.GetSource(2);
++
++            // Constants and constant buffer words are a new operand at every use.
++            if (tested != value &&
++                !(tested.Type == value.Type && tested.Value == value.Value && value.Type is OperandType.Constant or OperandType.ConstantBuffer))
++            {
++                return false;
++            }
++
++            inner = value;
++            return true;
++        }
++
++        private static bool IsConst(Operand operand, int value)
++        {
++            return operand.Type == OperandType.Constant && operand.Value == value;
++        }
++
++        // A normal non-zero number or an infinity.
++        public static bool IsNormalNonZeroConstF32(Operand v)
++        {
++            return v.Type == OperandType.Constant && (v.Value & 0x7f800000) != 0 && (v.Value & 0x7fffffff) <= 0x7f800000;
++        }
++
++        // Whether an fp32 value is known not to be a denormal: a zero, a normal number, an infinity or a NaN.
++        public static bool IsProvablyNonSubnormalF32(Operand v, int depth = 0)
++        {
++            if (v.Type == OperandType.Constant)
++            {
++                return (v.Value & 0x7f800000) != 0 || (v.Value & 0x7fffffff) == 0;
++            }
++
++            if (depth > 8 || v.AsgOp is not Operation op)
++            {
++                return false;
++            }
++
++            switch (op.Inst)
++            {
++                // The smallest half is 2^-24. The other results are 0, at least 1, or (square roots, logarithm) far above the smallest normal number.
++                case Instruction.UnpackHalf2x16:
++                case Instruction.ConvertS32ToFP32:
++                case Instruction.ConvertU32ToFP32:
++                case Instruction.FP32 | Instruction.Floor:
++                case Instruction.FP32 | Instruction.Ceiling:
++                case Instruction.FP32 | Instruction.Truncate:
++                case Instruction.FP32 | Instruction.Round:
++                case Instruction.FP32 | Instruction.SquareRoot:
++                case Instruction.FP32 | Instruction.ReciprocalSquareRoot:
++                case Instruction.FP32 | Instruction.LogarithmB2:
++                    return true;
++
++                case Instruction.Copy:
++                case Instruction.FP32 | Instruction.Absolute:
++                case Instruction.FP32 | Instruction.Negate:
++                    return IsProvablyNonSubnormalF32(op.GetSource(0), depth + 1);
++
++                // The result is one of the operands.
++                case Instruction.FP32 | Instruction.Minimum:
++                case Instruction.FP32 | Instruction.Maximum:
++                    return IsProvablyNonSubnormalF32(op.GetSource(0), depth + 1) &&
++                           IsProvablyNonSubnormalF32(op.GetSource(1), depth + 1);
++
++                case Instruction.FP32 | Instruction.Clamp:
++                    return IsProvablyNonSubnormalF32(op.GetSource(0), depth + 1) &&
++                           IsProvablyNonSubnormalF32(op.GetSource(1), depth + 1) &&
++                           IsProvablyNonSubnormalF32(op.GetSource(2), depth + 1);
++
++                case Instruction.ConditionalSelect:
++                    return TryUnwrapFlushDenormal(v, out _) ||
++                           (IsProvablyNonSubnormalF32(op.GetSource(1), depth + 1) &&
++                            IsProvablyNonSubnormalF32(op.GetSource(2), depth + 1));
++            }
++
++            return false;
++        }
++
+         public static long GetIntMin(IDstFmt type)
+         {
+             return type switch
+diff --git a/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereAlu.cs b/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereAlu.cs
+index 46bd95a32b927b714a943256c730d3464632fd6d..bdce4807d90476ab29d8474a485dfee52369a137 100644
+--- a/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereAlu.cs
++++ b/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereAlu.cs
+@@ -187,7 +187,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             Operand srcB = AFloat(context, b);
+ 
+             // The predicate (87..90) picks the minimum where it holds
+-            Operand res = context.ConditionalSelect(APred(context, x, 87, 90), context.FPMinimum(srcA, srcB), context.FPMaximum(srcA, srcB));
++            Operand res = EmitFPMinMaxFolded(context, APred(context, x, 87, 90), srcA, srcB, Instruction.FP32);
+ 
+             ASet(context, x, res);
+         }
+@@ -203,9 +203,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
+                 return v;
+             }
+ 
+-            Operand denormal = context.FPCompareLess(context.FPAbsolute(v), ConstF(1.17549435e-38f));
+-
+-            return context.ConditionalSelect(denormal, ConstF(0), v);
++            return InstEmitAluHelper.FlushDenormal(context, v);
+         }
+ 
+         // FSET Rd, a, b: 1.0 where (a cmp b) bop P (87..90) holds, else 0.0
+@@ -793,9 +791,74 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             ASet(context, x, context.PackHalf2x16(context.FPSaturate(lo, sat), context.FPSaturate(hi, sat)));
+         }
+ 
++        // S2Arm: the packed native form of a half-pair operation (InstEmitAluHelper.Half2), the sources as AHalfSrcs / AHalfSecond read them. False leaves the instruction
++        // to the fp32 form: no fp16 on the host, a .F32 operand or result, .BF16, or .FTZ (native arithmetic keeps half denormals)
++        private static bool ATryHalf2(EmitterContext context, AmpereOp x, Instruction inst, bool three, out Operand result)
++        {
++            result = null;
++
++            if (!UseHalf2(context) || x.Bit(78) || x.Bit(80) || x.Bit(85))
++            {
++                return false;
++            }
++
++            (ASrc a, ASrc b, ASrc c) = AAluSrcs(context, x, abs: false, neg: false);
++            bool bIn32 = x.Form is 1 or 4 or 5 or 6;
++            ASrc slot32 = bIn32 ? b : c;
++            ASrc slot64 = bIn32 ? c : b;
++            bool imm = slot32.Kind == AKind.Imm;
++            int swizzleA = x.Bits(74, 76);
++            int swizzle32 = imm ? 0 : x.Bits(60, 62);
++            int swizzle64 = x.Bits(81, 83);
++
++            if (swizzleA == 1 || swizzle32 == 1 || (three && swizzle64 == 1))
++            {
++                return false;
++            }
++
++            int index32 = three && !bIn32 ? 2 : 1;
++            int flags = Half2Source(0, swizzleA, x.Bit(73), x.Bit(72)) |
++                        Half2Source(index32, swizzle32, !imm && x.Bit(62), !imm && x.Bit(63));
++
++            if (x.Bit(77) && inst is not (Instruction.Half2Minimum or Instruction.Half2Maximum))
++            {
++                flags |= Half2Saturate;
++            }
++
++            if (x.Bit(79) && (x.Opcode & 0x1ff) is 0x031 or 0x032)
++            {
++                flags |= Half2Relu;
++            }
++
++            if (three)
++            {
++                flags |= Half2Source(3 - index32, swizzle64, x.Bit(83), x.Bit(84));
++
++                if (x.Bit(86))
++                {
++                    flags |= Half2RotateB;
++                }
++
++                result = Half2(context, inst, flags, AGet(context, a), AGet(context, b), AGet(context, c));
++            }
++            else
++            {
++                result = Half2(context, inst, flags, AGet(context, a), AGet(context, slot32));
++            }
++
++            return true;
++        }
++
+         public static void AHadd2(EmitterContext context)
+         {
+             AmpereOp x = new(context.CurrOp);
++
++            if (ATryHalf2(context, x, Instruction.Half2Add, three: false, out Operand packed))
++            {
++                ASet(context, x, packed);
++                return;
++            }
++
+             (Operand[] a, Operand[] b) = AHalfSecond(context, x);
+ 
+             AHalfResult(context, x, context.FPAdd(a[0], b[0]), context.FPAdd(a[1], b[1]));
+@@ -804,6 +867,13 @@ namespace Ryujinx.Graphics.Shader.Instructions
+         public static void AHmul2(EmitterContext context)
+         {
+             AmpereOp x = new(context.CurrOp);
++
++            if (ATryHalf2(context, x, Instruction.Half2Multiply, three: false, out Operand packed))
++            {
++                ASet(context, x, packed);
++                return;
++            }
++
+             (Operand[] a, Operand[] b) = AHalfSecond(context, x);
+ 
+             AHalfResult(context, x, context.FPMultiply(a[0], b[0]), context.FPMultiply(a[1], b[1]));
+@@ -812,6 +882,13 @@ namespace Ryujinx.Graphics.Shader.Instructions
+         public static void AHfma2(EmitterContext context)
+         {
+             AmpereOp x = new(context.CurrOp);
++
++            if (ATryHalf2(context, x, Instruction.Half2FusedMultiplyAdd, three: true, out Operand packed))
++            {
++                ASet(context, x, packed);
++                return;
++            }
++
+             (Operand[] a, Operand[] b, Operand[] c) = AHalfSrcs(context, x);
+ 
+             // .H0_NH1 (86), named high lane first: the high lane reads B's low half, the low lane B's high half negated (a rotation by 90 degrees, what cross products and 2D rotations need).
+@@ -1585,33 +1662,26 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             Operand srcA = AGet(context, a);
+             Operand sel = AGet(context, b);
+             Operand srcC = AGet(context, c);
+-            Operand res = Const(0);
++            Operand res;
+ 
+-            for (int i = 0; i < 4; i++)
++            if (sel.Type == OperandType.Constant)
+             {
+-                Operand byteValue;
+-
+-                if (sel.Type == OperandType.Constant)
+-                {
+-                    int s = (sel.Value >> (i * 4)) & 0xf;
+-                    Operand src = (s & 4) != 0 ? srcC : srcA;
+-                    byteValue = context.BitfieldExtractU32(src, Const((s & 3) * 8), Const(8));
++                res = EmitConstPrmt(context, srcA, sel.Value, srcC, allowSignExt: true);
++            }
++            else
++            {
++                res = Const(0);
+ 
+-                    if ((s & 8) != 0)
+-                    {
+-                        byteValue = context.ShiftRightS32(context.ShiftLeft(byteValue, Const(24)), Const(31));
+-                    }
+-                }
+-                else
++                for (int i = 0; i < 4; i++)
+                 {
+                     Operand s = context.BitfieldExtractU32(sel, Const(i * 4), Const(4));
+                     Operand src = context.ConditionalSelect(context.ICompareNotEqual(context.BitwiseAnd(s, Const(4)), Const(0)), srcC, srcA);
+-                    byteValue = context.BitfieldExtractU32(src, context.ShiftLeft(context.BitwiseAnd(s, Const(3)), Const(3)), Const(8));
++                    Operand byteValue = context.BitfieldExtractU32(src, context.ShiftLeft(context.BitwiseAnd(s, Const(3)), Const(3)), Const(8));
+                     Operand sign = context.ShiftRightS32(context.ShiftLeft(byteValue, Const(24)), Const(31));
+                     byteValue = context.ConditionalSelect(context.ICompareNotEqual(context.BitwiseAnd(s, Const(8)), Const(0)), sign, byteValue);
+-                }
+ 
+-                res = context.BitwiseOr(res, context.ShiftLeft(context.BitwiseAnd(byteValue, Const(0xff)), Const(i * 8)));
++                    res = context.BitwiseOr(res, context.ShiftLeft(context.BitwiseAnd(byteValue, Const(0xff)), Const(i * 8)));
++                }
+             }
+ 
+             ASet(context, x, res, u);
+diff --git a/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereMem.cs b/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereMem.cs
+index d0a97e965226598856b01525454adc94097cad47..1288cce1b04409323a18d169b5aefb8fbad4d1c5 100644
+--- a/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereMem.cs
++++ b/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereMem.cs
+@@ -25,9 +25,11 @@ namespace Ryujinx.Graphics.Shader.Instructions
+ 
+             x(0x981, InstName.Ldg, ALdg, N);
+             x(0x381, InstName.Ldg, ALdg, N);
++            x(0x980, InstName.Ldg, ALdg, N);
+             x(0xf8c, InstName.Atoms, AAtoms, N);
+             x(0x986, InstName.Stg, AStg, N, writesRd: false);
+             x(0x386, InstName.Stg, AStg, N, writesRd: false);
++            x(0x385, InstName.Stg, AStg, N, writesRd: false);
+             x(0x98e, InstName.Red, ARed, N, writesRd: false);
+             x(0x9a8, InstName.Atom, AAtomg, N);
+             x(0x3a8, InstName.Atom, AAtomg, N);
+@@ -244,9 +246,11 @@ namespace Ryujinx.Graphics.Shader.Instructions
+         // traces back to a storage buffer table entry in c[0].
+         private static (Operand Low, Operand High) AGlobalAddress(EmitterContext context, AmpereOp x, int raPairBit, int urLo, int extraOffset)
+         {
+-            bool uniformForm = x.Bit(91);
++            // LD / ST (0x980 / 0x385) take a generic address, here always a global one, with a 32-bit offset and no uniform register
++            bool generic = x.Opcode is 0x980 or 0x385;
++            bool uniformForm = !generic && x.Bit(91);
+             bool raPair = uniformForm ? x.Bit(raPairBit) : x.Bit(72);
+-            int offset = (int)x.SignedField(40, 64) + extraOffset;
++            int offset = (int)(generic ? x.SignedField(32, 64) : x.SignedField(40, 64)) + extraOffset;
+ 
+             Operand lo = Register(x.Ra, RegisterType.Gpr);
+             Operand hi = raPair && x.Ra != RegisterConsts.RegisterZeroIndex ? Register(x.Ra + 1, RegisterType.Gpr) : Const(0);
+@@ -348,10 +352,11 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             }
+         }
+ 
+-        // STG [Ra + UR + offset], Rb: UR at 64 in the uniform form (0x986)
++        // STG [Ra + UR + offset], Rb: UR at 64 in the uniform form (0x986). ST [Ra + offset], Rc (0x385)
+         public static void AStg(EmitterContext context)
+         {
+             AmpereOp x = new(context.CurrOp);
++            int source = x.Opcode == 0x385 ? x.Rc : x.Rb;
+             LsSize size = (LsSize)x.Bits(73, 76);
+ 
+             if (size > LsSize.B128)
+@@ -366,8 +371,8 @@ namespace Ryujinx.Graphics.Shader.Instructions
+ 
+             for (int index = 0; index < count; index++)
+             {
+-                bool isRz = x.Rb + index >= RegisterConsts.RegisterZeroIndex;
+-                Operand value = isRz ? Const(0) : Register(x.Rb + index, RegisterType.Gpr);
++                bool isRz = source + index >= RegisterConsts.RegisterZeroIndex;
++                Operand value = isRz ? Const(0) : Register(source + index, RegisterType.Gpr);
+ 
+                 (Operand lo, Operand hi) = AGlobalAddress(context, x, 90, 64, index * 4);
+ 
+diff --git a/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereTensor.cs b/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereTensor.cs
+index 2c72db8647a1e6782aa725fc611d0a140e484346..3306bb1ff12ae9a98433bba068584838d84d9703 100644
+--- a/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereTensor.cs
++++ b/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereTensor.cs
+@@ -549,8 +549,17 @@ namespace Ryujinx.Graphics.Shader.Instructions
+                 throw AFail(context, "HMNMX2 .F32 / .NAN / .XORSIGN / .BF16");
+             }
+ 
+-            (Operand[] a, Operand[] b) = AHalfSecond(context, x);
+             Operand p = APred(context, x, 87, 90);
++
++            // A constant predicate leaves one of the two unused
++            if (ATryHalf2(context, x, Instruction.Half2Minimum, three: false, out Operand min) &&
++                ATryHalf2(context, x, Instruction.Half2Maximum, three: false, out Operand max))
++            {
++                ASet(context, x, context.ConditionalSelect(p, min, max));
++                return;
++            }
++
++            (Operand[] a, Operand[] b) = AHalfSecond(context, x);
+             Operand[] r = new Operand[2];
+ 
+             for (int i = 0; i < 2; i++)
+diff --git a/src/Ryujinx.Graphics.Shader/Instructions/InstEmitBitfield.cs b/src/Ryujinx.Graphics.Shader/Instructions/InstEmitBitfield.cs
+index c2cc2a9f9b85ea7f24f28ad3e02f5997d36da778..6b667ec25470b6ed494f36aff5952948b08a5960 100644
+--- a/src/Ryujinx.Graphics.Shader/Instructions/InstEmitBitfield.cs
++++ b/src/Ryujinx.Graphics.Shader/Instructions/InstEmitBitfield.cs
+@@ -254,40 +254,123 @@ namespace Ryujinx.Graphics.Shader.Instructions
+                 }
+             }
+ 
+-            Operand res = Const(0);
++            Operand res;
+ 
+-            for (int i = 0; i < 4; i++)
++            if (sel.Type == OperandType.Constant)
+             {
+-                Operand byteValue;
++                res = EmitConstPrmt(context, srcA, sel.Value, srcC, index);
++            }
++            else
++            {
++                res = Const(0);
+ 
+-                if (sel.Type == OperandType.Constant)
++                for (int i = 0; i < 4; i++)
+                 {
+-                    int s = (sel.Value >> (i * 4)) & 0xf;
+-                    Operand src = (s & 4) != 0 ? srcC : srcA;
+-                    byteValue = context.BitfieldExtractU32(src, Const((s & 3) * 8), Const(8));
++                    Operand s = context.BitfieldExtractU32(sel, Const(i * 4), Const(4));
++                    Operand src = context.ConditionalSelect(context.ICompareNotEqual(context.BitwiseAnd(s, Const(4)), Const(0)), srcC, srcA);
++                    Operand byteValue = context.BitfieldExtractU32(src, context.ShiftLeft(context.BitwiseAnd(s, Const(3)), Const(3)), Const(8));
+ 
+-                    if (index && (s & 8) != 0)
++                    if (index)
+                     {
+-                        byteValue = context.ShiftRightS32(context.ShiftLeft(byteValue, Const(24)), Const(31));
++                        Operand sign = context.ShiftRightS32(context.ShiftLeft(byteValue, Const(24)), Const(31));
++                        byteValue = context.ConditionalSelect(context.ICompareNotEqual(context.BitwiseAnd(s, Const(8)), Const(0)), sign, byteValue);
+                     }
++
++                    res = context.BitwiseOr(res, context.ShiftLeft(context.BitwiseAnd(byteValue, Const(0xff)), Const(i * 8)));
++                }
++            }
++
++            context.Copy(GetDest(rd), res);
++        }
++
++        // Fold constant-selector PRMT using shift+mask grouping and compile-time constant folding instead of per-byte BitfieldExtractU32.
++        internal static Operand EmitConstPrmt(EmitterContext context, Operand low, int selectorValue, Operand high, bool allowSignExt)
++        {
++            uint constResult = 0;
++            System.Span<uint> shiftMasks = stackalloc uint[14];
++            System.Span<uint> signMasks = stackalloc uint[8];
++
++            for (int i = 0; i < 4; i++)
++            {
++                int k = (selectorValue >> (i * 4)) & 0xf;
++                int isHigh = (k >> 2) & 1;
++                int srcByte = k & 3;
++                bool signExt = allowSignExt && (k & 8) != 0;
++                Operand source = isHigh != 0 ? high : low;
++
++                if (source.Type == OperandType.Constant)
++                {
++                    uint raw = ((uint)source.Value >> (srcByte * 8)) & 0xffu;
++                    uint val = signExt ? ((raw & 0x80u) != 0 ? 0xffu : 0u) : raw;
++                    constResult |= val << (i * 8);
++                }
++                else if (signExt)
++                {
++                    signMasks[isHigh * 4 + srcByte] |= 0xffu << (i * 8);
+                 }
+                 else
+                 {
+-                    Operand s = context.BitfieldExtractU32(sel, Const(i * 4), Const(4));
+-                    Operand src = context.ConditionalSelect(context.ICompareNotEqual(context.BitwiseAnd(s, Const(4)), Const(0)), srcC, srcA);
+-                    byteValue = context.BitfieldExtractU32(src, context.ShiftLeft(context.BitwiseAnd(s, Const(3)), Const(3)), Const(8));
++                    int delta = i - srcByte;
++                    shiftMasks[isHigh * 7 + (delta + 3)] |= 0xffu << (i * 8);
++                }
++            }
+ 
+-                    if (index)
++            Operand result = constResult != 0 ? Const(unchecked((int)constResult)) : null;
++
++            for (int isHigh = 0; isHigh < 2; isHigh++)
++            {
++                Operand source = isHigh != 0 ? high : low;
++                for (int delta = -3; delta <= 3; delta++)
++                {
++                    uint dstMask = shiftMasks[isHigh * 7 + (delta + 3)];
++                    if (dstMask == 0)
+                     {
+-                        Operand sign = context.ShiftRightS32(context.ShiftLeft(byteValue, Const(24)), Const(31));
+-                        byteValue = context.ConditionalSelect(context.ICompareNotEqual(context.BitwiseAnd(s, Const(8)), Const(0)), sign, byteValue);
++                        continue;
++                    }
++
++                    Operand term = delta > 0
++                        ? context.ShiftLeft(source, Const(delta * 8))
++                        : delta < 0
++                            ? context.ShiftRightU32(source, Const(-delta * 8))
++                            : source;
++                    uint shiftedFull = delta > 0
++                        ? 0xffffffffu << (delta * 8)
++                        : delta < 0
++                            ? 0xffffffffu >> (-delta * 8)
++                            : 0xffffffffu;
++
++                    if (dstMask != shiftedFull)
++                    {
++                        term = context.BitwiseAnd(term, Const(unchecked((int)dstMask)));
+                     }
++
++                    result = result == null ? term : context.BitwiseOr(result, term);
+                 }
++            }
++
++            for (int isHigh = 0; isHigh < 2; isHigh++)
++            {
++                Operand source = isHigh != 0 ? high : low;
++                for (int srcByte = 0; srcByte < 4; srcByte++)
++                {
++                    uint dstMask = signMasks[isHigh * 4 + srcByte];
++                    if (dstMask == 0)
++                    {
++                        continue;
++                    }
+ 
+-                res = context.BitwiseOr(res, context.ShiftLeft(context.BitwiseAnd(byteValue, Const(0xff)), Const(i * 8)));
++                    int lshift = (3 - srcByte) * 8;
++                    Operand shifted = lshift != 0 ? context.ShiftLeft(source, Const(lshift)) : source;
++                    Operand signWord = context.ShiftRightS32(shifted, Const(31));
++                    Operand term = dstMask != 0xffffffffu
++                        ? context.BitwiseAnd(signWord, Const(unchecked((int)dstMask)))
++                        : signWord;
++
++                    result = result == null ? term : context.BitwiseOr(result, term);
++                }
+             }
+ 
+-            context.Copy(GetDest(rd), res);
++            return result ?? Const(0);
+         }
+ 
+         private static void EmitPopc(EmitterContext context, Operand src, int rd, bool invert)
+diff --git a/src/Ryujinx.Graphics.Shader/Instructions/InstEmitFloatArithmetic.cs b/src/Ryujinx.Graphics.Shader/Instructions/InstEmitFloatArithmetic.cs
+index 443e07315b0b2effdf36462cce38bd256c91cf3c..9031ba6d0ff10b3d08256a23468fa15568c28ffd 100644
+--- a/src/Ryujinx.Graphics.Shader/Instructions/InstEmitFloatArithmetic.cs
++++ b/src/Ryujinx.Graphics.Shader/Instructions/InstEmitFloatArithmetic.cs
+@@ -1,6 +1,7 @@
+ using Ryujinx.Graphics.Shader.Decoders;
+ using Ryujinx.Graphics.Shader.IntermediateRepresentation;
+ using Ryujinx.Graphics.Shader.Translation;
++using System;
+ using static Ryujinx.Graphics.Shader.Instructions.InstEmitAluHelper;
+ using static Ryujinx.Graphics.Shader.Instructions.InstEmitHelper;
+ using static Ryujinx.Graphics.Shader.IntermediateRepresentation.OperandHelper;
+@@ -248,10 +249,53 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             EmitFmul(context, Instruction.FP32, MultiplyScale.NoScale, srcA, srcB, op.Dest, false, op.Sat, op.WriteCC, op.Fmz);
+         }
+ 
++        private static int PackHalfImm(int immH0, int immH1)
++        {
++            return (ushort)(immH0 << 6) | (ushort)(immH1 << 6) << 16;
++        }
++
++        // S2Arm: the packed native form (InstEmitAluHelper.Half2); false leaves the instruction to the fp32 form
++        private static bool TryEmitHalf2(
++            EmitterContext context,
++            Instruction inst,
++            OFmt swizzle,
++            int rd,
++            bool saturate,
++            params ReadOnlySpan<(HalfSwizzle Swizzle, Operand Value, bool Absolute, bool Negate)> sources)
++        {
++            if (swizzle != OFmt.F16 || !InstEmitAluHelper.UseHalf2(context))
++            {
++                return false;
++            }
++
++            Operand[] values = new Operand[sources.Length];
++            int flags = saturate ? InstEmitAluHelper.Half2Saturate : 0;
++
++            for (int index = 0; index < sources.Length; index++)
++            {
++                if (sources[index].Swizzle == HalfSwizzle.F32)
++                {
++                    return false;
++                }
++
++                values[index] = sources[index].Value;
++                flags |= InstEmitAluHelper.Half2Source(index, (int)sources[index].Swizzle, sources[index].Absolute, sources[index].Negate);
++            }
++
++            context.Copy(GetDest(rd), InstEmitAluHelper.Half2(context, inst, flags, values));
++
++            return true;
++        }
++
+         public static void Hadd2R(EmitterContext context)
+         {
+             InstHadd2R op = context.GetOp<InstHadd2R>();
+ 
++            if (TryEmitHalf2(context, Instruction.Half2Add, op.OFmt, op.Dest, op.Sat, (op.ASwizzle, GetSrcReg(context, op.SrcA), op.AbsA, op.NegA), (op.BSwizzle, GetSrcReg(context, op.SrcB), op.AbsB, op.NegB)))
++            {
++                return;
++            }
++
+             Operand[] srcA = GetHalfSrc(context, op.ASwizzle, op.SrcA, op.NegA, op.AbsA);
+             Operand[] srcB = GetHalfSrc(context, op.BSwizzle, op.SrcB, op.NegB, op.AbsB);
+ 
+@@ -262,6 +306,11 @@ namespace Ryujinx.Graphics.Shader.Instructions
+         {
+             InstHadd2I op = context.GetOp<InstHadd2I>();
+ 
++            if (TryEmitHalf2(context, Instruction.Half2Add, op.OFmt, op.Dest, op.Sat, (op.ASwizzle, GetSrcReg(context, op.SrcA), op.AbsA, op.NegA), (HalfSwizzle.F16, Const(PackHalfImm(op.BimmH0, op.BimmH1)), false, false)))
++            {
++                return;
++            }
++
+             Operand[] srcA = GetHalfSrc(context, op.ASwizzle, op.SrcA, op.NegA, op.AbsA);
+             Operand[] srcB = GetHalfSrc(context, op.BimmH0, op.BimmH1);
+ 
+@@ -282,6 +331,11 @@ namespace Ryujinx.Graphics.Shader.Instructions
+         {
+             InstHadd232i op = context.GetOp<InstHadd232i>();
+ 
++            if (TryEmitHalf2(context, Instruction.Half2Add, OFmt.F16, op.Dest, op.Sat, (op.ASwizzle, GetSrcReg(context, op.SrcA), false, op.NegA), (HalfSwizzle.F16, Const(op.Imm), false, false)))
++            {
++                return;
++            }
++
+             Operand[] srcA = GetHalfSrc(context, op.ASwizzle, op.SrcA, op.NegA, false);
+             Operand[] srcB = GetHalfSrc(context, op.Imm);
+ 
+@@ -292,6 +346,11 @@ namespace Ryujinx.Graphics.Shader.Instructions
+         {
+             InstHfma2R op = context.GetOp<InstHfma2R>();
+ 
++            if (TryEmitHalf2(context, Instruction.Half2FusedMultiplyAdd, op.OFmt, op.Dest, op.Sat, (op.ASwizzle, GetSrcReg(context, op.SrcA), false, false), (op.BSwizzle, GetSrcReg(context, op.SrcB), false, op.NegA), (op.CSwizzle, GetSrcReg(context, op.SrcC), false, op.NegC)))
++            {
++                return;
++            }
++
+             Operand[] srcA = GetHalfSrc(context, op.ASwizzle, op.SrcA, false, false);
+             Operand[] srcB = GetHalfSrc(context, op.BSwizzle, op.SrcB, op.NegA, false);
+             Operand[] srcC = GetHalfSrc(context, op.CSwizzle, op.SrcC, op.NegC, false);
+@@ -303,6 +362,11 @@ namespace Ryujinx.Graphics.Shader.Instructions
+         {
+             InstHfma2I op = context.GetOp<InstHfma2I>();
+ 
++            if (TryEmitHalf2(context, Instruction.Half2FusedMultiplyAdd, op.OFmt, op.Dest, op.Sat, (op.ASwizzle, GetSrcReg(context, op.SrcA), false, false), (HalfSwizzle.F16, Const(PackHalfImm(op.BimmH0, op.BimmH1)), false, false), (op.CSwizzle, GetSrcReg(context, op.SrcC), false, op.NegC)))
++            {
++                return;
++            }
++
+             Operand[] srcA = GetHalfSrc(context, op.ASwizzle, op.SrcA, false, false);
+             Operand[] srcB = GetHalfSrc(context, op.BimmH0, op.BimmH1);
+             Operand[] srcC = GetHalfSrc(context, op.CSwizzle, op.SrcC, op.NegC, false);
+@@ -336,6 +400,11 @@ namespace Ryujinx.Graphics.Shader.Instructions
+         {
+             InstHfma232i op = context.GetOp<InstHfma232i>();
+ 
++            if (TryEmitHalf2(context, Instruction.Half2FusedMultiplyAdd, OFmt.F16, op.Dest, false, (op.ASwizzle, GetSrcReg(context, op.SrcA), false, false), (HalfSwizzle.F16, Const(op.Imm), false, false), (HalfSwizzle.F16, GetSrcReg(context, op.Dest), false, op.NegC)))
++            {
++                return;
++            }
++
+             Operand[] srcA = GetHalfSrc(context, op.ASwizzle, op.SrcA, false, false);
+             Operand[] srcB = GetHalfSrc(context, op.Imm);
+             Operand[] srcC = GetHalfSrc(context, HalfSwizzle.F16, op.Dest, op.NegC, false);
+@@ -347,6 +416,11 @@ namespace Ryujinx.Graphics.Shader.Instructions
+         {
+             InstHmul2R op = context.GetOp<InstHmul2R>();
+ 
++            if (TryEmitHalf2(context, Instruction.Half2Multiply, op.OFmt, op.Dest, op.Sat, (op.ASwizzle, GetSrcReg(context, op.SrcA), op.AbsA, false), (op.BSwizzle, GetSrcReg(context, op.SrcB), op.AbsB, op.NegA)))
++            {
++                return;
++            }
++
+             Operand[] srcA = GetHalfSrc(context, op.ASwizzle, op.SrcA, false, op.AbsA);
+             Operand[] srcB = GetHalfSrc(context, op.BSwizzle, op.SrcB, op.NegA, op.AbsB);
+ 
+@@ -357,6 +431,11 @@ namespace Ryujinx.Graphics.Shader.Instructions
+         {
+             InstHmul2I op = context.GetOp<InstHmul2I>();
+ 
++            if (TryEmitHalf2(context, Instruction.Half2Multiply, op.OFmt, op.Dest, op.Sat, (op.ASwizzle, GetSrcReg(context, op.SrcA), op.AbsA, op.NegA), (HalfSwizzle.F16, Const(PackHalfImm(op.BimmH0, op.BimmH1)), false, false)))
++            {
++                return;
++            }
++
+             Operand[] srcA = GetHalfSrc(context, op.ASwizzle, op.SrcA, op.NegA, op.AbsA);
+             Operand[] srcB = GetHalfSrc(context, op.BimmH0, op.BimmH1);
+ 
+@@ -377,6 +456,11 @@ namespace Ryujinx.Graphics.Shader.Instructions
+         {
+             InstHmul232i op = context.GetOp<InstHmul232i>();
+ 
++            if (TryEmitHalf2(context, Instruction.Half2Multiply, OFmt.F16, op.Dest, op.Sat, (op.ASwizzle, GetSrcReg(context, op.SrcA), false, false), (HalfSwizzle.F16, Const(op.Imm32), false, false)))
++            {
++                return;
++            }
++
+             Operand[] srcA = GetHalfSrc(context, op.ASwizzle, op.SrcA, false, false);
+             Operand[] srcB = GetHalfSrc(context, op.Imm32);
+ 
+diff --git a/src/Ryujinx.Graphics.Shader/Instructions/InstEmitFloatComparison.cs b/src/Ryujinx.Graphics.Shader/Instructions/InstEmitFloatComparison.cs
+index f149b2d7702ade40a3b9b773abca4baff94562eb..b755dddd4e3d261af893a75b4adc4451f3c98d22 100644
+--- a/src/Ryujinx.Graphics.Shader/Instructions/InstEmitFloatComparison.cs
++++ b/src/Ryujinx.Graphics.Shader/Instructions/InstEmitFloatComparison.cs
+@@ -537,9 +537,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
+                 return v;
+             }
+ 
+-            Operand denormal = context.FPCompareLess(context.FPAbsolute(v), ConstF(1.17549435e-38f));
+-
+-            return context.ConditionalSelect(denormal, ConstF(0), v);
++            return InstEmitAluHelper.FlushDenormal(context, v);
+         }
+ 
+         private static Operand GetFPComparison(EmitterContext context, FComp cond, Operand srcA, Operand srcB, Instruction fpType = Instruction.FP32)
+diff --git a/src/Ryujinx.Graphics.Shader/Instructions/InstEmitFloatMinMax.cs b/src/Ryujinx.Graphics.Shader/Instructions/InstEmitFloatMinMax.cs
+index 4a3337bca8794f8ec2cab3dbe65a90ceeb4fe12a..07189106acbffdd54c9c0f48ae84556f2aea058d 100644
+--- a/src/Ryujinx.Graphics.Shader/Instructions/InstEmitFloatMinMax.cs
++++ b/src/Ryujinx.Graphics.Shader/Instructions/InstEmitFloatMinMax.cs
+@@ -93,14 +93,79 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             srcA = context.FPAbsNeg(srcA, absoluteA, negateA, fpType);
+             srcB = context.FPAbsNeg(srcB, absoluteB, negateB, fpType);
+ 
+-            Operand resMin = context.FPMinimum(srcA, srcB, fpType);
+-            Operand resMax = context.FPMaximum(srcA, srcB, fpType);
+-
+-            Operand res = context.ConditionalSelect(srcPred, resMin, resMax);
++            Operand res = EmitFPMinMaxFolded(context, srcPred, srcA, srcB, fpType);
+ 
+             SetDest(context, res, rd, isFP64);
+ 
+             SetFPZnFlags(context, res, writeCC, fpType);
+         }
++
++        private static bool IsSameFloatOperand(Operand a, Operand b)
++        {
++            if (ReferenceEquals(a, b))
++            {
++                return true;
++            }
++
++            if (a.Type == OperandType.Constant && b.Type == OperandType.Constant)
++            {
++                return a.Value == b.Value;
++            }
++
++            return a.Type == OperandType.Register && b.Type == OperandType.Register && a.Value == b.Value;
++        }
++
++        private static bool TryUnwrapNeg(Operand operand, Instruction fpType, out Operand inner)
++        {
++            if (operand.AsgOp is Operation op && op.Inst == (fpType | Instruction.Negate))
++            {
++                inner = op.GetSource(0);
++                return true;
++            }
++
++            inner = null;
++            return false;
++        }
++
++        // Fold identical-operand FMNMX(x, x) -> x, opposite-sign FMNMX(x, -x) -> abs(x) / -abs(x),
++        // and constant-predicate min/max without emitting both sides.
++        internal static Operand EmitFPMinMaxFolded(EmitterContext context, Operand isMin, Operand a, Operand b, Instruction fpType)
++        {
++            bool hasConstPred = isMin.Type == OperandType.Constant;
++            bool pickMin = hasConstPred && isMin.Value != 0;
++
++            if (IsSameFloatOperand(a, b))
++            {
++                return a;
++            }
++
++            Operand oppBase = null;
++            if (TryUnwrapNeg(b, fpType, out Operand nb) && IsSameFloatOperand(a, nb))
++            {
++                oppBase = a;
++            }
++            else if (TryUnwrapNeg(a, fpType, out Operand na) && IsSameFloatOperand(na, b))
++            {
++                oppBase = b;
++            }
++
++            if (oppBase != null)
++            {
++                Operand absVal = context.FPAbsolute(oppBase, fpType);
++                if (hasConstPred)
++                {
++                    return pickMin ? context.FPNegate(absVal, fpType) : absVal;
++                }
++
++                return context.ConditionalSelect(isMin, context.FPNegate(absVal, fpType), absVal);
++            }
++
++            if (hasConstPred)
++            {
++                return pickMin ? context.FPMinimum(a, b, fpType) : context.FPMaximum(a, b, fpType);
++            }
++
++            return context.ConditionalSelect(isMin, context.FPMinimum(a, b, fpType), context.FPMaximum(a, b, fpType));
++        }
+     }
+ }
+diff --git a/src/Ryujinx.Graphics.Shader/IntermediateRepresentation/Instruction.cs b/src/Ryujinx.Graphics.Shader/IntermediateRepresentation/Instruction.cs
+index 72887d93aa933db88da3406b68fa267ffcaa5d93..6ded7a61d2d2541cc0218ed8f415780166edaab8 100644
+--- a/src/Ryujinx.Graphics.Shader/IntermediateRepresentation/Instruction.cs
++++ b/src/Ryujinx.Graphics.Shader/IntermediateRepresentation/Instruction.cs
+@@ -73,6 +73,11 @@ namespace Ryujinx.Graphics.Shader.IntermediateRepresentation
+         FindMSBU32,
+         Floor,
+         FusedMultiplyAdd,
++        Half2Add,
++        Half2Multiply,
++        Half2FusedMultiplyAdd,
++        Half2Minimum,
++        Half2Maximum,
+         GroupMemoryBarrier,
+         ImageLoad,
+         ImageStore,
+@@ -110,6 +115,8 @@ namespace Ryujinx.Graphics.Shader.IntermediateRepresentation
+         ShuffleDown,
+         ShuffleUp,
+         ShuffleXor,
++        QuadBroadcast,
++        QuadSwap,
+         Sine,
+         SquareRoot,
+         Store,
+diff --git a/src/Ryujinx.Graphics.Shader/IntermediateRepresentation/PhiNode.cs b/src/Ryujinx.Graphics.Shader/IntermediateRepresentation/PhiNode.cs
+index a32b2e9eea5a0ed93b9a5cb09d9e78cdce26df9f..0c6b6fb2666941830fd2a1da5f87d1e9806d7808 100644
+--- a/src/Ryujinx.Graphics.Shader/IntermediateRepresentation/PhiNode.cs
++++ b/src/Ryujinx.Graphics.Shader/IntermediateRepresentation/PhiNode.cs
+@@ -100,5 +100,58 @@ namespace Ryujinx.Graphics.Shader.IntermediateRepresentation
+ 
+             _sources[index].Operand = source;
+         }
++
++        public bool ContainsBlock(BasicBlock block)
++        {
++            return _blocks.Contains(block);
++        }
++
++        public bool RetainBlocks(HashSet<BasicBlock> liveBlocks)
++        {
++            bool removed = false;
++            List<Operand> removedOps = null;
++
++            for (int index = _sources.Count - 1; index >= 0; index--)
++            {
++                if (!liveBlocks.Contains(_sources[index].Block))
++                {
++                    Operand oldSrc = _sources[index].Operand;
++                    _blocks.Remove(_sources[index].Block);
++                    _sources.RemoveAt(index);
++
++                    if (oldSrc != null && oldSrc.Type == OperandType.LocalVariable)
++                    {
++                        removedOps ??= [];
++                        removedOps.Add(oldSrc);
++                    }
++
++                    removed = true;
++                }
++            }
++
++            if (removedOps != null)
++            {
++                foreach (Operand oldSrc in removedOps)
++                {
++                    bool stillUsed = false;
++
++                    for (int index = 0; index < _sources.Count; index++)
++                    {
++                        if (_sources[index].Operand == oldSrc)
++                        {
++                            stillUsed = true;
++                            break;
++                        }
++                    }
++
++                    if (!stillUsed)
++                    {
++                        oldSrc.UseOps.Remove(this);
++                    }
++                }
++            }
++
++            return removed;
++        }
+     }
+ }
+diff --git a/src/Ryujinx.Graphics.Shader/StructuredIr/InstructionInfo.cs b/src/Ryujinx.Graphics.Shader/StructuredIr/InstructionInfo.cs
+index bc50f64ef376464b20ca0a09d6545e84cd55389d..3d3b78fcc094b7d28d6779204b8455fe7b639de8 100644
+--- a/src/Ryujinx.Graphics.Shader/StructuredIr/InstructionInfo.cs
++++ b/src/Ryujinx.Graphics.Shader/StructuredIr/InstructionInfo.cs
+@@ -88,6 +88,11 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
+             Add(Instruction.FindMSBU32,               AggregateType.S32,    AggregateType.U32);
+             Add(Instruction.Floor,                    AggregateType.Scalar, AggregateType.Scalar);
+             Add(Instruction.FusedMultiplyAdd,         AggregateType.Scalar, AggregateType.Scalar,  AggregateType.Scalar,  AggregateType.Scalar);
++            Add(Instruction.Half2Add,                     AggregateType.U32, AggregateType.U32, AggregateType.U32, AggregateType.U32);
++            Add(Instruction.Half2Multiply,                AggregateType.U32, AggregateType.U32, AggregateType.U32, AggregateType.U32);
++            Add(Instruction.Half2FusedMultiplyAdd,        AggregateType.U32, AggregateType.U32, AggregateType.U32, AggregateType.U32, AggregateType.U32);
++            Add(Instruction.Half2Minimum,                 AggregateType.U32, AggregateType.U32, AggregateType.U32, AggregateType.U32);
++            Add(Instruction.Half2Maximum,                 AggregateType.U32, AggregateType.U32, AggregateType.U32, AggregateType.U32);
+             Add(Instruction.ImageLoad,                AggregateType.FP32);
+             Add(Instruction.ImageStore,               AggregateType.Void);
+             Add(Instruction.ImageAtomic,              AggregateType.S32);
+@@ -120,6 +125,8 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
+             Add(Instruction.ShuffleDown,              AggregateType.FP32,   AggregateType.FP32,    AggregateType.U32);
+             Add(Instruction.ShuffleUp,                AggregateType.FP32,   AggregateType.FP32,    AggregateType.U32);
+             Add(Instruction.ShuffleXor,               AggregateType.FP32,   AggregateType.FP32,    AggregateType.U32);
++            Add(Instruction.QuadBroadcast,            AggregateType.FP32,   AggregateType.FP32,    AggregateType.U32);
++            Add(Instruction.QuadSwap,                 AggregateType.FP32,   AggregateType.FP32,    AggregateType.U32);
+             Add(Instruction.Sine,                     AggregateType.Scalar, AggregateType.Scalar);
+             Add(Instruction.SquareRoot,               AggregateType.Scalar, AggregateType.Scalar);
+             Add(Instruction.Store,                    AggregateType.Void);
+diff --git a/src/Ryujinx.Graphics.Shader/Translation/FeatureFlags.cs b/src/Ryujinx.Graphics.Shader/Translation/FeatureFlags.cs
+index 82a54db8353dda14f017306d4911b8ddc4ec9d00..4c6df861b285f684f94c1bebfa8f9cab0049e849 100644
+--- a/src/Ryujinx.Graphics.Shader/Translation/FeatureFlags.cs
++++ b/src/Ryujinx.Graphics.Shader/Translation/FeatureFlags.cs
+@@ -26,5 +26,8 @@ namespace Ryujinx.Graphics.Shader.Translation
+         SharedMemory = 1 << 11,
+         Store = 1 << 12,
+         VtgAsCompute = 1 << 13,
++
++        // An Ampere pixel shader reads SR_ORDERING_TICKET (the inline fragment shader interlock, AmpereInterlock)
++        OrderingTicket = 1 << 16,
+     }
+ }
+diff --git a/src/Ryujinx.Graphics.Shader/Translation/HelperFunctionManager.cs b/src/Ryujinx.Graphics.Shader/Translation/HelperFunctionManager.cs
+index 6c04f6f9b5b26c9872ba89c7521b105079a98ded..a71c8c94874a9aa1efb76fbe82719bcf1ea332b0 100644
+--- a/src/Ryujinx.Graphics.Shader/Translation/HelperFunctionManager.cs
++++ b/src/Ryujinx.Graphics.Shader/Translation/HelperFunctionManager.cs
+@@ -320,7 +320,9 @@ namespace Ryujinx.Graphics.Shader.Translation
+ 
+             context.Return();
+ 
+-            return new Function(ControlFlowGraph.Create(context.GetOperations()).Blocks, $"SharedStore{bitSize}_{id}", false, 2, 0);
++            // The dmsh_ prefix keeps the name in the SPIR-V: the Metal build replaces this compare-and-swap loop with one
++            // store of the byte or half-word (Dsh.cs SharedByteStores). Name, arguments and array are the contract.
++            return new Function(ControlFlowGraph.Create(context.GetOperations()).Blocks, $"dmsh_shared_store{bitSize}_{id}", false, 2, 0);
+         }
+ 
+         private static Function GenerateShuffleFunction(HelperFunctionName functionName, int subgroupSize)
+diff --git a/src/Ryujinx.Graphics.Shader/Translation/Optimizations/AmpereInterlock.cs b/src/Ryujinx.Graphics.Shader/Translation/Optimizations/AmpereInterlock.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3979d4454571e2b2361fcbf83341868dded4ee02
+--- /dev/null
++++ b/src/Ryujinx.Graphics.Shader/Translation/Optimizations/AmpereInterlock.cs
+@@ -0,0 +1,180 @@
++using Ryujinx.Graphics.Shader.IntermediateRepresentation;
++using System.Collections.Generic;
++using static Ryujinx.Graphics.Shader.IntermediateRepresentation.OperandHelper;
++
++namespace Ryujinx.Graphics.Shader.Translation.Optimizations
++{
++    // 照上游参考实现（MIT）7973a32a1：NVN2's fragment shader interlock, which GLSLC writes inline into Ampere pixel shaders: the last lane of a warp takes SR_ORDERING_TICKET, waits (LD.U16)
++    // until its counter in a driver buffer at c[0][0x650] comes up, and adds to it after the critical section (RED.ADD); a per-warp live-lane mask (LD / ST) lets a
++    // diverged warp release once. Metal orders the fragments via raster order groups (FSIBegin -> SPIRV-Cross [[raster_order_group(0)]]), so this SSA pass runs before
++    // GlobalToStorage on fragment shaders that read SR_ORDERING_TICKET (FeatureFlags.OrderingTicket):
++    //   - global loads / atomics with a dest whose address comes from c[0][0x650] become 0 (SR_ORDERING_TICKET reads 0 too, so the wait loop folds away);
++    //   - global stores / void atomics whose address comes from c[0][0x650] are deleted;
++    //   - any remaining c[0][0x650] / c[0][0x654] constant operands become 0 so the shader never reads an unfillable driver slot;
++    //   - FSIBegin is inserted at the start of main without FSIEnd: SPIRV-Cross's InterlockedResourceAccessHandler leaves call_stack_is_interlocked false when
++    //     control_flow_interlock is set in main, emitting zero raster_order_group(0) attributes whenever Begin/End lies in a branch. In MSL, OpBegin/End emit no body
++    //     instructions and only select which SSBOs/storage images receive raster_order_group(0).
++    static class AmpereInterlock
++    {
++        private const int CounterLowWord = 0x650 >> 2;
++        private const int CounterHighWord = 0x654 >> 2;
++
++        public static bool RunPass(BasicBlock[] blocks, bool isMain)
++        {
++            bool found = false;
++
++            foreach (BasicBlock block in blocks)
++            {
++                for (LinkedListNode<INode> node = block.Operations.First; node != null;)
++                {
++                    LinkedListNode<INode> next = node.Next;
++
++                    if (node.Value is Operation operation &&
++                        IsGlobalMemory(operation.StorageKind) &&
++                        operation.SourcesCount >= 2 &&
++                        ReachesCounterLow(operation.GetSource(0), []))
++                    {
++                        found = true;
++
++                        if (operation.Dest != null)
++                        {
++                            // Plain Copy node with StorageKind.None so GlobalToStorage does not see a global access again.
++                            Operand dest = operation.Dest;
++
++                            for (int srcIndex = 0; srcIndex < operation.SourcesCount; srcIndex++)
++                            {
++                                operation.SetSource(srcIndex, null);
++                            }
++
++                            operation.Dest = null;
++                            node.Value = new Operation(Instruction.Copy, dest, Const(0));
++                        }
++                        else
++                        {
++                            Utils.DeleteNode(node, operation);
++                        }
++                    }
++
++                    node = next;
++                }
++            }
++
++            if (!found)
++            {
++                return false;
++            }
++
++            foreach (BasicBlock block in blocks)
++            {
++                foreach (INode node in block.Operations)
++                {
++                    for (int srcIndex = 0; srcIndex < node.SourcesCount; srcIndex++)
++                    {
++                        if (IsCounterAddress(node.GetSource(srcIndex)))
++                        {
++                            node.SetSource(srcIndex, Const(0));
++                        }
++                    }
++                }
++            }
++
++            if (isMain && blocks.Length > 0)
++            {
++                LinkedListNode<INode> first = blocks[0].Operations.First;
++
++                while (first != null && first.Value is PhiNode)
++                {
++                    first = first.Next;
++                }
++
++                Operation fsiBegin = new(Instruction.FSIBegin, (Operand)null);
++
++                if (first != null)
++                {
++                    blocks[0].Operations.AddBefore(first, fsiBegin);
++                }
++                else
++                {
++                    blocks[0].Operations.AddLast(fsiBegin);
++                }
++            }
++
++            return true;
++        }
++
++        private static bool IsGlobalMemory(StorageKind storageKind)
++        {
++            return storageKind is StorageKind.GlobalMemory or
++                   StorageKind.GlobalMemoryS8 or
++                   StorageKind.GlobalMemoryS16 or
++                   StorageKind.GlobalMemoryU8 or
++                   StorageKind.GlobalMemoryU16;
++        }
++
++        private static bool IsCounterLow(Operand operand)
++        {
++            return operand is { Type: OperandType.ConstantBuffer } &&
++                   operand.GetCbufSlot() == 0 &&
++                   operand.GetCbufOffset() == CounterLowWord;
++        }
++
++        private static bool IsCounterAddress(Operand operand)
++        {
++            return operand is { Type: OperandType.ConstantBuffer } &&
++                   operand.GetCbufSlot() == 0 &&
++                   operand.GetCbufOffset() is CounterLowWord or CounterHighWord;
++        }
++
++        // Whether an address low word is computed from c[0][0x650] through integer address ops, copies, selects or phis.
++        private static bool ReachesCounterLow(Operand operand, HashSet<INode> visited)
++        {
++            if (IsCounterLow(operand))
++            {
++                return true;
++            }
++
++            if (operand == null || operand.Type != OperandType.LocalVariable || operand.AsgOp == null || !visited.Add(operand.AsgOp))
++            {
++                return false;
++            }
++
++            if (operand.AsgOp is PhiNode phi)
++            {
++                for (int index = 0; index < phi.SourcesCount; index++)
++                {
++                    if (ReachesCounterLow(phi.GetSource(index), visited))
++                    {
++                        return true;
++                    }
++                }
++
++                return false;
++            }
++
++            if (operand.AsgOp is not Operation operation)
++            {
++                return false;
++            }
++
++            switch (operation.Inst)
++            {
++                case Instruction.Copy:
++                    return operation.SourcesCount >= 1 && ReachesCounterLow(operation.GetSource(0), visited);
++
++                case Instruction.Add:
++                case Instruction.Subtract:
++                case Instruction.BitwiseOr:
++                case Instruction.BitwiseAnd:
++                    return operation.SourcesCount >= 2 &&
++                        (ReachesCounterLow(operation.GetSource(0), visited) || ReachesCounterLow(operation.GetSource(1), visited));
++
++                case Instruction.ConditionalSelect:
++                    return operation.SourcesCount >= 3 &&
++                        (ReachesCounterLow(operation.GetSource(1), visited) || ReachesCounterLow(operation.GetSource(2), visited));
++
++                default:
++                    return false;
++            }
++        }
++    }
++}
+diff --git a/src/Ryujinx.Graphics.Shader/Translation/Optimizations/FlushDenormalElimination.cs b/src/Ryujinx.Graphics.Shader/Translation/Optimizations/FlushDenormalElimination.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c5f1535b8d8c3d1943d09cdab19744c051887a83
+--- /dev/null
++++ b/src/Ryujinx.Graphics.Shader/Translation/Optimizations/FlushDenormalElimination.cs
+@@ -0,0 +1,145 @@
++using Ryujinx.Graphics.Shader.Instructions;
++using Ryujinx.Graphics.Shader.IntermediateRepresentation;
++using System.Collections.Generic;
++using System.Linq;
++
++namespace Ryujinx.Graphics.Shader.Translation.Optimizations
++{
++    // S2Arm: removes the explicit .FTZ flushes (InstEmitAluHelper.FlushDenormal: |x| < FLT_MIN ? 0 : x) that cannot change a result, after copies and constants
++    // have been propagated (the emitter sees registers, not values). Idea ported from nxnative b39bfa851 (MIT); the walk up the dominator chain replaces
++    // its recursion over the dominator tree, which is as deep as the shader is long.
++    // 1. isnan(ftz(x)) is isnan(x).
++    // 2. A comparison with a normal, non-zero constant orders a subnormal exactly as it orders 0.
++    // 3. A value that cannot be subnormal needs no flush where it is only compared (elsewhere the flush also turns -0 into +0).
++    // 4. The same value flushed twice, one flush dominating the other, is flushed once.
++    static class FlushDenormalElimination
++    {
++        public static bool RunPass(BasicBlock[] blocks)
++        {
++            List<(BasicBlock Block, Operation Flush, Operand Value)> flushes = null;
++            bool modified = false;
++
++            for (int blkIndex = 0; blkIndex < blocks.Length; blkIndex++)
++            {
++                BasicBlock block = blocks[blkIndex];
++
++                for (LinkedListNode<INode> node = block.Operations.First; node != null; node = node.Next)
++                {
++                    if (node.Value is not Operation { Inst: Instruction.ConditionalSelect, Dest: not null } flush ||
++                        !InstEmitAluHelper.TryUnwrapFlushDenormal(flush.Dest, out Operand value))
++                    {
++                        continue;
++                    }
++
++                    modified |= BypassInUses(flush.Dest, value);
++
++                    if (flush.Dest.UseOps.Count == 0)
++                    {
++                        continue;
++                    }
++
++                    if (InstEmitAluHelper.IsProvablyNonSubnormalF32(value) && flush.Dest.UseOps.All(IsComparison))
++                    {
++                        flush.TurnIntoCopy(value);
++                        modified = true;
++                        continue;
++                    }
++
++                    (flushes ??= []).Add((block, flush, value));
++                }
++            }
++
++            return (flushes != null && flushes.Count > 1 && ShareDominatingFlushes(flushes)) || modified;
++        }
++
++        private static bool BypassInUses(Operand flushed, Operand value)
++        {
++            bool modified = false;
++
++            foreach (INode node in flushed.UseOps.ToArray())
++            {
++                if (node is not Operation use)
++                {
++                    continue;
++                }
++
++                if (use.Inst == (Instruction.FP32 | Instruction.IsNan))
++                {
++                    use.SetSource(0, value);
++                    modified = true;
++                }
++                else if (IsComparison(use))
++                {
++                    for (int index = 0; index < 2; index++)
++                    {
++                        if (use.GetSource(index) == flushed && InstEmitAluHelper.IsNormalNonZeroConstF32(use.GetSource(index ^ 1)))
++                        {
++                            use.SetSource(index, value);
++                            modified = true;
++                        }
++                    }
++                }
++            }
++
++            return modified;
++        }
++
++        private static bool ShareDominatingFlushes(List<(BasicBlock Block, Operation Flush, Operand Value)> flushes)
++        {
++            bool modified = false;
++
++            foreach (var group in flushes.GroupBy(x => Key(x.Value)).Where(x => x.Skip(1).Any()))
++            {
++                // The first flush of each block; the list is in block order, and in program order inside a block.
++                Dictionary<BasicBlock, Operation> firstInBlock = [];
++
++                foreach ((BasicBlock block, Operation flush, _) in group)
++                {
++                    firstInBlock.TryAdd(block, flush);
++                }
++
++                foreach ((BasicBlock block, Operation flush, _) in group)
++                {
++                    // Taking the outermost dominating flush keeps every replacement pointing at one that stays.
++                    Operation dominating = firstInBlock[block] != flush ? firstInBlock[block] : null;
++                    BasicBlock current = block;
++
++                    while (current.ImmediateDominator != null && current.ImmediateDominator != current)
++                    {
++                        current = current.ImmediateDominator;
++
++                        if (firstInBlock.TryGetValue(current, out Operation candidate))
++                        {
++                            dominating = candidate;
++                        }
++                    }
++
++                    if (dominating != null)
++                    {
++                        flush.TurnIntoCopy(dominating.Dest);
++                        modified = true;
++                    }
++                }
++            }
++
++            return modified;
++        }
++
++        // Constants and constant buffer words are a new operand at every use; anything else is the one operand of its assignment.
++        private static (OperandType, int, Operand) Key(Operand value)
++        {
++            return value.Type is OperandType.Constant or OperandType.ConstantBuffer
++                ? (value.Type, value.Value, null)
++                : (value.Type, 0, value);
++        }
++
++        private static bool IsComparison(INode node)
++        {
++            return node is Operation { SourcesCount: 2 } operation &&
++                   (operation.Inst & ~Instruction.Mask) == Instruction.FP32 &&
++                   (operation.Inst & Instruction.Mask) is Instruction.CompareEqual or Instruction.CompareNotEqual or
++                       Instruction.CompareLess or Instruction.CompareLessOrEqual or
++                       Instruction.CompareGreater or Instruction.CompareGreaterOrEqual;
++        }
++    }
++}
+diff --git a/src/Ryujinx.Graphics.Shader/Translation/Optimizations/Optimizer.cs b/src/Ryujinx.Graphics.Shader/Translation/Optimizations/Optimizer.cs
+index 1df0dc15eeeaedd9bb8feaaa5aa0a9716faa6051..29d1d5a1f5aec99e2ad1e6d7a2f1277c97b32833 100644
+--- a/src/Ryujinx.Graphics.Shader/Translation/Optimizations/Optimizer.cs
++++ b/src/Ryujinx.Graphics.Shader/Translation/Optimizations/Optimizer.cs
+@@ -7,14 +7,21 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
+ {
+     static class Optimizer
+     {
+-        public static void RunPass(TransformContext context)
++        public static void RunPass(ref TransformContext context, bool isMain = false)
+         {
+             for (int blkIndex = 0; blkIndex < context.Blocks.Length; blkIndex++)
+             {
+                 XmadOptimizer.RunPass(context.Blocks[blkIndex]);
+             }
+ 
+-            RunOptimizationPasses(context.Blocks, context.ResourceManager);
++            RunOptimizationPasses(ref context.Blocks, context.ResourceManager);
++
++            // The inline Ampere fragment shader interlock (SR_ORDERING_TICKET + the counter buffer at c[0][0x650]) becomes FSIBegin; the wait loop then folds away
++            if (context.Definitions.Ampere && context.Stage == ShaderStage.Fragment && context.UsedFeatures.HasFlag(FeatureFlags.OrderingTicket) &&
++                AmpereInterlock.RunPass(context.Blocks, isMain))
++            {
++                RunOptimizationPasses(ref context.Blocks, context.ResourceManager);
++            }
+ 
+             // TODO: Some of those are not optimizations and shouldn't be here.
+ 
+@@ -53,10 +60,10 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
+             }
+ 
+             // Run optimizations one last time to remove any code that is now optimizable after above passes.
+-            RunOptimizationPasses(context.Blocks, context.ResourceManager);
++            RunOptimizationPasses(ref context.Blocks, context.ResourceManager);
+         }
+ 
+-        private static void RunOptimizationPasses(BasicBlock[] blocks, ResourceManager resourceManager)
++        private static void RunOptimizationPasses(ref BasicBlock[] blocks, ResourceManager resourceManager)
+         {
+             bool modified;
+ 
+@@ -130,10 +137,218 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
+                         modified = true;
+                     }
+                 }
++
++                if (FoldConstantBranches(ref blocks))
++                {
++                    modified = true;
++                }
++
++                if (FlushDenormalElimination.RunPass(blocks))
++                {
++                    modified = true;
++                }
+             }
+             while (modified);
+         }
+ 
++        private static bool FoldConstantBranches(ref BasicBlock[] blocks)
++        {
++            if (blocks.Length == 0)
++            {
++                return false;
++            }
++
++            bool cfgChanged = false;
++
++            for (int blkIndex = 0; blkIndex < blocks.Length; blkIndex++)
++            {
++                BasicBlock block = blocks[blkIndex];
++
++                if (block.GetLastOp() is not Operation branchOp ||
++                    branchOp.Inst is not (Instruction.BranchIfTrue or Instruction.BranchIfFalse) ||
++                    branchOp.GetSource(0).Type != OperandType.Constant)
++                {
++                    continue;
++                }
++
++                bool condTrue = branchOp.GetSource(0).Value != 0;
++                bool taken = (branchOp.Inst == Instruction.BranchIfTrue) == condTrue;
++
++                if (!taken)
++                {
++                    RemoveNode(block, block.Operations.Last);
++                    block.Branch = null;
++                    cfgChanged = true;
++                }
++                else if (block.Branch != null)
++                {
++                    Operand targetLabel = branchOp.Dest;
++                    RemoveNode(block, block.Operations.Last);
++                    block.Operations.AddLast(new Operation(Instruction.Branch, targetLabel));
++                    block.Next = null;
++                    cfgChanged = true;
++                }
++            }
++
++            if (!cfgChanged)
++            {
++                return false;
++            }
++
++            bool[] reachable = new bool[blocks.Length];
++            Stack<BasicBlock> worklist = new();
++
++            reachable[blocks[0].Index] = true;
++            worklist.Push(blocks[0]);
++
++            while (worklist.TryPop(out BasicBlock block))
++            {
++                if (block.Next != null && !reachable[block.Next.Index])
++                {
++                    reachable[block.Next.Index] = true;
++                    worklist.Push(block.Next);
++                }
++
++                if (block.Branch != null && !reachable[block.Branch.Index])
++                {
++                    reachable[block.Branch.Index] = true;
++                    worklist.Push(block.Branch);
++                }
++            }
++
++            int liveCount = 0;
++
++            for (int blkIndex = 0; blkIndex < blocks.Length; blkIndex++)
++            {
++                BasicBlock block = blocks[blkIndex];
++
++                if (reachable[blkIndex])
++                {
++                    liveCount++;
++                    continue;
++                }
++
++                for (LinkedListNode<INode> node = block.Operations.First; node != null; node = node.Next)
++                {
++                    INode value = node.Value;
++
++                    for (int index = 0; index < value.SourcesCount; index++)
++                    {
++                        Operand src = value.GetSource(index);
++
++                        if (src.Type == OperandType.LocalVariable)
++                        {
++                            src.UseOps.Remove(value);
++                        }
++                    }
++                }
++
++                block.Operations.Clear();
++                block.Next = null;
++                block.Branch = null;
++            }
++
++            HashSet<BasicBlock> livePhiBlocks = [];
++
++            for (int blkIndex = 0; blkIndex < blocks.Length; blkIndex++)
++            {
++                if (!reachable[blkIndex])
++                {
++                    continue;
++                }
++
++                BasicBlock block = blocks[blkIndex];
++                LinkedListNode<INode> node = block.Operations.First;
++
++                while (node != null && node.Value is PhiNode phi)
++                {
++                    LinkedListNode<INode> nextNode = node.Next;
++
++                    if (block.Predecessors.Count == 0)
++                    {
++                        Operand undef = OperandHelper.Undef();
++                        INode[] uses = phi.Dest.UseOps.ToArray();
++
++                        foreach (INode useNode in uses)
++                        {
++                            for (int index = 0; index < useNode.SourcesCount; index++)
++                            {
++                                if (useNode.GetSource(index) == phi.Dest)
++                                {
++                                    useNode.SetSource(index, undef);
++                                }
++                            }
++                        }
++
++                        RemoveNode(block, node);
++                    }
++                    else
++                    {
++                        livePhiBlocks.Clear();
++
++                        foreach (BasicBlock pred in block.Predecessors)
++                        {
++                            for (BasicBlock dom = pred; dom != null; dom = dom.ImmediateDominator == dom ? null : dom.ImmediateDominator)
++                            {
++                                if (phi.ContainsBlock(dom))
++                                {
++                                    livePhiBlocks.Add(dom);
++                                    break;
++                                }
++                            }
++                        }
++
++                        if (livePhiBlocks.Count > 0)
++                        {
++                            phi.RetainBlocks(livePhiBlocks);
++                        }
++                    }
++
++                    node = nextNode;
++                }
++            }
++
++            if (liveCount < blocks.Length)
++            {
++                BasicBlock[] compacted = new BasicBlock[liveCount];
++                int dst = 0;
++
++                for (int blkIndex = 0; blkIndex < blocks.Length; blkIndex++)
++                {
++                    if (reachable[blkIndex])
++                    {
++                        blocks[blkIndex].Index = dst;
++                        compacted[dst++] = blocks[blkIndex];
++                    }
++                }
++
++                blocks = compacted;
++            }
++
++            for (int blkIndex = 0; blkIndex < blocks.Length; blkIndex++)
++            {
++                blocks[blkIndex].ImmediateDominator = null;
++            }
++
++            Dominance.FindDominators(new ControlFlowGraph(blocks));
++
++            for (int blkIndex = 0; blkIndex < blocks.Length - 1; blkIndex++)
++            {
++                BasicBlock block = blocks[blkIndex];
++
++                if (block.Next == null &&
++                    block.Branch == blocks[blkIndex + 1] &&
++                    block.GetLastOp() is Operation { Inst: Instruction.Branch })
++                {
++                    block.Operations.RemoveLast();
++                    block.Branch = null;
++                    block.Next = blocks[blkIndex + 1];
++                }
++            }
++
++            return true;
++        }
++
+         private static void PropagateCopy(Operation copyOp)
+         {
+             // Propagate copy source operand to all uses of
+diff --git a/src/Ryujinx.Graphics.Shader/Translation/TransformContext.cs b/src/Ryujinx.Graphics.Shader/Translation/TransformContext.cs
+index 0c9907a7f41a7263dbeb057d57aaf65b36ed6f5c..37b7a3904361337120613f6a3da545fb85295c87 100644
+--- a/src/Ryujinx.Graphics.Shader/Translation/TransformContext.cs
++++ b/src/Ryujinx.Graphics.Shader/Translation/TransformContext.cs
+@@ -3,10 +3,10 @@ using Ryujinx.Graphics.Shader.Translation.Optimizations;
+ 
+ namespace Ryujinx.Graphics.Shader.Translation
+ {
+-    readonly ref struct TransformContext
++    ref struct TransformContext
+     {
+         public readonly HelperFunctionManager Hfm;
+-        public readonly BasicBlock[] Blocks;
++        public BasicBlock[] Blocks;
+         public readonly ShaderDefinitions Definitions;
+         public readonly ResourceManager ResourceManager;
+         public readonly IGpuAccessor GpuAccessor;
+diff --git a/src/Ryujinx.Graphics.Shader/Translation/Transforms/ShufflePass.cs b/src/Ryujinx.Graphics.Shader/Translation/Transforms/ShufflePass.cs
+index 1bbbc5c94e629a056279c0d79e9befdd8521b842..37917a513aa3732c4c5551456fa9b790cb42adbf 100644
+--- a/src/Ryujinx.Graphics.Shader/Translation/Transforms/ShufflePass.cs
++++ b/src/Ryujinx.Graphics.Shader/Translation/Transforms/ShufflePass.cs
+@@ -30,14 +30,62 @@ namespace Ryujinx.Graphics.Shader.Translation.Transforms
+                 return node;
+             }
+ 
+-            int functionId = context.Hfm.GetOrCreateShuffleFunctionId(functionName, TranslatorContext.S2AWarpLanes(context.GpuAccessor, context.Stage));
+-
+             Operand result = operation.GetDest(0);
+             Operand valid = operation.GetDest(1);
+             Operand value = operation.GetSource(0);
+             Operand index = operation.GetSource(1);
+             Operand mask = operation.GetSource(2);
+ 
++            // Constant-lane quad SHFL lowering: when segmask=0x1C and clamp&3==3,
++            // IDX with lane in 0..3 is QuadBroadcast(value, lane) and BFLY with lane in 1..3
++            // is QuadSwap(value, lane - 1), with valid=true for every lane.
++            // Metal allows quad functions only in fragment and non-task/mesh compute kernels.
++            if (context.TargetLanguage == TargetLanguage.Spirv &&
++                (context.Stage == ShaderStage.Fragment || context.Stage == ShaderStage.Compute) &&
++                context.GpuAccessor.QueryAmpereStageMemory() == null &&
++                TranslatorContext.S2AWarpLanes(context.GpuAccessor, context.Stage) >= 4 &&
++                index.Type == OperandType.Constant &&
++                mask.Type == OperandType.Constant)
++            {
++                int c = mask.Value;
++                int lane = index.Value;
++
++                if (((c >> 8) & 0x1f) == 0x1c && (c & 3) == 3)
++                {
++                    Instruction? quadInst = null;
++                    int quadArg = 0;
++
++                    if (operation.Inst == Instruction.Shuffle && lane >= 0 && lane <= 3)
++                    {
++                        quadInst = Instruction.QuadBroadcast;
++                        quadArg = lane;
++                    }
++                    else if (operation.Inst == Instruction.ShuffleXor && lane >= 1 && lane <= 3)
++                    {
++                        quadInst = Instruction.QuadSwap;
++                        quadArg = lane - 1;
++                    }
++
++                    if (quadInst.HasValue)
++                    {
++                        operation.Dest = null;
++
++                        LinkedListNode<INode> quadNode = node.List.AddBefore(node, new Operation(quadInst.Value, result, value, Const(quadArg)));
++
++                        if (valid.UseOps.Count != 0)
++                        {
++                            quadNode = node.List.AddBefore(node, new Operation(Instruction.Copy, valid, Const(IrConsts.True)));
++                        }
++
++                        Utils.DeleteNode(node, operation);
++
++                        return quadNode;
++                    }
++                }
++            }
++
++            int functionId = context.Hfm.GetOrCreateShuffleFunctionId(functionName, TranslatorContext.S2AWarpLanes(context.GpuAccessor, context.Stage));
++
+             operation.Dest = null;
+ 
+             Operand[] callArgs = [Const(functionId), value, index, mask, valid];
+diff --git a/src/Ryujinx.Graphics.Shader/Translation/TranslatorContext.cs b/src/Ryujinx.Graphics.Shader/Translation/TranslatorContext.cs
+index aaf975a2e330dab3ca23bb09c4044a6fa4fedde7..3d4911c0c99e71fb63ac9a921deeb70896295bbc 100644
+--- a/src/Ryujinx.Graphics.Shader/Translation/TranslatorContext.cs
++++ b/src/Ryujinx.Graphics.Shader/Translation/TranslatorContext.cs
+@@ -816,16 +816,25 @@ namespace Ryujinx.Graphics.Shader.Translation
+                         ref usedFeatures,
+                         storageRange);
+ 
+-                    Optimizer.RunPass(context);
++                    Optimizer.RunPass(ref context, isMain: i == 0);
+                     TransformPasses.RunPass(context);
+-                }
+ 
+-                if (S2ADropStorageStores)
+-                {
+-                    S2AStripStorageStores(cfg.Blocks, resourceManager, funcs, functions.Length, s2aStoreHelpers);
++                    if (S2ADropStorageStores)
++                    {
++                        S2AStripStorageStores(context.Blocks, resourceManager, funcs, functions.Length, s2aStoreHelpers);
++                    }
++
++                    funcs[i] = new Function(context.Blocks, $"fun{i}", false, inArgumentsCount, outArgumentsCount);
+                 }
++                else
++                {
++                    if (S2ADropStorageStores)
++                    {
++                        S2AStripStorageStores(cfg.Blocks, resourceManager, funcs, functions.Length, s2aStoreHelpers);
++                    }
+ 
+-                funcs[i] = new Function(cfg.Blocks, $"fun{i}", false, inArgumentsCount, outArgumentsCount);
++                    funcs[i] = new Function(cfg.Blocks, $"fun{i}", false, inArgumentsCount, outArgumentsCount);
++                }
+             }
+ 
+             if (S2ADropStorageStores)
