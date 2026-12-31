@@ -9,6 +9,105 @@ namespace Ryujinx.Graphics.Shader.Instructions
 {
     static class InstEmitAluHelper
     {
+        // S2Arm: an fp32 denormal becomes 0 (.FTZ of a comparison). Translation.Optimizations.FlushDenormalElimination recognizes these three operations.
+        public static Operand FlushDenormal(EmitterContext context, Operand v)
+        {
+            Operand denormal = context.FPCompareLess(context.FPAbsolute(v), ConstF(1.17549435e-38f));
+
+            return context.ConditionalSelect(denormal, ConstF(0), v);
+        }
+
+        public static bool TryUnwrapFlushDenormal(Operand operand, out Operand inner)
+        {
+            inner = null;
+
+            if (operand.AsgOp is not Operation { Inst: Instruction.ConditionalSelect } select ||
+                !IsConst(select.GetSource(1), 0) ||
+                select.GetSource(0).AsgOp is not Operation { Inst: Instruction.FP32 | Instruction.CompareLess } less ||
+                !IsConst(less.GetSource(1), 0x00800000) ||
+                less.GetSource(0).AsgOp is not Operation { Inst: Instruction.FP32 | Instruction.Absolute } abs)
+            {
+                return false;
+            }
+
+            Operand tested = abs.GetSource(0);
+            Operand value = select.GetSource(2);
+
+            // Constants and constant buffer words are a new operand at every use.
+            if (tested != value &&
+                !(tested.Type == value.Type && tested.Value == value.Value && value.Type is OperandType.Constant or OperandType.ConstantBuffer))
+            {
+                return false;
+            }
+
+            inner = value;
+            return true;
+        }
+
+        private static bool IsConst(Operand operand, int value)
+        {
+            return operand.Type == OperandType.Constant && operand.Value == value;
+        }
+
+        // A normal non-zero number or an infinity.
+        public static bool IsNormalNonZeroConstF32(Operand v)
+        {
+            return v.Type == OperandType.Constant && (v.Value & 0x7f800000) != 0 && (v.Value & 0x7fffffff) <= 0x7f800000;
+        }
+
+        // Whether an fp32 value is known not to be a denormal: a zero, a normal number, an infinity or a NaN.
+        public static bool IsProvablyNonSubnormalF32(Operand v, int depth = 0)
+        {
+            if (v.Type == OperandType.Constant)
+            {
+                return (v.Value & 0x7f800000) != 0 || (v.Value & 0x7fffffff) == 0;
+            }
+
+            if (depth > 8 || v.AsgOp is not Operation op)
+            {
+                return false;
+            }
+
+            switch (op.Inst)
+            {
+                // The smallest half is 2^-24. The other results are 0, at least 1, or (square roots, logarithm) far above the smallest normal number.
+                case Instruction.UnpackHalf2x16:
+                case Instruction.ConvertS32ToFP32:
+                case Instruction.ConvertU32ToFP32:
+                case Instruction.FP32 | Instruction.Floor:
+                case Instruction.FP32 | Instruction.Ceiling:
+                case Instruction.FP32 | Instruction.Truncate:
+                case Instruction.FP32 | Instruction.Round:
+                case Instruction.FP32 | Instruction.SquareRoot:
+                case Instruction.FP32 | Instruction.ReciprocalSquareRoot:
+                case Instruction.FP32 | Instruction.LogarithmB2:
+                    return true;
+
+                case Instruction.Copy:
+                case Instruction.FP32 | Instruction.Absolute:
+                case Instruction.FP32 | Instruction.Negate:
+                    return IsProvablyNonSubnormalF32(op.GetSource(0), depth + 1);
+
+                // The result is one of the operands.
+                case Instruction.FP32 | Instruction.Minimum:
+                case Instruction.FP32 | Instruction.Maximum:
+                    return IsProvablyNonSubnormalF32(op.GetSource(0), depth + 1) &&
+                           IsProvablyNonSubnormalF32(op.GetSource(1), depth + 1);
+
+                case Instruction.FP32 | Instruction.Clamp:
+                    return IsProvablyNonSubnormalF32(op.GetSource(0), depth + 1) &&
+                           IsProvablyNonSubnormalF32(op.GetSource(1), depth + 1) &&
+                           IsProvablyNonSubnormalF32(op.GetSource(2), depth + 1);
+
+                case Instruction.ConditionalSelect:
+                    return TryUnwrapFlushDenormal(v, out _) ||
+                           (IsProvablyNonSubnormalF32(op.GetSource(1), depth + 1) &&
+                            IsProvablyNonSubnormalF32(op.GetSource(2), depth + 1));
+            }
+
+            return false;
+        }
+
         public static long GetIntMin(IDstFmt type)
         {
             return type switch

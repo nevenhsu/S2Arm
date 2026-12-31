@@ -135,6 +135,11 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                 {
                     modified = true;
                 }
+
+                if (FlushDenormalElimination.RunPass(blocks))
+                {
+                    modified = true;
+                }
             }
             while (modified);
         }

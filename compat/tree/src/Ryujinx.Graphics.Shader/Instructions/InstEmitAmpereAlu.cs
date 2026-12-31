@@ -203,9 +203,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 return v;
             }
 
-            Operand denormal = context.FPCompareLess(context.FPAbsolute(v), ConstF(1.17549435e-38f));
-
-            return context.ConditionalSelect(denormal, ConstF(0), v);
+            return InstEmitAluHelper.FlushDenormal(context, v);
         }
 
         // FSET Rd, a, b: 1.0 where (a cmp b) bop P (87..90) holds, else 0.0
