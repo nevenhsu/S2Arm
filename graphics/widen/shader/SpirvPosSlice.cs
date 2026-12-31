@@ -266,12 +266,30 @@ namespace S2Arm.Gfx.Widen
         bool Eval(IPosEnv env, out float x, out float y, out float w, bool needY)
         {
             x = 0; y = 0; w = 1;
-            try { return EvalCore(env, out x, out y, out w, needY); }
+            try { return EvalCore(env, out x, out y, out _, out w, needY, false); }
             finally { ReturnAll(); }
         }
-        bool EvalCore(IPosEnv env, out float x, out float y, out float w, bool needY)
+        /// <summary>The whole gl_Position of one vertex, z included; false when any of the four is unknown.</summary>
+        public bool EvalClip(IPosEnv env, out float x, out float y, out float z, out float w)
         {
-            x = 0; y = 0; w = 1;
+            x = 0; y = 0; z = 0; w = 1;
+            try { return EvalCore(env, out x, out y, out z, out w, true, true); }
+            finally { ReturnAll(); }
+        }
+        /// <summary>The shader also writes a layer, a viewport index or clip / cull distances: its position alone does not say which pixels it draws.</summary>
+        public bool RoutesOrClips
+        {
+            get
+            {
+                static bool Is(uint b) => b is 3 or 4 or 9 or 10;   // ClipDistance, CullDistance, Layer, ViewportIndex
+                foreach (var kv in _builtin) if (Is(kv.Value) && _vars.TryGetValue(kv.Key, out var v) && v.Sc == ScOutput) return true;
+                foreach (var kv in _memBuiltin) if (Is(kv.Value)) return true;
+                return false;
+            }
+        }
+        bool EvalCore(IPosEnv env, out float x, out float y, out float z, out float w, bool needY, bool needZ)
+        {
+            x = 0; y = 0; z = 0; w = 1;
             St st = _st; st.Env = env; st.Mem.Clear(); st.Unk.Clear(); st.Steps = 0; st.Fail = null;
             foreach (var kv in _vars) if (kv.Value.Sc is ScPrivate or ScOutput) st.Mem[kv.Key] = RentZero(Flat(Pointee(kv.Value.Ptr)));
             Call(st, _fns[_entry], FrameAt(0), 0);
@@ -287,8 +305,8 @@ namespace S2Arm.Gfx.Widen
                 if (baseOff < 0) continue;
                 uint[] mem = st.Mem[kv.Key];
                 if (baseOff + 3 >= mem.Length) { LastFail = "位置输出越界"; return false; }
-                if (st.Unk.Contains((kv.Key, baseOff)) || needY && st.Unk.Contains((kv.Key, baseOff + 1)) || st.Unk.Contains((kv.Key, baseOff + 3))) { LastFail = "位置依赖未知值"; return false; }
-                x = BitConverter.UInt32BitsToSingle(mem[baseOff]); y = BitConverter.UInt32BitsToSingle(mem[baseOff + 1]); w = BitConverter.UInt32BitsToSingle(mem[baseOff + 3]);
+                if (st.Unk.Contains((kv.Key, baseOff)) || needY && st.Unk.Contains((kv.Key, baseOff + 1)) || needZ && st.Unk.Contains((kv.Key, baseOff + 2)) || st.Unk.Contains((kv.Key, baseOff + 3))) { LastFail = "位置依赖未知值"; return false; }
+                x = BitConverter.UInt32BitsToSingle(mem[baseOff]); y = BitConverter.UInt32BitsToSingle(mem[baseOff + 1]); z = BitConverter.UInt32BitsToSingle(mem[baseOff + 2]); w = BitConverter.UInt32BitsToSingle(mem[baseOff + 3]);
                 return true;
             }
             LastFail = "没有位置输出"; return false;

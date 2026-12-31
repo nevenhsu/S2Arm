@@ -20262,24 +20262,107 @@ static int wd_geom_data(float *positions) {
     return r;
 }
 static int wd_geom_cb(void) { return wd_geom_data(NULL); }
+// Positions of a pass-opening draw whose vertex shader computes them (full-screen triangles made from the vertex number, quads scaled by a uniform block): the CPU interpreter
+//   behind wd_geom_data runs the position slice. Its inputs are the game's bytes, so every read refuses memory the GPU still writes (this submission's storage writes and copies,
+//   earlier submissions still running). At most 6 vertices, instance 0; DM_NVN_FDPOS=0 turns it off.
+// The inputs read and the result are kept per shader: the same inputs give the same positions, so a repeat only reads them again. A shader that keeps evaluating without covering stops being tried.
+enum { FDP_N = 256, FDP_V = 6, FDP_RD = 96, FDP_GIVE_UP = 32 };
+typedef struct { uint8_t ubo, lane; int slot, off; uint32_t vid, bits; } fdp_rd;
+typedef struct { uint64_t key; uint8_t n, valid, misses, never; int nrd; uint32_t vid[FDP_V]; float P[FDP_V][4]; fdp_rd rd[FDP_RD]; } fdp_ent;
+static fdp_ent *g_fdp_rec;   // the entry the callbacks record into; NULL when its list is full
+static uint64_t g_fdp_eval, g_fdp_same, g_fdp_cover;
+static int fdp_busy(uint64_t a, uint64_t n) { return g_sbw_over || sbw_hits(a, a + n) || gw_live(a, a + n); }
+static int fdp_attr_raw(wdg_ctx *c, int loc, int lane, uint32_t vid, uint32_t iid, uint32_t *bits) {
+    if (loc < 0 || loc >= S.nattr || S.attr[loc].stream >= 16) return 0;
+    vs_st sm = S.stream[S.attr[loc].stream]; NVNbufferRange vb = S.vbuf[S.attr[loc].stream];
+    uint64_t off = (uint64_t)(sm.divisor ? iid / sm.divisor : vid) * sm.stride + S.attr[loc].offset;
+    if (!vb.address || off + 16 < off || off >= vb.size || fdp_busy(vb.address + off, MIN(16ull, vb.size - off))) return 0;   // no format is wider than 16 bytes
+    return wdg_attr(c, loc, lane, vid, iid, bits);
+}
+static int fdp_ubo_raw(wdg_ctx *c, int binding, int off, uint32_t *bits) {
+    int reg = -2;
+    for (NSArray *e in c->vs->posu) if ([e isKindOfClass:[NSArray class]] && e.count == 2 && [e[0] intValue] == binding) { reg = [e[1] intValue]; break; }
+    if (reg >= 0 && reg < 16 && off >= 0) { const p_bind_buf *b = &S.ubo[0][reg]; if (!b->addr || (uint64_t)off + 4 > b->size || fdp_busy(b->addr + (uint64_t)off, 4)) return 0; }
+    return wdg_ubo(c, binding, off, bits);
+}
+static void fdp_note(fdp_rd r) { fdp_ent *e = g_fdp_rec; if (!e) return; if (e->nrd == FDP_RD) { g_fdp_rec = NULL; return; } e->rd[e->nrd++] = r; }
+static int fdp_attr(void *u, int loc, int lane, uint32_t vid, uint32_t iid, uint32_t *bits) {
+    if (!fdp_attr_raw(u, loc, lane, vid, iid, bits)) return 0;
+    fdp_note((fdp_rd){0, (uint8_t)lane, loc, 0, vid, *bits}); return 1;
+}
+static int fdp_ubo(void *u, int binding, int off, uint32_t *bits) {
+    if (!fdp_ubo_raw(u, binding, off, bits)) return 0;
+    fdp_note((fdp_rd){1, 0, binding, off, 0, *bits}); return 1;
+}
+static int fdp_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_NVN_FDPOS"); on = !(e && !strcmp(e, "0")); } return on; }
+// 0 with P filled, or the reason (g_fd_why)
+static int fdp_positions(__unsafe_unretained NvProg *pr, const p_draw *dw, const p_draw_idx *di, float P[64][4], fdp_ent **ent) {
+    __unsafe_unretained NvShader *vs = pr->sh[0]; *ent = NULL;
+    int n = dw ? dw->count : di->count, inst = dw ? dw->instances : di->instances;
+    if (!fdp_on() || !vs->posb || vs->layer_out || pr->sh[2] || pr->sh[3] || pr->sh[4] || wd_on() > 0) return 2;   // widening moves positions and rewrites uniform blocks after this point
+    if (n > FDP_V || inst < 1 || (dw ? dw->ind || dw->first < 0 || dw->base_instance : di->ind || di->base_instance)) return 6;
+    static fdp_ent tab[FDP_N]; static wdg_ctx c;
+    uint64_t key = strtoull(vs->key, NULL, 16); fdp_ent *e = &tab[(key * 0x9E3779B97F4A7C15ull) >> 56];
+    if (e->key != key) { memset(e, 0, offsetof(fdp_ent, rd)); e->key = key; }
+    if (e->never) return 2;
+    uint32_t vid[FDP_V];
+    if (dw) for (int k = 0; k < n; k++) vid[k] = (uint32_t)(dw->first + k);
+    else {
+        int isz = di->itype == 1 ? 2 : di->itype == 2 ? 4 : 0; uint64_t len = (uint64_t)n * isz; void *m; uint64_t o; const uint8_t *ib;
+        if (!isz || pend_hits(di->ibuf, len) || fdp_busy(di->ibuf, len) || !nvn_be_addr(di->ibuf, len, &m, &o) || !(ib = [(__bridge id<MTLBuffer>)m contents])) return 10;
+        ib += o;
+        for (int k = 0; k < n; k++) {
+            uint32_t x = isz == 2 ? ((const uint16_t *)ib)[k] : ((const uint32_t *)ib)[k];
+            if (S.restart.on && x == (S.restart.index & (isz == 2 ? 0xffffu : UINT32_MAX))) return 10;
+            vid[k] = x + (uint32_t)di->base_vertex;
+        }
+    }
+    if (vs->pos_st == 0) { NSData *d = [[NSData alloc] initWithBase64EncodedString:vs->posb options:0]; vs->pos = d; vs->pos_st = d.length ? 1 : -1; }
+    if (vs->pos_st < 0) return 2;
+    c.dw = dw; c.di = di; c.vs = vs; c.n = n; c.prev_reg = -2; c.prev_binding = -1;
+    int same = e->valid && e->n == n && !memcmp(e->vid, vid, 4 * (size_t)n);
+    for (int k = 0; same && k < e->nrd; k++) {
+        const fdp_rd *r = &e->rd[k]; uint32_t b = 0;
+        same = (r->ubo ? fdp_ubo_raw(&c, r->slot, r->off, &b) : fdp_attr_raw(&c, r->slot, r->lane, r->vid, 0, &b)) && b == r->bits;
+    }
+    if (same) g_fdp_same++;
+    else {
+        e->valid = 0; e->nrd = 0; e->n = (uint8_t)n; memcpy(e->vid, vid, 4 * (size_t)n); g_fdp_rec = e; g_fdp_eval++;
+        s2a_widen_geom_env env = {fdp_attr, fdp_ubo, &c};
+        int r = s2a_widen_clip(key, vs->pos.bytes, (int)vs->pos.length, vid, n, &env, &e->P[0][0]);
+        int kept = g_fdp_rec != NULL; g_fdp_rec = NULL;
+        if (++e->misses >= FDP_GIVE_UP || r == -2) e->never = 1;   // first_draw_covers clears both when the draw covers
+        if (r < 1) return 10;
+        e->valid = (uint8_t)kept;
+    }
+    memcpy(P, e->P, sizeof e->P[0] * (size_t)n); *ent = e;
+    return 0;
+}
 static int first_draw_covers(int i, id<MTLTexture> t, NSUInteger level) {
     const p_draw *dw = g_fd_dw; const p_draw_idx *di = g_fd_di;
     int n = dw ? dw->count : di->count, prim = dw ? dw->prim : di->prim;
     __unsafe_unretained NvProg *pr = S.prog ? prog_get(S.prog) : nil; if (!pr) return g_fd_why = 1, 0;
     NvShader *vs = pr->sh[0], *fs = pr->sh[1];
-    if (!vs || !fs || vs->rf.pos_attr < 0 || fs->rf.may_discard || fs->rf.writes_smask || !(fs->rf.color_mask >> i & 1)) return g_fd_why = 2, 0;
+    if (!vs || !fs || fs->rf.may_discard || fs->rf.writes_smask || !(fs->rf.color_mask >> i & 1)) return g_fd_why = 2, 0;
     if (!t || t.sampleCount != 1 || t.textureType == MTLTextureType3D) return g_fd_why = 3, 0;
     if ((S.color.blend_en >> i & 1) || ((S.chmask.mask >> (4 * i)) & 0xf) != 0xf || S.ms.a2c || S.poly.mode != NVN_POLYGON_MODE_FILL) return g_fd_why = 4, 0;
     if (R.rt.depth && ((S.ds.dt && S.ds.df != NVN_DEPTH_FUNC_ALWAYS) || S.ds.st)) return g_fd_why = 5, 0;
     if (n < 3 || n > 64) return g_fd_why = 6, 0;
-    float P[64][4]; int why = attr_read(vs->rf.pos_attr, dw, di, P);
-    if (why) return g_fd_why = why, 0;
-    if (vs->rf.pos_w1) for (int k = 0; k < n; k++) P[k][3] = 1.0f;   // Position w is the constant 1 (the attribute's .w is not taken)
     int sc[4] = {R.sc.x, R.sc.y, R.sc.w, R.sc.h}; float vp[4] = {S.vp[0][0], S.vp[0][1], S.vp[0][2], S.vp[0][3]};
-    g_fd_why = 11;
     NSUInteger cw, ch; rs_canvas(t, level, &cw, &ch);   // S2Arm internal resolution: the viewport / scissor are canvas units, so is the target here (= the storage when not scaled)
-    return nvn_cover((const float (*)[4])P, n, prim, (int)S.poly.cull, ((S.poly.front == NVN_FRONT_FACE_CCW) != (s2a_nvn_rast_flip != 0)) != atomic_load_explicit(&g_origin_ll, memory_order_relaxed),   // NDC counter-clockwise is front: Metal's winding (see the draw), mirrored by the lower-left viewport flip
+    if (!nvn_cover_area(S.has_vp, vp, R.has_sc, sc, (long)cw, (long)ch)) return g_fd_why = 11, 0;
+    float P[64][4]; fdp_ent *fe = NULL; int why = vs->rf.pos_attr >= 0 ? attr_read(vs->rf.pos_attr, dw, di, P) : fdp_positions(pr, dw, di, P, &fe);
+    if (why) return g_fd_why = why, 0;
+    if (vs->rf.pos_attr >= 0 && vs->rf.pos_w1) for (int k = 0; k < n; k++) P[k][3] = 1.0f;   // Position w is the constant 1 (the attribute's .w is not taken)
+    g_fd_why = 11;
+    int cov = nvn_cover((const float (*)[4])P, n, prim, (int)S.poly.cull, ((S.poly.front == NVN_FRONT_FACE_CCW) != (s2a_nvn_rast_flip != 0)) != atomic_load_explicit(&g_origin_ll, memory_order_relaxed),   // NDC counter-clockwise is front: Metal's winding (see the draw), mirrored by the lower-left viewport flip
                      S.has_vp, vp, R.has_sc, sc, (long)cw, (long)ch);
+    if (cov && fe) {
+        fe->misses = 0; fe->never = 0;
+        if (!(++g_fdp_cover & (g_fdp_cover - 1))) MLOG("full-coverage first draws proven from computed positions: %llu so far (positions evaluated %llu times, same inputs %llu times)",
+            (unsigned long long)g_fdp_cover, (unsigned long long)g_fdp_eval, (unsigned long long)g_fdp_same);
+    }
+    return cov;
 }
 
 int nvn_dpool_base(const void *pool, int tex);   // hle_nvn.c: where a descriptor pool's IDs start in the host table

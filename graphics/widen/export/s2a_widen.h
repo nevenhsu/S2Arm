@@ -243,6 +243,9 @@ int s2a_widen_geom(uint64_t key, const uint8_t *slice, int len, const uint32_t *
 int s2a_widen_geom_xy(uint64_t key, const uint8_t *slice, int len, const uint32_t *vids, int n, uint32_t inst, const s2a_widen_geom_env *env, float *mnmx);
 // xy: 2 × n, original NDC. Returns 1 for all finite positions, -1 if unknown.
 int s2a_widen_positions(uint64_t key, const uint8_t *slice, int len, const uint32_t *vids, int n, uint32_t inst, const s2a_widen_geom_env *env, float *xy);
+// xyzw: 4 × n, the clip-space positions of instance 0 before any widening. 1 = every value known, -1 = something it needs could not be read,
+//   -2 = never for this shader (it cannot be read, or it also writes a layer, a viewport index or clip distances).
+int s2a_widen_clip(uint64_t key, const uint8_t *slice, int len, const uint32_t *vids, int n, const s2a_widen_geom_env *env, float *xyzw);
 // 核心在「原尺寸居中层收缩」候选笔上回调宿主要本笔几何结论：1 / 0 / −1 同 s2a_widen_geom，−2 = 这支顶点着色器没有位置切片（照旧收缩）
 void s2a_widen_set_geom_cb(int (*cb)(void));
 char *s2a_widen_geom_why(void);     // 上一次 s2a_widen_geom 返回 −1 的原因（UTF-8）
