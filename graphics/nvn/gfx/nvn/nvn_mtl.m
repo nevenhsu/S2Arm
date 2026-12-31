@@ -27607,7 +27607,7 @@ static void present_pso_init(void) {
         //   （先 BT.2020→BT.709 矩阵、负值截断在矩阵后，再肩部压缩到 SDR 白、SDR gamma 编码——次序铁律：先压缩后转换会把橙色高光变黄，
         //   红绿比 6.9→4.6）；2 = SDR 源（含未答过的 10 位窗）→ PQ 层；3 = float 线性 BT.709 → PQ 层（负值矩阵后才截断，scRGB 广色域保真）；
         //   4 = HDR10 窗 → PQ 层无 metadata 滚降（各通道都 ≤ 膝点码值 xf.y 的像素逐位直通）。转换态 alpha 写 1，mode 0 原样。
-        // Crop = UV 常量缓冲：rect/edge 裁切不变；mode =（模式号 / 纸白 / knee / target）；xf =（源峰 / 膝点码值 / SDR gamma）
+        // Crop = UV 常量缓冲：rect/edge 裁切不变；mode =（模式号 / 纸白 / knee / target）；xf =（源峰 / 膝点码值 / SDR gamma / 不为 0 = 缩小时也只取一次样）
         static const char src_msl[] =
             "#include <metal_stdlib>\nusing namespace metal;\n"
             "struct V { float4 p [[position]]; float2 uv; };\n"
@@ -27652,8 +27652,49 @@ static void present_pso_init(void) {
             "    return n * (f / m);\n"
             "}\n"
             K_PRESENT_ITM_MSL   // PR-A（#625 第二阶段）：S4「SDR 转 HDR」扩张曲线（BT.2446-1 §4.2 逆色调映射；文本与单测探针同一份——见上方 K_PRESENT_ITM_MSL 勘误与登记注释）
+            // 画面缩小着显示（一个输出像素盖住一个以上纹素，例如 2560x1440 的画面进 1920x1080）：按像素覆盖范围做可分离三角滤波（照上游参考实现（MIT）fb3ca11af）。
+            //   一次双线性按像素中心落点给纹素不均匀的权重，斜边成阶梯、移动时爬动，超过 2:1 还会整个跳过纹素。核半径 = min(缩小倍数, 3)，相邻两个纹素合成一次双线性取样
+            //   （三角核无负权重，配对是精确的）：每轴至多 3 次，2:1 以内一个像素至多 4 次、3:1 以内至多 9 次；取样点钳在裁剪框首末纹素中心之间。
+            //   没缩小的轴仍取一次；两轴都没缩小、或 xf.w 不为 0（最近邻 / 出图补帧，见 present_hdr_uv）时与原来同一式
+            "static inline float present_tent(float x) { return max(1.0 - abs(x), 0.0); }\n"
+            "static inline float present_minify_pair(int a, int last, float p, float s, float lo, float hi, float inv_size, thread float &pos) {\n"
+            "    float wa = present_tent((float(a) + 0.5 - p) / s), wb = a + 1 <= last ? present_tent((float(a) + 1.5 - p) / s) : 0.0, w = wa + wb;\n"
+            "    pos = clamp(float(a) + 0.5 + (w > 1e-6 ? wb / w : 0.5), lo, hi) * inv_size;\n"
+            "    return w;\n"
+            "}\n"
+            "static inline void present_minify_axis(float tpp, float p, float lo, float hi, float inv_size, thread float3 &pos, thread float3 &wgt) {\n"
+            "    pos = float3(clamp(p, lo, hi) * inv_size, 0.0, 0.0); wgt = float3(1.0, 0.0, 0.0);\n"
+            "    if (tpp < 1.001) return;\n"
+            "    float s = min(tpp, 3.0);\n"
+            "    int i0 = int(floor(p - 0.5 - s)) + 1, last = min(int(ceil(p - 0.5 + s)) - 1, i0 + 5);\n"
+            "    float p0 = 0.0, p1 = 0.0, p2 = 0.0;\n"
+            "    float w0 = present_minify_pair(i0, last, p, s, lo, hi, inv_size, p0);\n"
+            "    float w1 = i0 + 2 <= last ? present_minify_pair(i0 + 2, last, p, s, lo, hi, inv_size, p1) : 0.0;\n"
+            "    float w2 = i0 + 4 <= last ? present_minify_pair(i0 + 4, last, p, s, lo, hi, inv_size, p2) : 0.0;\n"
+            "    float sum = w0 + w1 + w2;\n"
+            "    if (sum > 1e-6) { pos = float3(p0, p1, p2); wgt = float3(w0, w1, w2) / sum; }\n"
+            "}\n"
+            "static inline float4 present_sample_row(texture2d<float> t, sampler s, float3 px, float3 wx, float py) {\n"
+            "    float4 r = wx.x * t.sample(s, float2(px.x, py));\n"
+            "    if (wx.y > 0.0) r += wx.y * t.sample(s, float2(px.y, py));\n"
+            "    if (wx.z > 0.0) r += wx.z * t.sample(s, float2(px.z, py));\n"
+            "    return r;\n"
+            "}\n"
+            "static inline float4 present_fetch(texture2d<float> t, sampler s, float2 uv, float2 duv, constant Crop& c) {\n"   // duv：uv 每像素的变化（uv 在三角形上是线性的，导数精确）
+            "    float2 size = float2(t.get_width(), t.get_height()), tpp = duv * size;\n"
+            "    if (c.xf.w > 0.0 || (tpp.x < 1.001 && tpp.y < 1.001)) return t.sample(s, clamp(uv, c.edge.xy, c.edge.zw));\n"
+            "    float2 inv_size = 1.0 / size, p = uv * size, lo = c.edge.xy * size, hi = c.edge.zw * size;\n"
+            "    float3 px, wx, py, wy;\n"
+            "    present_minify_axis(tpp.x, p.x, lo.x, hi.x, inv_size.x, px, wx);\n"
+            "    present_minify_axis(tpp.y, p.y, lo.y, hi.y, inv_size.y, py, wy);\n"
+            "    float4 sum = wy.x * present_sample_row(t, s, px, wx, py.x);\n"
+            "    if (wy.y > 0.0) sum += wy.y * present_sample_row(t, s, px, wx, py.y);\n"
+            "    if (wy.z > 0.0) sum += wy.z * present_sample_row(t, s, px, wx, py.z);\n"
+            "    return sum;\n"
+            "}\n"
             "fragment float4 fs(V in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Crop& c [[buffer(0)]]) {\n"
-            "    float4 v = t.sample(s, clamp(in.uv * c.rect.zw + c.rect.xy, c.edge.xy, c.edge.zw));\n"   // mode 0：原样采样（改前 trivial 采样同式）
+            "    float2 uv = in.uv * c.rect.zw + c.rect.xy;\n"
+            "    float4 v = present_fetch(t, s, uv, abs(float2(dfdx(uv.x), dfdy(uv.y))), c);\n"   // mode 0：没缩小时原样采样（改前 trivial 采样同式）
             "    if (c.mode.x > 3.5) {   // 4：PQ 层无 metadata——游戏可能画过屏当前净空的，膝点（mode.z，nit）以上压进屏峰（mode.w，nit）\n"
             "        if (max(max(v.r, v.g), v.b) > c.xf.y) v.rgb = present_linear_to_pq(present_shoulder(present_pq_to_linear(v.rgb, 1.0), c.mode.z, c.mode.w, c.xf.x), 1.0);\n"
             "    } else if (c.mode.x > 2.5) {   // 3：float 源（线性 BT.709）按纸白编成 HDR10；负值在矩阵后才截断，scRGB 的广色域保住其 BT.2020 值\n"
@@ -27763,10 +27804,12 @@ static int present_hdr_pt(MTLPixelFormat pf) { return pf == MTLPixelFormatRGB10A
 // PR3b：UV 常量缓冲 p[8]（uv[8..15]）——只在画进画布（screen=1）的上屏拷贝选模式；中间拷贝（抗锯齿 / 放大器输入）恒平凡直通（HDR 窗口旁路是 PR3d 的活）。
 //   热路径口径（nvn_hdr_policy.h 头注）：非 PQ 目标上除「vi 答过 ∧ HDR10 源」（mode 1 本体，参数本就要取）外全走 nvn2_hdr_present 的一次原子读快路径——
 //   off 缺省 / 未答过 / 已答过的排空帧皆零锁，无逐帧新开销
+//   p[7]（xf.w）= 缩小时也只取一次样：最近邻取样器配不了三角滤波的成对取样；出图补帧的真帧与补出的帧（fsCopy / fsMid，一次取样）交替上屏，两种滤波会一清一糊地闪
+static _Thread_local int t_present_one_tap;   // nvn_present_fi.inc fi_present_blit
 static void present_hdr_uv(float p[8], id<MTLTexture> src, id<MTLTexture> dst, BOOL screen) {
     for (int i = 0; i < 8; i++) p[i] = 0.0f;
-    if (!screen) return;
-    nvn2_hdr_present(p, present_hdr_pf(src.pixelFormat), present_hdr_pt(dst.pixelFormat));
+    if (screen) nvn2_hdr_present(p, present_hdr_pf(src.pixelFormat), present_hdr_pt(dst.pixelFormat));
+    p[7] = g_present_nearest || t_present_one_tap ? 1.0f : 0.0f;
 }
 // PR3d：HDR 窗口（RGB10A2 PQ 码值）旁路上屏增强（评审稿 v3 §2.5 开关矩阵 / §3 A3 行 / §4 PR3d）：直连上屏增强一族
 //   （上屏抗锯齿 nvn_present_aa.inc / MetalFX 空间放大 nvn_present_fx.inc / FSR nvn_present_fsr.inc——与 MetalFX 同属

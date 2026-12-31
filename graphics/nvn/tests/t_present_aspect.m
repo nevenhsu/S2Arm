@@ -115,6 +115,17 @@ int main(void) { @autoreleasepool {
     CHECK((a & 0xFFFFFF) == 0xFFFFFF, "① 中间图不套补丁画幅：第 10 行 %08x（期望白）", a);
     CHECK((b & 0xFFFFFF) == 0, "② 对照：中间图套画幅 2.0（旧实现）→ 第 10 行 %08x（期望黑：上下各 60 行黑边）", b);
     CHECK((c & 0xFFFFFF) == 0xFFFFFF, "③ 画进 2:1 画布：最左一列 %08x（期望白，铺满）", c);
+    {   // ④ 缩小显示：12×12 的一黑一白竖条缩到 8×8（3:2）。期望 = 逐纹素三角核（半径 1.5 纹素，边上钳到首末列）算出的精确值，容 1；
+        //   只取一次双线性是 64 / 191 相间的粗条纹。1:1 时逐字节等于原图
+        id<MTLTexture> st = tex(12, 12); uint32_t w[144]; for (int i = 0; i < 144; i++) w[i] = i % 12 & 1 ? 0xFFFFFFFFu : 0xFF000000u;
+        [st replaceRegion:MTLRegionMake2D(0, 0, 12, 12) mipmapLevel:0 withBytes:w bytesPerRow:48];
+        static const int want[8] = {85, 113, 142, 142, 113, 113, 142, 170};
+        id<MTLTexture> d = run(st, 8, 8, 1), one = run(st, 12, 12, 1); int worst = 0, bad = 0;
+        for (int x = 0; x < 8; x++) { int e = abs((int)(px(d, x, 4) & 0xFF) - want[x]); if (e > worst) worst = e; }
+        for (int x = 0; x < 12; x++) bad += px(one, x, 5) != w[x];
+        CHECK(worst <= 1, "④ 3:2 缩小的竖条与精确三角滤波最多差 %d（期望 ≤ 1）", worst);
+        CHECK(!bad, "④ 1:1 上屏逐像素等于原图：%d 个不同（期望 0）", bad);
+    }
     {
         int ow = -1, oh = -1;
         nvn_be_present_out_size(&ow, &oh);

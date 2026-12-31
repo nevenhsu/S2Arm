@@ -246,6 +246,11 @@ static void fi_mv_encode(NvPresentFI *f, id cb, int k, int pair, float sign) {
     enc_end_on(e, YES);
 }
 API_AVAILABLE(macos(26.0), ios(26.0))
+static int fi_present_blit(id cb, id<MTLTexture> src, id<MTLTexture> dst, const int crop[4], id<MTLBuffer> uv, id table, BOOL flip, int screen) {   // 补帧开着时的真帧：与补出的帧同一种取样（present_hdr_uv）
+    t_present_one_tap = 1; int r = present_blit_m4(cb, src, dst, crop, uv, table, flip, screen); t_present_one_tap = 0;
+    return r;
+}
+API_AVAILABLE(macos(26.0), ios(26.0))
 static int fi_copy_setup(NvPresentFI *f) {
     static const char msl[] =
         "#include <metal_stdlib>\nusing namespace metal;\n"
@@ -451,7 +456,7 @@ static void fi_job(NvPresentFI *f, CAMetalLayer *layer, id<MTLTexture> src, fi_c
                 fx.outputTexture = fx.prevColorTexture = fx.colorTexture = fx.depthTexture = fx.motionTexture = nil;   // 插值器留着复用（fi_mfx_get），不能拉着这一代的贴图
             }
             if (!dm) return 1;
-            if (dup) return present_blit_m4(cb, src, dm.texture, crop, f->uv[2], f->tab[2], flip, 1);
+            if (dup) return fi_present_blit(cb, src, dm.texture, crop, f->uv[2], f->tab[2], flip, 1);
             int cut_check = use_fx && fi_mv_mode() && f->mvFlag;   // 切镜头时 GPU 上改画这一帧的输入图
             if (g_present_fsr) {   // FSR 1（nvn_present_fsr.inc）：补出的帧与真帧一样过 FSR。切镜头检查在 GPU 上选图，先由 fsMid 画进同尺寸的 fsr_in 再过 FSR；
                 //   最后那次上屏拷贝用空着的 uv / tab 1（2 号这一遍已被 fsMid 占用）。-1 = 做不了（已报红），照原样
@@ -479,7 +484,7 @@ static void fi_job(NvPresentFI *f, CAMetalLayer *layer, id<MTLTexture> src, fi_c
     id<CAMetalDrawable> dr = [layer nextDrawable];
     if (dr && fi_commit(f, 2, dr, ^int(id cb) {
             if (g_present_fsr && !dup) { int fr = present_fsr_encode(cb, src, dr.texture, crop, FSR_SLOT_FI_REAL, flip, YES, 0, f->uv[3], f->tab[3], f); if (fr >= 0) return fr; }   // FSR 1，真帧
-            return present_blit_m4(cb, src, dr.texture, crop, f->uv[3], f->tab[3], flip, 1); }, ^(int ok2, double gms) { (void)ok2; (void)gms; fi_ticket_done(ticket); })) {
+            return fi_present_blit(cb, src, dr.texture, crop, f->uv[3], f->tab[3], flip, 1); }, ^(int ok2, double gms) { (void)ok2; (void)gms; fi_ticket_done(ticket); })) {
 #if !TARGET_OS_SIMULATOR
         present_note(dr, ticket); fi_count_on(dr, &g_fi_on_real);
         if (mid_shown) [dr presentAfterMinimumDuration:half]; else [dr present];
