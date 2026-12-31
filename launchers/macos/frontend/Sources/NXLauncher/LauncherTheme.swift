@@ -334,8 +334,9 @@ extension View {
     }
     /// 弹窗：尺寸、柔光底、字体、颜色一次给齐；内容直接放在底上，不再垫卡片
     /// minHeight：高度跟着内容的弹窗，同一个流程里换步骤、出错误行都不矮于它，底栏按钮不上下跳
-    package func launcherSheet(_ size: LauncherSheetSize = .settings, height: CGFloat? = LauncherTheme.Metrics.settingsHeight, minHeight: CGFloat? = nil) -> some View {
-        modifier(LauncherSheetPresentation(size: size, height: height, minHeight: minHeight))
+    /// outsideDismiss：点弹窗外面的父窗口区域关闭（缺省对 confirm / small / compact 开启，表單 / 設定頁預設關閉）
+    package func launcherSheet(_ size: LauncherSheetSize = .settings, height: CGFloat? = LauncherTheme.Metrics.settingsHeight, minHeight: CGFloat? = nil, outsideDismiss: Bool? = nil) -> some View {
+        modifier(LauncherSheetPresentation(size: size, height: height, minHeight: minHeight, outsideDismiss: outsideDismiss))
     }
 
     /// 浮在页面上的东西（提示、菜单、弹出面板）；贴在页面里的卡片不加阴影
@@ -349,9 +350,19 @@ private struct LauncherSheetPresentation: ViewModifier {
     let size: LauncherSheetSize
     let height: CGFloat?
     let minHeight: CGFloat?
+    let outsideDismiss: Bool?
+    @Environment(\.dismiss) private var dismiss
     /// 先用弹出时最前面的窗口（就是要挂上的父窗口）定高：原先为 nil，第一帧按整屏高排、挂上后才缩，打开时会跳一下（缩掉的那段内容先出现又不见）
     @State private var parentHeight: CGFloat? = NSApp.keyWindow?.frame.height
     @State private var rootHeight: CGFloat? = NSApp.keyWindow?.launcherRoot.frame.height
+
+    private var allowsOutsideDismiss: Bool {
+        if let outsideDismiss { return outsideDismiss }
+        switch size {
+        case .confirm, .small, .compact: return true
+        default: return false
+        }
+    }
 
     func body(content: Content) -> some View {
         let screen = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1440, height: 900)
@@ -362,7 +373,7 @@ private struct LauncherSheetPresentation: ViewModifier {
         let page = content
             .frame(width: dimensions.width, height: fittedHeight)
             .frame(minHeight: fittedHeight == nil ? minHeight.map { min($0, maxWindowHeight) } : nil, maxHeight: fittedHeight ?? min(screen.height - 100, maxWindowHeight))   // 定了高的弹窗底色和内容一样高，不在上下露出空带
-            .background(SheetParentTracker(parentHeight: $parentHeight, rootHeight: $rootHeight))
+            .background(SheetParentTracker(parentHeight: $parentHeight, rootHeight: $rootHeight, onOutsideDismiss: allowsOutsideDismiss ? { dismiss() } : nil))
             .font(LauncherTheme.TypeStyle.detail)
             .launcherText()
             .preferredColorScheme(.dark)
@@ -389,8 +400,9 @@ private extension NSWindow {
 private struct SheetParentTracker: NSViewRepresentable {
     @Binding var parentHeight: CGFloat?
     @Binding var rootHeight: CGFloat?
+    var onOutsideDismiss: (() -> Void)?
 
-    func makeCoordinator() -> Coordinator { Coordinator(parentHeight: $parentHeight, rootHeight: $rootHeight) }
+    func makeCoordinator() -> Coordinator { Coordinator(parentHeight: $parentHeight, rootHeight: $rootHeight, onOutsideDismiss: onOutsideDismiss) }
     static func dismantleNSView(_ view: Host, coordinator: Coordinator) { coordinator.detach() }
     func makeNSView(context: Context) -> Host {
         let host = Host()
@@ -402,6 +414,7 @@ private struct SheetParentTracker: NSViewRepresentable {
     func updateNSView(_ view: Host, context: Context) {
         context.coordinator.parentHeight = $parentHeight
         context.coordinator.rootHeight = $rootHeight
+        context.coordinator.onOutsideDismiss = onOutsideDismiss
         context.coordinator.attach(to: view.window)
     }
 
@@ -417,13 +430,15 @@ private struct SheetParentTracker: NSViewRepresentable {
 
     @MainActor final class Coordinator {
         var parentHeight: Binding<CGFloat?>, rootHeight: Binding<CGFloat?>
+        var onOutsideDismiss: (() -> Void)?
         private weak var trackedParent: NSWindow?
         private weak var trackedSheet: NSWindow?
         private weak var shade: NSView?
         private var observers: [NSObjectProtocol] = []
+        private var mouseMonitor: Any?
 
-        init(parentHeight: Binding<CGFloat?>, rootHeight: Binding<CGFloat?>) {
-            self.parentHeight = parentHeight; self.rootHeight = rootHeight
+        init(parentHeight: Binding<CGFloat?>, rootHeight: Binding<CGFloat?>, onOutsideDismiss: (() -> Void)?) {
+            self.parentHeight = parentHeight; self.rootHeight = rootHeight; self.onOutsideDismiss = onOutsideDismiss
         }
 
         func attach(to sheet: NSWindow?) {
@@ -452,7 +467,27 @@ private struct SheetParentTracker: NSViewRepresentable {
                     }
                 }
             }
+            installOutsideMonitor()
             sync()
+        }
+
+        private func installOutsideMonitor() {
+            guard onOutsideDismiss != nil else { removeOutsideMonitor(); return }
+            guard mouseMonitor == nil else { return }
+            mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                guard let self, let sheet = self.trackedSheet, let parent = self.trackedParent,
+                      let onDismiss = self.onOutsideDismiss, sheet.sheets.isEmpty else { return event }
+                let hitParent = event.window === parent || event.window === parent.launcherRoot
+                if hitParent, !sheet.frame.contains(NSEvent.mouseLocation) {
+                    DispatchQueue.main.async { onDismiss() }
+                    return nil
+                }
+                return event
+            }
+        }
+
+        private func removeOutsideMonitor() {
+            if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor); self.mouseMonitor = nil }
         }
 
         /// 弹窗上再弹一层：把下面那个弹窗压暗，看得出哪一层能操作
@@ -462,7 +497,12 @@ private struct SheetParentTracker: NSViewRepresentable {
             content.addSubview(view, positioned: .above, relativeTo: nil)
             shade = view
         }
-        func detach() { shade?.removeFromSuperview() }
+        func detach() {
+            removeOutsideMonitor()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            shade?.removeFromSuperview()
+        }
 
         private func sync() {
             guard let parent = trackedParent else { return }

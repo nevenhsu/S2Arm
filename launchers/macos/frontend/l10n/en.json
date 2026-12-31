@@ -3011,5 +3011,19 @@
   "s2arm.env.group.controller": "Controller",
   "s2arm.env.padHome.title": "Controller Home button",
   "s2arm.env.padHome.detail": "Turn off the system shortcut so Home opens panels or exits in game",
-  "s2arm.env.padHome.open": "System Settings"
+  "s2arm.env.padHome.open": "System Settings",
+  "s2arm.job.title.updateGame": "Updating game",
+  "update.menu.button": "Update game",
+  "update.menu.all": "Update all",
+  "update.menu.autoQueue": "Auto-queued",
+  "update.menu.running": "Updating",
+  "update.menu.queuedShort": "Queued",
+  "update.menu.available": "Update available",
+  "update.menu.failed": "Update failed",
+  "update.menu.view": "View",
+  "update.menu.retry": "Retry",
+  "update.menu.reason.shader": "Shader update",
+  "update.menu.reason.program": "Program update",
+  "update.menu.reason.both": "Program and shader update",
+  "update.menu.playingBlocked": "Mac update in progress, playable once finished"
 }

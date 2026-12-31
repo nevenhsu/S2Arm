@@ -411,6 +411,22 @@ def has_tex_samp(tex, samp):
         b = binds(j)
         return None if any(k in ('tex', 'samp_tex') and r == tex for k, r in b) and any(k in ('samp', 'samp_tex') and r == samp for k, r in b) else f'绑定 {b}'
     return f
+# 片元着色器互锁（编译器内联写进片元着色器的协议）：取 SR_ORDERING_TICKET，等 c[0][0x650] 所指计数器（LD.U16 0x980），临界区后 RED.ADD；
+# 翻成光栅顺序组：等待和计数都去掉，存储缓冲带 raster_order_group。指令原文是编译器产出的编码（含调度位），取自上游参考实现（MIT）7973a32a1 的测试
+_w = lambda hi, lo: hi << 64 | lo
+ILK_TICKET, ILK_LOW, ILK_HIGH = _w(0x000e280000000f00, 0x67919), _w(0x001fca00078010ff, 0x0001940006067a11), _w(0x000fca00000e06ff, 0x00019500ff077624)
+ILK_WAIT, ILK_ADD = _w(0x000ea4000010e500, 0x00000002060a7980), _w(0x0001e40000100100, 0x000000090600798e)
+ILK_LOOP = [_w(0x004fe20003f05070, 0x000000ff0a00720c), _w(0x000fe2000383ffff, 0xffffffd000000947)]   # ISETP.NE P0, R10, RZ；@P0 BRA 回到 LD
+ILK_BODY = [_w(0x000fe20000000a00, 0x00c0040000047ab9), _w(0x000ea200081ea900, 0x00000004ff057981), _w(0x0041e2000810a904, 0x00000005ff007986)]   # UR4 = c[3][0x10]；LDG / STG [UR4]
+def check_ilk(ordered):
+    def f(msl, j):
+        if ('raster_order_group(0)' in msl) != ordered: return f'raster_order_group 应{"有" if ordered else "无"}'
+        if 'atomic_fetch_add' in msl: return '计数器的 RED.ADD 还在'
+        return '等待循环还在' if re.search(r'\b(for|while)\s*\(', msl) else None
+    return f
+refl('片元互锁：计数协议翻成光栅顺序组', True, [ILK_TICKET, ILK_LOW, ILK_HIGH, ILK_WAIT, *ILK_BODY, ILK_ADD], check_ilk(True), 'SR_ORDERING_TICKET 的计数器只为排序，Metal 用光栅顺序组')
+refl('片元互锁：等待循环折掉', True, [ILK_TICKET, ILK_LOW, ILK_HIGH, ILK_WAIT, *ILK_LOOP, *ILK_BODY, ILK_ADD], check_ilk(True), '票号和计数都读 0，循环条件恒假')
+refl('没有取票号的片元存储不加顺序组', False, ILK_BODY, check_ilk(False), '反例')
 # 分离纹理字在 c[2] 0x168 + 8r（槽 128 + r），分离采样器字在 0x568 + 8r（槽 r）：nvn_mtl.m C2_SEPTEX / C2_SAMP、nvn_obj.h NVN_SEPTEX_SLOT0
 refl('句柄两字先采样器后纹理（67f1d0055）', True,
      [MOVC(4, 0), MOVC(5, 0), ULDC2(4, 0x568 + 8), ULDC2(5, 0x168 + 16), ULOP3_OR(6, 4, 5), TEXU(0xf60, 6, lod=(87, 1)), MOVI(1, 0), MOVI(2, 0), MOVI(3, 0)],

@@ -19,7 +19,7 @@
 #include <stdint.h>
 #include <string.h>
 
-enum { SE_RD = 2 };   // pso_key.fc of a pipeline whose fragment is the emulation variant (nvn_mtl.m se_need); 0 = the library's main0
+enum { SE_RD = 2, PSO_FC_PM_OFF = 0x80, POOL_MARK_FC = 218 };   // pso_key.fc: SE_RD = sampler emulation variant; PSO_FC_PM_OFF = dm_pool_mark_off specialized true (POOL_MARK_FC, Dsh.cs)
 typedef struct { float q[12]; uint64_t s0, s1; } nvn_se_ent;   // = S2ASe (Dsh.cs RedHelp): float4 m, l, c; sampler s0, s1 (MTLResourceID)
 _Static_assert(sizeof(nvn_se_ent) == 64, "nvn_se_ent is S2ASe: 3 float4 + 2 sampler handles");
 

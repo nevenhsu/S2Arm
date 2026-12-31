@@ -142,33 +142,53 @@ def update_hints(c):
         rid = None   # 取不到改写器指纹：这一项不判（不因此给所有款标「建议更新」）
     games = []
     for g in c.catalog()["games"]:
-        why = game_reasons(c, g["id"], rid, want)
+        by_plat = game_platform_reasons(c, g["id"], rid, want)
+        why = []
+        for r in by_plat.get("mac", []) + by_plat.get("ios", []):
+            if r not in why:
+                why.append(r)
         if why:
-            games.append(dict(gameId=g["id"].upper(), reasons=why))
+            plats = [p for p in ("mac", "ios") if by_plat.get(p)]
+            games.append(dict(gameId=g["id"].upper(), reasons=why, platforms=plats, platformReasons=by_plat))
     return dict(games=games)
 
 
-def game_reasons(c, gid, rid=None, want=None):
-    """一款的「建议更新」原因（update_hints 逐款判、updateGame 做完再判一次用同一处）。rid / want 不给就现取。
-    没打过 iPhone 包（只在 Mac 出包 / 玩）的款 → []：#1712，从没做过 iPhone 版的不出更新（11-21 维护者定）"""
-    if not layout.program_info(c, gid):
-        return []
-    if want is None:
-        want = engine_compat(c) or {}
-    if rid is None:
-        import rewrite_refresh
-        try:
-            rid = rewrite_refresh.rewriter_id(c)
-        except (Failure, OSError, subprocess.SubprocessError):
-            rid = None
-    why = _game_hint(c, gid, rid, want)
-    if shader_hint(c, gid):
-        why.append("shaderMiss")
+def game_platform_reasons(c, gid, rid=None, want=None):
+    """按平台分列一款的「建议更新」原因 → {"mac": [...], "ios": [...]}（空列表的平台代表该端无需更新）。"""
+    out = {}
+    has_ios = bool(layout.program_info(c, gid))
+    if has_ios:
+        if want is None:
+            want = engine_compat(c) or {}
+        if rid is None:
+            import rewrite_refresh
+            try:
+                rid = rewrite_refresh.rewriter_id(c)
+            except (Failure, OSError, subprocess.SubprocessError):
+                rid = None
+        ios_why = _game_hint(c, gid, rid, want)
+        if shader_hint(c, gid):
+            ios_why.append("shaderMiss")
+        if ios_why:
+            out["ios"] = ios_why
     mac = layout.image_mac(c, gid, create=False) / "manifest.json"
-    if "libGen" not in why and mac.is_file() and lib_stale(read(mac, {}).get("libGen")):
-        why.append("libGen")   # Mac 运行版本的库是旧代数（iPhone 那份在 _game_hint 判）
-    if "xlateFix" not in why and mac.is_file() and mac_xlate_fix(c, gid, read(mac, {}), mac.parent):
-        why.append("xlateFix")   # Mac 运行版本的库缺翻译器修复（清单 mac 那一档；iPhone 那份在 ios_lib_reasons 判 ios 档）
+    mac_why = []
+    if mac.is_file() and lib_stale(read(mac, {}).get("libGen")):
+        mac_why.append("libGen")
+    if mac.is_file() and mac_xlate_fix(c, gid, read(mac, {}), mac.parent):
+        mac_why.append("xlateFix")
+    if mac_why:
+        out["mac"] = mac_why
+    return out
+
+
+def game_reasons(c, gid, rid=None, want=None):
+    """一款的「建议更新」原因（update_hints 逐款判、updateGame 做完再判一次用同一处）。rid / want 不给就现取。"""
+    by_plat = game_platform_reasons(c, gid, rid, want)
+    why = []
+    for r in by_plat.get("ios", []) + by_plat.get("mac", []):
+        if r not in why:
+            why.append(r)
     return why
 
 

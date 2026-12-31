@@ -25,6 +25,7 @@ import S2ArmAppleAdapter
         case .delete: return "delete"
         case .moveGame: return "move"
         case .clearCache: return "clear"
+        case .updateGame: return "update"
         case .importGames: return "import"
         case .setupLibrary: return "library"
         default: return "tool"

@@ -117,7 +117,7 @@ extension S2ArmLauncherModel {
         let simulation = simulatedUpdate
         if let popup = simulation?.consumeAfterUpdate() { updatePopup = popup }
         Task {
-            guard let result = await provider.client.inbox(current: currentVersion, noticesOnly: simulation != nil) else { return }
+            guard let result = await provider.client.inbox(current: currentVersion, noticesOnly: simulation != nil || !autoCheckUpdates) else { return }
             notice = result["banner"] as? [String: Any]
             messages = result["messages"] as? [[String: Any]] ?? []
             unreadMessages = result["unread"] as? Int ?? 0

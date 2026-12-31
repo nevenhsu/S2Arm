@@ -227,11 +227,18 @@ PLAT_ASM_SYM(sw_gate):
     bl PLAT_ASM_SYM(gate_dispatch)
     .globl PLAT_ASM_SYM(sw_gate_ret)
 PLAT_ASM_SYM(sw_gate_ret):              // 即时存档续跑（sw_snap_resume）从这里接上门的返回段
+    // 写 fpcr / fpsr 会清空流水线：宿主没动过（系统调用绝大多数如此）就不写（照上游参考实现（MIT）b0ce0a639）。x10 与标志位在下面都会还原
     ldr x9, [sp, #784]
+    mrs x10, fpcr
+    cmp x9, x10
+    b.eq 8f
     msr fpcr, x9
-    ldr x9, [sp, #776]
+8:  ldr x9, [sp, #776]
+    mrs x10, fpsr
+    cmp x9, x10
+    b.eq 9f
     msr fpsr, x9
-    ldr x9, [sp, #768]
+9:  ldr x9, [sp, #768]
     msr nzcv, x9
     ldp q0, q1, [sp, #256]
     ldp q2, q3, [sp, #288]

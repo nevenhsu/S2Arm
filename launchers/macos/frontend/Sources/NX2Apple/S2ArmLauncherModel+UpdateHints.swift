@@ -20,37 +20,145 @@ struct GameUpdateRun: Equatable {
     var actionLine: String?
 }
 
-/// 详情区「更新」按钮的三种样子：没做过 iPhone 版不显示；做过、没有原因 → 灰色「无需更新」；有原因 → 主色「更新这款」+ 橙色原因行。
-///   要整款重新出包（repackNoteNeeded）算「有事要做」：就算原因已清空也是主色「更新这款」，不出灰色「无需更新」和下方「要重新出包」并存
+/// 单一平台（mac / ios）的更新状态
+struct PlatformUpdateRun: Equatable {
+    enum State: Equatable { case queued, running, failed(String) }
+    var state: State
+    var session: JobSession
+    var progress: JobProgress { session.progress }
+    var isRunning: Bool { state == .running }
+    var isQueued: Bool { state == .queued }
+    var failureMessage: String? {
+        if case .failed(let msg) = state { return msg }
+        return nil
+    }
+}
+
+/// 排队等待执行的按平台更新项
+struct QueuedPlatformUpdate: Equatable, Identifiable {
+    let gameID: String
+    let gameName: String
+    let platform: String
+    var id: String { gameID.uppercased() + "|" + platform }
+}
+
+/// 详情区「更新」按钮状态：无待更新平台时隐藏；有待更新 / 更新中 / 失败时显示
 enum UpdateButtonState: Equatable { case hidden, upToDate, update([String]) }
 
-/// 0.6.0「建议更新」：启动器打开、出包 / 手机作业做完时快速比对（作业 updateHints，只读指纹），对不上的款封面出角标、详情区写原因。
-/// 0.6.4「更新这款」只在电脑上做（作业 updateGame）：按原因做齐这一款，不找设备、不推、不二次确认；推到设备只走「导出」（S2ArmLauncherModel+ExportSheet）
+/// 按平台拆分的遊戲更新：支援 Mac / iPhone 各自觸發與自動排隊，背景任務進 TaskList。
 extension S2ArmLauncherModel {
+    static let updatePlatformOrder = ["mac", "ios"]
+
+    static func platformDisplayName(_ platform: String) -> String {
+        switch platform {
+        case "mac": return "Mac"
+        case "ios": return "iPhone"
+        default: return platform
+        }
+    }
+
+    static func platformUpdateTaskID(_ gameID: String, _ platform: String) -> String {
+        LauncherTask.key(.updateGame, gameID, nil, gameID) + "|" + platform
+    }
+
+    static func platformUpdateTaskName(_ gameName: String, _ platform: String) -> String {
+        "\(gameName) · \(platformDisplayName(platform))"
+    }
+
     func refreshUpdateHints() {
         backgroundReads += 1
         Task {
             defer { backgroundReads -= 1 }
             // 读不到不弹框（附带的提示，不是玩家点的操作），但不吞：原因记日志，提示清空、界面照旧
-            do { updateHints = try await provider.updateHints() ?? [:] }
-            catch { updateHints = [:]; NSLog("S2Arm updateHints: %@", String(describing: error)) }
+            do {
+                let hints = try await provider.updatePlatformHints() ?? [:]
+                updatePlatformHints = hints
+                updateHints = hints.mapValues(\.reasons)
+            } catch {
+                updatePlatformHints = [:]
+                updateHints = [:]
+                NSLog("S2Arm updateHints: %@", String(describing: error))
+            }
         }
     }
 
     /// 这款对不上的原因（空 = 不用提示）
     func updateReasons(_ game: GameSummary) -> [String] { updateHints[game.id.uppercased()] ?? [] }
 
-    /// 详情区更新按钮：判据看做没做过 iPhone 版（iphoneReady）、updateHints 的原因（只判做过 iPhone 版的款）和要不要整款重新出包
+    /// 單一平台對不上的原因
+    func platformUpdateReasons(_ game: GameSummary, platform: String) -> [String] {
+        let id = game.id.uppercased()
+        if let hint = updatePlatformHints[id], let reasons = hint.platformReasons[platform] {
+            return reasons
+        }
+        return []
+    }
+
+    /// 單一平台目前的更新狀態
+    func platformUpdateRun(_ game: GameSummary, platform: String) -> PlatformUpdateRun? {
+        gamePlatformUpdates[game.id.uppercased()]?[platform]
+    }
+
+    /// 這款目前有待更新 / 更新中 / 排隊中 / 失敗的平台清單（依 Mac → iPhone 順序）
+    func pendingPlatforms(_ game: GameSummary) -> [String] {
+        let id = game.id.uppercased()
+        let hint = updatePlatformHints[id]
+        let runs = gamePlatformUpdates[id] ?? [:]
+        return Self.updatePlatformOrder.filter { p in
+            if runs[p] != nil { return true }
+            if let reasons = hint?.platformReasons[p], !reasons.isEmpty { return true }
+            if hint?.platforms.contains(p) == true { return true }
+            return false
+        }
+    }
+
+    /// 這款是否有 Mac 更新正在執行（Mac 更新中不可啟動遊戲；僅 iPhone 更新中仍可遊玩）
+    func isUpdatingMac(_ gameID: String) -> Bool {
+        gamePlatformUpdates[gameID.uppercased()]?["mac"]?.isRunning == true
+    }
+
+    /// 這款目前正在執行的平台更新（若無為 nil）
+    func activePlatformUpdate(_ game: GameSummary) -> (platform: String, run: PlatformUpdateRun)? {
+        let id = game.id.uppercased()
+        guard let runs = gamePlatformUpdates[id] else { return nil }
+        for p in Self.updatePlatformOrder {
+            if let run = runs[p], run.isRunning { return (p, run) }
+        }
+        return nil
+    }
+
+    /// 這款是否有任一平台更新失敗
+    func hasFailedPlatformUpdate(_ game: GameSummary) -> Bool {
+        let id = game.id.uppercased()
+        return gamePlatformUpdates[id]?.values.contains(where: { $0.failureMessage != nil }) == true
+    }
+
+    /// 详情区更新按钮：沒有待更新平台且不需整款重出時隱藏
     func updateButton(_ game: GameSummary) -> UpdateButtonState {
-        guard game.iphoneReady else { return .hidden }
+        let platforms = pendingPlatforms(game)
         let reasons = updateReasons(game)
-        return reasons.isEmpty && !repackNoteNeeded(game) ? .upToDate : .update(reasons)
+        if platforms.isEmpty && !repackNoteNeeded(game) { return .hidden }
+        return .update(reasons)
     }
 
     func gameUpdate(_ game: GameSummary) -> GameUpdateRun? { gameUpdates[game.id.uppercased()] }
 
+    /// 打開任務頁並定位到該平台更新任務
+    func openUpdateTask(for game: GameSummary, platform: String) {
+        openTasks(Self.platformUpdateTaskID(game.id, platform))
+    }
+
+    /// 取消排隊中的平台更新
+    func cancelQueuedPlatformUpdate(gameID: String, platform: String) {
+        let id = gameID.uppercased()
+        platformUpdateQueue.removeAll { $0.gameID.uppercased() == id && $0.platform == platform }
+        if gamePlatformUpdates[id]?[platform]?.isQueued == true {
+            gamePlatformUpdates[id]?[platform] = nil
+            if gamePlatformUpdates[id]?.isEmpty == true { gamePlatformUpdates[id] = nil }
+        }
+    }
+
     /// 黄字旁「重新添加原件…」（#1961）：选这款的原件 → import 作业只认这一款（expectGameId）→ 记下新位置；选错了说清楚、不改记录。
-    ///   找回后不自动重出：黄字换成「原件已找回」，按钮下给建议重新出包 +「重新出包」（玩家点了才走 repackWholeGame）
     func relinkSource(_ game: GameSummary, source: URL) {
         let id = game.id.uppercased()
         guard var run = gameUpdates[id], !run.running, !run.relinking else { return }
@@ -71,65 +179,214 @@ extension S2ArmLauncherModel {
         }
     }
 
-    /// 点「更新这款」：起 updateGame 作业（不占作业槽：只在电脑上做这一款，同款的出包 / 推送在跑时按钮置灰）。
-    ///   做完按结果的 reasons 当场改这款的提示（空 = 变「无需更新」），再重读一次 updateHints；做不齐的项（update_incomplete）列黄字、不当失败
+    /// 兼容入口：依序更新所有待更新平台
     func updateGame(_ game: GameSummary) {
-        let id = game.id.uppercased()
-        guard game.iphoneReady, gameUpdates[id]?.running != true else { return }
-        gameUpdates[id] = GameUpdateRun()
-        let sink = EventSink { [weak self] event in
-            guard let self, var run = self.gameUpdates[id], run.running else { return }
-            run.progress.ingest(event)
-            self.gameUpdates[id] = run
+        updateAllPlatforms(game)
+    }
+
+    /// 全部更新：將所有尚未在跑 / 未排隊的待更新平台依序排入（Mac → iPhone）
+    func updateAllPlatforms(_ game: GameSummary) {
+        for p in pendingPlatforms(game) {
+            let cur = platformUpdateRun(game, platform: p)
+            if cur?.isRunning == true || cur?.isQueued == true { continue }
+            if p == "mac" && playHolds(game.id) { continue }
+            updateGame(game, platform: p)
         }
-        Task { [weak self] in
+    }
+
+    /// 目前是否有任一款遊戲正在執行平台更新（與打包 / 匯出共用單重型任務槽）
+    var hasAnyRunningPlatformUpdate: Bool {
+        gamePlatformUpdates.values.contains { byPlatform in
+            byPlatform.values.contains(where: \.isRunning)
+        }
+    }
+
+    /// 停止正在執行的平台更新
+    func stopPlatformUpdate(gameID: String, platform: String) {
+        let id = gameID.uppercased()
+        guard var run = gamePlatformUpdates[id]?[platform], run.isRunning else { return }
+        run.session.phase = .stopping
+        gamePlatformUpdates[id]?[platform] = run
+        let taskKey = Self.platformUpdateTaskID(gameID, platform)
+        platformUpdateTasks[taskKey]?.cancel()
+    }
+
+    /// 觸發單一平台更新；與打包 / 匯出 / 其他遊戲更新共用單一重型任務槽，忙時一律自動排隊
+    func updateGame(_ game: GameSummary, platform: String) {
+        let id = game.id.uppercased()
+        if let cur = gamePlatformUpdates[id]?[platform], cur.isRunning || cur.isQueued { return }
+        if platform == "mac" && playHolds(game.id) { return }
+
+        let taskName = Self.platformUpdateTaskName(game.name, platform)
+        let session = JobSession(kind: .updateGame, gameID: game.id, name: taskName)
+
+        let busyNow = mainBusy || sideBusy || batchRunning || hasAnyRunningPlatformUpdate
+        if busyNow {
+            var byPlatform = gamePlatformUpdates[id] ?? [:]
+            byPlatform[platform] = PlatformUpdateRun(state: .queued, session: session)
+            gamePlatformUpdates[id] = byPlatform
+            let item = QueuedPlatformUpdate(gameID: game.id, gameName: game.name, platform: platform)
+            if !platformUpdateQueue.contains(item) { platformUpdateQueue.append(item) }
+            return
+        }
+
+        startPlatformUpdate(gameID: game.id, gameName: game.name, platform: platform)
+    }
+
+    private func startPlatformUpdate(gameID: String, gameName: String, platform: String) {
+        let id = gameID.uppercased()
+        let taskKey = Self.platformUpdateTaskID(gameID, platform)
+        let taskName = Self.platformUpdateTaskName(gameName, platform)
+        let session = JobSession(kind: .updateGame, gameID: gameID, name: taskName)
+        var byPlatform = gamePlatformUpdates[id] ?? [:]
+        byPlatform[platform] = PlatformUpdateRun(state: .running, session: session)
+        gamePlatformUpdates[id] = byPlatform
+        gameUpdates[id] = GameUpdateRun()
+
+        let sink = EventSink { [weak self] event in
             guard let self else { return }
+            if var pRun = self.gamePlatformUpdates[id]?[platform], pRun.isRunning {
+                if let tid = event.fields["taskId"] as? String, !tid.isEmpty { pRun.session.taskID = tid }
+                pRun.session.progress.ingest(event)
+                if let stage = event.stage, !stage.isEmpty { pRun.session.stage = stage }
+                if !event.message.isEmpty {
+                    pRun.session.message = event.message
+                    pRun.session.log.append(event.message)
+                    pRun.session.logTimes.append(Date())
+                    pRun.session.logTotal += 1
+                    if pRun.session.log.count > 200 {
+                        pRun.session.log.removeFirst(pRun.session.log.count - 200)
+                        pRun.session.logTimes.removeFirst(pRun.session.logTimes.count - 200)
+                    }
+                }
+                self.gamePlatformUpdates[id]?[platform] = pRun
+            }
+            if var run = self.gameUpdates[id], run.running {
+                run.progress.ingest(event)
+                self.gameUpdates[id] = run
+            }
+        }
+
+        let workTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.platformUpdateTasks[taskKey] = nil }
             var run = self.gameUpdates[id] ?? GameUpdateRun()
+            var finishedSession = self.gamePlatformUpdates[id]?[platform]?.session ?? session
             do {
-                let r = try await self.provider.updateGame(gameId: game.id, events: sink)
+                let r = try await self.provider.updateGame(gameId: gameID, platform: platform, events: sink)
                 run.incomplete = r.incomplete
                 run.relinkSource = r.relinkSource
                 run.repack = r.repack
                 run.why = r.why
                 run.actionLine = r.actionLine
-                if r.reasons.isEmpty { self.updateHints[id] = nil } else { self.updateHints[id] = r.reasons }
+
+                // 更新該款的平台待更新清單
+                if r.platforms.isEmpty && r.reasons.isEmpty {
+                    self.updatePlatformHints[id] = nil
+                    self.updateHints[id] = nil
+                } else {
+                    self.updatePlatformHints[id] = GameUpdateHint(
+                        reasons: r.reasons,
+                        platforms: r.platforms,
+                        platformReasons: r.platformReasons
+                    )
+                    self.updateHints[id] = r.reasons
+                }
+
+                finishedSession = self.gamePlatformUpdates[id]?[platform]?.session ?? finishedSession
+                finishedSession.phase = .finished(.completed)
+                finishedSession.ended = Date()
+                finishedSession.progress.finish(succeeded: true)
+                self.recordTask(finishedSession, idOverride: taskKey)
+
+                // 更新完成後立刻從選單移除該平台
+                self.gamePlatformUpdates[id]?[platform] = nil
+                if self.gamePlatformUpdates[id]?.isEmpty == true { self.gamePlatformUpdates[id] = nil }
+            } catch is CancellationError {
+                finishedSession = self.gamePlatformUpdates[id]?[platform]?.session ?? finishedSession
+                finishedSession.phase = .finished(.cancelled)
+                finishedSession.ended = Date()
+                finishedSession.progress.finish()
+                self.recordTask(finishedSession, idOverride: taskKey)
+
+                // 使用者主動停止：還原為待更新狀態（不顯示失敗）
+                self.gamePlatformUpdates[id]?[platform] = nil
+                if self.gamePlatformUpdates[id]?.isEmpty == true { self.gamePlatformUpdates[id] = nil }
+            } catch let failure as JobFailure where failure.state == .cancelled {
+                finishedSession = self.gamePlatformUpdates[id]?[platform]?.session ?? finishedSession
+                finishedSession.phase = .finished(.cancelled)
+                finishedSession.ended = Date()
+                finishedSession.progress.finish()
+                self.recordTask(finishedSession, idOverride: taskKey)
+
+                self.gamePlatformUpdates[id]?[platform] = nil
+                if self.gamePlatformUpdates[id]?.isEmpty == true { self.gamePlatformUpdates[id] = nil }
             } catch {
-                run.failure = (error as? JobFailure)?.errorDescription ?? error.localizedDescription
+                finishedSession = self.gamePlatformUpdates[id]?[platform]?.session ?? finishedSession
+                if Task.isCancelled || finishedSession.phase == .stopping {
+                    finishedSession.phase = .finished(.cancelled)
+                    finishedSession.ended = Date()
+                    finishedSession.progress.finish()
+                    self.recordTask(finishedSession, idOverride: taskKey)
+                    self.gamePlatformUpdates[id]?[platform] = nil
+                    if self.gamePlatformUpdates[id]?.isEmpty == true { self.gamePlatformUpdates[id] = nil }
+                } else {
+                    let msg = (error as? JobFailure)?.errorDescription ?? error.localizedDescription
+                    run.failure = msg
+                    finishedSession.phase = .finished(.failed)
+                    finishedSession.ended = Date()
+                    finishedSession.message = msg
+                    finishedSession.progress.finish()
+                    self.recordTask(finishedSession, idOverride: taskKey)
+
+                    // 失敗時保留在選單並轉為重試狀態
+                    var byPlatform = self.gamePlatformUpdates[id] ?? [:]
+                    byPlatform[platform] = PlatformUpdateRun(state: .failed(msg), session: finishedSession)
+                    self.gamePlatformUpdates[id] = byPlatform
+                }
             }
             run.running = false
             run.progress.finish()
             self.gameUpdates[id] = run
+
+            self.pumpQueue()
             self.refreshUpdateHints()
         }
+        platformUpdateTasks[taskKey] = workTask
     }
 
-    /// 按钮下的建议重新出包 +「重新出包」按钮：这款的原因里有 hostAbi（宿主约定号变了、只换库不够），或上一次「更新这款」回了要整款重出，
-    ///   或刚「重新添加原件…」找回了原件。原件还没找回（黄字带「重新添加原件…」）时不给：下一步是先找回原件，那条黄字已说清。
-    ///   只建议、不自动排（整款重出要几小时，玩家没点就开始会很崩溃）
+    /// 從全域排隊佇列取出下一件可執行的平台更新（若正在玩該款且要更新 Mac 則先略過）
+    @discardableResult
+    func pumpNextPlatformUpdate() -> Bool {
+        guard !mainBusy, !sideBusy, !batchRunning, !hasAnyRunningPlatformUpdate else { return false }
+        guard let idx = platformUpdateQueue.firstIndex(where: { !($0.platform == "mac" && playHolds($0.gameID)) }) else { return false }
+        let next = platformUpdateQueue.remove(at: idx)
+        startPlatformUpdate(gameID: next.gameID, gameName: next.gameName, platform: next.platform)
+        return true
+    }
+
+    /// 按钮下的建议重新出包 +「重新出包」按钮
     func repackNoteNeeded(_ game: GameSummary) -> Bool {
         let run = gameUpdate(game)
         if run?.relinkSource == true { return false }
         return updateReasons(game).contains("hostAbi") || run?.repack == true || run?.relinked == true
     }
 
-    /// 详情区那颗按钮给「重新出包」还是「更新」：同一时间只给真有用的那一颗，不让玩家在两颗里挑。
-    ///   只有整款重出才更新得完、原件也在 → 「重新出包」。原件不全时仍给「更新」：点了由作业说缺什么，接着给「重新添加原件…」，找回后换成「重新出包」
+    /// 详情区那颗按钮给「重新出包」还是「更新」
     func rebuildInsteadOfUpdate(_ game: GameSummary) -> Bool {
         guard repackNoteNeeded(game) else { return false }
         let run = gameUpdate(game)
         return run?.repack == true || run?.relinked == true || game.buildable
     }
 
-    /// 按钮下的黄字（作业层 update_incomplete 原句，更新中不列）：画了按原因的建议句时，作业层那条带 action 的黄字不再重复列——
-    ///   建议句已说清为什么要重出、「重新出包」按钮就在下面，只一处叫玩家点「重新出包」
+    /// 按钮下的黄字（作业层 update_incomplete 原句，更新中不列）
     func updateIncompleteLines(_ game: GameSummary) -> [String] {
         guard let run = gameUpdate(game), !run.running else { return [] }
         let note = repackNoteNeeded(game)
         return run.incomplete.filter { !note || $0 != run.actionLine }
     }
 
-    /// 建议句按真实原因出（共享文案键，六种语言）：作业说的 why 优先（hostAbi 运行环境约定变了 / shaderSource 重编着色器库的原料不在），
-    ///   没有就看原因里有没有 hostAbi；都不知道给不带原因的通用句（不编原因）
+    /// 建议句按真实原因出（共享文案键，六种语言）
     func repackNoteKey(_ game: GameSummary) -> String {
         switch gameUpdate(game)?.why ?? (updateReasons(game).contains("hostAbi") ? "hostAbi" : nil) {
         case "hostAbi": return "update.repackNote.hostAbi"
@@ -138,15 +395,13 @@ extension S2ArmLauncherModel {
         }
     }
 
-    /// 把这款排进从原件整款重出（#1961，只由玩家点「重新出包」触发）：复用「更新并重新出这几款」那条（update.confirm.repack → updatePhone(repack:) → phoneUpdateEnded 的 createBatch），
-    ///   不新造出包流程、不连手机：只出 iPhone 一份，不设 batchInstallAfter（出完不装到设备）。
-    ///   弄不成（正在玩这款 / 批次写不进）就把原因写在这款下面，不静默
+    /// 把这款排进从原件整款重出（#1961，只由玩家点「重新出包」触发）
     func repackWholeGame(_ game: GameSummary) {
         Task {
             if let reason = await createBatch([BatchItem(id: game.id, name: game.name, platforms: ["iphone"])]) { failAction(reason, game: game.id) }
         }
     }
 
-    /// 原因 → 共享文案键（libGen = 库缺新代数内容，用着色器那条文案）（launchers/shared/experience.v1.json launcher.items，六种语言）；不认识的原因不显示
-    static func updateReasonKey(_ reason: String) -> String? { BackendText.updateReasonKeys[reason] }   // 共享体验表 update_reasons（11-19 结构 9）
+    /// 原因 → 共享文案键
+    static func updateReasonKey(_ reason: String) -> String? { BackendText.updateReasonKeys[reason] }
 }

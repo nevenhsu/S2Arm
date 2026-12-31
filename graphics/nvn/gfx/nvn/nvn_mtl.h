@@ -54,6 +54,7 @@ uint64_t nvn_be_sub_commit(void);
 // 一次 NVN 队列提交（hle_nvn.c nvnQueueSubmitCommands）：按跨队列事件顺序回放（nvn_mtl.m nvn_xqueue.inc）——等别的队列还没回放的信号时这条队列余下的命令停住，
 //   信号回放后再接着回放；其余按 sub_begin → sub_index → exec → sub_commit。每段回放前调 nvn_hle_queue_enter(q)、sub_begin 后调 nvn_hle_piece_begun()（hle 实现）
 void nvn_be_submit(void *q, const uint64_t *h, int n);
+void nvn_be_sub_submitted(uint64_t guest_ns);                  // 紧接着的那次 nvn_be_submit 是游戏什么时候提交的（客体时钟纳秒，0 = 不知道）：计数器时间戳排 GPU 时间轴用（nvn_mtl.m sub_place）；不排的后端为空操作
 void nvn_be_xq_finalize(void *q);                             // 仅 QueueFinalize：排空整条队列，销毁该地址的回放状态
 void nvn_be_xq_flush(void *q, const char *why);                // CPU 要这条队列的工作（QueueFinish / 上屏）：停住的部分立刻放行回放
 void nvn_be_xq_sync_forget(const void *sync);                   // nvnSyncFinalize：从欠表撤掉（同址再初始化后等待不认旧欠账）

@@ -362,11 +362,19 @@ public final class S2ArmEngineProvider: EngineProvider {
         return PhoneOverview(result: try await client.perform("phoneOverview", extra: extra).result)
     }
     public func updateHints() async throws -> [String: [String]]? {
+        guard let hints = try await updatePlatformHints() else { return nil }
+        return hints.mapValues(\.reasons)
+    }
+
+    public func updatePlatformHints() async throws -> [String: GameUpdateHint]? {
         let r = try await client.perform("updateHints").result
         guard r["games"] is [Any] else { return nil }
-        var out: [String: [String]] = [:]
+        var out: [String: GameUpdateHint] = [:]
         for g in r["games"] as? [[String: Any]] ?? [] {
-            if let id = g["gameId"] as? String, let why = g["reasons"] as? [String], !why.isEmpty { out[id.uppercased()] = why }
+            guard let id = g["gameId"] as? String, let why = g["reasons"] as? [String], !why.isEmpty else { continue }
+            let plats = g["platforms"] as? [String] ?? []
+            let byPlat = g["platformReasons"] as? [String: [String]] ?? [:]
+            out[id.uppercased()] = GameUpdateHint(reasons: why, platforms: plats, platformReasons: byPlat)
         }
         return out
     }
@@ -383,8 +391,10 @@ public final class S2ArmEngineProvider: EngineProvider {
         RelinkStep(json: try await client.perform("relink", extra: ["gameIds": gameIds, "paths": paths.map(\.path)], events: events).result)
     }
 
-    public func updateGame(gameId: String, events: EventSink = .discard) async throws -> UpdateGameResult {
-        let o = try await client.perform("updateGame", extra: ["gameId": gameId], events: events)
+    public func updateGame(gameId: String, platform: String? = nil, events: EventSink = .discard) async throws -> UpdateGameResult {
+        var extra: [String: Any] = ["gameId": gameId]
+        if let platform, !platform.isEmpty { extra["platform"] = platform }
+        let o = try await client.perform("updateGame", extra: extra, events: events)
         return UpdateGameResult(outcome: o.result, diagnostics: o.diagnostics)
     }
     public func updatePhone(acceptStale: Bool = false, acceptDropped: Bool = false, accept: Set<String> = [], mode: String? = nil, sgradeUpgrade: Bool = false,
@@ -412,9 +422,20 @@ public final class S2ArmEngineProvider: EngineProvider {
     }
 }
 
+public struct GameUpdateHint: Equatable {
+    public let reasons: [String]
+    public let platforms: [String]
+    public let platformReasons: [String: [String]]
+    public init(reasons: [String], platforms: [String] = [], platformReasons: [String: [String]] = [:]) {
+        self.reasons = reasons; self.platforms = platforms; self.platformReasons = platformReasons
+    }
+}
+
 /// 「更新这款」的结果（作业 updateGame）：reasons = 做完后还剩的原因码（同 updateHints），incomplete = 这次没做齐的几项（作业层玩家句，warning 诊断 update_incomplete）
 public struct UpdateGameResult: Equatable {
     public let reasons: [String]
+    public let platforms: [String]
+    public let platformReasons: [String: [String]]
     public let incomplete: [String]
     /// 黄字里有「原件也不在」那句（诊断 facts.action = relinkSource，#1961）：按钮下给「重新添加原件…」
     public let relinkSource: Bool
@@ -424,11 +445,13 @@ public struct UpdateGameResult: Equatable {
     public let why: String?
     /// 带 action 的那条黄字原句：前端画了按原因的建议句时不再重复列它（同一件事只说一句、只一处叫玩家点「重新出包」）
     public let actionLine: String?
-    public init(reasons: [String], incomplete: [String], relinkSource: Bool = false, repack: Bool = false, why: String? = nil, actionLine: String? = nil) {
-        self.reasons = reasons; self.incomplete = incomplete; self.relinkSource = relinkSource; self.repack = repack; self.why = why; self.actionLine = actionLine
+    public init(reasons: [String], incomplete: [String], platforms: [String] = [], platformReasons: [String: [String]] = [:], relinkSource: Bool = false, repack: Bool = false, why: String? = nil, actionLine: String? = nil) {
+        self.reasons = reasons; self.platforms = platforms; self.platformReasons = platformReasons; self.incomplete = incomplete; self.relinkSource = relinkSource; self.repack = repack; self.why = why; self.actionLine = actionLine
     }
     public init(outcome r: [String: Any], diagnostics: [[String: Any]]) {
         reasons = r["reasons"] as? [String] ?? []
+        platforms = r["platforms"] as? [String] ?? []
+        platformReasons = r["platformReasons"] as? [String: [String]] ?? [:]
         // 一次作业只给一条要重出的黄字（作业层 refresh_local），action 二选一：带手机的一步还是先找回原件
         func hasAction(_ name: String) -> Bool {
             diagnostics.contains { $0["code"] as? String == "update_incomplete" && ($0["facts"] as? [String: Any])?["action"] as? String == name }

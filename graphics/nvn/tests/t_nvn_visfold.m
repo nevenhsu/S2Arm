@@ -16,9 +16,7 @@ static void push_slot(id<MTLBuffer> b, uint32_t slot) {
 }
 // 报告完成时的求和：与 nvn_be_sub_commit 完成回调同一算法
 static uint64_t consume(vis_list *l) {
-    uint64_t sum = l->base;
-    for (int k = 0; k < l->n; k++) { sum += ((const uint64_t *)((__bridge id<MTLBuffer>)l->s[k].buf).contents)[l->s[k].slot]; CFRelease(l->s[k].buf); }
-    free(l); return sum;
+    return vis_list_take(l, g_fence + 1);   // 在自己那次提交完成时取
 }
 static void complete(void) { g_fence++; g_done = g_fence; }
 
@@ -33,7 +31,7 @@ int main(void) {
         vis_fold();                                                                // 提交 2 开始复用这块环形缓冲（sub begin）
         v[0] = 100; v[1] = 100; push_slot(ring, 0);                                // 提交 2 的 GPU 改写，再记自己的槽
         vis_list *l = vis_snapshot();
-        VERIFY(l->base == 12 && l->n == 1, "① 报告时已完成的槽折进累计 12、未完成 1 项 → base=%llu n=%d", (unsigned long long)l->base, l->n);
+        VERIFY(l->base == 12 && l->upto && l->upto->n == 1, "① 报告时已完成的槽折进累计 12、未完成 1 项 → base=%llu n=%d", (unsigned long long)l->base, l->upto ? l->upto->n : 0);
         uint64_t sum = consume(l); complete();
         VERIFY(sum == 112, "① 报告值 = 5 + 7 + 100 = 112 → %llu", (unsigned long long)sum);
 
@@ -48,6 +46,20 @@ int main(void) {
         }
         VERIFY(maxn == 1, "② 只报告不重置 10 万次，未完成槽表最多 1 项 → %d", maxn);
         VERIFY(last == 100000, "② 最后一次报告累计 100000 → %llu", (unsigned long long)last);
+        vis_clear(); g_fence = 0; g_done = 0;
+        enum { REPS = 750 }; static vis_list *held[REPS]; int bad = 0, slots = 0;
+        for (int i = 0; i < REPS; i++) { v[i] = (uint64_t)i + 1; push_slot(ring, (uint32_t)i); held[i] = vis_snapshot(); slots += held[i]->upto->n; }
+        for (int i = 0; i < REPS; i++) if (consume(held[i]) != (uint64_t)(i + 1) * (uint64_t)(i + 2) / 2) bad++;
+        VERIFY(!bad && slots == REPS, "③ 一个提交里报告 750 次、不重置：每次 = 1..k 之和（错 %d 次），各次报告自己的槽共 %d 个（应 750，不重抄前面的）", bad, slots);
+
+        vis_clear(); g_fence = 0; g_done = 0;
+        v[0] = 0; push_slot(ring, 0); vis_list *a = vis_snapshot(); g_fence = 1;   // 提交 1：还没完成
+        v[1] = 5; push_slot(ring, 1); vis_list *b = vis_snapshot(); g_fence = 2;   // 提交 2（第二条队列）先完成
+        vis_list_take(b, 2);
+        v[2] = 7; push_slot(ring, 2); vis_list *c = vis_snapshot();
+        v[0] = 3; uint64_t ra = vis_list_take(a, 1); g_done = 2;                    // 提交 1 完成：它的槽这时才是 3
+        uint64_t rc = vis_list_take(c, 3);
+        VERIFY(ra == 3 && rc == 15, "④ 后面的提交先完成时读到的未定值不留下：提交 1 报 3 → %llu，提交 3 报 3 + 5 + 7 = 15 → %llu", (unsigned long long)ra, (unsigned long long)rc);
         vis_clear();
     }
     printf("%s t_nvn_visfold %u/%u\n", failures ? "✗" : "✓", checks - failures, checks);

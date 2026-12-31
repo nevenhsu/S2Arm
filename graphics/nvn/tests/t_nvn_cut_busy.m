@@ -11,6 +11,7 @@
 //      再一段计算 +「末」报告、提交。缺省（扣缝）：「末」报告扣掉了空闲缝（生产计数 g_ts_idle_cut_n +1）；DM_NVN_GPU_TS=segment_gaps（不扣，第四个子进程）：不扣（计数不变）。
 //      原先按 GPU 时间判（缺省始末差 < 10 ms、segment_gaps ≥ 20 ms）：GPU 被别的进程占着时两段计算本身就慢、第一段晚开跑，两条都会假红；始末差现在只打出来参考。
 //      反证：去掉 rep_ticks 里扣 seg_idle_before 那一行 → 缺省子进程扣缝计数不涨，⑦ 红
+//   ⑧ 提交之间的 GPU 空等不进报告（照上游 c4aa24c57 sub_place）：手给就绪 / 开始 / 结束时刻，核对往回挪多少与时间轴末端
 //   ⑥ 编码线程开（iPhone / Mac 缺省，DM_NVN_ENC_THREAD=1）同样走 ①②③：计数器堆的时间戳经录制流在编码线程上写（nvn_rec.h RO_R_TS / RO_C_TS）。
 //      旧代码编码线程开时不建计数器堆（ts_on 要求 !rec_on()），「忙就只留边界」进不去，每 64 笔真提交一次（照上游 3304d6a0）→ ① 红
 // 「GPU 忙」用在途计数 g_seg_inflight 直接置 1 模拟（真实在途的命令缓冲回报时间不可控）；其余都是真 Metal 4 设备、真提交、真时间戳。
@@ -101,7 +102,17 @@ static int child(int mode) {   // 1 缺省（编码线程关）、2 缺省 + 编
     CHECK(r1 && le(r1,r2) && le(r2,r1),"② 段 0 末 = 段 1 始（同一边界，容 %d 个滴答换算误差）：%llu / %llu（差 %lld）",JIT,(unsigned long long)r1,(unsigned long long)r2,(long long)(r2-r1));
     CHECK(le(t_before,r0) && le(r0,r1) && le(r2,r3) && le(r3,r4) && le(r4,t_after),"③ 先后（容 %d 个滴答）：提交前 ≤ 段0 始 ≤ 段0 末，段1 始 ≤ 段2 始 ≤ 段2 末 ≤ 等完后",JIT);
     if (mode==1) { uint64_t cn=0, d=idle_gap_diff(&cn);
-        CHECK(cn>=1,"⑦ 缺省（扣缝）：「末」报告扣掉了空闲缝 %llu 份（期望 ≥ 1：宿主睡的那段不算 GPU 时间；始末差 %.2f ms 仅供参考）",(unsigned long long)cn,d/19200.0); }
+        CHECK(cn>=1,"⑦ 缺省（扣缝）：「末」报告扣掉了空闲缝 %llu 份（期望 ≥ 1：宿主睡的那段不算 GPU 时间；始末差 %.2f ms 仅供参考）",(unsigned long long)cn,d/19200.0);
+        // ⑧ 提交间的 GPU 时间轴（sub_place）：手给时刻、手算期望。时间轴停在栅栏 100、末端 1000
+        g_line_fence=100; g_line_end=1000;
+        static const struct { uint64_t fence,prev,ready,c0,c1,off,end; const char *what; } L[]={
+            {101,100, 500,1300,1800,300,1500,"早已提交、GPU 干等 300：接在前一笔末端（1000）"},
+            {102,101,1700,1900,2100,200,1900,"前一笔做完后才提交：只挪到提交时刻（1700），游戏自己的空档留着"},
+            {103,102,   0,2500,2600,  0,2600,"没有就绪时刻（或 GPU 侧有等待）：不挪"},
+            {105,104, 100,3000,3100,  0,3100,"前一笔（104）还没回报：不挪"},
+            {106,105,3300,3200,3400,  0,3400,"GPU 开始早于就绪时刻（换算误差）：不往后挪"}};
+        for (unsigned i=0;i<sizeof L/sizeof *L;i++) { uint64_t off=sub_place(NULL,L[i].fence,L[i].prev,L[i].ready,L[i].c0,L[i].c1);
+            CHECK(off==L[i].off && g_line_end==L[i].end,"⑧ %s：挪 %llu（期望 %llu）、时间轴末端 %llu（期望 %llu）",L[i].what,(unsigned long long)off,(unsigned long long)L[i].off,(unsigned long long)g_line_end,(unsigned long long)L[i].end); } }
     printf("%s t_nvn_cut_busy 子进程（缺省%s）：%u 项，%u 项失败\n",failures?"✗":"✓",enc?"、编码线程开":"、编码线程关",checks,failures);
     return failures!=0;
 }

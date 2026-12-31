@@ -93,14 +93,79 @@ namespace Ryujinx.Graphics.Shader.Instructions
             srcA = context.FPAbsNeg(srcA, absoluteA, negateA, fpType);
             srcB = context.FPAbsNeg(srcB, absoluteB, negateB, fpType);
 
-            Operand resMin = context.FPMinimum(srcA, srcB, fpType);
-            Operand resMax = context.FPMaximum(srcA, srcB, fpType);
-
-            Operand res = context.ConditionalSelect(srcPred, resMin, resMax);
+            Operand res = EmitFPMinMaxFolded(context, srcPred, srcA, srcB, fpType);
 
             SetDest(context, res, rd, isFP64);
 
             SetFPZnFlags(context, res, writeCC, fpType);
+        }
+
+        private static bool IsSameFloatOperand(Operand a, Operand b)
+        {
+            if (ReferenceEquals(a, b))
+            {
+                return true;
+            }
+
+            if (a.Type == OperandType.Constant && b.Type == OperandType.Constant)
+            {
+                return a.Value == b.Value;
+            }
+
+            return a.Type == OperandType.Register && b.Type == OperandType.Register && a.Value == b.Value;
+        }
+
+        private static bool TryUnwrapNeg(Operand operand, Instruction fpType, out Operand inner)
+        {
+            if (operand.AsgOp is Operation op && op.Inst == (fpType | Instruction.Negate))
+            {
+                inner = op.GetSource(0);
+                return true;
+            }
+
+            inner = null;
+            return false;
+        }
+
+        // Fold identical-operand FMNMX(x, x) -> x, opposite-sign FMNMX(x, -x) -> abs(x) / -abs(x),
+        // and constant-predicate min/max without emitting both sides.
+        internal static Operand EmitFPMinMaxFolded(EmitterContext context, Operand isMin, Operand a, Operand b, Instruction fpType)
+        {
+            bool hasConstPred = isMin.Type == OperandType.Constant;
+            bool pickMin = hasConstPred && isMin.Value != 0;
+
+            if (IsSameFloatOperand(a, b))
+            {
+                return a;
+            }
+
+            Operand oppBase = null;
+            if (TryUnwrapNeg(b, fpType, out Operand nb) && IsSameFloatOperand(a, nb))
+            {
+                oppBase = a;
+            }
+            else if (TryUnwrapNeg(a, fpType, out Operand na) && IsSameFloatOperand(na, b))
+            {
+                oppBase = b;
+            }
+
+            if (oppBase != null)
+            {
+                Operand absVal = context.FPAbsolute(oppBase, fpType);
+                if (hasConstPred)
+                {
+                    return pickMin ? context.FPNegate(absVal, fpType) : absVal;
+                }
+
+                return context.ConditionalSelect(isMin, context.FPNegate(absVal, fpType), absVal);
+            }
+
+            if (hasConstPred)
+            {
+                return pickMin ? context.FPMinimum(a, b, fpType) : context.FPMaximum(a, b, fpType);
+            }
+
+            return context.ConditionalSelect(isMin, context.FPMinimum(a, b, fpType), context.FPMaximum(a, b, fpType));
         }
     }
 }

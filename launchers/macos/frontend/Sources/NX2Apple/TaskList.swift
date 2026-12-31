@@ -120,7 +120,7 @@ struct LauncherTask: Identifiable, Equatable {
         }
     }
     /// 在哪里：停、取消时找它
-    enum Place: Equatable { case slot(S2ArmLauncherModel.Slot), export, batch, phone(UUID), afterPack, tv, flow, delete, history }
+    enum Place: Equatable { case slot(S2ArmLauncherModel.Slot), export, batch, phone(UUID), afterPack, tv, flow, delete, update(String, String), history }
 
     var id: String
     let kind: JobSession.Kind
@@ -230,6 +230,23 @@ extension S2ArmLauncherModel {
         if mainBusy, let session { out += rows(session, .slot(.main)) }
         for side in sideJobs { if case .finished = side.session.phase { continue }; out += rows(side.session, .slot(.side(side.id))) }
         if phoneBusy, let phoneSession { out += rows(phoneSession, .slot(.phone)) }
+        for (gid, byPlatform) in gamePlatformUpdates.sorted(by: { $0.key < $1.key }) {
+            for platform in S2ArmLauncherModel.updatePlatformOrder {
+                guard let run = byPlatform[platform], run.isRunning else { continue }
+                let rowState: LauncherTask.State = run.session.phase == .stopping ? .stopping : .running
+                out.append(LauncherTask(
+                    id: Self.platformUpdateTaskID(gid, platform),
+                    kind: .updateGame,
+                    gameID: gid,
+                    name: run.session.name,
+                    device: nil,
+                    state: rowState,
+                    place: .update(gid, platform),
+                    session: run.session,
+                    ended: run.session.ended ?? .distantPast
+                ))
+            }
+        }
         return out
     }
 
@@ -269,6 +286,18 @@ extension S2ArmLauncherModel {
                 .map { row(.install, flow.gameID, name(flow.gameID), TaskDevice(id: $0.device, name: $0.name, kind: $0.kind ?? ""), .flow) }
         }
         out += queuedDeletes.values.sorted { $0.name < $1.name }.map { row(.delete, $0.id, $0.name, nil, .delete, note: "task.delete.after") }
+        for item in platformUpdateQueue {
+            out.append(LauncherTask(
+                id: Self.platformUpdateTaskID(item.gameID, item.platform),
+                kind: .updateGame,
+                gameID: item.gameID,
+                name: Self.platformUpdateTaskName(item.gameName, item.platform),
+                device: nil,
+                state: .queued,
+                place: .update(item.gameID, item.platform),
+                note: "task.queued"
+            ))
+        }
         var seen = Set<String>()
         return out.filter { seen.insert($0.id).inserted }
     }
@@ -297,8 +326,11 @@ extension S2ArmLauncherModel {
     /// 会话结束：记进清单。上一次没成的同一件换成这一次；上一次成了的留着、另编一个号。
     ///   顶栏入口（bfb5dabb1e）：有没成的、还没看过亮红点；没成的那件重做成了（清单里再没有没成的）红点收起；
     ///   这一轮都做完了（没有在做、没有排着的）闪 ✓ 两秒，一轮里还有排着的不闪
-    func recordTask(_ s: JobSession) {
-        let fresh = rows(s, .history)
+    func recordTask(_ s: JobSession, idOverride: String? = nil) {
+        let fresh = rows(s, .history).map { r -> LauncherTask in
+            guard let idOverride else { return r }
+            var copy = r; copy.id = idOverride; return copy
+        }
         for row in fresh { settle(row.id); taskHistory.append(row) }
         if fresh.contains(where: { $0.state == .failed }), !tasksOpen { taskAlert = true }
         if !taskHistory.contains(where: { $0.state == .failed }) { taskAlert = false }
@@ -416,6 +448,13 @@ extension S2ArmLauncherModel {
         case .delete:
             if let gid = task.gameID { cancelQueuedDelete(gid) }
             recordCancelled(task)
+        case .update(let gid, let platform):
+            if task.state == .queued {
+                cancelQueuedPlatformUpdate(gameID: gid, platform: platform)
+                recordCancelled(task)
+            } else {
+                stopPlatformUpdate(gameID: gid, platform: platform)
+            }
         }
     }
 
@@ -477,6 +516,13 @@ extension S2ArmLauncherModel {
             if let id = t.gameID, deleteRuns[id]?.failed.isEmpty == false { return { [weak self] in self?.openDelete(id) } }   // 有没移成的：回那个窗口看原因、重试
             return game.map { g in { [weak self] in self?.deleteGame(g, options: self?.deleteRuns[g.id]?.options ?? .init()) } }
         case .clearCache: return game.map { g in { [weak self] in self?.clearCache(g) } }
+        case .updateGame:
+            guard let game else { return nil }
+            let platform: String? = t.id.hasSuffix("|mac") ? "mac" : t.id.hasSuffix("|ios") ? "ios" : nil
+            return { [weak self] in
+                if let platform { self?.updateGame(game, platform: platform) }
+                else { self?.updateAllPlatforms(game) }
+            }
         default: return nil
         }
     }

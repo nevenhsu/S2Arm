@@ -3011,5 +3011,19 @@
   "s2arm.env.group.controller": "Manette",
   "s2arm.env.padHome.title": "Bouton Home",
   "s2arm.env.padHome.detail": "Désactivez le raccourci système pour utiliser Home en jeu",
-  "s2arm.env.padHome.open": "Réglages Système"
+  "s2arm.env.padHome.open": "Réglages Système",
+  "s2arm.job.title.updateGame": "Mise à jour du jeu",
+  "update.menu.button": "Mettre à jour",
+  "update.menu.all": "Tout mettre à jour",
+  "update.menu.autoQueue": "En file automatique",
+  "update.menu.running": "Mise à jour",
+  "update.menu.queuedShort": "En file",
+  "update.menu.available": "Mise à jour dispo",
+  "update.menu.failed": "Échec",
+  "update.menu.view": "Voir",
+  "update.menu.retry": "Réessayer",
+  "update.menu.reason.shader": "Mise à jour des shaders",
+  "update.menu.reason.program": "Mise à jour du programme",
+  "update.menu.reason.both": "Programme et shaders",
+  "update.menu.playingBlocked": "Mise à jour Mac en cours, jouable une fois terminée"
 }

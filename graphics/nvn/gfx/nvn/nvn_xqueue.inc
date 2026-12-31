@@ -194,7 +194,7 @@ static void xq_run(xq_t *e, int force) {
     if (force && nc && e->parked == 1 && !xq_ready(e) && evw_cpu_written(e->val)) { g_xq_pw_val = e->val; g_xq_pw_mode = e->mode; g_xq_pw_v = e->v; }
     e->cont = NULL; e->ncont = e->ccap = 0; e->state = NULL; e->parked = 0; e->nsig = e->sigall = 0;
     if (force) { g_xq_forced++; } else g_xq_resumes++;
-    if (nc) { uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); g_xq_pieces++; xq_piece(q, c, nc, st); g_xq_piece_ns += clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t0; }
+    if (nc) { uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); g_xq_pieces++; g_sub_ready = guest_ns(); xq_piece(q, c, nc, st); g_xq_piece_ns += clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t0; }
     else if ((e = xq_find(q)) && !e->parked) { xq_publish_owed(e, nvn_be_queue_fence(q)); xq_drop(e); }
     free(c); xq_state_free(st);
 }
@@ -215,11 +215,14 @@ static void xq_force(xq_t *e, const char *why) {
     static int n; if (!met && n++ < 8) MLOG("【红】 cross-queue event waits: queue %p released without its wait (%p, value %u, now %u): %s", e->q, e->val, e->v, e->val ? ev_now(e->val) : 0, why);
     xq_run(e, !met); xq_drain_ready();
 }
+static uint64_t g_xq_submitted;   // nvn_be_sub_submitted: for the next nvn_be_submit
+void nvn_be_sub_submitted(uint64_t guest_ns) { g_xq_submitted = guest_ns; }
 void nvn_be_submit(void *q, const uint64_t *h, int n) {
+    uint64_t submitted = g_xq_submitted; g_xq_submitted = 0;
     g_xq_subs++;
     xq_t *e = xq_find(q);
     if (e && (e->ncont || e->parked)) { for (int i = 0; i < n; i++) xq_push(e, h[i]); }   // behind its parked work, in order
-    else xq_piece(q, h, n, NULL);
+    else { g_sub_ready = submitted; xq_piece(q, h, n, NULL); }
     xq_drain_ready();
     for (int i = 0; i < g_nxq; i++) if (g_xq[i].parked && g_xq_subs - g_xq[i].since > XQ_WATCHDOG) { xq_force(&g_xq[i], "still parked after 256 submissions"); i = -1; }
     xq_stats();

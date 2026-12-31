@@ -416,7 +416,7 @@ extension LauncherView {
         homeReturnSlot(game) == nil && model.sideBusy && (model.sideHolds(game.id) || (game.playable && !model.canPlay(game.id)))
     }
     private func homePrimaryBlocked(_ game: GameSummary) -> Bool {
-        homeCloudBlocked(game) || model.sgradeUpgrading(game.id) || homeSideBlocked(game)
+        homeCloudBlocked(game) || model.sgradeUpgrading(game.id) || homeSideBlocked(game) || (game.playable && model.isUpdatingMac(game.id))
     }
     /// 正在同步 iCloud 存档，暂时开不了局：按钮的字和宽度不变，只走流光、按不了；不用开局的（导出、出包、回到任务）照常能点
     private func homeCloudBlocked(_ game: GameSummary) -> Bool {
@@ -427,6 +427,7 @@ extension LauncherView {
         if homeCloudBlocked(game) { return loc.t("s2arm.cloud.syncing") }
         if model.sgradeQueued(game.id) { return loc.t("s2arm.sgrade.queuedHint") }
         if model.sgradeUpgrading(game.id) { return loc.t("s2arm.sgrade.upgradingHint") }
+        if game.playable && model.isUpdatingMac(game.id) { return loc.t("update.menu.playingBlocked") }
         if homeSideBlocked(game) { return model.busyHint(loc) }
         return nil
     }
@@ -493,6 +494,7 @@ extension LauncherView {
     }
     func homePrimary(_ game: GameSummary) {
         if model.sgradeUpgrading(game.id) { return }   // 升级中不能开这款
+        if game.playable && model.isUpdatingMac(game.id) { return }   // Mac 更新中不能开这款（iPhone 更新不影响 Mac 游玩）
         switch homeReturnSlot(game) {
         case .game?: model.playHidden = false; return
         case .main?, .phone?:

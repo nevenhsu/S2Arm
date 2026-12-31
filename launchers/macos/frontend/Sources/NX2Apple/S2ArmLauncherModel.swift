@@ -83,7 +83,7 @@ enum ExportBlocker: Equatable {
 /// 正在跑 / 刚结束的一个作业（一局、出包、准备运行、装到 iPhone、导入、一键处理环境、换游戏库）。主槽 / 手机槽 / 游戏槽同一时刻各一个，按款作业槽可以几个（见 Slot）。
 struct JobSession: Equatable {
     enum Kind: String, CaseIterable { case play, export, prepare, install, installRemove, installRestore, installUpdate, importGames = "import", downloadMetal, downloadIosPlatform, installDotnet, setupLibrary = "setup",
-                        keys, delete, diagnostics, moveGame, clearCache, installTV = "tvInstall", exportTV = "tvExport", pushSelected, phoneIdentity }
+                        keys, delete, diagnostics, moveGame, clearCache, updateGame, installTV = "tvInstall", exportTV = "tvExport", pushSelected, phoneIdentity }
     enum Phase: Equatable { case running, stopping, finished(JobOutcome.State) }
     let kind: Kind
     let gameID: String?
@@ -332,8 +332,16 @@ public final class S2ArmLauncherModel: ObservableObject {
     @Published var layoutNotice = ""
     /// 「建议更新」（0.6.0 通用壳开关后面，S2ArmLauncherModel+UpdateHints.swift）：游戏号（大写）→ 对不上的原因；开关关着恒为空
     @Published var updateHints: [String: [String]] = [:]
+    /// 按平台拆分的建议更新（mac / ios → 原因列表）
+    @Published var updatePlatformHints: [String: GameUpdateHint] = [:]
     /// 「更新这款」正在做 / 刚做完的款（游戏号大写 → 进度、没做齐的几项、失败原因；S2ArmLauncherModel+UpdateHints）：详情区按钮当场变进度，做完在按钮下列黄字
     @Published var gameUpdates: [String: GameUpdateRun] = [:]
+    /// 按平台更新的实时状态（游戏号大写 → 平台 "mac"/"ios" → 状态）
+    @Published var gamePlatformUpdates: [String: [String: PlatformUpdateRun]] = [:]
+    /// 按平台更新的排队列表（与打包 / 导出共用单重型任务槽，一次只跑一件）
+    @Published var platformUpdateQueue: [QueuedPlatformUpdate] = []
+    /// 正在执行的按平台更新 Task（供任务页「停止」按钮取消）
+    var platformUpdateTasks: [String: Task<Void, Never>] = [:]
     /// 导出确认页开着哪一款（S2ArmLauncherModel+ExportSheet）；preselect = 续签时预勾的那一台
     @Published var exportSheet: ExportSheetRequest?
     /// 「导出 Android 包」/「安装到 Apple TV」弹窗
@@ -1462,14 +1470,15 @@ public final class S2ArmLauncherModel: ObservableObject {
     ///   原先批次结束只看自动装机，批次期间排进 exportQueue 的单款永远「排队中」
     func pumpQueue() {
         if !installAfterQueue.isEmpty, !phoneBusy { installNextQueued() }   // 出完等着装的：手机槽空就装，主槽在出别的也照装
-        guard !mainBusy, !sideBusy, !batchRunning else { return }
+        guard !mainBusy, !sideBusy, !batchRunning, !hasAnyRunningPlatformUpdate else { return }
         if installNextTV() { return }
-        if batchWaiting, exportQueue.isEmpty { session = nil; runBatchExport(); return }
+        if batchWaiting, exportQueue.isEmpty, platformUpdateQueue.isEmpty { session = nil; runBatchExport(); return }
+        if pumpNextPlatformUpdate() { return }
         guard let i = exportQueue.firstIndex(where: { !phoneHolds($0.game.id) }) else { return }   // 按款作业槽在删 / 搬：做完再接（同 exportBlocker）
         let next = exportQueue.remove(at: i); session = nil; runExport(next)
     }
-    /// 现在点出包会排队而不是马上开始：正在出别的 / 一批正在出 / 别的款在删或在搬 / 这款正在装到手机
-    func mustQueue(_ gameID: String) -> Bool { mainBusy || sideBusy || batchRunning || phoneHolds(gameID) }
+    /// 现在点出包会排队而不是马上开始：正在出别的 / 正在更新游戏 / 一批正在出 / 别的款在删或在搬 / 这款正在装到手机
+    func mustQueue(_ gameID: String) -> Bool { mainBusy || sideBusy || batchRunning || hasAnyRunningPlatformUpdate || phoneHolds(gameID) }
     /// 主槽在做的事等得起：出包，或没有别的事时在主槽里删 / 搬某一款（同按款作业槽）——别的款照样能点出包，排队等它做完
     var mainQueueable: Bool { session.map { $0.export != nil || $0.kind == .downloadIosPlatform || Self.sideKinds.contains($0.kind) } ?? true }
     /// 这款被按款作业槽占着（正在删它 / 搬它）
@@ -2641,7 +2650,11 @@ public final class S2ArmLauncherModel: ObservableObject {
                 let next = exportQueue.removeFirst()
                 self.session = nil
                 runExport(next)
+            } else {
+                pumpQueue()
             }
+        } else if slot == .main {
+            pumpQueue()
         }
         if state != .completed, session.kind == .keys { showImportResults() }   // 原有密钥没变：清单照旧
         if state == .completed && session.kind == .keys {

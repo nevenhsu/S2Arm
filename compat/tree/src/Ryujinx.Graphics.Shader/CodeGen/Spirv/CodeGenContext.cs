@@ -59,6 +59,10 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
         private readonly Dictionary<AstOperand, Instruction> _locals = new();
         private readonly Dictionary<int, Instruction> _funcArgs = new();
         private readonly Dictionary<int, (StructuredFunction, Instruction)> _functions = new();
+        // S2Arm: what is known inside the current SPIR-V block about sample coordinates (Instructions.SanitizeCoordinates): fp32 locals that hold no NaN, and
+        // coordinate vectors whose NaN check has been emitted, by the locals and constants they are made of
+        private readonly HashSet<AstOperand> _nonNanLocals = [];
+        private readonly Dictionary<(bool, object, object, object, object), Instruction> _sanitizedCoords = new();
         private Instruction _storageWindowMask;
         private Instruction _s2aLayerSel;
 
@@ -128,7 +132,45 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             MayHaveReturned = false;
             _locals.Clear();
             _funcArgs.Clear();
+            ForgetCoordinates();
         }
+
+        public new void AddLabel(Instruction label)
+        {
+            ForgetCoordinates();
+            base.AddLabel(label);
+        }
+
+        private void ForgetCoordinates()
+        {
+            _nonNanLocals.Clear();
+            _sanitizedCoords.Clear();
+        }
+
+        public bool IsNonNanLocal(AstOperand local) => _nonNanLocals.Contains(local);
+
+        // To be called after every write of a local.
+        public void NoteLocalWrite(AstOperand local, bool nonNan)
+        {
+            if (nonNan)
+            {
+                _nonNanLocals.Add(local);
+            }
+            else
+            {
+                _nonNanLocals.Remove(local);
+            }
+
+            foreach (var key in _sanitizedCoords.Keys)
+            {
+                if (key.Item2 == local || key.Item3 == local || key.Item4 == local || key.Item5 == local)
+                {
+                    _sanitizedCoords.Remove(key);
+                }
+            }
+        }
+
+        public Dictionary<(bool, object, object, object, object), Instruction> SanitizedCoords => _sanitizedCoords;
 
         public void EnterBlock(AstBlock block)
         {

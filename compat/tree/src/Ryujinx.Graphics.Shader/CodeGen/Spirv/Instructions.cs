@@ -1,4 +1,5 @@
 // S2Arm modification: handle TXQ depth of a non-array 2D or cube image.
+using Ryujinx.Graphics.Shader.Instructions;
 using Ryujinx.Graphics.Shader.IntermediateRepresentation;
 using Ryujinx.Graphics.Shader.StructuredIr;
 using Ryujinx.Graphics.Shader.Translation;
@@ -96,6 +97,11 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             Add(Instruction.FindMSBU32,               GenerateFindMSBU32);
             Add(Instruction.Floor,                    GenerateFloor);
             Add(Instruction.FusedMultiplyAdd,         GenerateFusedMultiplyAdd);
+            Add(Instruction.Half2Add,                 GenerateHalf2);
+            Add(Instruction.Half2Multiply,            GenerateHalf2);
+            Add(Instruction.Half2FusedMultiplyAdd,    GenerateHalf2);
+            Add(Instruction.Half2Minimum,             GenerateHalf2);
+            Add(Instruction.Half2Maximum,             GenerateHalf2);
             Add(Instruction.GroupMemoryBarrier,       GenerateGroupMemoryBarrier);
             Add(Instruction.ImageAtomic,              GenerateImageAtomic);
             Add(Instruction.ImageLoad,                GenerateImageLoad);
@@ -132,6 +138,8 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             Add(Instruction.ShuffleDown,              GenerateShuffleDown);
             Add(Instruction.ShuffleUp,                GenerateShuffleUp);
             Add(Instruction.ShuffleXor,               GenerateShuffleXor);
+            Add(Instruction.QuadBroadcast,            GenerateQuadBroadcast);
+            Add(Instruction.QuadSwap,                 GenerateQuadSwap);
             Add(Instruction.Sine,                     GenerateSine);
             Add(Instruction.SquareRoot,               GenerateSquareRoot);
             Add(Instruction.Store,                    GenerateStore);
@@ -325,7 +333,8 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                 foreach (IAstNode node in new AstBlockVisitor(function.MainBlock).Visit())
                 {
                     if (node is AstOperation op && op.Inst is Instruction.Shuffle or Instruction.ShuffleDown or Instruction.ShuffleUp or
-                        Instruction.ShuffleXor or Instruction.Ballot or Instruction.VoteAll or Instruction.VoteAllEqual or Instruction.VoteAny)
+                        Instruction.ShuffleXor or Instruction.QuadBroadcast or Instruction.QuadSwap or
+                        Instruction.Ballot or Instruction.VoteAll or Instruction.VoteAllEqual or Instruction.VoteAny)
                     {
                         return true;
                     }
@@ -653,6 +662,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                 AstOperand local = (AstOperand)operand;
                 Debug.Assert(local.Type == OperandType.LocalVariable);
                 args[i] = context.GetLocalPointer(local);
+                context.NoteLocalWrite(local, nonNan: false);   // S2Arm: the function may write it
             }
 
             AggregateType retType = function.ReturnType;
@@ -1413,6 +1423,94 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             return new OperationResult(AggregateType.FP64, result);
         }
 
+        // S2Arm: native fp16 pair arithmetic, the registers bitcast to and from f16vec2 (InstEmitAluHelper.Half2 has the layout of the flags)
+        private static OperationResult GenerateHalf2(CodeGenContext context, AstOperation operation)
+        {
+            context.AddCapability(Capability.Float16);
+
+            SpvInstruction half = context.TypeFloat(16);
+            SpvInstruction half2 = context.TypeVector(half, 2);
+            int flags = ((AstOperand)operation.GetSource(operation.SourcesCount - 1)).Value;
+
+            SpvInstruction Source(int index)
+            {
+                int modifiers = flags >> (index * 4);
+                SpvInstruction value = context.Bitcast(half2, context.GetU32(operation.GetSource(index)));
+
+                if ((modifiers & 2) != 0)
+                {
+                    value = context.VectorShuffle(half2, value, value, modifiers & 1, modifiers & 1);
+                }
+
+                if ((modifiers & 4) != 0)
+                {
+                    value = context.GlslFAbs(half2, value);
+                }
+
+                if ((modifiers & 8) != 0)
+                {
+                    value = context.FNegate(half2, value);
+                }
+
+                return value;
+            }
+
+            SpvInstruction Splat(ushort bits)
+            {
+                SpvInstruction constant = context.Constant(half, (uint)bits);
+
+                return context.ConstantComposite(half2, constant, constant);
+            }
+
+            SpvInstruction a = Source(0);
+            SpvInstruction b = Source(1);
+            SpvInstruction result;
+
+            switch (operation.Inst)
+            {
+                case Instruction.Half2Add:
+                    result = context.FAdd(half2, a, b);
+                    break;
+                case Instruction.Half2Multiply:
+                    result = context.FMul(half2, a, b);
+                    break;
+                case Instruction.Half2FusedMultiplyAdd:
+                    if ((flags & InstEmitAluHelper.Half2RotateB) != 0)
+                    {
+                        b = context.VectorShuffle(half2, context.FNegate(half2, b), b, 1, 2);
+                    }
+
+                    result = context.GlslFma(half2, a, b, Source(2));
+                    break;
+                case Instruction.Half2Minimum:
+                    result = context.GlslNMin(half2, a, b);
+                    break;
+                case Instruction.Half2Maximum:
+                    result = context.GlslNMax(half2, a, b);
+                    break;
+                default:
+                    throw new ArgumentException($"Invalid packed half instruction \"{operation.Inst}\".");
+            }
+
+            if (operation.Inst is Instruction.Half2Add or Instruction.Half2Multiply &&
+                (!context.HostCapabilities.ReducedPrecision || operation.ForcePrecise))
+            {
+                context.Decorate(result, Decoration.NoContraction);
+            }
+
+            if ((flags & InstEmitAluHelper.Half2Relu) != 0)
+            {
+                result = context.GlslNMax(half2, result, Splat(0));
+            }
+
+            if ((flags & InstEmitAluHelper.Half2Saturate) != 0)
+            {
+                result = context.GlslNClamp(half2, result, Splat(0), Splat(0x3c00));
+            }
+
+            return new OperationResult(AggregateType.U32, context.Bitcast(context.TypeU32(), result));
+        }
+
         private static OperationResult GeneratePackHalf2x16(CodeGenContext context, AstOperation operation)
         {
             SpvInstruction value0 = context.GetFP32(operation.GetSource(0));
@@ -1548,6 +1646,42 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             return new OperationResult(AggregateType.FP32, result);
         }
 
+        private static OperationResult GenerateQuadBroadcast(CodeGenContext context, AstOperation operation)
+        {
+            SpvInstruction value = context.GetFP32(operation.GetSource(0));
+
+            if (SingleLane(context))
+            {
+                return new OperationResult(AggregateType.FP32, value);
+            }
+
+            context.AddCapability(Capability.GroupNonUniformQuad);
+
+            SpvInstruction index = context.GetU32(operation.GetSource(1));
+
+            SpvInstruction result = context.GroupNonUniformQuadBroadcast(context.TypeFP32(), context.Constant(context.TypeU32(), (int)Scope.Subgroup), value, index);
+
+            return new OperationResult(AggregateType.FP32, result);
+        }
+
+        private static OperationResult GenerateQuadSwap(CodeGenContext context, AstOperation operation)
+        {
+            SpvInstruction value = context.GetFP32(operation.GetSource(0));
+
+            if (SingleLane(context))
+            {
+                return new OperationResult(AggregateType.FP32, value);
+            }
+
+            context.AddCapability(Capability.GroupNonUniformQuad);
+
+            SpvInstruction direction = context.GetU32(operation.GetSource(1));
+
+            SpvInstruction result = context.GroupNonUniformQuadSwap(context.TypeFP32(), context.Constant(context.TypeU32(), (int)Scope.Subgroup), value, direction);
+
+            return new OperationResult(AggregateType.FP32, result);
+        }
+
         private static OperationResult GenerateSine(CodeGenContext context, AstOperation operation)
         {
             return GenerateUnary(context, operation, context.Delegates.GlslSin, null);
@@ -1597,6 +1731,109 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             SpvInstruction result = context.FAdd(context.TypeFP32(), xResult, yResult);
 
             return new OperationResult(AggregateType.FP32, result);
+        }
+
+        // S2Arm: a NaN sample coordinate reads as 0. The check is left out when no coordinate can be NaN, and shared by samples of the same coordinates in one SPIR-V
+        // block (nxnative b39bfa851, MIT). A 2D sample of a fragment shader always keeps its own check: the offline and on-device MSL rewrites recognize a read of the
+        // pixel's own position (graphics/tools/direct/dsh/Fetch.cs, framebuffer fetch) by the text select(_N, float2(0.0), isnan(_N))
+        private static SpvInstruction SanitizeCoordinates(
+            CodeGenContext context,
+            AstTextureOperation texOp,
+            ref int srcIndex,
+            int count,
+            int arrayIndexElem,
+            Func<int, SpvInstruction> assemble)
+        {
+            bool keepCheck = context.Definitions.Stage == ShaderStage.Fragment && count == 2 && arrayIndexElem < 0;
+            bool neverNan = true;
+            bool canShare = !keepCheck;
+            object[] parts = new object[4];
+
+            for (int index = 0; index < count; index++)
+            {
+                IAstNode source = texOp.GetSource(srcIndex + index);
+
+                neverNan &= index == arrayIndexElem || IsNeverNan(context, source);
+
+                if (source is AstOperand { Type: OperandType.LocalVariable or OperandType.Constant } operand)
+                {
+                    parts[index] = operand.Type == OperandType.Constant ? operand.Value : operand;
+                }
+                else
+                {
+                    canShare = false;
+                }
+            }
+
+            if (neverNan && !keepCheck)
+            {
+                return assemble(count);
+            }
+
+            (bool, object, object, object, object) key = (arrayIndexElem >= 0, parts[0], parts[1], parts[2], parts[3]);
+
+            if (canShare && context.SanitizedCoords.TryGetValue(key, out SpvInstruction shared))
+            {
+                srcIndex += count;
+                return shared;
+            }
+
+            SpvInstruction coords = assemble(count);
+            SpvInstruction nfFp32 = context.TypeFP32();
+            SpvInstruction nfType = count > 1 ? context.TypeVector(nfFp32, count) : nfFp32;
+            SpvInstruction nfZero = context.Constant(nfFp32, 0f);
+
+            if (count > 1)
+            {
+                SpvInstruction[] nfElems = new SpvInstruction[count];
+                for (int nfI = 0; nfI < count; nfI++) { nfElems[nfI] = nfZero; }
+                nfZero = context.ConstantComposite(nfType, nfElems);
+            }
+
+            SpvInstruction nfBool = count > 1 ? context.TypeVector(context.TypeBool(), count) : context.TypeBool();
+            coords = context.Select(nfType, context.IsNan(nfBool, coords), nfZero, coords);
+
+            if (canShare)
+            {
+                context.SanitizedCoords[key] = coords;
+            }
+
+            return coords;
+        }
+
+        // Whether an fp32 expression is known not to be a NaN. Clamp, minimum and maximum are the NaN-aware operations here (GlslNClamp, GlslNMin, GlslNMax).
+        public static bool IsNeverNan(CodeGenContext context, IAstNode node, int depth = 0)
+        {
+            if (node is AstOperand operand)
+            {
+                return operand.Type == OperandType.Constant
+                    ? !float.IsNaN(BitConverter.Int32BitsToSingle(operand.Value))
+                    : operand.Type == OperandType.LocalVariable && context.IsNonNanLocal(operand);
+            }
+
+            if (depth > 8 || node is not AstOperation operation)
+            {
+                return false;
+            }
+
+            bool Source(int index) => IsNeverNan(context, operation.GetSource(index), depth + 1);
+
+            return operation.Inst switch
+            {
+                Instruction.ConvertS32ToFP32 or
+                Instruction.ConvertU32ToFP32 => true,
+                Instruction.FP32 | Instruction.Floor or
+                Instruction.FP32 | Instruction.Ceiling or
+                Instruction.FP32 | Instruction.Truncate or
+                Instruction.FP32 | Instruction.Round or
+                Instruction.FP32 | Instruction.Absolute or
+                Instruction.FP32 | Instruction.Negate => Source(0),
+                Instruction.FP32 | Instruction.Minimum or
+                Instruction.FP32 | Instruction.Maximum => Source(0) || Source(1),
+                Instruction.FP32 | Instruction.Clamp or
+                Instruction.ConditionalSelect => Source(1) && Source(2),
+                _ => false,
+            };
         }
 
         private static OperationResult GenerateTextureSample(CodeGenContext context, AstOperation operation)
@@ -1670,23 +1907,15 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                 }
             }
 
-            SpvInstruction pCoords = AssemblePVector(pCount);
+            SpvInstruction pCoords;
 
-            if (!intCoords)
+            if (intCoords)
             {
-                SpvInstruction nfFp32 = context.TypeFP32();
-                SpvInstruction nfType = pCount > 1 ? context.TypeVector(nfFp32, pCount) : nfFp32;
-                SpvInstruction nfZero = context.Constant(nfFp32, 0f);
-
-                if (pCount > 1)
-                {
-                    SpvInstruction[] nfElems = new SpvInstruction[pCount];
-                    for (int nfI = 0; nfI < pCount; nfI++) { nfElems[nfI] = nfZero; }
-                    nfZero = context.ConstantComposite(nfType, nfElems);
-                }
-
-                SpvInstruction nfBool = pCount > 1 ? context.TypeVector(context.TypeBool(), pCount) : context.TypeBool();
-                pCoords = context.Select(nfType, context.IsNan(nfBool, pCoords), nfZero, pCoords);
+                pCoords = AssemblePVector(pCount);
+            }
+            else
+            {
+                pCoords = SanitizeCoordinates(context, texOp, ref srcIndex, pCount, arrayIndexElem, AssemblePVector);
             }
 
             SpvInstruction AssembleDerivativesVector(int count)

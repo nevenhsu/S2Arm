@@ -563,7 +563,12 @@ namespace S2Arm.Gfx.Widen
                 if (ok == 0 && !Failed) { Failed = true; What = $"属性 {location}.{lane}"; }
                 return ok != 0;
             }
-            public uint Builtin(uint bi) => VertexBuiltin(bi, Vid, Iid);
+            public bool Strict;   // s2a_widen_clip: an input VertexBuiltin does not know is unknown, not 0
+            public uint Builtin(uint bi)
+            {
+                if (Strict && bi is not (42 or 5 or 43 or 6 or 4425) && !Failed) { Failed = true; What = $"内建量 {bi}"; }   // 4425 BaseInstance: the caller passes base 0 only
+                return VertexBuiltin(bi, Vid, Iid);
+            }
             public bool Ubo(int binding, int byteOffset, out uint bits)
             {
                 uint b = 0;
@@ -608,6 +613,30 @@ namespace S2Arm.Gfx.Widen
             }
             catch (Exception e) { Err(e); return -1; }
             finally { s_genv.Trace = null; s_genv.E = null; }
+        }
+
+        [UnmanagedCallersOnly(EntryPoint = "s2a_widen_clip")]
+        public static int Clip(ulong key, byte* slice, int len, uint* vids, int n, GeomEnvC* env, float* xyzw)
+        {
+            try
+            {
+                if (slice == null || len <= 0 || vids == null || n <= 0 || n > 64 || env == null || xyzw == null) return -1;
+                if (!s_slices.TryGetValue(key, out SpirvPosSlice ps)) { ps = SpirvPosSlice.FromPacked(new ReadOnlySpan<byte>(slice, len).ToArray()); if (s_slices.Count > 4096) s_slices.Clear(); s_slices[key] = ps; }
+                if (ps == null || ps.RoutesOrClips) return -2;
+                s_genv.E = env; s_genv.Failed = false; s_genv.Iid = 0; s_genv.Trace = null; s_genv.Strict = true;
+                for (int i = 0; i < n; i++)
+                {
+                    int k = 0;
+                    while (k < i && vids[k] != vids[i]) ++k;
+                    if (k < i) { for (int c = 0; c < 4; c++) xyzw[4 * i + c] = xyzw[4 * k + c]; continue; }
+                    s_genv.Vid = vids[i];
+                    if (!ps.EvalClip(s_genv, out float x, out float y, out float z, out float w) || s_genv.Failed) return -1;
+                    xyzw[4 * i] = x; xyzw[4 * i + 1] = y; xyzw[4 * i + 2] = z; xyzw[4 * i + 3] = w;
+                }
+                return 1;
+            }
+            catch (Exception e) { Err(e); return -1; }
+            finally { s_genv.Strict = false; s_genv.E = null; }
         }
 
         [UnmanagedCallersOnly(EntryPoint = "s2a_widen_geom")]

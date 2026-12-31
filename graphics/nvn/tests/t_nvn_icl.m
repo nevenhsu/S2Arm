@@ -73,7 +73,41 @@ int main(void) {
         uint32_t ids[3] = {st[1], st[2], st[3]}; int seen7 = 0, seen8 = 0, seen10 = 0;
         for (int k = 0; k < 3; k++) { seen7 |= ids[k] == 7; seen8 |= ids[k] == 8; seen10 |= ids[k] == 10; }
         CK(st[0] == 3 && seen7 && seen8 && seen10, "计数：夹了 A / B / D 三笔（实得 %u），记下的任务号 = {7, 8, 10}（实得 %u %u %u）；C / E / F / G 不计", st[0], ids[0], ids[1], ids[2]);
+        // H：同一段多重绘制由 GPU 编成间接命令缓冲（icbx_encode）再整段执行：顶点着色器按 顶点号 + 32 × 实例号 计数，对着手算的次数比
+        id<MTLLibrary> xl = [dev newLibraryWithSource:@(k_icbx_msl) options:nil error:&e];
+        id<MTLFunction> xf = [xl newFunctionWithName:@"icbx_encode"]; id<MTLComputePipelineState> xp = xf ? [dev newComputePipelineStateWithFunction:xf error:&e] : nil;
+        id<MTLLibrary> vl = [dev newLibraryWithSource:@"#include <metal_stdlib>\nusing namespace metal; vertex void v(uint i [[vertex_id]], uint n [[instance_id]], device atomic_uint *o [[buffer(0)]]) { atomic_fetch_add_explicit(&o[(i + 32 * n) & 255], 1u, memory_order_relaxed); }" options:nil error:&e];
+        MTLRenderPipelineDescriptor *rd = [MTLRenderPipelineDescriptor new]; rd.vertexFunction = [vl newFunctionWithName:@"v"]; rd.rasterizationEnabled = NO; rd.supportIndirectCommandBuffers = YES;
+        id<MTLRenderPipelineState> rp = rd.vertexFunction ? [dev newRenderPipelineStateWithDescriptor:rd error:&e] : nil;
+        if (!xp || !rp) { printf("✗ H 编不过：%s\n", e.localizedDescription.UTF8String); return 1; }
+        MTLIndirectCommandBufferDescriptor *xd = [MTLIndirectCommandBufferDescriptor new];
+        xd.commandTypes = MTLIndirectCommandTypeDraw | MTLIndirectCommandTypeDrawIndexed; xd.inheritPipelineState = YES; xd.inheritBuffers = YES;
+        id<MTLIndirectCommandBuffer> icb = [dev newIndirectCommandBufferWithDescriptor:xd maxCommandCount:64 options:MTLResourceStorageModePrivate];
+        // 5 笔、计数 4：① 索引 {4,5,6} 基顶点 1；② 实例数 0（不画）；③ 起始 9、要 6 个、只剩 3 个（夹）；④ 从 0 起 3 个、基实例 2（实例号仍从基实例起）；⑤ 过了计数
+        static const uint32_t xr[5][5] = {{3, 1, 0, 1, 0}, {3, 0, 0, 0, 0}, {6, 1, 9, 0, 0}, {3, 2, 0, 0, 2}, {3, 1, 0, 20, 0}};
+        static const uint16_t xi[12] = {4, 5, 6, 0, 0, 0, 0, 0, 0, 11, 12, 13};
+        typedef struct { uint64_t icb, rec, cnt, range, st, ib, lim, stride; uint32_t loc, max_n, prim, itype, id, pad; } xjob;
+        _Static_assert(sizeof(xjob) == 88, "xjob 与核里的 struct xjob 同布局");
+        uint32_t four = 4; id<MTLBuffer> xrb = [dev newBufferWithBytes:xr length:sizeof xr options:0], xib = [dev newBufferWithBytes:xi length:sizeof xi options:0], xcb = [dev newBufferWithBytes:&four length:4 options:0];
+        id<MTLBuffer> xa = [dev newBufferWithLength:256 options:0], xs = [dev newBufferWithLength:260 options:0], xo = [dev newBufferWithLength:1024 options:0];
+        *(xjob *)xa.contents = (xjob){icb.gpuResourceID._impl, xrb.gpuAddress, xcb.gpuAddress, xa.gpuAddress + 112, xs.gpuAddress, xib.gpuAddress, 12, 20, 7, 5, 4, 1, 33, 0};
+        c = [q commandBuffer]; ce = [c computeCommandEncoder]; [ce setComputePipelineState:xp]; [ce setBuffer:xa offset:0 atIndex:0];
+        [ce useResource:xrb usage:MTLResourceUsageRead]; [ce useResource:xcb usage:MTLResourceUsageRead]; [ce useResource:xib usage:MTLResourceUsageRead];
+        [ce useResource:xs usage:MTLResourceUsageRead | MTLResourceUsageWrite]; [ce useResource:icb usage:MTLResourceUsageWrite];
+        [ce dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)]; [ce endEncoding];
+        MTLRenderPassDescriptor *pd = [MTLRenderPassDescriptor new]; pd.renderTargetWidth = pd.renderTargetHeight = 16; pd.defaultRasterSampleCount = 1;
+        id<MTLRenderCommandEncoder> re = [c renderCommandEncoderWithDescriptor:pd]; [re setRenderPipelineState:rp]; [re setVertexBuffer:xo offset:0 atIndex:0];
+        [re useResource:xib usage:MTLResourceUsageRead stages:MTLRenderStageVertex];
+        [re executeCommandsInBuffer:icb indirectBuffer:xa indirectBufferOffset:112]; [re endEncoding]; [c commit]; [c waitUntilCompleted];
+        if (c.error) { printf("✗ H 命令缓冲出错：%s\n", c.error.localizedDescription.UTF8String); return 1; }
+        const uint32_t *xg = (const uint32_t *)((const uint8_t *)xa.contents + 112), *xn = xo.contents, *xst = xs.contents;
+        uint32_t want[256] = {0}; want[5]++; want[6]++; want[7]++; want[11]++; want[12]++; want[13]++;
+        for (int n = 2; n < 4; n++) for (int i = 4; i < 7; i++) want[i + 32 * n]++;
+        int same = 1; for (int i = 0; i < 256; i++) same &= !!xn[i] == !!want[i];   // 顶点着色器可能多跑（缓存失效），只比跑没跑到
+        CK(xg[0] == 7 && xg[1] == 4, "H 执行范围 = {起点 7, 计数 4}（实得 %u, %u）", xg[0], xg[1]);
+        CK(same, "H 整段执行画到的顶点 / 实例与逐笔的规则一致：实例数 0 与过了计数的不画、越界的索引夹掉");
+        CK(xst[0] == 1 && xst[1] == 33, "H 夹了一笔（③），记任务号 33（实得 %u 笔、%u）", xst[0], xst[1]);
     }
-    if (bad) printf("✗ t_nvn_icl：%d 项不符\n", bad); else printf("✓ t_nvn_icl：8 项全过（夹 A / B / D、原样 C / G、计数 0 整条拷 0 的 F、反证 E、计数与任务号）\n");
+    if (bad) printf("✗ t_nvn_icl：%d 项不符\n", bad); else printf("✓ t_nvn_icl：11 项全过（夹 A / B / D、原样 C / G、计数 0 整条拷 0 的 F、反证 E、计数与任务号；H 整段编成命令缓冲）\n");
     return bad ? 1 : 0;
 }

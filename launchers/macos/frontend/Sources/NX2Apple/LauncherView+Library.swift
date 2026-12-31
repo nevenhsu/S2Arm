@@ -141,6 +141,19 @@ extension LauncherView {
             return (txt("library.location.offline").replacingOccurrences(of: "{0}", with: place), LauncherPalette.unbuilt)
         }
         if game.location.state == "missing" { return (txt("library.location.missing"), LauncherPalette.danger) }
+        let updatePlatforms = model.pendingPlatforms(game)
+        let rebuild = model.rebuildInsteadOfUpdate(game)
+        if !updatePlatforms.isEmpty || rebuild {
+            let active = model.activePlatformUpdate(game) != nil
+            let queued = updatePlatforms.contains { model.platformUpdateRun(game, platform: $0)?.isQueued == true }
+            let hasFailed = model.hasFailedPlatformUpdate(game)
+            let must = rebuild ? model.repackNoteKey(game).hasSuffix("hostAbi") : model.updateReasons(game).contains("hostAbi")
+            let tint: Color = hasFailed ? LauncherPalette.danger : (active || queued) ? Color.primary : LauncherPalette.warning
+            let text = updatePlatforms.isEmpty
+                ? loc.t("home.hint.rebuild" + (must ? ".must" : ""))
+                : HeroUpdateHint.inlineText(model, game, updatePlatforms, loc)
+            return (text, tint)
+        }
         var parts: [String] = []
         // 正在显示专门的签名状态时，那里已经写明推到了哪种设备。
         if game.iphoneInstalledAt != nil, model.freeSignDaysLeft(game) == nil {
@@ -170,7 +183,17 @@ extension LauncherView {
         switch game.location.state {
         case "offline": return "externaldrive"
         case "missing": return "xmark"
-        default: return game.playable || game.iphoneReady || Self.otherBuilds(game, loc) != nil ? "checkmark" : "circle.dashed"
+        default:
+            let updatePlatforms = model.pendingPlatforms(game)
+            let rebuild = model.rebuildInsteadOfUpdate(game)
+            if !updatePlatforms.isEmpty || rebuild {
+                if model.activePlatformUpdate(game) != nil { return "arrow.triangle.2.circlepath" }
+                if updatePlatforms.contains(where: { model.platformUpdateRun(game, platform: $0)?.isQueued == true }) { return "clock" }
+                let hasFailed = model.hasFailedPlatformUpdate(game)
+                let must = rebuild ? model.repackNoteKey(game).hasSuffix("hostAbi") : model.updateReasons(game).contains("hostAbi")
+                return (hasFailed || must) ? "exclamationmark.triangle" : "info.circle"
+            }
+            return game.playable || game.iphoneReady || Self.otherBuilds(game, loc) != nil ? "checkmark" : "circle.dashed"
         }
     }
 
@@ -185,6 +208,8 @@ extension LauncherView {
             Text(prominent ? text.uppercased() : text)
                 .font(prominent ? LauncherTheme.TypeStyle.captionStrong : LauncherTheme.TypeStyle.detail)
                 .tracking(prominent ? 1.3 : 0)
+                .monospacedDigit()
+                .lineLimit(1)
                 .launcherProcessing(statusSymbol(game) == nil && !model.playHolds(game.id), idle: color)
             if !game.display.isEmpty {
                 Text("· " + game.display).font(prominent ? LauncherTheme.TypeStyle.detail : LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -408,26 +433,20 @@ struct HeroPercentLabel: View {
     }
 }
 
-/// 详情区「更新」按钮（0.6.4）：没做过 iPhone 版不出；做过、没有原因 → 灰色不可点「无需更新」；有原因 → 主色「更新这款」。
-///   点了不二次确认、按钮当场变进度（不只标题栏）；同款正在出包 / 推送 / 在玩时置灰（作业层同一款不并行做）
+/// 详情区「更新遊戲」按鈕：點擊開啟按平台拆分的更新選單；無待更新平台時隱藏；更新中按鈕顯示圓形進度且仍可點擊檢視選單
 struct HeroUpdateButton: View {
     @ObservedObject var model: S2ArmLauncherModel
     @EnvironmentObject var loc: Localizer
     let game: GameSummary
+    @State private var menuOpen = false
     private func txt(_ id: String) -> String { BackendText.launcherText(id, language: loc.lang.sharedCode) }
 
     @ViewBuilder var body: some View {
         let state = model.updateButton(game)
-        let run = model.gameUpdate(game)
+        let active = model.activePlatformUpdate(game)
+        let hasFailed = model.hasFailedPlatformUpdate(game)
         if state != .hidden {
-            if let run, run.running {
-                let p = run.progress.overall ?? run.progress.fraction, title = txt("update.hint.running")
-                Button {} label: {
-                    HeroPercentLabel(title: title + (p.map { " \(Int(($0 * 100).rounded(.down)))%" } ?? ""), widest: title + " 88%", symbol: "arrow.triangle.2.circlepath").launcherProcessing()
-                }
-                .controllerButtonStyle(ConsolePillButtonStyle()).disabled(true)
-                .controllerID("hero.update").accessibilityIdentifier("hero.update.running")
-            } else if model.rebuildInsteadOfUpdate(game) {   // 更新弄不完、只有整款重出有用：同一个位置换成「重新出包」，不并排放两颗
+            if active == nil && model.rebuildInsteadOfUpdate(game) {
                 Button { model.repackWholeGame(game) } label: { HeroFitLabel(title: txt("update.repackButton"), symbol: LauncherIcon.pack, dot: true) }
                     .controllerButtonStyle(ConsolePillButtonStyle()).layoutPriority(1).accessibilityLabel(txt("update.repackButton"))
                     .disabled(model.entryBlockKey(game) != nil)
@@ -435,17 +454,230 @@ struct HeroUpdateButton: View {
                     .controllerID("hero.update").accessibilityIdentifier("update.repackButton." + game.id)
                     .modifier(LauncherFocusTooltip(text: model.entryBlockKey(game) == nil ? HeroUpdateHint.reasons(model, game, txt) : "", id: "hero.update"))
             } else if case .update = state {
-                // 0.7.3：窄窗 / 长译文放不下整句收成图标（同「导出…」），不截成半句；让位优先于「导出…」（layoutPriority 1）
-                Button { model.updateGame(game) } label: { HeroFitLabel(title: txt("update.hint.button.short"), symbol: "arrow.triangle.2.circlepath", dot: true) }
-                    .controllerButtonStyle(ConsolePillButtonStyle()).layoutPriority(1).accessibilityLabel(txt("update.hint.button"))
-                    .disabled(model.entryBlockKey(game) != nil)
-                    .blockHint(model.entryBlockKey(game).map(txt))   // 0.7.3：灰时悬停说为什么（在玩 / 在出这款 / 在推这款）
-                    .controllerID("hero.update").accessibilityIdentifier("hero.update")
-                    .modifier(LauncherFocusTooltip(text: model.entryBlockKey(game) == nil ? txt("update.hint.button") + "\n" + HeroUpdateHint.reasons(model, game, txt) : "", id: "hero.update"))   // 按钮上是短名 / 图标，先说全名再说原因
-            }   // 没有要更新的就不放按钮
+                let platforms = model.pendingPlatforms(game)
+                let singleRunning = active != nil && platforms.count == 1
+                Button {
+                    if let active, singleRunning {
+                        model.openUpdateTask(for: game, platform: active.platform)
+                    } else {
+                        menuOpen.toggle()
+                    }
+                } label: {
+                    if active != nil {
+                        HStack(spacing: 8) {
+                            LauncherSpinner()
+                            Text(loc.t("update.menu.button")).lineLimit(1).fixedSize()
+                        }
+                    } else {
+                        HeroFitLabel(
+                            title: loc.t("update.menu.button"),
+                            symbol: "arrow.triangle.2.circlepath",
+                            dot: true,
+                            dotColor: hasFailed ? LauncherPalette.danger : LauncherPalette.warning
+                        )
+                    }
+                }
+                .controllerButtonStyle(ConsolePillButtonStyle()).layoutPriority(1)
+                .accessibilityLabel(loc.t("update.menu.button"))
+                .controllerID("hero.update")
+                .accessibilityIdentifier(active != nil ? "hero.update.running" : "hero.update")
+                .launcherPopover(isPresented: $menuOpen) {
+                    UpdateMenuPopover(model: model, game: game) { menuOpen = false }
+                }
+            }
+        }
+    }
+}
+
+/// 「更新遊戲」選單（沿用共用毛玻璃 popover、hover 底色與導航焦點環）
+struct UpdateMenuPopover: View {
+    @ObservedObject var model: S2ArmLauncherModel
+    let game: GameSummary
+    let close: () -> Void
+    @EnvironmentObject var loc: Localizer
+    @Environment(\.launcherPopoverRoom) private var room
+
+    var body: some View {
+        let platforms = model.pendingPlatforms(game)
+        let actionable = platforms.filter { p in
+            let run = model.platformUpdateRun(game, platform: p)
+            return run == nil || run?.failureMessage != nil
+        }
+        LauncherFadingScroll {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(platforms, id: \.self) { platform in
+                    platformRow(platform)
+                }
+                if actionable.count >= 2 {
+                    Rectangle().fill(LauncherTheme.Colors.divider).frame(height: 1)
+                        .padding(.vertical, LauncherTheme.Space.xSmall).accessibilityHidden(true)
+                    Button {
+                        model.updateAllPlatforms(game)
+                    } label: {
+                        UpdateMenuRowLabel(
+                            title: loc.t("update.menu.all"),
+                            subtitle: loc.t("update.menu.autoQueue"),
+                            icon: .symbol("arrow.triangle.2.circlepath", Color.primary),
+                            emphasized: true
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .controllerControl(activate: { model.updateAllPlatforms(game) })
+                    .controllerID("updateMenu.all")
+                    .controllerRingRadius(LauncherTheme.Focus.rowRadius)
+                }
+            }
+            .padding(8)
+        }
+        .frame(width: 276).frame(maxHeight: room)
+        .font(LauncherTheme.TypeStyle.detail).preferredColorScheme(.dark)
+    }
+
+    @ViewBuilder private func platformRow(_ platform: String) -> some View {
+        let title = S2ArmLauncherModel.platformDisplayName(platform)
+        let run = model.platformUpdateRun(game, platform: platform)
+        let blocked = platform == "mac" && model.playHolds(game.id)
+        if let run, run.isRunning {
+            let symbol = platform == "mac" ? "laptopcomputer" : "iphone"
+            let p = run.progress.overall ?? run.progress.fraction
+            let subtitle = loc.t("update.menu.running") + (p.map { " \(Int(($0 * 100).rounded(.down)))%" } ?? "")
+            Button {
+                close()
+                model.openUpdateTask(for: game, platform: platform)
+            } label: {
+                UpdateMenuRowLabel(
+                    title: title,
+                    subtitle: subtitle,
+                    icon: .symbol(symbol, Color.primary),
+                    trailingText: loc.t("update.menu.view")
+                )
+            }
+            .buttonStyle(.plain)
+            .controllerControl(activate: { close(); model.openUpdateTask(for: game, platform: platform) })
+            .controllerID("updateMenu." + platform)
+            .controllerRingRadius(LauncherTheme.Focus.rowRadius)
+        } else if let run, run.isQueued {
+            Button {
+                close()
+                model.openUpdateTask(for: game, platform: platform)
+            } label: {
+                UpdateMenuRowLabel(
+                    title: title,
+                    subtitle: loc.t("update.menu.autoQueue"),
+                    icon: .symbol("clock", LauncherTheme.Colors.secondary)
+                )
+            }
+            .buttonStyle(.plain)
+            .controllerControl(activate: { close(); model.openUpdateTask(for: game, platform: platform) })
+            .controllerID("updateMenu." + platform)
+            .controllerRingRadius(LauncherTheme.Focus.rowRadius)
+        } else if let run, let failure = run.failureMessage {
+            let brief = LauncherCopy.note(loc.backend(failure))
+            let subtitle = brief.isEmpty ? loc.t("update.menu.failed") : loc.t("update.menu.failed") + " · " + brief
+            Button {
+                model.updateGame(game, platform: platform)
+            } label: {
+                UpdateMenuRowLabel(
+                    title: title,
+                    subtitle: subtitle,
+                    subtitleColor: LauncherPalette.danger,
+                    icon: .symbol("arrow.clockwise", LauncherPalette.danger),
+                    retryPill: loc.t("update.menu.retry")
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(blocked)
+            .controllerControl(activate: { if !blocked { model.updateGame(game, platform: platform) } })
+            .controllerID("updateMenu." + platform)
+            .controllerRingRadius(LauncherTheme.Focus.rowRadius)
+        } else {
+            let symbol = platform == "mac" ? "laptopcomputer" : "iphone"
+            let subtitle = reasonSummary(model.platformUpdateReasons(game, platform: platform))
+            Button {
+                model.updateGame(game, platform: platform)
+            } label: {
+                UpdateMenuRowLabel(
+                    title: title,
+                    subtitle: subtitle,
+                    icon: .symbol(symbol, Color.primary)
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(blocked)
+            .controllerControl(activate: { if !blocked { model.updateGame(game, platform: platform) } })
+            .controllerID("updateMenu." + platform)
+            .controllerRingRadius(LauncherTheme.Focus.rowRadius)
         }
     }
 
+    private func reasonSummary(_ reasons: [String]) -> String {
+        let hasProgram = reasons.contains("hostAbi") || reasons.contains("program") || reasons.contains("exe")
+        let hasShader = reasons.contains("shader") || reasons.contains("shaderMiss") || reasons.contains("libGen") || reasons.contains("xlate")
+        if hasProgram && hasShader { return loc.t("update.menu.reason.both") }
+        if hasProgram { return loc.t("update.menu.reason.program") }
+        return loc.t("update.menu.reason.shader")
+    }
+}
+
+struct UpdateMenuRowLabel: View {
+    enum Icon { case symbol(String, Color), spinner }
+    let title: String
+    let subtitle: String
+    var subtitleColor: Color = LauncherTheme.Colors.secondary
+    let icon: Icon
+    var emphasized = false
+    var trailingText: String? = nil
+    var retryPill: String? = nil
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Group {
+                switch icon {
+                case .symbol(let name, let color):
+                    Image(systemName: name)
+                        .font(.system(size: LauncherTheme.IconSize.button, weight: .medium))
+                        .foregroundStyle(color)
+                case .spinner:
+                    LauncherSpinner()
+                }
+            }
+            .frame(width: 20, height: 20, alignment: .center)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(emphasized ? LauncherTheme.TypeStyle.detail.weight(.semibold) : LauncherTheme.TypeStyle.detail)
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(LauncherTheme.TypeStyle.caption)
+                    .foregroundStyle(subtitleColor)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            if let trailingText {
+                Text(trailingText)
+                    .font(LauncherTheme.TypeStyle.caption)
+                    .foregroundStyle(LauncherTheme.Colors.secondary)
+                    .fixedSize()
+            } else if let retryPill {
+                Text(retryPill)
+                    .font(LauncherTheme.TypeStyle.caption.weight(.medium))
+                    .foregroundStyle(LauncherPalette.danger)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(LauncherPalette.danger.opacity(0.16), in: Capsule())
+                    .fixedSize()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(hovered ? LauncherTheme.Colors.hover : .clear, in: RoundedRectangle(cornerRadius: LauncherTheme.Radius.small))
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+    }
 }
 
 /// 按钮下的几行：橙色 = 为什么建议更新（对不上几样写几行）；黄色 = 刚做完的这次没做齐的几项（作业层 update_incomplete 原句）；红色 = 没做成的原因
@@ -469,7 +701,7 @@ struct HeroUpdateLines: View {
         // 更新只改电脑上这份：这款装到过设备的，做完说一句手机上那份要再导一次（不然玩家以为手机上已经是新的）
         let sendAgain = run.map { !$0.running && $0.failure == nil } == true && game.iphoneInstalledAt != nil
         let incomplete = model.updateIncompleteLines(game)
-        if game.iphoneReady, !incomplete.isEmpty || failure != nil || sendAgain || run?.relinkSource == true || run?.relinked == true || run?.running == true {
+        if !incomplete.isEmpty || failure != nil || sendAgain || run?.relinkSource == true || run?.relinked == true {
             VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
                 // 正在更新：当前这一段的计数、速度、还剩多久（重编着色器库一段可能几小时，只看整单百分比分不出卡没卡；11-21）
                 if let run, run.running, run.progress.total != nil {
@@ -518,6 +750,7 @@ struct HeroFitLabel: View {
     let title: String
     var symbol: String?   // nil = 安卓机器人（系统图标里没有）
     var dot = false
+    var dotColor = LauncherPalette.warning
     var body: some View {
         ViewThatFits(in: .horizontal) {
             Label { Text(title) } icon: { icon }.lineLimit(1).fixedSize()
@@ -529,7 +762,7 @@ struct HeroFitLabel: View {
         Group {
             if let symbol { Image(systemName: symbol) } else { AndroidGlyph() }
         }
-        .modifier(StatusDot(on: dot))
+        .modifier(StatusDot(on: dot, color: dotColor))
     }
 }
 
@@ -547,7 +780,7 @@ struct StatusDot: ViewModifier {
     }
 }
 
-/// 状态行后面的短提示：不更新手机上就打不开的用黄色三角，只是有改进的用次要色 ⓘ；完整原因停上去才看
+/// 狀態行後面的單行更新提示：依平台列出狀態（例：Mac 有更新 · iPhone 有更新 / Mac 更新中 42% · iPhone 排隊中 / Mac 更新失敗 · iPhone 有更新）
 struct HeroUpdateHint: View {
     @ObservedObject var model: S2ArmLauncherModel
     @EnvironmentObject var loc: Localizer
@@ -561,19 +794,28 @@ struct HeroUpdateHint: View {
     }
     private static let breaking = "update.hint.reason.hostAbi"
 
-    var body: some View {
-        let rebuild = model.rebuildInsteadOfUpdate(game)
-        if case .update = model.updateButton(game), model.gameUpdate(game)?.running != true {
-            let must = rebuild ? model.repackNoteKey(game).hasSuffix("hostAbi") : model.updateReasons(game).contains("hostAbi")
-            HStack(spacing: LauncherTheme.Space.medium) {
-                Rectangle().fill(LauncherTheme.Colors.border).frame(width: 1, height: LauncherTheme.Space.medium).accessibilityHidden(true)
-                Label(loc.t("home.hint." + (rebuild ? "rebuild" : "update") + (must ? ".must" : "")), systemImage: must ? "exclamationmark.triangle" : "info.circle")
-                    .font(LauncherTheme.TypeStyle.detail).labelStyle(LauncherLabelStyle(iconSize: LauncherTheme.IconSize.small, spacing: 6))
-                    .foregroundStyle(must ? LauncherPalette.warning : LauncherTheme.Colors.secondary)
-                    .launcherTooltip(Self.reasons(model, game) { BackendText.launcherText($0, language: loc.lang.sharedCode) }, placement: .above, note: true)
+    @MainActor static func inlineText(_ model: S2ArmLauncherModel, _ game: GameSummary, _ platforms: [String], _ loc: Localizer) -> String {
+        platforms.map { p in
+            let name = S2ArmLauncherModel.platformDisplayName(p)
+            if let run = model.platformUpdateRun(game, platform: p) {
+                if run.isRunning {
+                    let pct = (run.progress.overall ?? run.progress.fraction).map { " \(Int(($0 * 100).rounded(.down)))%" } ?? ""
+                    return "\(name) \(loc.t("update.menu.running"))\(pct)"
+                }
+                if run.isQueued {
+                    return "\(name) \(loc.t("update.menu.queuedShort"))"
+                }
+                if run.failureMessage != nil {
+                    return "\(name) \(loc.t("update.menu.failed"))"
+                }
             }
-            .fixedSize().accessibilityElement(children: .combine).accessibilityIdentifier("hero.updateHint")
-        }
+            return "\(name) \(loc.t("update.menu.available"))"
+        }.joined(separator: " · ")
+    }
+
+    var body: some View {
+        // 更新狀態已直接取代狀態列的綠字，這裡不再重複顯示第二份提示
+        EmptyView()
     }
 }
 

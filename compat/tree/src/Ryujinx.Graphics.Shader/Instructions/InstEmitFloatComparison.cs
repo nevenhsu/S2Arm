@@ -537,9 +537,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 return v;
             }
 
-            Operand denormal = context.FPCompareLess(context.FPAbsolute(v), ConstF(1.17549435e-38f));
-
-            return context.ConditionalSelect(denormal, ConstF(0), v);
+            return InstEmitAluHelper.FlushDenormal(context, v);
         }
 
         private static Operand GetFPComparison(EmitterContext context, FComp cond, Operand srcA, Operand srcB, Instruction fpType = Instruction.FP32)

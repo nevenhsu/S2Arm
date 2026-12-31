@@ -18,6 +18,8 @@
 #include "joycon_imu.h"
 #include "motion_power.h"
 #import "input_guide.h"
+#import "drawable_fit.h"
+#import <IOKit/graphics/IOGraphicsTypes.h>   // kDisplayModeNativeFlag
 // 金手指（11-12）：Mac 宿主也起服务层金手指线程（services/S2A.Services/Cheats.cs）；目录由起局方 S2A_CHEATS_DIR 给（这款游戏文件夹的 cheats/，
 //   启动器「游戏设置 → 金手指」写开关），与 iOS ios/vpad_cheats.m 同一份代码、同一个登记点（runtime/src/loader.c s2a_cheats_host_enable）
 //   运行时按名字取（同 runtime/src/lifecycle.c 取 s2a_sesmark_clear_home）：输入工作台 launchers/macos/Tests/input_test.m 把本文件编进去但不链原生核，取不到就不登记
@@ -2190,12 +2192,36 @@ static void out_cfg(void) {
     if (!g_out_w && g_out_k != 1.0) fprintf(stderr, "[s2a] 出图层可画尺寸按 %.2f 倍（S2A_OUT_SCALE），交系统合成器放大\n", g_out_k);
     else if (k && g_out_k == 1.0 && kk != 1.0) fprintf(stderr, "[s2a] S2A_OUT_SCALE 要 0.5–1.0（读到 %s），按 1\n", k);
 }
+// 屏幕面板的真实像素（drawable_fit.h）。当前模式的像素数是桌面的后备尺寸，不是面板的；只有标了「原生」的模式才是面板。读不到回 0×0。
+//   枚举全部显示模式不便宜，只在布局（窗口尺寸变、进出全屏、换屏 / 屏参数变）且全屏时查
+static CGSize screen_native_pixels(NSScreen *screen) {
+    CGDirectDisplayID display = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+    CFArrayRef modes = display ? CGDisplayCopyAllDisplayModes(display, (__bridge CFDictionaryRef)@{(__bridge NSString *)kCGDisplayShowDuplicateLowResolutionModes: @YES}) : NULL;
+    if (!modes) return CGSizeZero;
+    CGSize size = CGSizeZero;
+    for (CFIndex i = 0; i < CFArrayGetCount(modes); i++) {
+        CGDisplayModeRef mode = (CGDisplayModeRef)CFArrayGetValueAtIndex(modes, i);
+        if (!(CGDisplayModeGetIOFlags(mode) & kDisplayModeNativeFlag)) continue;
+        CGSize px = CGSizeMake(CGDisplayModeGetPixelWidth(mode), CGDisplayModeGetPixelHeight(mode));
+        if (px.width * px.height > size.width * size.height) size = px;
+    }
+    CFRelease(modes);
+    if ((screen.frame.size.width < screen.frame.size.height) != (size.width < size.height)) size = CGSizeMake(size.height, size.width);   // 屏幕转了 90°：模式仍按横的报
+    return size;
+}
 - (void)layout {
     [super layout];
     CAMetalLayer *metal = (CAMetalLayer *)self.layer;
     metal.contentsScale = self.window.backingScaleFactor ?: 1;
     CGSize size = CGSizeMake(self.bounds.size.width * metal.contentsScale, self.bounds.size.height * metal.contentsScale);
     out_cfg();
+    int full = self.window && (self.window.styleMask & NSWindowStyleMaskFullScreen), hidpi = metal.contentsScale > 1;
+    if (!g_out_w && full && hidpi) {
+        CGSize native = screen_native_pixels(self.window.screen); double fit = s2a_drawable_scale(full, hidpi, size.width, size.height, native.width, native.height);
+        if (fit < 1) { static CGSize said; CGSize px = CGSizeMake(round(size.width * fit), round(size.height * fit));
+            if (!CGSizeEqualToSize(said, px)) { said = px; LOG("全屏出图层：后备 %.0fx%.0f 比屏幕面板 %.0fx%.0f 还大，可画尺寸取 %.0fx%.0f", size.width, size.height, native.width, native.height, px.width, px.height); }
+            size = px; }
+    }
     if (g_out_w) { size = CGSizeMake(g_out_w, g_out_h); metal.contentsGravity = kCAGravityResizeAspect; }
     else if (g_out_k != 1.0) size = CGSizeMake(floor(size.width * g_out_k), floor(size.height * g_out_k));
     if (size.width >= 1 && size.height >= 1) metal.drawableSize = size;   // 直连模式没有 NxGal 跟窗口尺寸，层的可画尺寸在这里跟上
@@ -2736,7 +2762,8 @@ static void snap_mac_restart(int result, const char *detail, void *ctx) {
     return YES;
 }
 - (void)windowWillEnterFullScreen:(NSNotification *)note { (void)note; self.windowedFrame = self.window.frame; }
-- (void)windowDidExitFullScreen:(NSNotification *)note { (void)note; esc_hold_cancel(); if (!NSIsEmptyRect(self.windowedFrame)) [self.window setFrame:self.windowedFrame display:YES]; }
+- (void)windowDidEnterFullScreen:(NSNotification *)note { (void)note; self.window.contentView.needsLayout = YES; }   // 视图大小没变时系统不重排，出图层的面板上限（-layout）要重算
+- (void)windowDidExitFullScreen:(NSNotification *)note { self.window.contentView.needsLayout = YES; (void)note; esc_hold_cancel(); if (!NSIsEmptyRect(self.windowedFrame)) [self.window setFrame:self.windowedFrame display:YES]; }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender { (void)sender; [self shutdown]; return NSTerminateCancel; }
 - (void)windowDidBecomeKey:(NSNotification *)note { (void)note; display_focus_publish(game_window_focused(self.window)); if (mouse_release_pending) set_mouse_capture(NO); focused = YES; input_mute_refresh(); s2a_pad_set_active(1); reset_input(); }
 // 失去 key：本机键鼠照旧停喂、复位；报给游戏的焦点看 key window 落到哪（AppKit 发这条通知时 NSApp.keyWindow 已是新窗口，sheet 也一样）
@@ -2920,8 +2947,8 @@ void s2a_front_run(void (*guest_main)(void)) {
         hdr_tick(window);   // PR4 首探：重探发布 + 开机预挂 + 层配置应用——赶在游戏首查询前（评审稿 §4 PR4 ③，Bananza 首查询即定窗口）
         NSTimer *hdr_timer = [NSTimer timerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *t) { (void)t; hdr_tick(window); }];
         [[NSRunLoop mainRunLoop] addTimer:hdr_timer forMode:NSRunLoopCommonModes];   // 拖窗 / 开菜单不停（评审稿 §4 PR4 ②）
-        [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { (void)n; hdr_tick(window); }];   // HDR 开关 / 分辨率 / 接断屏；headroom 变化无专用通知——250ms tick 兜底轮询（§4 PR4 ②）
-        [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeScreenNotification object:window queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { screen_fps_note(n.object); hdr_tick(n.object); }];
+        [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { (void)n; view.needsLayout = YES; hdr_tick(window); }];   // 出图层按新屏参数重排（-layout）；HDR 开关 / 分辨率 / 接断屏；headroom 变化无专用通知——250ms tick 兜底轮询（§4 PR4 ②）
+        [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeScreenNotification object:window queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { view.needsLayout = YES; screen_fps_note(n.object); hdr_tick(n.object); }];
         S2APromptBanner *banner = [S2APromptBanner new]; [view addSubview:banner]; delegate.banner = banner;
         [NSLayoutConstraint activateConstraints:@[[banner.topAnchor constraintEqualToAnchor:view.topAnchor constant:16], [banner.centerXAnchor constraintEqualToAnchor:view.centerXAnchor]]];
         front_layer_attach(layer);

@@ -3011,5 +3011,19 @@
   "s2arm.env.group.controller": "コントローラ",
   "s2arm.env.padHome.title": "ホームボタン",
   "s2arm.env.padHome.detail": "システムのショートカットをオフにするとゲーム内でホームが使えます",
-  "s2arm.env.padHome.open": "システム設定"
+  "s2arm.env.padHome.open": "システム設定",
+  "s2arm.job.title.updateGame": "ゲームを更新",
+  "update.menu.button": "ゲームを更新",
+  "update.menu.all": "すべて更新",
+  "update.menu.autoQueue": "自動キュー待機中",
+  "update.menu.running": "更新中",
+  "update.menu.queuedShort": "待機中",
+  "update.menu.available": "更新あり",
+  "update.menu.failed": "更新失敗",
+  "update.menu.view": "表示",
+  "update.menu.retry": "再試行",
+  "update.menu.reason.shader": "シェーダー更新",
+  "update.menu.reason.program": "プログラム更新",
+  "update.menu.reason.both": "プログラムとシェーダー更新",
+  "update.menu.playingBlocked": "Mac の更新が完了するとプレイできます"
 }

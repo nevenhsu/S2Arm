@@ -3011,5 +3011,19 @@
   "s2arm.env.group.controller": "Control",
   "s2arm.env.padHome.title": "Botón Home",
   "s2arm.env.padHome.detail": "Desactiva el atajo del sistema para usar Home dentro del juego",
-  "s2arm.env.padHome.open": "Ajustes del Sistema"
+  "s2arm.env.padHome.open": "Ajustes del Sistema",
+  "s2arm.job.title.updateGame": "Actualizando juego",
+  "update.menu.button": "Actualizar juego",
+  "update.menu.all": "Actualizar todo",
+  "update.menu.autoQueue": "En cola automática",
+  "update.menu.running": "Actualizando",
+  "update.menu.queuedShort": "En cola",
+  "update.menu.available": "Actualización",
+  "update.menu.failed": "Error al actualizar",
+  "update.menu.view": "Ver",
+  "update.menu.retry": "Reintentar",
+  "update.menu.reason.shader": "Actualización de shaders",
+  "update.menu.reason.program": "Actualización de programa",
+  "update.menu.reason.both": "Programa y shaders",
+  "update.menu.playingBlocked": "Actualización de Mac en curso, jugable al terminar"
 }

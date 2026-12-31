@@ -86,7 +86,7 @@ struct AppleLoginSheet: View {
             if case .needCode = phase { code = ""; codeError = nil }
         }
         .onDisappear { password = "" }
-        .launcherSheet(.compact, height: isDone ? Self.minHeight : nil, minHeight: Self.minHeight)
+        .launcherSheet(.compact, height: isDone ? Self.minHeight : nil, minHeight: Self.minHeight, outsideDismiss: false)
         .preferredColorScheme(.dark)
         .tint(LauncherPalette.cream)
     }

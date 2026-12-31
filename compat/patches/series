@@ -789,3 +789,4 @@
 20261228-1353-shader-subgroup-stages.patch
 20261228-1855-raw-vector-load-one-branch.patch
 20261230-2348-amiibo-forget-previous-bin.patch
+20261231-1839-nxnative-shader-opts.patch

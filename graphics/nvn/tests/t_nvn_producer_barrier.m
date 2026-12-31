@@ -193,8 +193,20 @@ int main(int argc,char **argv) {
             CHECK(g_bar_full==full0+1 && g_bar_skip==skip0,"indirect NVN barrier forces full consumer barrier");
             skip0=g_bar_skip; full0=g_bar_full;
             g_game_barrier=NVN_BARRIER_ORDER_PRIMITIVES_BIT;
+            uint64_t late0=g_prim_deferred, wait0=g_prim_waits;
             color(target,data);
-            CHECK(g_bar_full==full0+1 && g_bar_skip==skip0,"primitive NVN barrier forces full consumer barrier");
+            if(prim_late()) {
+                CHECK(g_bar_skip==skip0+1 && g_bar_full==full0 && g_prim_deferred==late0+1,"primitive NVN barrier with no memory written opens relaxed");
+                CHECK(g_prim_waits==wait0+1 && !g_prim_enc,"an unproven draw makes the wait before it is encoded");
+            } else CHECK(g_bar_full==full0+1 && g_bar_skip==skip0,"primitive NVN barrier forces full consumer barrier");
+            skip0=g_bar_skip; full0=g_bar_full; g_prim_mem=1;
+            g_game_barrier=NVN_BARRIER_ORDER_PRIMITIVES_BIT;
+            color(target,data);
+            CHECK(g_bar_full==full0+1 && g_bar_skip==skip0 && !g_prim_mem,"primitive NVN barrier after a memory write forces full consumer barrier");
+            skip0=g_bar_skip; full0=g_bar_full;
+            g_game_barrier=NVN_BARRIER_ORDER_PRIMITIVES_BIT | NVN_BARRIER_ORDER_INDIRECT_DATA_BIT;
+            color(target,data);
+            CHECK(g_bar_full==full0+1 && g_bar_skip==skip0,"primitive with indirect NVN barrier forces full consumer barrier");
             skip0=g_bar_skip; full0=g_bar_full;
             g_game_barrier=NVN_BARRIER_INVALIDATE_SHADER_BIT;
             color(target,data);

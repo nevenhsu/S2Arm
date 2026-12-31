@@ -3144,6 +3144,16 @@ static class T
                 for (int k = 0; k < 200; k++) last = X(1, 0.5f, 0);
                 Check("求值复用存储：热身后 200 次求值分配 0 字节、结果仍 0", "0 0", $"{GC.GetAllocatedBytesForCurrentThread() - a0} {last}");
             }
+            {   // EvalClip: the whole position with z, and what keeps the full-coverage proof (host fdp_positions) away
+                env.Ax = 1; env.Cb[0] = 1; env.Cb[2] = 0;
+                bool okc = ps != null && ps.EvalClip(env, out float cx, out float cy, out float cz, out float cw) && cx == 1 && cy == 0 && cz == 0 && cw == 1;
+                Check("EvalClip gives x y z w", true, okc);
+                Check("a shader that writes only its position does not route or clip", false, ps == null || ps.RoutesOrClips);
+                uint[] lw = v.ToArray();   // the same module with the block member declared as ClipDistance beside Position: refused
+                var l2 = new List<uint>(lw); int at = l2.FindIndex(5, q => q == (5u << 16 | 72)); l2.InsertRange(at, new uint[] { 5u << 16 | 72, 5, 1, 11, 3 });
+                var pc = SpirvPosSlice.Extract(MemoryMarshal.AsBytes(l2.ToArray().AsSpan()).ToArray(), out _);
+                Check("clip distances are reported", true, pc != null && pc.RoutesOrClips);
+            }
             env.UboOk = false;
             Check("读不到常量（分支条件未知）→ 判不出", "分支条件未知", ps != null && !ps.Eval(env, out _, out _) ? ps.LastFail : "算出来了");
             env.UboOk = true;

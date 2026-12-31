@@ -338,6 +338,24 @@ static inline nvn_dss_key nvn_dss_key_of(ds_st ds, const uint32_t vm[2], const u
     }
     return k;
 }
+// 这次绘制会不会改模板 / 深度的内容（判「附件没写过 → 遍末不写回」用；0 = 一定不改，拿不准回 1）。模板部分照上游参考实现（MIT）1c623e9c0 stencil_face_may_write。
+//   深度测试关着 = 恒通过且不写深度，深度失败操作跑不到；模板比较「等于」、掩码外不写、只做保留 / 替换时，写进去的就是原来的位
+static inline int nvn_stencil_face_writes(uint32_t wmask, uint32_t rmask, unsigned cmp, unsigned fail, unsigned zfail, unsigned zpass, int dt) {
+    const uint8_t wm = (uint8_t)wmask, rm = (uint8_t)rmask;
+    if (!wm) return 0;
+    if (!dt) zfail = NVN_STENCIL_OP_KEEP;
+    if (cmp == NVN_STENCIL_FUNC_NEVER) return fail != NVN_STENCIL_OP_KEEP;
+    if (cmp == NVN_STENCIL_FUNC_ALWAYS) return zfail != NVN_STENCIL_OP_KEEP || zpass != NVN_STENCIL_OP_KEEP;
+    if (fail != NVN_STENCIL_OP_KEEP) return 1;
+    if (zfail == NVN_STENCIL_OP_KEEP && zpass == NVN_STENCIL_OP_KEEP) return 0;
+    return !(cmp == NVN_STENCIL_FUNC_EQUAL && !(wm & ~rm) && (zfail == NVN_STENCIL_OP_KEEP || zfail == NVN_STENCIL_OP_REPLACE)
+             && (zpass == NVN_STENCIL_OP_KEEP || zpass == NVN_STENCIL_OP_REPLACE));
+}
+static inline int nvn_stencil_writes(ds_st ds, const uint32_t vm[2], const uint32_t wm[2]) {
+    return ds.st && (nvn_stencil_face_writes(wm[0], vm[0], ds.sf_f, ds.fail_f, ds.zfail_f, ds.zpass_f, ds.dt)
+                  || nvn_stencil_face_writes(wm[1], vm[1], ds.sf_b, ds.fail_b, ds.zfail_b, ds.zpass_b, ds.dt));
+}
+static inline int nvn_depth_writes(ds_st ds) { return ds.dt && ds.dw && ds.df != NVN_DEPTH_FUNC_NEVER; }
 // 顶点属性槽：NVN1 最多 16，NVN2（Ampere）最多 32。录制 / 回放 / Vulkan 后端都按 32 收；
 // 16 条以上只有 NVN2 游戏会发（一款 NVN2 游戏实测 n=32）；iOS（nvn_mtl.m）的状态表仍按 16 收并报红，待两端对齐（Metal 本身支持 31 条）。
 #define NVN_VATTR_MAX 32
