@@ -1881,7 +1881,13 @@ static int rc_value(uint64_t a, uint64_t *v) {   // 0 = unknown at encode time
 // resetting (11-05 Tears of the Kingdom, about 33k frames) grew the table to 8 MiB and every report copied it whole until std::bad_alloc; and the ring buffer a slot points into
 // is reused by a later submission once its fence completes, so an unfolded old slot was read after being overwritten.
 typedef struct { void *buf; uint32_t slot; uint64_t fence; } vis_slot;
-typedef struct { int n; uint64_t base, floor; vis_slot s[]; } vis_list;   // floor: g_vis_floor at the report
+// The slots one report adds, chained to those of the reports before it (since the last reset or fold): a report is base + the sum up to its node. A node's slots are read once, when its
+// submission completes, and its running sum is kept, so later reports only add their own. Every report used to copy the whole table (each buffer retained) and the completion read all of
+// it again: a game that reports hundreds of times a frame and never resets paid for (reports in flight) squared. A sum is kept only when every submission in it has completed: a second-queue
+// submission may complete before an earlier main one (xq2_done), and what it reads of that one is not final.
+typedef struct vis_sum { _Atomic int refs; int n, own_ok, cum_ok; uint64_t own, cum, fence; struct vis_sum *prev; vis_slot s[]; } vis_sum;   // under g_vis_lk but refs, n, fence and s
+typedef struct { uint64_t base, floor; vis_sum *upto; } vis_list;   // floor: g_vis_floor at the report
+enum { VIS_REPORT, VIS_SETTLE };   // post_op mode for kind 3: write a report (vis: vis_list) / read this submission's slots at its completion (vis: vis_sum)
 #define VIS_SLOTS 8192
 typedef struct { __strong id<MTLBuffer> buf; uint64_t fence; } vis_buf;
 // One visibility buffer per counting submission in flight. It was one per allocator, taken at every submission's start: with 4, Age of Calamity (about twelve submissions a frame) waited in nvn_be_sub_begin for the previous frame's GPU work; its first battle went from 18.0 to 16.9 ms a frame on the Mac
@@ -1893,7 +1899,34 @@ static vis_buf g_vis_ring[VIS_RING]; static int g_vis_ring_n, g_vis_ring_i = -1;
 static id<MTLBuffer> g_vis; static uint32_t g_vis_n;   // This submission's visibility buffer and number of slots used
 static int vis_in_ring(id<MTLBuffer> b) { for (int i = 0; i < g_vis_ring_n; i++) if (g_vis_ring[i].buf == b) return 1; return 0; }
 static int g_vis_on, g_vis_counting, g_vis_cur = -1; static uint64_t g_vis_cur_pass;
-static vis_slot *g_vs; static int g_nvs, g_vscap;      // Slots since the last reset whose submission has not completed yet
+static vis_slot *g_vs; static int g_nvs, g_vscap;      // Slots taken since the last report (vis_cut moves them to a node at a report and at the submission's end)
+static vis_sum *g_vis_tail;                            // The newest node since the last reset that is not folded yet
+static os_unfair_lock g_vis_lk = OS_UNFAIR_LOCK_INIT;
+static void vis_sum_drop(vis_sum *p) {
+    while (p && atomic_fetch_sub(&p->refs, 1) == 1) {
+        vis_sum *q = p->prev; if (!p->own_ok) for (int k = 0; k < p->n; k++) CFRelease(p->s[k].buf);
+        free(p); p = q;
+    }
+}
+// Samples of v's slots and all before it in the chain. fence: the submission whose completion asks (0: none); its slots, and those of every submission g_done has passed, are final
+static uint64_t vis_sum_value(vis_sum *v, uint64_t fence) {
+    if (!v) return 0;
+    uint64_t t = 0, done = g_done; int final = 1; vis_sum *old = NULL;
+    hl_unfair_lock(&g_vis_lk);
+    for (vis_sum *p = v; p; p = p->prev) {
+        if (p->cum_ok) { t += p->cum; break; }
+        if (!p->own_ok) {
+            uint64_t own = 0; for (int k = 0; k < p->n; k++) own += ((const uint64_t *)((__bridge id<MTLBuffer>)p->s[k].buf).contents)[p->s[k].slot];
+            if (p->fence != fence && p->fence > done) { final = 0; t += own; continue; }
+            p->own = own; p->own_ok = 1; for (int k = 0; k < p->n; k++) CFRelease(p->s[k].buf);
+        }
+        t += p->own;
+    }
+    if (final && !v->cum_ok) { v->cum = t; v->cum_ok = 1; old = v->prev; v->prev = NULL; }
+    os_unfair_lock_unlock(&g_vis_lk);
+    vis_sum_drop(old);
+    return t;
+}
 static uint64_t g_vis_base;                            // Samples of the slots since the last reset already folded (their submission completed)
 // A draw skipped while counting (its pipeline past the stuck-compiler cap, a compiler service failure, DM_NVN_SKIP_SAFE_AT) adds no samples. The count it leaves out is reported as visible:
 //   from the skip to the next reset every report is at least the skipped draw's whole target (pixels x samples), as if it covered the target. A game that waits on the count
@@ -1902,9 +1935,12 @@ static uint64_t g_vis_base;                            // Samples of the slots s
 //   uses waited 32+ times for 14.8 s under occlusion queries (task / mesh) and built 437 of 512 non-skippable first uses on the submit thread for that reason alone
 static uint64_t g_vis_floor;
 static uint64_t g_cnt_report[32], g_cnt_reset[32];       // Report / reset counts per counter type (diagnostics)
-static void vis_clear(void) { for (int i = 0; i < g_nvs; i++) CFRelease(g_vs[i].buf); g_nvs = 0; g_vis_base = 0; g_vis_floor = 0; g_vis_cur = -1; }
+static void vis_clear(void) { for (int i = 0; i < g_nvs; i++) CFRelease(g_vs[i].buf); g_nvs = 0; vis_sum_drop(g_vis_tail); g_vis_tail = NULL; g_vis_base = 0; g_vis_floor = 0; g_vis_cur = -1; }
 static void vis_skip_floor(void);   // a draw is skipped: see g_vis_floor (defined after g_pass)
 static uint64_t vis_report_value(uint64_t sum, const vis_list *l) { return sum > l->floor ? sum : l->floor; }
+static uint64_t vis_list_take(vis_list *l, uint64_t fence) {   // the report's value, at the completion of submission fence; frees l
+    uint64_t v = vis_report_value(l->base + vis_sum_value(l->upto, fence), l); vis_sum_drop(l->upto); free(l); return v;
+}
 // Samples-passed counting starts (or restarts from 0): at a ResetCounter, and at the first ReportCounter when the game never reset the counter.
 // On the console the counter accumulates from boot whether or not it was reset, and a game may only ever report it and use the difference between two
 //   reports (RAGE engine titles: 01007820196A6000 #2486). Counting only after a reset left every report 0 there (2.99 million reports, all 0, in a Mac run):
@@ -1936,11 +1972,17 @@ static void vis_fold(void) {
         else g_vs[j++] = g_vs[i];
     }
     g_nvs = j;
+    if (g_vis_tail && g_vis_tail->fence <= done) { g_vis_base += vis_sum_value(g_vis_tail, 0); vis_sum_drop(g_vis_tail); g_vis_tail = NULL; }   // every earlier node's fence is no later
+}
+static void vis_cut(void) {   // the slots taken since the last cut become a node at the chain's end (their buffer references move to it)
+    if (!g_nvs) return;
+    vis_sum *p = malloc(sizeof *p + (size_t)g_nvs * sizeof(vis_slot)); *p = (vis_sum){.refs = 1, .n = g_nvs, .fence = g_vs[g_nvs - 1].fence, .prev = g_vis_tail};
+    memcpy(p->s, g_vs, (size_t)g_nvs * sizeof(vis_slot)); g_nvs = 0; g_vis_tail = p;
 }
 static vis_list *vis_snapshot(void) {
-    vis_fold();
-    vis_list *l = malloc(sizeof *l + g_nvs * sizeof(vis_slot)); l->n = g_nvs; l->base = g_vis_base; l->floor = g_vis_floor;
-    for (int i = 0; i < g_nvs; i++) { l->s[i] = g_vs[i]; CFRetain(g_vs[i].buf); }
+    vis_fold(); vis_cut();
+    vis_list *l = malloc(sizeof *l); *l = (vis_list){g_vis_base, g_vis_floor, g_vis_tail};
+    if (g_vis_tail) atomic_fetch_add(&g_vis_tail->refs, 1);
     return l;
 }
 // Target ranges of buffer writes (copies / inline uniform updates) already encoded in this submission but not yet executed on the GPU: reading these addresses on the CPU side at encode time yields old values (uv_proof avoids them when reading uniforms)
@@ -3266,8 +3308,8 @@ void mtl_sub_fill(uint64_t dst, uint64_t n, uint32_t value) {
 static void post(post_op o) {
     // 计数器 / 时间戳报告写回的地址换不成 CPU 地址（游戏给的 GPU 地址不在任何池里，hle_nvn.c nvn_ga2ca 原样交过来）：宿主上没映射，完成回调写它必崩
     //   （D-BSX8：0.6.3 iPad 一款每局开局 2 秒崩在这里写 0xc01d4afff0）。写不了就不写：这个地址游戏自己也读不到，报红计数
-    if ((o.kind == 2 || o.kind == 3) && nvn_ga_unmapped(o.addr)) {
-        if (o.kind == 3 && o.vis) { vis_list *l = o.vis; for (int k = 0; k < l->n; k++) CFRelease(l->s[k].buf); free(l); }
+    if ((o.kind == 2 || (o.kind == 3 && o.mode == VIS_REPORT)) && nvn_ga_unmapped(o.addr)) {
+        if (o.kind == 3 && o.vis) { vis_list *l = o.vis; vis_sum_drop(l->upto); free(l); }
         static _Atomic uint64_t n; uint64_t k = atomic_fetch_add(&n, 1) + 1;
         if (k <= 4 || !(k & (k - 1))) MLOG("【红】 counter report to GPU address %#llx that maps to no pool (type %u): not written (the address has no host mapping), %llu so far", (unsigned long long)o.addr, o.type, (unsigned long long)k);
         return; }
@@ -3798,6 +3840,8 @@ uint64_t nvn_be_sub_commit(void) {
     gw_commit(fence);
     if (g_vis_ring_i >= 0) g_vis_ring[g_vis_ring_i].fence = fence;
     // CPU-visible effects after completion: copy the op table into the callback
+    vis_cut();   // slots after the last report too: they are read when this submission completes, before its visibility buffer can be taken again (vis_take)
+    if (g_vis_tail && g_vis_tail->fence == fence) { atomic_fetch_add(&g_vis_tail->refs, 1); post((post_op){3, NULL, VIS_SETTLE, 0, 0, 0, g_vis_tail}); }
     int n = g_npost; post_op *ops = n ? malloc(n * sizeof *ops) : NULL;
     if (n) memcpy(ops, g_post, n * sizeof *ops);
     NSArray<dispatch_block_t> *commit_blocks = [g_commit_blocks copy];
@@ -3821,9 +3865,8 @@ uint64_t nvn_be_sub_commit(void) {
         for (int i = 0; i < n; i++) {
             if (ops[i].kind == 1) { if (ops[i].mode == 1) *ops[i].val += ops[i].v; else *ops[i].val = ops[i].v; evs_landed(ops[i].val); }
             else if (ops[i].kind == 3) {   // Samples passed: the sum of all slots since the reset (the folded part + the slots not yet completed at the report)
-                vis_list *l = ops[i].vis; uint64_t sum = l->base;
-                for (int k = 0; k < l->n; k++) { sum += ((const uint64_t *)((__bridge id<MTLBuffer>)l->s[k].buf).contents)[l->s[k].slot]; CFRelease(l->s[k].buf); }
-                sum = vis_report_value(sum, l); free(l); uint64_t rec[2] = {sum, gpu_ticks()}; memcpy((void *)ops[i].addr, rec, sizeof rec);
+                if (ops[i].mode == VIS_SETTLE) { vis_sum_value(ops[i].vis, fence); vis_sum_drop(ops[i].vis); continue; }
+                uint64_t rec[2] = {vis_list_take(ops[i].vis, fence), gpu_ticks()}; memcpy((void *)ops[i].addr, rec, sizeof rec);
             }
             else { uint64_t t = rep_ticks(&ops[i], sc, seg_last, c0, c1, off), rec[2] = {(ops[i].type == 0 || ops[i].type == 0x10) && !DM_GAME_RENDER_COND ? t : 0, t}; memcpy((void *)ops[i].addr, rec, sizeof rec); }   // render_cond: a timestamp report's counter field is 0, as on the GPU (see rc_value)
         }
@@ -26588,7 +26631,7 @@ void nvn_be_exec(const uint8_t *p) {
                 PD("Q report type=%llu cmd=%p dst=%#llx", (unsigned long long)t, p, (unsigned long long)ad);
                 if (DM_GAME_RENDER_COND) rc_note(ad, t == 0 || t == 0x10 ? 1 : 2);
                 if (t == NVN_COUNTER_TYPE_SAMPLES_PASSED) { if (!g_vis_counting) vis_count_begin();   // never reset: counting starts here (vis_count_begin)
-                    post((post_op){3, NULL, 0, 0, ad, (uint32_t)t, vis_snapshot()}); g_vis_cur = -1; }
+                    post((post_op){3, NULL, VIS_REPORT, 0, ad, (uint32_t)t, vis_snapshot()}); g_vis_cur = -1; }
                 else mtl_sub_counter(ad, (uint32_t)t);
                 break; }
             case OP_RENDER_COND: { const p_render_cond *rc = a;   // recorded only with the profile key render_cond (hle_nvn.c)

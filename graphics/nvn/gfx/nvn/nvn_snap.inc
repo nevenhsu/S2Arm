@@ -178,8 +178,8 @@ static int snap_mtl_save(FILE *f) {
     uint64_t ab[2] = {(uint64_t)(uintptr_t)&g_bind_cache, (uint64_t)(uintptr_t)&R};
     ok &= ms_w(f, &mg, 4) && ms_w(f, ab, sizeof ab) && ms_w(f, &S, sizeof S) && ms_w(f, &R, sizeof R) && ms_w(f, &g_bind_cache, sizeof g_bind_cache) && ms_w(f, &g_push_seq, 8);
     hl_mutex_lock(&g_mu); vis_fold(); pthread_mutex_unlock(&g_mu);
-    int vv[3] = {g_vis_on, g_vis_counting, g_nvs}; ok &= ms_w(f, vv, sizeof vv) && ms_w(f, &g_vis_base, 8);
-    if (g_nvs) MLOG("【黄】 即时存档：遮挡计数还有 %d 格没折进累计（提交没完成）", g_nvs);
+    int vv[3] = {g_vis_on, g_vis_counting, g_nvs + (g_vis_tail != NULL)}; ok &= ms_w(f, vv, sizeof vv) && ms_w(f, &g_vis_base, 8);
+    if (vv[2]) MLOG("【黄】 即时存档：遮挡计数还有 %d 段没折进累计（提交没完成）", vv[2]);
     hl_mutex_lock(&g_gpw_mu);
     uint32_t n = g_gpw.n; ok &= ms_w(f, &g_gpw_gen, 8) && ms_w(f, &n, 4);
     for (uint32_t i = 0; i < g_gpw.cap; i++) if (nvn_hm_val_at(&g_gpw, i)) ok &= ms_w(f, nvn_hm_key_at_c(&g_gpw, i), 8) && ms_w(f, nvn_hm_val_at(&g_gpw, i), sizeof(gpw_blk));
@@ -215,7 +215,7 @@ static int snap_mtl_restore(FILE *f) {
     #undef MS_PROG
     memset(g_args_dirty, 1, sizeof g_args_dirty);
     int vv[3]; ok = ms_r(f, vv, sizeof vv) && ms_r(f, &g_vis_base, 8); if (!ok) return -1;
-    g_vis_on = vv[0]; g_vis_counting = vv[1]; g_nvs = 0; g_vis_cur = -1;
+    g_vis_on = vv[0]; g_vis_counting = vv[1]; g_nvs = 0; vis_sum_drop(g_vis_tail); g_vis_tail = NULL; g_vis_cur = -1;
     uint32_t n, nb = 0, nd = 0, no = 0, np = 0;
     hl_mutex_lock(&g_gpw_mu);
     ok = ms_r(f, &g_gpw_gen, 8) && ms_r(f, &n, 4);
