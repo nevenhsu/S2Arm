@@ -10,7 +10,7 @@ typedef struct {
     const void *vs, *fs; uint32_t cfmt[8], dfmt, sfmt, samples, blend_en, chmask; uint8_t a2c, fc, at, msoff; blend_st blend[8];
     // at / msoff (gap families 34 / 37, 11-01): the fragment main0 / main0_u specialized with S2A_AT = the NVN alpha function (1 NEVER … 7 GEQUAL; 0 = no alpha test) and S2A_MSOFF
     //   (multisampling off on a multisampled target). They take the last two padding bytes after fc: size and layout unchanged, a key with both 0 is byte for byte the key recorded before
-    // fc: the fragment function is the shader's sampler-emulation variant specialized with these SE_* bits (nvn_red.h; nvn_mtl.m se_fn), 0 = the library's main0. It takes a byte of what
+    // fc: sampler-emulation bits and the opt-in pool-mark specialization bit (nvn_red.h); 0 = the library's main0. It takes a byte of what
     //   was a 32-bit a2c holding 0 / 1: the layout and size are unchanged, so an fc 0 key is byte for byte the key recorded before (pso_user.tsv / pso_manifest.tsv R lines, the pipeline
     //   archive, pso_seed.py's length check)
     va_st attr[16]; vs_st stream[16];

@@ -905,13 +905,19 @@ namespace S2A.Dsh
         // ---------- 追不到槽的句柄读整个池（上游参考实现（MIT）dmsh_build.py pool_arrays / POOL_MARK，b1d7c707 / cf3ec563 / 6121fd75）----------
         internal const int POOL_MIN = 33;    // 至少这么长的数组是池：翻译器（Program.cs）把回退数组按池长出（纹理 2^20、采样器 2^12），贴图缓冲 / 图像与统一缓冲句柄数组仍是 32 项
         internal const int POOL_HEAD = 16;   // = nvn_refl.h DMSH_POOL_HEAD：池表头 = 上界 n（uint）、4 字节空、已读位图的 GPU 地址（ulong）；元素 0 从这里起，每项 8 字节资源号
-        internal const string POOL_MARK = "template<typename P> static inline __attribute__((always_inline)) uint dm_pool_mark(constant P* p, uint i)\n{\n"
-            + "    device uint* w = reinterpret_cast<device uint*>(p->seen) + (i >> 5);\n    uint b = 1u << (i & 31u);\n"
-            + "    if (!(*w & b)) atomic_fetch_or_explicit(reinterpret_cast<device atomic_uint*>(w), b, memory_order_relaxed);\n    return i;\n}\n\n"
+        internal const int POOL_MARK_FC = 218;   // 稳态关闭贴图池读取标记的函数常量号（nvn_red.h POOL_MARK_FC）：特化为真时编掉位图读与原子写，恢复 TBDR 遮挡剔除与早测
+        internal const string POOL_MARK = "constant bool dm_pool_mark_off [[function_constant(218)]];\n"
+            + "template<typename P> static inline __attribute__((always_inline)) uint dm_pool_mark(constant P* p, uint i)\n{\n"
+            + "    if (!is_function_constant_defined(dm_pool_mark_off) || !dm_pool_mark_off) {\n"
+            + "        device uint* w = reinterpret_cast<device uint*>(p->seen) + (i >> 5);\n        uint b = 1u << (i & 31u);\n"
+            + "        if (!(*w & b)) atomic_fetch_or_explicit(reinterpret_cast<device atomic_uint*>(w), b, memory_order_relaxed);\n"
+            + "    }\n    return i;\n}\n\n"
             // 按原尺寸读（.read / 取尺寸 / 写，或看不出是采样的用法）：已读位之外，再在同一缓冲 POOL_EXACT_OFF 之后的「要原尺寸」位图里置位——宿主回收时不给它换尾段替身（nvn_mtl.m pool_exact）
             + "template<typename P> static inline __attribute__((always_inline)) uint dm_pool_mark_x(constant P* p, uint i)\n{\n"
             + "    device uint* w = reinterpret_cast<device uint*>(p->seen + " + POOL_EXACT_OFF + "ul) + (i >> 5);\n    uint b = 1u << (i & 31u);\n"
-            + "    if (!(*w & b)) atomic_fetch_or_explicit(reinterpret_cast<device atomic_uint*>(w), b, memory_order_relaxed);\n    return dm_pool_mark(p, i);\n}\n\n";
+            + "    if (!(*w & b)) atomic_fetch_or_explicit(reinterpret_cast<device atomic_uint*>(w), b, memory_order_relaxed);\n"
+            + "    w = reinterpret_cast<device uint*>(p->seen) + (i >> 5);\n"
+            + "    if (!(*w & b)) atomic_fetch_or_explicit(reinterpret_cast<device atomic_uint*>(w), b, memory_order_relaxed);\n    return i;\n}\n\n";
         internal const string POOL_EXACT_OFF = "2228224";   // = nvn_refl.h DMSH_POOL_EXACT_OFF：已读位图整块（(1 + 16 张表) × 2^20 / 32 字 × 4 字节）之后
         // 采样读（.sample / .sample_compare / .gather / .gather_compare，可套一层 spvDepthCast）：换成尾段替身只是糊，只置已读位；其余用法都按要原尺寸置位
         static readonly Regex s_poolSampled = new(@"^\)?\.(?:sample|sample_compare|gather|gather_compare)\(", RegexOptions.CultureInvariant);
