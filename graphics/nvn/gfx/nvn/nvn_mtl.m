@@ -18266,7 +18266,7 @@ static int pool_mark_skip_on(void) {
     static int on;
     dispatch_once(&once, ^{
         const char *e = getenv("DM_NVN_POOL_MARK_SKIP");
-        on = e && !strcmp(e, "1");
+        on = !(e && !strcmp(e, "0"));
     });
     uint64_t av;
     return on && !mem_avail(&av);

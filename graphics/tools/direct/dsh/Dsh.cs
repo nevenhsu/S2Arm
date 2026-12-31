@@ -172,8 +172,8 @@ namespace S2A.Dsh
             public bool VulkanSpv;
             bool FAddNative => !VulkanSpv && Xc is { FAddBits: true };
             // 半精度对（HADD2 / HMUL2 / HFMA2 / HMNMX2）用原生 half2 算（翻译器 QueryHostSupportsFloat16）：只给 MSL 路线。缺省关：Metal 编译与 GPU 读回还没验，
-            //   IntOutputs 等按 float / int 类型认局部量的 MSL 改写也还不认 half2。验证时设 S2A_DSH_HALF2=1
-            bool Half2Native => !VulkanSpv && Environment.GetEnvironmentVariable("S2A_DSH_HALF2") == "1";
+            //   S2A_DSH_HALF2=0 可退回 fp32 拆包路径（已于 Mac GPU 实测 HADD2/HMUL2/HFMA2/HMNMX2 与 336 例 ampere_isa 全绿，IntOutputs 已认 half）
+            bool Half2Native => !VulkanSpv && Environment.GetEnvironmentVariable("S2A_DSH_HALF2") != "0";
             // 出库目标档案的子组阶段（Vulkan VkShaderStageFlags 位：vs 0x1 / gs 0x8 / ps 0x10 / cs 0x20；job subgroup_stages）：
             //   缺省全阶段 = 原行为。设备只在部分阶段有子组（实测有一款移动 GPU 只有计算阶段）时，其余阶段的子组操作按单通道翻（dmsh_xlate Accessor 答问，
             //   同直连现编 DirectGpuAccessor 的 profile subgroupStages），不发 OpGroupNonUniform*——驱动编译器遇到会直接 abort
@@ -2690,9 +2690,9 @@ namespace S2A.Dsh
         internal static HashSet<string> IntOutputs(string body, IEnumerable<string> cols)
         {
             var types = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (Match m in All(@"^\s*(u?int\d?|float\d?|bool)\s+(_\d+)\b", body, RegexOptions.Multiline)) types[m.Groups[2].Value] = m.Groups[1].Value;
+            foreach (Match m in All(@"^\s*(u?int\d?|float\d?|half\d?|bool)\s+(_\d+)\b", body, RegexOptions.Multiline)) types[m.Groups[2].Value] = m.Groups[1].Value;
             var defs = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-            foreach (Match m in All(@"^\s*(?:(?:u?int\d?|float\d?|bool)\s+)?(_\d+)\s*=\s*([^;]+);", body, RegexOptions.Multiline))
+            foreach (Match m in All(@"^\s*(?:(?:u?int\d?|float\d?|half\d?|bool)\s+)?(_\d+)\s*=\s*([^;]+);", body, RegexOptions.Multiline))
             {
                 if (!defs.TryGetValue(m.Groups[1].Value, out var l)) defs[m.Groups[1].Value] = l = new List<string>();
                 l.Add(m.Groups[2].Value.Trim());
@@ -2701,7 +2701,7 @@ namespace S2A.Dsh
             {
                 if (Full(@"_\d+", e).Success)
                 {
-                    if (types.TryGetValue(e, out var t) && t.StartsWith("float", StringComparison.Ordinal)) return new() { "float" };
+                    if (types.TryGetValue(e, out var t) && (t.StartsWith("float", StringComparison.Ordinal) || t.StartsWith("half", StringComparison.Ordinal))) return new() { "float" };
                     if (!seen.Add(e)) return new();
                     var r = new HashSet<string>(); if (defs.TryGetValue(e, out var dl)) foreach (var x in dl) r.UnionWith(Kinds(x, seen));
                     return r;
@@ -2719,9 +2719,9 @@ namespace S2A.Dsh
                     // 11-07 卡顿线：位型原样往返 as_type<int>(as_type<float>(Z))（中间可经浮点临时量）= Z 本身，按 Z 判。DebugMode 开时翻译器留着这对往返
                     //   （_329 = as_type<int>(_339)、_339 = as_type<float>(_26[…])），原规则「取浮点的整数位型 = 浮点」判错，关时往返被消成 int(_26[…]) 判对
                     string arg = a.Groups[1].Value.Trim(); var z = new List<string>();
-                    if (Full(@"as_type<float\d?>\((.*)\)", arg) is { Success: true } f0) z.Add(f0.Groups[1].Value.Trim());
-                    else if (Full(@"_\d+", arg).Success && defs.TryGetValue(arg, out var al) && al.Count > 0 && al.All(x => Full(@"as_type<float\d?>\((.*)\)", x).Success))
-                        z.AddRange(al.Select(x => Full(@"as_type<float\d?>\((.*)\)", x).Groups[1].Value.Trim()));
+                    if (Full(@"as_type<(?:float|half)\d?>\((.*)\)", arg) is { Success: true } f0) z.Add(f0.Groups[1].Value.Trim());
+                    else if (Full(@"_\d+", arg).Success && defs.TryGetValue(arg, out var al) && al.Count > 0 && al.All(x => Full(@"as_type<(?:float|half)\d?>\((.*)\)", x).Success))
+                        z.AddRange(al.Select(x => Full(@"as_type<(?:float|half)\d?>\((.*)\)", x).Groups[1].Value.Trim()));
                     if (z.Count > 0) { var r = new HashSet<string>(); foreach (var x in z) r.UnionWith(Kinds(x, seen)); return r; }
                     return Search(@"fp_c\d|\bin\.|^-?[0-9.]", arg).Success ? new() : new() { "float" };
                 }
