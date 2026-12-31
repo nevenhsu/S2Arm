@@ -100,6 +100,7 @@ enum {
     RO_QWAIT,   // XQ2: a[0] shared event, a[1] value, a[2] queue (0 = g_q4, 1 = g_q4b)
     RO_R_MESH, RO_R_MESH_IND, RO_R_MESH_IND_B,   // NVN2 task / mesh draws (nvn_mtl.m enc_r_mesh / enc_r_mesh_indirect): direct; indirect by GPU address (Metal 4) / buffer + offset (Metal 3)
     RO_R_IDX_ONE_ADDR, RO_R_IDX_TWO_ADDRS,
+    RO_R_EXEC_ICB,   // an indirect-count multi-draw the GPU encoded itself (nvn_mtl.m icbx_emit): a[0] the indirect command buffer, a[1] the GPU address of its range
 };
 typedef struct { uint32_t op, nobj; uint64_t a[15]; } rec_t;   // the first nobj slots hold retained objects (0 for nil), released once the call is made
 enum { REC_BLK = 256 };
@@ -197,6 +198,7 @@ static void rec_exec(const rec_t *r) {
         rec_apply_address(a + 8);
         __attribute__((fallthrough));
     case RO_R_DRAW_IDX: [(id<MTL4RenderCommandEncoder>)e drawIndexedPrimitives:a[0] indexCount:a[1] indexType:a[2] indexBuffer:a[3] indexBufferLength:a[4] instanceCount:a[5] baseVertex:(NSInteger)a[6] baseInstance:a[7]]; break;
+    case RO_R_EXEC_ICB: [e executeCommandsInBuffer:rec_id(a[0]) indirectBuffer:a[1]]; break;
     case RO_R_DRAW_IDX_IND: [(id<MTL4RenderCommandEncoder>)e drawIndexedPrimitives:a[0] indexType:a[1] indexBuffer:a[2] indexBufferLength:a[3] indirectBuffer:a[4]]; break;
     case RO_R_STORE_C: [(id<MTL4RenderCommandEncoder>)e setColorStoreAction:a[0] atIndex:a[1]]; break;
     case RO_R_STORE_D: [(id<MTL4RenderCommandEncoder>)e setDepthStoreAction:a[0]]; break;
@@ -448,6 +450,7 @@ static inline id rec_table_real(id t) { return [t isKindOfClass:[DmRecTable clas
     rec_t *r = rec_indexed(); r->a[0] = p; r->a[1] = n; r->a[2] = t; r->a[3] = g; r->a[4] = len; r->a[5] = i; r->a[6] = (uint64_t)bv; r->a[7] = bi; }
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)p indexType:(MTLIndexType)t indexBuffer:(uint64_t)g indexBufferLength:(NSUInteger)len indirectBuffer:(uint64_t)ind {
     rec_t *r = rec_put(RO_R_DRAW_IDX_IND, 0); r->a[0] = p; r->a[1] = t; r->a[2] = g; r->a[3] = len; r->a[4] = ind; }
+- (void)executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)c indirectBuffer:(uint64_t)g { rec_t *r = rec_put(RO_R_EXEC_ICB, 1); r->a[0] = rec_obj(c); r->a[1] = g; }
 - (void)drawMeshThreadgroups:(MTLSize)g threadsPerObjectThreadgroup:(MTLSize)ot threadsPerMeshThreadgroup:(MTLSize)mt { rec_t *r = rec_put(RO_R_MESH, 0); r->a[0] = g.width; r->a[1] = ot.width; r->a[2] = mt.width; }
 - (void)drawMeshThreadgroupsWithIndirectBuffer:(uint64_t)g threadsPerObjectThreadgroup:(MTLSize)ot threadsPerMeshThreadgroup:(MTLSize)mt { rec_t *r = rec_put(RO_R_MESH_IND, 0); r->a[0] = g; r->a[1] = ot.width; r->a[2] = mt.width; }
 - (void)setColorStoreAction:(MTLStoreAction)a atIndex:(NSUInteger)i { rec_t *r = rec_put(RO_R_STORE_C, 0); r->a[0] = a; r->a[1] = i; }

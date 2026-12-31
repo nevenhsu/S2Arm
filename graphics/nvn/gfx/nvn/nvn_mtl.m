@@ -2676,6 +2676,8 @@ static inline void enc_r_draw_indexed_indirect(id<MTL4RenderCommandEncoder> e, M
     NSUInteger o, io; id<MTLBuffer> b, ib; m3_bind_draw(e); if (!m3_buf_at(gpu, &b, &o) || !m3_buf_at(ind, &ib, &io)) return;
     [(id<MTLRenderCommandEncoder>)e drawIndexedPrimitives:p indexType:t indexBuffer:b indexBufferOffset:o indirectBuffer:ib indirectBufferOffset:io];
 }
+// The commands the GPU encoded for one indirect-count multi-draw (icbx_emit; Metal 4 only): range = the GPU address of {first command, count}
+static inline void enc_r_exec_icb(id e, id<MTLIndirectCommandBuffer> c, uint64_t range) { if (g_handle_read_failed) return; udc_encode(); [e executeCommandsInBuffer:c indirectBuffer:range]; }
 // NVN2 task / mesh draws (nvn_geometry.inc mtk_encode): groups object threadgroups (mesh ones without a task shader); Metal 3 takes the indirect arguments as buffer + offset
 static inline void enc_r_mesh(id e, NSUInteger groups, NSUInteger ot, NSUInteger mt) {
     if (g_handle_read_failed) return;
@@ -23160,6 +23162,95 @@ static void mdx_emit_q(mdx_qent *q, int nq, int prepass) {
     else if (g_mdx_runs % 3600 == 0) MLOG("indirect-count multi-draw masking: %llu times, %llu draws (%llu encoded alone, mdx_next), render pass split %llu times; waits for the GPU-written count %llu",
                                           (unsigned long long)g_mdx_runs, (unsigned long long)g_mdx_draws, (unsigned long long)g_mdx_fast, (unsigned long long)g_mdx_splits, (unsigned long long)g_mdi_waits);
 }
+// ---- 间接计数多重绘制的 GPU 编码（间接命令缓冲）：OP_MULTI_DRAW 整段由一次计算派发编成命令，回放只记一条「执行」。----
+//   原路（mdx_run 遮罩）每笔都要记一条间接绘制，上限几千笔、实际几百笔的场景里提交线程、编码线程和 GPU 都在走空绘制。
+//   管线要带 supportIndirectCommandBuffers：另建一份、按精确管线的键单放（不改 pso_key，预热清单 / 种子 / 归档不变），后台编，编好前照旧遮罩。
+//   走不了的一律退回遮罩：Metal 3、四边形 / 扇 / 8 位索引、按绘制各有驱动段的（binst_need）、拉取 / 合并 / 特化管线、延迟回放、放不下的。
+//   DM_NVN_MDI_ICB=0 关（对照用）
+enum { ICBX_MIN = 8, ICBX_CMDS = 16384, ICBX_SLOTS = 4, ICBX_RANGES = 128, ICBX_ENTS = 32, ICBX_PROGS = 64, ICBX_PSOS = 64 };
+typedef struct { uint64_t icb, rec, cnt, range, st, ib, lim, stride; uint32_t loc, max_n, prim, itype, id, pad; } icbx_job;   // as k_icbx_msl's xjob
+_Static_assert(sizeof(icbx_job) == 88, "icbx_job must match k_icbx_msl's xjob");
+typedef struct { __strong id<MTLIndirectCommandBuffer> icb; __strong id<MTLBuffer> args; uint64_t sub; uint32_t cmds, ranges; _Atomic int busy; } icbx_slot;   // args: 128 bytes a range, its job then {start, count} at 112
+typedef struct { const uint8_t *rec; uint64_t ep, sub, range; icbx_slot *s; } icbx_ent;
+static icbx_slot g_icbx_slot[ICBX_SLOTS]; static icbx_slot *g_icbx_cur; static icbx_ent g_icbx_ent[ICBX_ENTS]; static uint32_t g_icbx_nent;
+static const void *g_icbx_prog[ICBX_PROGS];   // programs whose pipeline of this kind is built (compared only, never followed)
+static int g_icbx_try, g_icbx_rej, g_icbx_done, g_icbx_last; static const icbx_ent *g_icbx_now;   // draw_multi ↔ draw: this range is to be executed; it cannot be; it was; the last one was
+static uint64_t g_icbx_runs, g_icbx_max;
+static int icbx_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_NVN_MDI_ICB"); v = !(e && !strcmp(e, "0")); if (!v) MLOG("DM_NVN_MDI_ICB=0: multi-draws are masked draw by draw instead of encoded by the GPU"); } return v && !g_m3; }
+static int icbx_ok(const p_multi_draw *m) {
+    if (!icbx_on() || !m->cnt || m->max < ICBX_MIN || m->max > ICBX_CMDS || m->itype == 0 || m->itype > 2 || m->stride < (m->itype < 0 ? 16 : 20) || (m->stride & 3) || passdump()) return 0;
+    return m->prim == 0 || m->prim == 1 || m->prim == 3 || m->prim == 4 || m->prim == 5;
+}
+static const void **icbx_prog(const void *pr) { return &g_icbx_prog[((uintptr_t)pr >> 4) * 0x9E3779B97F4A7C15ull >> 58]; }
+S2A_HELPER(h_icbx, "icbx", k_icbx_msl);
+static icbx_slot *icbx_take(uint32_t n) {   // room for n commands in this submission's command buffer; NULL: masked instead
+    if (g_icbx_cur && g_icbx_cur->sub == g_sub_serial) return g_icbx_cur->cmds + n <= ICBX_CMDS && g_icbx_cur->ranges < ICBX_RANGES ? g_icbx_cur : NULL;
+    if (!g_commit_blocks) return NULL;
+    icbx_slot *s = NULL;
+    for (int i = 0; i < ICBX_SLOTS && !s; i++) if (!atomic_load_explicit(&g_icbx_slot[i].busy, memory_order_acquire)) s = &g_icbx_slot[i];
+    if (!s) return NULL;   // every one still read by the GPU
+    if (!s->icb) {
+        MTLIndirectCommandBufferDescriptor *d = [MTLIndirectCommandBufferDescriptor new];
+        d.commandTypes = MTLIndirectCommandTypeDraw | MTLIndirectCommandTypeDrawIndexed; d.inheritPipelineState = YES; d.inheritBuffers = YES; d.maxVertexBufferBindCount = 0; d.maxFragmentBufferBindCount = 0;
+        id<MTLIndirectCommandBuffer> c = [g_dev newIndirectCommandBufferWithDescriptor:d maxCommandCount:ICBX_CMDS options:MTLResourceStorageModePrivate];
+        id<MTLBuffer> b = c ? [g_dev newBufferWithLength:ICBX_RANGES * 128 options:MTLResourceStorageModeShared] : nil;
+        if (!b) { static int once; if (!once++) MLOG("【黄】 multi-draw command buffer: cannot allocate %d commands (those draws are masked one by one)", ICBX_CMDS); return NULL; }
+        s->icb = c; s->args = b; res_add(c); res_add(b);
+    }
+    s->sub = g_sub_serial; s->cmds = s->ranges = 0; atomic_store_explicit(&s->busy, 1, memory_order_relaxed);
+    [g_commit_blocks addObject:^{ atomic_store_explicit(&s->busy, 0, memory_order_release); }];   // this submission has completed
+    return g_icbx_cur = s;
+}
+static const icbx_ent *icbx_find(const uint8_t *rec) {
+    for (int i = 0; i < ICBX_ENTS; i++) { const icbx_ent *e = &g_icbx_ent[i]; if (e->rec == rec && e->ep == g_mdx_epoch && e->sub == g_sub_serial && e->range) return e; }
+    return NULL;
+}
+static const icbx_ent *icbx_emit(const p_multi_draw *m, const uint8_t *rec, int prepass) {
+    static id<MTLComputePipelineState> ps; static id at; static int failed;
+    if (failed || !rec) return NULL;
+    if (!at) { NSError *e = nil; id<MTLLibrary> lib = s2a_helper_lib(&h_icbx, g_dev, &e); id<MTLFunction> f = [lib newFunctionWithName:@"icbx_encode"];
+        ps = f ? [g_dev newComputePipelineStateWithFunction:f error:&e] : nil; at = ps ? rec_table(tab_new(1, 0, 0, &e)) : nil;
+        if (!at) { failed = 1; MLOG("【黄】 multi-draw command buffer: cannot create the compute pipeline %s (those draws are masked one by one)", e.localizedDescription.UTF8String); return NULL; } }
+    uint32_t n = (uint32_t)m->max; uint64_t span = (uint64_t)(n - 1) * (uint64_t)m->stride + (m->itype < 0 ? 16 : 20);
+    void *mb; uint64_t mo, rg, cg, ig = 0, lim = 0;
+    if (!mtl_gpu_addr(m->ind, span, &mb, &mo, &rg) || !mtl_gpu_addr(m->cnt, 4, &mb, &mo, &cg)) return NULL;
+    if (m->itype > 0) { if (!gpu_addr_want(m->ibuf, 1, 0, &mb, &mo, &ig, &(uint64_t){0})) return NULL; lim = (((__bridge id<MTLBuffer>)mb).length - mo) >> m->itype; }
+    icbx_slot *s = icbx_take(n); if (!s) return NULL;
+    if (g_enc) { g_mdx_splits++; PD("M %llu multi-draw command buffer: render pass split here", g_stat_pass); rp_end(); }
+    if (prepass && g_nubd) ubd_land_compute();
+    if (g_blit) { enc_b_end(g_blit); g_blit = nil; }
+    size_t o = (size_t)s->ranges++ * 128; uint64_t range = s->args.gpuAddress + o + 112;
+    uint32_t id_ = g_icl_id++; g_icl_info[id_ % ICL_INFO] = (icl_info){m->ind, m->itype > 0 ? m->ibuf : 0, atomic_load(&g_cur_frame), g_stat_pass + 1};
+    *(icbx_job *)((uint8_t *)s->args.contents + o) = (icbx_job){s->icb.gpuResourceID._impl, rg, cg, range, icl_on() ? icl_st_gpu() : 0, ig, lim, (uint64_t)m->stride, s->cmds, n, (uint32_t)m->prim, m->itype > 0 ? (uint32_t)m->itype : 0, id_, 0};
+    s->cmds += n;
+    id ce = enc_c_begin(NULL); enc_c_table(ce, at); tab_buf(at, s->args, o, 0); [ce setComputePipelineState:ps];
+    enc_c_dispatch(ce, MTLSizeMake((n + 63) / 64, 1, 1), MTLSizeMake(64, 1, 1));
+    enc_c_end(ce);
+    args_dirty_all();
+    g_icbx_max += n;
+    if (!g_icbx_runs++) MLOG("multi-draw command buffer: first time, up to %u draws encoded by the GPU and executed as one", n);
+    else if (g_icbx_runs % 3600 == 0) MLOG("multi-draw command buffer: %llu ranges, up to %llu draws", (unsigned long long)g_icbx_runs, (unsigned long long)g_icbx_max);
+    icbx_ent *e = &g_icbx_ent[g_icbx_nent++ % ICBX_ENTS]; *e = (icbx_ent){rec, g_mdx_epoch, g_sub_serial, range, s};
+    return e;
+}
+// 带 supportIndirectCommandBuffers 的那份管线：第一次要时踢后台编（nil），编好后给出；建不出记下、不再试
+static nvn_hmap g_icbx_pso = {.klen = sizeof(pso_key)}; static os_unfair_lock g_icbx_lock = OS_UNFAIR_LOCK_INIT; static int g_icbx_npso;
+static id<MTLRenderPipelineState> icbx_pso(NvShader *vs, NvShader *fs) {
+    if (!vs || !fs) return nil;
+    pso_key k; pso_key_fill(&k, vs, fs, g_pass.cfmt, g_pass.dfmt, g_pass.sfmt, g_pass.samples, 0);
+    hl_unfair_lock(&g_icbx_lock); id have = hm_get_id(&g_icbx_pso, &k); int full = !have && g_icbx_npso >= ICBX_PSOS;
+    if (!have && !full) { g_icbx_npso++; hm_put_id(&g_icbx_pso, &k, @0); }   // @0: compiling
+    os_unfair_lock_unlock(&g_icbx_lock);
+    if (have) return have == NSNull.null || [have isKindOfClass:NSNumber.class] ? nil : have;
+    if (full) return nil;
+    FIRST_PEND_IN(); dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ @autoreleasepool { FIRST_PEND_SCOPE;
+        MTLRenderPipelineDescriptor *d = pso_desc(&k, vs, fs, nil, 0); NSError *e = nil; id<MTLRenderPipelineState> ps = nil;
+        if (d) { d.supportIndirectCommandBuffers = YES; ps = px_rps(d, &e); }
+        if (!ps) MLOG("【黄】 multi-draw command buffer: no pipeline for vertex %s fragment %s (%s): its multi-draws are masked one by one", vs->key, fs->key, e ? e.localizedDescription.UTF8String : "no descriptor");
+        hl_unfair_lock(&g_icbx_lock); hm_put_id(&g_icbx_pso, &k, ps ? (id)ps : NSNull.null); os_unfair_lock_unlock(&g_icbx_lock);
+    } });
+    return nil;
+}
 static void mdx_run(const p_draw *dw, const p_draw_idx *di) {
     g_indirect_seen |= NVN_INDIRECT_MASK;   // 直接回放的命令表可能没经过录制入口，首笔仍在此处做原有的遮罩与限幅
     id<MTLComputePipelineState> ps; id at;
@@ -23201,6 +23292,7 @@ static int mdx_prepass(void) {
     if (g_mdx_ep != g_mdx_epoch || g_mdx_sub != g_arena_gen || g_mdx_n > MDX_SLOTS / 4) { g_mdx_tag++; g_mdx_n = 0; g_mdx_ep = g_mdx_epoch; g_mdx_sub = g_arena_gen; }
     enum { QMAX = MDX_SLOTS / 4 };
     static mdx_qent q[QMAX]; int nq = 0, same_prog = 1;
+    uint64_t xr[8][3]; int nx = 0;   // ranges encoded into the command buffer here: their records [0, 1) and count, for the uniform update check
     uint64_t lo = ~0ull, hi = 0;
     #define MDX_TAKE(IND, CNT, I, W, IB, IT) do { mdx_ent *e_ = mdx_slot((IND), (CNT)); if (e_->tag != g_mdx_tag && nq < QMAX) { *e_ = (mdx_ent){(IND), (CNT), 0, g_mdx_tag, 0}; g_mdx_n++; \
         q[nq].e = e_; q[nq].i = (uint32_t)(I); q[nq].ib = (IB); q[nq].isz = (IT) == 0 ? 1u : (IT) == 1 ? 2u : 4u; q[nq++].words = (W); lo = MIN(lo, MIN((IND), (CNT))); hi = MAX(hi, MAX((IND) + 4 * (W), (CNT) + 4)); } } while (0)
@@ -23213,6 +23305,7 @@ static int mdx_prepass(void) {
         if (h.op == OP_UPDATE_UB) {
             uint64_t d, n; memcpy(&d, a, 8); memcpy(&n, (const uint8_t *)a + 8, 8);
             int hit = 0; for (int k = 0; d < hi && lo < d + n && k < nq && !hit; k++) { const mdx_ent *e = q[k].e; hit = (d < e->ind + 4 * q[k].words && e->ind < d + n) || (d < e->cnt + 4 && e->cnt < d + n); }
+            for (int k = 0; k < nx && !hit; k++) hit = (d < xr[k][1] && xr[k][0] < d + n) || (d < xr[k][2] + 4 && xr[k][2] < d + n);
             if (hit) { g_mdx_stop = p; break; }
             continue;
         }
@@ -23222,6 +23315,10 @@ static int mdx_prepass(void) {
             p_draw_idx idx = {.prim = m->prim, .itype = m->itype, .instances = 1, .ibuf = m->ibuf, .ind = m->ind, .mdi_cnt = m->cnt};
             int wanted = m->cnt && m->max > 0 && m->max <= MDX_SLOTS && m->stride && (m->itype < 0 ? mdx_wanted(&arr, NULL) : mdx_wanted(NULL, &idx));
             if (!wanted) continue;
+            if (g_icbx_last && nx < 8 && icbx_ok(m) && icbx_emit(m, p, 1)) {   // 上一段走成了命令缓冲：这一段也在开遍前编好（没走成的话 draw 照旧遮罩、拆一次遍）
+                xr[nx][0] = m->ind; xr[nx][1] = m->ind + (uint64_t)m->max * (uint64_t)m->stride; xr[nx][2] = m->cnt; nx++;
+                if (g_mdx_pre_n < (int)(sizeof g_mdx_pre_recs / sizeof *g_mdx_pre_recs)) g_mdx_pre_recs[g_mdx_pre_n++] = p;
+                continue; }
             if (m->max > QMAX - nq) break;
             if (g_mdx_pre_n < (int)(sizeof g_mdx_pre_recs / sizeof *g_mdx_pre_recs)) g_mdx_pre_recs[g_mdx_pre_n++] = p;
             uint32_t w = m->itype < 0 ? 4u : 5u;
@@ -23272,7 +23369,17 @@ static void draw_multi(const p_multi_draw *m) {
     if (n <= MDX_SLOTS && m->stride && mdx_wanted(dw, di)) g_mdx_range = m;
     else { if (g_mdx_pre_active) ubd_land(); n = MIN(n, mdi_count(m->cnt)); arr.mdi_cnt = idx.mdi_cnt = 0; }   // the live draws only, as plain indirect draws
     { static int once; if (!once++) MLOG("indirect-count multi-draw of up to %d draws replayed as one range (%s)", m->max, g_mdx_range ? "masked on the GPU" : "the count read once"); }
-    for (uint32_t i = 0; i < n; i++) {
+    uint32_t i0 = 0;
+    if (g_mdx_range && icbx_ok(m) && S.prog && !S.tf_on && !S.rast_discard && !g_defer.active && !g_defer_replaying && !g_fz.active && !g_fbt.on && !g_fbc.forcing && !g_rlane) {
+        __unsafe_unretained NvProg *pr = prog_get(S.prog);
+        if (pr && *icbx_prog((__bridge const void *)pr) == (__bridge const void *)pr) {   // the pipeline was there last time: the whole range as one execution
+            g_icbx_try = 1; g_icbx_rej = g_icbx_done = 0; g_icbx_now = NULL;
+            arr.mdi_i = idx.mdi_i = 0; draw(dw, di);
+            g_icbx_try = 0; g_icbx_now = NULL; g_icbx_last = g_icbx_done;
+            if (g_icbx_done) n = 0; else if (!g_icbx_rej) i0 = 1;   // refused: again from the first draw, masked; else draw 0 was dropped for its own reasons, as the rest will be
+        }
+    }
+    for (uint32_t i = i0; i < n; i++) {
         arr.mdi_i = idx.mdi_i = (int32_t)i;
         arr.ind = idx.ind = m->ind + (uint64_t)i * (uint64_t)m->stride;
         draw(dw, di);
@@ -24387,7 +24494,13 @@ static void draw(const p_draw *dw, const p_draw_idx *di) {
         tba_prepare(pr->sh[0], pr->sh[1], pr->sh[2], pr->sh[3], pr->sh[4], 0, prep);   // #309: unaligned buffer textures read as 2D rows, copied on the GPU before this draw (see tba_ent)
     if (ixc_wanted(dw, di) && !ixc_find(dw, di)) ixc_run(dw, di);   // indirect quads / fans / 8-bit indices: converted on the GPU before the render pass, at their own place in the replay (see ixc_run)
     uint64_t mdx = 0;   // the masked copy of the record (mdx_run); a draw it could not copy waits for the count instead
-    if (mdx_on) { uint64_t ind = dw ? dw->ind : di->ind, cnt = dw ? dw->mdi_cnt : di->mdi_cnt; int i = dw ? dw->mdi_i : di->mdi_i;
+    if (g_icbx_try) {
+        int fit = mdx_on == 1 && !g_geo_program && !g_mtk.on && !(ind_binst_on() && binst_need(pr));   // a driver segment per draw cannot be one command buffer's
+        const icbx_ent *xe = fit ? icbx_find(g_exec_cur) : NULL;
+        if (fit && !xe) xe = icbx_emit(g_mdx_range, g_exec_cur, 0);
+        if (!xe) { g_icbx_rej = 1; return; }
+        g_icbx_now = xe; mdx = xe->range; }
+    else if (mdx_on) { uint64_t ind = dw ? dw->ind : di->ind, cnt = dw ? dw->mdi_cnt : di->mdi_cnt; int i = dw ? dw->mdi_i : di->mdi_i;
         if (!mdx_find(ind, cnt, &mdx)) { mdx_run(dw, di); if (!mdx_find(ind, cnt, &mdx)) mdx = 0; }
         if (!mdx && cnt && !mdi_live(cnt, i)) return; }   // not copied: a plain indirect draw reads the game's arguments as before
     if (di && wide_wanted(di) && !wide_find(di)) wide_run(di);   // 8-bit indices written earlier in this submission: widened on the GPU before the render pass (see wide_run)
@@ -24523,6 +24636,11 @@ static void draw(const p_draw *dw, const p_draw_idx *di) {
     if (!ps && g_first_skipped) { g_first_skipped = 0; vis_skip_floor(); first_skip_note(); fsl_skipped(pr->sh[0], pr->sh[1]); PD("Z %llu draw skipped: its pipeline compiles in the background (vertex %s fragment %s)", g_stat_pass, pr->sh[0] ? pr->sh[0]->key : "-", pr->sh[1] ? pr->sh[1]->key : "-"); return; }
     if (!ps) { BAD_ERR(); PD("Z %llu draw skipped: no render pipeline (vertex %s fragment %s)", g_stat_pass, pr->sh[0] ? pr->sh[0]->key : "-", pr->sh[1] ? pr->sh[1]->key : "-"); return; }
     fsl_drawn(pr->sh[0], pr->sh[1]);
+    if (g_mdx_range && icbx_on() && !g_defer_replaying) {   // a range's first draw: the pipeline that can run commands the GPU encoded (asked for here the first time)
+        id<MTLRenderPipelineState> xps = g_geo_program || g_mtk.on || cur_pull || fc || g_udc_lmap || g_udc_fsfn || !icbx_ok(g_mdx_range) ? nil : icbx_pso(pr->sh[0], pr->sh[1]);
+        const void **known = icbx_prog((__bridge const void *)pr);
+        if (xps) *known = (__bridge const void *)pr; else if (*known == (__bridge const void *)pr) *known = NULL;
+        if (g_icbx_try) { if (!xps) { g_icbx_rej = 1; return; } ps = xps; } }
     draw_widen(pr, dw, di);   // S2Arm widen: this draw's mode and rewritten uniforms (see draw_widen)
     // The widen core samples textures too (World War Z: "texture upgraded to allow format views" right after the core sampled it); an upgrade there ends the pass before any state is set
     //   on en. Same retry as after the binding below
@@ -24800,6 +24918,7 @@ static void draw_emit(id en, __unsafe_unretained NvProg *pr, MTLPrimitiveType mp
             if (prim == 6 || prim == 7 || ((prim == 3 || prim == 5) && !native))
                 RED_ONCE(131, "indirect indexed draw (primitive %d, %d-byte indices) with primitive restart %#llx: the GPU path does not translate it, a restart index draws as a vertex", prim, isz, (unsigned long long)rv); }
         uint64_t ind = dw ? dw->ind : di->ind;
+        if (g_icbx_try && g_icbx_now) { enc_r_exec_icb(en, g_icbx_now->s->icb, mdx); g_icbx_done = 1; return; }
         if (ixc_wanted(dw, di)) { if (e && e->args) enc_r_draw_indexed_indirect(en, mp, MTLIndexTypeUInt32, e->ixb, e->ixlen, e->args); else RED_ONCE(88, "indirect draw skipped: the arguments for primitive %d were not converted (argument address %#llx is in no memory pool, or the conversion pipeline was not created)", prim, (unsigned long long)ind); }
         else if (!mdx && !nvn_be_addr(ind, dw ? 16 : 20, &ab, &ao)) RED_ONCE(88, "indirect draw skipped: argument address %#llx is in no memory pool", (unsigned long long)ind);
         else if (dw) { enc_r_draw_indirect(en, mp, mdx ? mdx : ((__bridge id<MTLBuffer>)ab).gpuAddress + ao); if (mdx && dw->mdi_cnt && !g_ind_drv0[0].buf && !g_ind_drv0[1].buf) mdx_chain(dw->mdi_cnt, dw->mdi_i, mp, MTLIndexTypeUInt32, 0, 0); }
