@@ -254,40 +254,123 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 }
             }
 
-            Operand res = Const(0);
+            Operand res;
 
-            for (int i = 0; i < 4; i++)
+            if (sel.Type == OperandType.Constant)
             {
-                Operand byteValue;
+                res = EmitConstPrmt(context, srcA, sel.Value, srcC, index);
+            }
+            else
+            {
+                res = Const(0);
 
-                if (sel.Type == OperandType.Constant)
-                {
-                    int s = (sel.Value >> (i * 4)) & 0xf;
-                    Operand src = (s & 4) != 0 ? srcC : srcA;
-                    byteValue = context.BitfieldExtractU32(src, Const((s & 3) * 8), Const(8));
-
-                    if (index && (s & 8) != 0)
-                    {
-                        byteValue = context.ShiftRightS32(context.ShiftLeft(byteValue, Const(24)), Const(31));
-                    }
-                }
-                else
+                for (int i = 0; i < 4; i++)
                 {
                     Operand s = context.BitfieldExtractU32(sel, Const(i * 4), Const(4));
                     Operand src = context.ConditionalSelect(context.ICompareNotEqual(context.BitwiseAnd(s, Const(4)), Const(0)), srcC, srcA);
-                    byteValue = context.BitfieldExtractU32(src, context.ShiftLeft(context.BitwiseAnd(s, Const(3)), Const(3)), Const(8));
+                    Operand byteValue = context.BitfieldExtractU32(src, context.ShiftLeft(context.BitwiseAnd(s, Const(3)), Const(3)), Const(8));
 
                     if (index)
                     {
                         Operand sign = context.ShiftRightS32(context.ShiftLeft(byteValue, Const(24)), Const(31));
                         byteValue = context.ConditionalSelect(context.ICompareNotEqual(context.BitwiseAnd(s, Const(8)), Const(0)), sign, byteValue);
                     }
-                }
 
-                res = context.BitwiseOr(res, context.ShiftLeft(context.BitwiseAnd(byteValue, Const(0xff)), Const(i * 8)));
+                    res = context.BitwiseOr(res, context.ShiftLeft(context.BitwiseAnd(byteValue, Const(0xff)), Const(i * 8)));
+                }
             }
 
             context.Copy(GetDest(rd), res);
+        }
+
+        // Fold constant-selector PRMT using shift+mask grouping and compile-time constant folding instead of per-byte BitfieldExtractU32.
+        internal static Operand EmitConstPrmt(EmitterContext context, Operand low, int selectorValue, Operand high, bool allowSignExt)
+        {
+            uint constResult = 0;
+            System.Span<uint> shiftMasks = stackalloc uint[14];
+            System.Span<uint> signMasks = stackalloc uint[8];
+
+            for (int i = 0; i < 4; i++)
+            {
+                int k = (selectorValue >> (i * 4)) & 0xf;
+                int isHigh = (k >> 2) & 1;
+                int srcByte = k & 3;
+                bool signExt = allowSignExt && (k & 8) != 0;
+                Operand source = isHigh != 0 ? high : low;
+
+                if (source.Type == OperandType.Constant)
+                {
+                    uint raw = ((uint)source.Value >> (srcByte * 8)) & 0xffu;
+                    uint val = signExt ? ((raw & 0x80u) != 0 ? 0xffu : 0u) : raw;
+                    constResult |= val << (i * 8);
+                }
+                else if (signExt)
+                {
+                    signMasks[isHigh * 4 + srcByte] |= 0xffu << (i * 8);
+                }
+                else
+                {
+                    int delta = i - srcByte;
+                    shiftMasks[isHigh * 7 + (delta + 3)] |= 0xffu << (i * 8);
+                }
+            }
+
+            Operand result = constResult != 0 ? Const(unchecked((int)constResult)) : null;
+
+            for (int isHigh = 0; isHigh < 2; isHigh++)
+            {
+                Operand source = isHigh != 0 ? high : low;
+                for (int delta = -3; delta <= 3; delta++)
+                {
+                    uint dstMask = shiftMasks[isHigh * 7 + (delta + 3)];
+                    if (dstMask == 0)
+                    {
+                        continue;
+                    }
+
+                    Operand term = delta > 0
+                        ? context.ShiftLeft(source, Const(delta * 8))
+                        : delta < 0
+                            ? context.ShiftRightU32(source, Const(-delta * 8))
+                            : source;
+                    uint shiftedFull = delta > 0
+                        ? 0xffffffffu << (delta * 8)
+                        : delta < 0
+                            ? 0xffffffffu >> (-delta * 8)
+                            : 0xffffffffu;
+
+                    if (dstMask != shiftedFull)
+                    {
+                        term = context.BitwiseAnd(term, Const(unchecked((int)dstMask)));
+                    }
+
+                    result = result == null ? term : context.BitwiseOr(result, term);
+                }
+            }
+
+            for (int isHigh = 0; isHigh < 2; isHigh++)
+            {
+                Operand source = isHigh != 0 ? high : low;
+                for (int srcByte = 0; srcByte < 4; srcByte++)
+                {
+                    uint dstMask = signMasks[isHigh * 4 + srcByte];
+                    if (dstMask == 0)
+                    {
+                        continue;
+                    }
+
+                    int lshift = (3 - srcByte) * 8;
+                    Operand shifted = lshift != 0 ? context.ShiftLeft(source, Const(lshift)) : source;
+                    Operand signWord = context.ShiftRightS32(shifted, Const(31));
+                    Operand term = dstMask != 0xffffffffu
+                        ? context.BitwiseAnd(signWord, Const(unchecked((int)dstMask)))
+                        : signWord;
+
+                    result = result == null ? term : context.BitwiseOr(result, term);
+                }
+            }
+
+            return result ?? Const(0);
         }
 
         private static void EmitPopc(EmitterContext context, Operand src, int rd, bool invert)

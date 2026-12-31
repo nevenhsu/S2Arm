@@ -187,7 +187,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
             Operand srcB = AFloat(context, b);
 
             // The predicate (87..90) picks the minimum where it holds
-            Operand res = context.ConditionalSelect(APred(context, x, 87, 90), context.FPMinimum(srcA, srcB), context.FPMaximum(srcA, srcB));
+            Operand res = EmitFPMinMaxFolded(context, APred(context, x, 87, 90), srcA, srcB, Instruction.FP32);
 
             ASet(context, x, res);
         }
@@ -1585,33 +1585,26 @@ namespace Ryujinx.Graphics.Shader.Instructions
             Operand srcA = AGet(context, a);
             Operand sel = AGet(context, b);
             Operand srcC = AGet(context, c);
-            Operand res = Const(0);
+            Operand res;
 
-            for (int i = 0; i < 4; i++)
+            if (sel.Type == OperandType.Constant)
             {
-                Operand byteValue;
+                res = EmitConstPrmt(context, srcA, sel.Value, srcC, allowSignExt: true);
+            }
+            else
+            {
+                res = Const(0);
 
-                if (sel.Type == OperandType.Constant)
-                {
-                    int s = (sel.Value >> (i * 4)) & 0xf;
-                    Operand src = (s & 4) != 0 ? srcC : srcA;
-                    byteValue = context.BitfieldExtractU32(src, Const((s & 3) * 8), Const(8));
-
-                    if ((s & 8) != 0)
-                    {
-                        byteValue = context.ShiftRightS32(context.ShiftLeft(byteValue, Const(24)), Const(31));
-                    }
-                }
-                else
+                for (int i = 0; i < 4; i++)
                 {
                     Operand s = context.BitfieldExtractU32(sel, Const(i * 4), Const(4));
                     Operand src = context.ConditionalSelect(context.ICompareNotEqual(context.BitwiseAnd(s, Const(4)), Const(0)), srcC, srcA);
-                    byteValue = context.BitfieldExtractU32(src, context.ShiftLeft(context.BitwiseAnd(s, Const(3)), Const(3)), Const(8));
+                    Operand byteValue = context.BitfieldExtractU32(src, context.ShiftLeft(context.BitwiseAnd(s, Const(3)), Const(3)), Const(8));
                     Operand sign = context.ShiftRightS32(context.ShiftLeft(byteValue, Const(24)), Const(31));
                     byteValue = context.ConditionalSelect(context.ICompareNotEqual(context.BitwiseAnd(s, Const(8)), Const(0)), sign, byteValue);
-                }
 
-                res = context.BitwiseOr(res, context.ShiftLeft(context.BitwiseAnd(byteValue, Const(0xff)), Const(i * 8)));
+                    res = context.BitwiseOr(res, context.ShiftLeft(context.BitwiseAnd(byteValue, Const(0xff)), Const(i * 8)));
+                }
             }
 
             ASet(context, x, res, u);
