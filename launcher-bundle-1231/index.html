@@ -1,0 +1,43 @@
+<!DOCTYPE html><html lang="zh-Hans"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>S2Arm Mac 启动器界面交互与游戏中面板对照</title><style>
+:root{color-scheme:dark}*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:64px}
+body{margin:0;background:radial-gradient(120% 60vh at 85% 0,#1b2c52,transparent) no-repeat,#0b101d;color:#f2f4f8;font:15px/1.6 -apple-system,"PingFang SC",sans-serif}
+header{padding:40px 32px 24px;max-width:1500px;margin:auto}
+h1{font-size:26px;margin:0 0 10px}
+header p{color:#aeb8cc;margin:6px 0;max-width:860px}
+main{max-width:1500px;margin:auto;padding:0 32px 96px}
+section{padding-top:48px}
+h2{font-size:21px;margin:0 0 16px;padding-bottom:12px;border-bottom:1px solid #ffffff26}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}
+figure{margin:0;min-width:0}
+figcaption{font-size:13px;color:#aeb8cc;margin-bottom:8px}
+figure+figure figcaption{color:#fbe9cb}
+img{max-width:100%;height:auto;display:block;border-radius:8px;border:1px solid #ffffff1a}
+.pair a{display:block}
+.none{color:#aeb8cc;border:1px dashed #ffffff33;border-radius:8px;padding:28px 20px;margin:0;font-size:14px}
+.top{position:fixed;right:20px;bottom:20px;padding:10px 16px;border-radius:99px;background:#1c2740;border:1px solid #ffffff33;color:#fff;text-decoration:none;font-size:13px}
+dialog{max-width:96vw;max-height:94vh;padding:0;border:0;background:transparent;overflow:auto}
+dialog::backdrop{background:#050812e6}
+dialog img{max-width:94vw;max-height:90vh;width:auto;height:auto;border-radius:10px;cursor:zoom-in}
+dialog.full img{max-width:none;max-height:none;cursor:zoom-out}
+dialog .x{position:fixed;top:16px;right:20px;width:36px;height:36px;border-radius:99px;border:1px solid #ffffff33;background:#1c2740;color:#fff;font-size:16px;cursor:pointer}
+@media(max-width:760px){.pair{grid-template-columns:1fr;gap:14px}main,header{padding-left:16px;padding-right:16px}}
+</style>
+<header><h1>S2Arm Mac 启动器界面交互与游戏中面板对照</h1><p>改前是 <code>upstream/main</code>（<code>96c8bfcd7</code>），改后是 <code>feat/mac-launcher-bundle-1231</code>（<code>cde82b12f</code>）。两边使用同一批示例数据、同一场景在真实 macOS 窗口中实拍，完整呈现系统合成的毛玻璃透明度，点图可放大。</p></header><main>
+<section><h2>导出弹窗：双栏布局，未连接设备可单独重读</h2><div class="pair"><figure><figcaption>改前</figcaption><a href="img/export-before.webp"><img loading="lazy" src="img/export-before.webp" alt="导出弹窗 改前"></a></figure><figure><figcaption>改后</figcaption><a href="img/export-after.webp"><img loading="lazy" src="img/export-after.webp" alt="导出弹窗 改后"></a></figure></div></section>
+<section><h2>启动设置：三个分页，S 级优化卡片与设置行对齐</h2><div class="pair"><figure><figcaption>改前</figcaption><a href="img/launch-before.webp"><img loading="lazy" src="img/launch-before.webp" alt="启动设置 改前"></a></figure><figure><figcaption>改后</figcaption><a href="img/launch-after.webp"><img loading="lazy" src="img/launch-after.webp" alt="启动设置 改后"></a></figure></div></section>
+<section><h2>设置通用页：新增四档文字大小与手柄 Home 键快捷入口</h2><div class="pair"><figure><figcaption>改前</figcaption><a href="img/settings-before.webp"><img loading="lazy" src="img/settings-before.webp" alt="设置通用页 改前"></a></figure><figure><figcaption>改后</figcaption><a href="img/settings-after.webp"><img loading="lazy" src="img/settings-after.webp" alt="设置通用页 改后"></a></figure></div></section>
+<section><h2>文字大小：特大档当场生效</h2><div class="pair"><figure><figcaption>改前（固定字号）</figcaption><a href="img/settings-before.webp"><img loading="lazy" src="img/settings-before.webp" alt="文字大小 改前"></a></figure><figure><figcaption>改后（特大字号）</figcaption><a href="img/text-xlarge-after.webp"><img loading="lazy" src="img/text-xlarge-after.webp" alt="文字大小 特大 改后"></a></figure></div></section>
+<section><h2>首页更多菜单：图标与文字比例、悬停底色统一</h2><div class="pair"><figure><figcaption>改前</figcaption><a href="img/menu-before.webp"><img loading="lazy" src="img/menu-before.webp" alt="首页更多菜单 改前"></a></figure><figure><figcaption>改后</figcaption><a href="img/menu-after.webp"><img loading="lazy" src="img/menu-after.webp" alt="首页更多菜单 改后"></a></figure></div></section>
+<section><h2>玩家面板：移除保护与存档清理交互</h2><div class="pair"><figure><figcaption>改前</figcaption><a href="img/players-before.webp"><img loading="lazy" src="img/players-before.webp" alt="玩家面板 改前"></a></figure><figure><figcaption>改后</figcaption><a href="img/players-after.webp"><img loading="lazy" src="img/players-after.webp" alt="玩家面板 改后"></a></figure></div></section>
+<section><h2>游戏中 amiibo 面板（新增，空目录引导与型号扫描）</h2><div class="pair"><figure><figcaption>改前</figcaption><p class="none">没有对应画面</p></figure><figure><figcaption>改后</figcaption><a href="img/amiibo-after.webp"><img loading="lazy" src="img/amiibo-after.webp" alt="游戏中 amiibo 面板 改后"></a></figure></div></section>
+<section><h2>游戏中金手指面板（共用 SwiftUI 面板，全部 / 已开启切换）</h2><div class="pair"><figure><figcaption>改前</figcaption><p class="none">旧版原生弹窗</p></figure><figure><figcaption>改后</figcaption><a href="img/cheats-after.webp"><img loading="lazy" src="img/cheats-after.webp" alt="游戏中金手指面板 改后"></a></figure></div></section>
+</main>
+<a class="top" href="#">回到顶部</a>
+<dialog aria-label="放大图片"><button class="x" aria-label="关闭">✕</button><img alt=""></dialog>
+<script>
+const dlg=document.querySelector('dialog'),big=dlg.querySelector('img');
+document.querySelectorAll('.pair a').forEach(a=>a.onclick=e=>{if(e.metaKey||e.ctrlKey)return;e.preventDefault();const i=a.querySelector('img');big.src=a.href;big.alt=i.alt;dlg.classList.remove('full');dlg.showModal();document.body.style.overflow='hidden'});
+dlg.onclick=e=>{if(e.target===big)dlg.classList.toggle('full');else dlg.close()};
+dlg.onclose=()=>{document.body.style.overflow='';big.removeAttribute('src')};
+</script>
+</html>
