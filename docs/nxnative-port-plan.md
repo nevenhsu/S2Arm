@@ -71,6 +71,10 @@ git -C <NXNATIVE_DIR> log --oneline 28ae8bfb8..HEAD -- \
 | C4 | `feat(shader): spill task shader payloads past Metal 16 KB through device buffer` | `acbb26c37` (PR #2264) | 11-23 | `compat/tree/src/Ryujinx.Graphics.Shader/`、`graphics/nvn/gfx/nvn/nvn_geometry.inc` | 翻譯器 + 宿主 | `TODO` | Task/Mesh 著色器 payload 超過 Metal 16 KB 上限（如 21 KB 水面著色器）時經 device buffer spill，讓原本編譯失敗的著色器全部編過。已確認 `s2arm` 目前沒有。 |
 | C5 | `fix(nvn): limit fullscreen drawables to native display size` | `78fde7f1e` (PR #4102) | 12-15 | `graphics/nvn/gfx/nvn/nvn_mtl.m` / `platform/` | 宿主（立即） | `TODO` | Mac 全螢幕 drawable 上限釘在螢幕原生尺寸，避免 Retina 縮放過大浪費 GPU 像素填滿率。 |
 | C6 | `fix(hid): original controller still-offset calibration and assignment fixes` | `a3b5230f2` (PR #2594)、`65df253d0` (PR #4210) | 11-18 / 12-19 | `runtime/src/pad.c` / `platform/` | 宿主（立即） | `DEFER` | 體感控制器靜止零偏自學習與配對 / `SwapNpadAssignment` 修正；需先對照 `s2arm` 現有控制器驅動架構再評估。 |
+| C7 | `perf(nvn): hash writable texture edge pages in eight lanes` | `7a2c6988c` (#4447) | 12-25 | `graphics/nvn/gfx/nvn/nvn_mtl.m` / `nvn_dirty.c` | 宿主（立即） | `TODO` | 可寫貼圖邊界頁 8 路並行雜湊，直接降低 CPU 貼圖變更偵測開銷。 |
+| C8 | `perf(nvn): flush aliases only on aliased writes & 75% residency RT sweep` | `31c4b2020`、`eeb4d2e2d` | 12-08 / 12-27 | `graphics/nvn/gfx/nvn/nvn_mtl.m` | 宿主（立即） | `TODO` | ① 只在 relaxed draw pass 碰到 alias 寫入時才 flush alias；② 常駐達 75% 時 0.5 s 快速回收被覆繪 render target，降 8 GB 機型（Mac / iPhone）記憶體壓力。 |
+| C9 | `perf(shader): fold constant subgroup shuffles in mesh shaders` | `fdf4416bd` | 12-09 | `compat/tree/src/Ryujinx.Graphics.Shader/`、`translator/` | 翻譯器（重譯） | `TODO` | 折疊 mesh 著色器中的常數 subgroup shuffle，減少額外呼叫與開銷。 |
+| C10 | `perf(nvn): swapchain oldest-active acquire & external fullscreen present queue` | `8bd608faa` (#4290)、`ad0445be2`、`2d0487121` (#4445) | 12-13 ~ 12-25 | `graphics/nvn/gfx/nvn/nvn_mtl.m`、`runtime/src/thread.c` | 宿主（立即） | `TODO` | Acquire 時選最舊活躍 swapchain 影像、Mac 外接螢幕全螢幕自動啟用 present queue、guest yield 保留執行緒優先權。 |
 
 ### C. 更多二期候選（逐項對照 `s2arm` diff 後擇優移植）
 
@@ -139,4 +143,4 @@ git -C <NXNATIVE_DIR> log --oneline 28ae8bfb8..HEAD -- \
 
 | 日期 | 執行者 / 備註 | 完成項目 | `self-pack/nxnative-opt` HEAD | `nxnative` Watermark |
 | --- | --- | --- | --- | --- |
-| 2026-12-31 | 第一批整合（本機） | 全量盤點 `86d9ba1239`→`28ae8bfb8`；完成 A1–A5（空 draw/0-byte copy、`ArbitrateLock` 短自旋、常數分支摺疊、PRMT/FMNMX 摺疊、原生 quad SHFL）並重出 `dmsh_xlate_bin`/`dmsh_chain.lock`（`0be3f28548fd`）；加入自打包配置 `branch:self-pack/nxnative-opt`；補齊 C1–C6 類別並將本共用文檔推上 `origin/self-pack/nxnative-opt` | `159e16449`（+ 本檔 commit） | `28ae8bfb8` |
+| 2026-12-31 | 第一批整合（本機） | 全量盤點 `86d9ba1239`→`28ae8bfb8`；完成 A1–A5（空 draw/0-byte copy、`ArbitrateLock` 短自旋、常數分支摺疊、PRMT/FMNMX 摺疊、原生 quad SHFL）並重出 `dmsh_xlate_bin`/`dmsh_chain.lock`（`0be3f28548fd`）；加入自打包配置 `branch:self-pack/nxnative-opt`；補齊 C1–C10 類別（含動態解析度、畫質濾波、16 KB payload spill、8-lane 貼圖頁雜湊、alias flush、75% 常駐 RT 回收、mesh shuffle 摺疊等）並將本共用文檔推上 `origin/self-pack/nxnative-opt` | `7aa6e621c`（+ 本次更新） | `28ae8bfb8` |
