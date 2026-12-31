@@ -639,6 +639,15 @@ static int mesh_stage_samples_rt(__unsafe_unretained NvShader *sh) {   // 0 no; 
         default: break; }
     return 0;
 }
+// A plain vertex + fragment draw that reads no attachment of the passes before in its vertex stage and writes no memory: nothing in it needs the wait an ORDER_PRIMITIVES barrier left (prim_wait)
+static int prim_draw_safe(NvProg *pr) {
+    if (!pr || !pr->sh[0] || g_geo_program || g_mtk.on || S.tf_on) return 0;
+    for (int st = 0; st < 6; st++) { __unsafe_unretained NvShader *sh = pr->sh[st]; if (!sh) continue;
+        if (st > 1) return 0;
+        if (!sh->fb_tex) shader_bind_index(sh);
+        if (sh->any_write) return 0; }
+    return !mesh_stage_samples_rt(pr->sh[0]);
+}
 static void mesh_wait_before(id en, __unsafe_unretained NvShader *ts, __unsafe_unretained NvShader *ms) {   // the wait the passes before left out of their end barrier (mesh_wait_late)
     if (!mesh_wait_late() || !g_pass_relaxed) return;
     int why = g_mem_since ? 2 : mesh_stage_samples_rt(ts);

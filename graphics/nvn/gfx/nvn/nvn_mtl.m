@@ -2579,6 +2579,20 @@ static void rt_since_add(const tex_t *t) {
     if (g_rt_since_n < 64) g_rt_since[g_rt_since_n] = id;
     if (g_rt_since_n <= 64) g_rt_since_n++;
 }
+// NVN's ORDER_PRIMITIVES alone between two draw passes: the vertex work of the second waits for memory the first wrote. When no draw pass since the last full consumer barrier wrote memory
+//   (g_prim_mem: a shader write, an attachment that lies in a buffer), the only thing left to wait for is an attachment read before the fragment stage, so the pass opens relaxed and the wait
+//   goes before the first draw that is not proven free of that (prim_draw_safe; every encode asks, prim_wait). Opening with the full barrier put the vertex work of every pass behind the
+//   fragments of the one before it. Metal 4 only: Metal 3 keeps its fences. DM_NVN_PRIM_LATE=0: the full barrier as before
+static inline int prim_late(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_NVN_PRIM_LATE"); on = !(e && !strcmp(e, "0")); if (!on) MLOG("DM_NVN_PRIM_LATE=0: ORDER_PRIMITIVES opens the next draw pass with the full barrier"); } return on && !g_m3; }
+static __unsafe_unretained id g_prim_enc;   // the open draw pass owes that wait; cleared once it was made and when a pass ends
+static int g_prim_mem;    // as g_mem_since, for the vertex stage: a task / mesh draw's wait does not cover it, so it is not cleared there
+static int g_prim_safe;   // draw() proved the draw it encodes now (set around draw_emit alone: any other encode waits)
+static uint64_t g_prim_deferred, g_prim_waits;
+static inline void prim_wait(id e) {
+    if (!g_prim_enc || e != g_prim_enc || g_prim_safe) return;
+    if (@available(macOS 26.0, iOS 26.0, *)) enc_queue_wait(e, MTLStageVertex | MTLStageObject | MTLStageMesh);
+    g_prim_enc = nil; g_prim_mem = 0; g_prim_waits++;
+}
 static int px_split_pending(void); static id px_split_begin(MTLRenderPassDescriptor *d);   // nvn_px_split.inc：颜色目标超像素存储上限拆两遍（Metal 3）
 static inline id<MTL4RenderCommandEncoder> enc_r_begin_pass(MTL4RenderPassDescriptor *d) {   // the draw passes (rp_begin_ex); see enc_r_end_pass and the note above nvn_be_barrier_stats
     if (!g_rlane) geo_run_flush();
@@ -2588,7 +2602,9 @@ static inline id<MTL4RenderCommandEncoder> enc_r_begin_pass(MTL4RenderPassDescri
     id<MTL4RenderCommandEncoder> e = g_m3 && px_split_pending() ? px_split_begin((MTLRenderPassDescriptor *)d) : [g_cb renderCommandEncoderWithDescriptor:d]; fault_enc_pass(e, d);   // 要拆：A 组编码器的代录对象（px_split_begin）
     int frag_only = g_game_barrier && !(g_game_barrier & ~BAR_FRAG_ONLY_BITS);   // fragment-only NVN bits are covered by the end barrier of the pass before (40d24f6d6c)
     int relaxed = g_last_end_relaxed && (!g_game_barrier || frag_only);
-    g_pass_relaxed = relaxed; if (!relaxed) g_rt_since_n = g_mem_since = 0;
+    g_prim_enc = nil;
+    if (g_last_end_relaxed && !relaxed && !g_prim_mem && (g_game_barrier & ~BAR_FRAG_ONLY_BITS) == NVN_BARRIER_ORDER_PRIMITIVES_BIT && prim_late()) { relaxed = 1; g_prim_enc = e; g_prim_deferred++; }
+    g_pass_relaxed = relaxed; if (!relaxed) g_rt_since_n = g_mem_since = g_prim_mem = 0;
     int full = !relaxed;
     if (g_m3) m3_wait(e, 1, relaxed);
     else full = main_barrier_begin(e, relaxed);
@@ -2597,6 +2613,7 @@ static inline id<MTL4RenderCommandEncoder> enc_r_begin_pass(MTL4RenderPassDescri
     enc_r_table(e, g_vt, MTLRenderStageVertex); enc_r_table(e, g_ft, MTLRenderStageFragment); gp_begin(e, 'R', d); return e;
 }
 static inline void enc_r_end_pass(id e) {
+    g_prim_enc = nil;
     const int late = mesh_wait_late();
     if (g_m3) { m4_end(e); g_last_end_relaxed = 1; return; }   // the fence is updated after the fragment stage either way; the next pass waits before its fragments only (enc_r_begin_pass)
     gp_end(e);
@@ -2656,37 +2673,37 @@ static inline void enc_r_half_mask(id e, uint16_t mask) {
 }
 static void udc_encode(void);   // every draw encode: the unwritten-attachment ledger (see udc_note_draw)
 // Draws and dispatches: on Metal 3 the argument tables go first (m3_bind_draw / m3_bind_dispatch), and index / indirect buffers given by GPU address become a buffer and offset (m3_buf_at)
-static inline void enc_r_draw(id<MTL4RenderCommandEncoder> e, MTLPrimitiveType p, NSUInteger v, NSUInteger n) { if (g_handle_read_failed) return; udc_encode(); if (g_m3) m3_bind_draw(e); [e drawPrimitives:p vertexStart:v vertexCount:n]; }
-static inline void enc_r_draw_instanced(id<MTL4RenderCommandEncoder> e, MTLPrimitiveType p, NSUInteger v, NSUInteger n, NSUInteger i, NSUInteger b) { if (g_handle_read_failed) return; udc_encode(); if (g_m3) m3_bind_draw(e); [e drawPrimitives:p vertexStart:v vertexCount:n instanceCount:i baseInstance:b]; }
+static inline void enc_r_draw(id<MTL4RenderCommandEncoder> e, MTLPrimitiveType p, NSUInteger v, NSUInteger n) { if (g_handle_read_failed) return; udc_encode(); prim_wait(e); if (g_m3) m3_bind_draw(e); [e drawPrimitives:p vertexStart:v vertexCount:n]; }
+static inline void enc_r_draw_instanced(id<MTL4RenderCommandEncoder> e, MTLPrimitiveType p, NSUInteger v, NSUInteger n, NSUInteger i, NSUInteger b) { if (g_handle_read_failed) return; udc_encode(); prim_wait(e); if (g_m3) m3_bind_draw(e); [e drawPrimitives:p vertexStart:v vertexCount:n instanceCount:i baseInstance:b]; }
 static inline void enc_r_draw_indirect(id<MTL4RenderCommandEncoder> e, MTLPrimitiveType p, uint64_t gpu) {
     if (g_handle_read_failed) return;
-    udc_encode(); if (!g_m3) { [e drawPrimitives:p indirectBuffer:gpu]; return; }
+    udc_encode(); prim_wait(e); if (!g_m3) { [e drawPrimitives:p indirectBuffer:gpu]; return; }
     NSUInteger o; id<MTLBuffer> b; m3_bind_draw(e); if (!m3_buf_at(gpu, &b, &o)) return;
     [(id<MTLRenderCommandEncoder>)e drawPrimitives:p indirectBuffer:b indirectBufferOffset:o];
 }
 static inline void enc_r_draw_indexed(id<MTL4RenderCommandEncoder> e, MTLPrimitiveType p, NSUInteger n, MTLIndexType t, uint64_t gpu, NSUInteger len, NSUInteger i, NSInteger bv, NSUInteger bi) {
     if (g_handle_read_failed) return;
-    udc_encode(); if (!g_m3) { [e drawIndexedPrimitives:p indexCount:n indexType:t indexBuffer:gpu indexBufferLength:len instanceCount:i baseVertex:bv baseInstance:bi]; return; }
+    udc_encode(); prim_wait(e); if (!g_m3) { [e drawIndexedPrimitives:p indexCount:n indexType:t indexBuffer:gpu indexBufferLength:len instanceCount:i baseVertex:bv baseInstance:bi]; return; }
     NSUInteger o; id<MTLBuffer> b; m3_bind_draw(e); if (!m3_buf_at(gpu, &b, &o)) return;
     [(id<MTLRenderCommandEncoder>)e drawIndexedPrimitives:p indexCount:n indexType:t indexBuffer:b indexBufferOffset:o instanceCount:i baseVertex:bv baseInstance:bi];
 }
 static inline void enc_r_draw_indexed_indirect(id<MTL4RenderCommandEncoder> e, MTLPrimitiveType p, MTLIndexType t, uint64_t gpu, NSUInteger len, uint64_t ind) {
     if (g_handle_read_failed) return;
-    udc_encode(); if (!g_m3) { [e drawIndexedPrimitives:p indexType:t indexBuffer:gpu indexBufferLength:len indirectBuffer:ind]; return; }
+    udc_encode(); prim_wait(e); if (!g_m3) { [e drawIndexedPrimitives:p indexType:t indexBuffer:gpu indexBufferLength:len indirectBuffer:ind]; return; }
     NSUInteger o, io; id<MTLBuffer> b, ib; m3_bind_draw(e); if (!m3_buf_at(gpu, &b, &o) || !m3_buf_at(ind, &ib, &io)) return;
     [(id<MTLRenderCommandEncoder>)e drawIndexedPrimitives:p indexType:t indexBuffer:b indexBufferOffset:o indirectBuffer:ib indirectBufferOffset:io];
 }
 // The commands the GPU encoded for one indirect-count multi-draw (icbx_emit; Metal 4 only): range = the GPU address of {first command, count}
-static inline void enc_r_exec_icb(id e, id<MTLIndirectCommandBuffer> c, uint64_t range) { if (g_handle_read_failed) return; udc_encode(); [e executeCommandsInBuffer:c indirectBuffer:range]; }
+static inline void enc_r_exec_icb(id e, id<MTLIndirectCommandBuffer> c, uint64_t range) { if (g_handle_read_failed) return; udc_encode(); prim_wait(e); [e executeCommandsInBuffer:c indirectBuffer:range]; }
 // NVN2 task / mesh draws (nvn_geometry.inc mtk_encode): groups object threadgroups (mesh ones without a task shader); Metal 3 takes the indirect arguments as buffer + offset
 static inline void enc_r_mesh(id e, NSUInteger groups, NSUInteger ot, NSUInteger mt) {
     if (g_handle_read_failed) return;
-    udc_encode(); if (g_m3) m3_bind_mesh(e);
+    udc_encode(); prim_wait(e); if (g_m3) m3_bind_mesh(e);
     [e drawMeshThreadgroups:MTLSizeMake(groups, 1, 1) threadsPerObjectThreadgroup:MTLSizeMake(ot, 1, 1) threadsPerMeshThreadgroup:MTLSizeMake(mt, 1, 1)];
 }
 static inline void enc_r_mesh_indirect(id e, uint64_t ind, NSUInteger ot, NSUInteger mt) {
     if (g_handle_read_failed) return;
-    udc_encode(); if (!g_m3) { [e drawMeshThreadgroupsWithIndirectBuffer:ind threadsPerObjectThreadgroup:MTLSizeMake(ot, 1, 1) threadsPerMeshThreadgroup:MTLSizeMake(mt, 1, 1)]; return; }
+    udc_encode(); prim_wait(e); if (!g_m3) { [e drawMeshThreadgroupsWithIndirectBuffer:ind threadsPerObjectThreadgroup:MTLSizeMake(ot, 1, 1) threadsPerMeshThreadgroup:MTLSizeMake(mt, 1, 1)]; return; }
     NSUInteger o; id<MTLBuffer> b; m3_bind_mesh(e); if (!m3_buf_at(ind, &b, &o)) return;
     [(id<MTLRenderCommandEncoder>)e drawMeshThreadgroupsWithIndirectBuffer:b indirectBufferOffset:o threadsPerObjectThreadgroup:MTLSizeMake(ot, 1, 1) threadsPerMeshThreadgroup:MTLSizeMake(mt, 1, 1)];
 }
@@ -9749,10 +9766,10 @@ static int g_nbcrt; static void bcrt_flush(void);   // shadows of block-compress
 static int g_rtdup_n; static void rtdup_flush(void);   // 同一张贴图挂两个颜色槽：后一个槽画进的影子，遍末把它写过的通道并回原贴图（见 rtdup_attach）
 static int g_unb; static p_set_rt g_unb_rt; static uint64_t g_unb_n, g_unb_land;   // a held empty binding (see unb_on)
 static void mesh_wait_note_pass(void) {   // the open pass ends: what it leaves for mesh_wait_before. Here, not when it begins: a wait inside it clears what the passes before left
-    if (!mesh_wait_late()) return;
+    if (!mesh_wait_late() && !prim_late()) return;
     const int two = fz_active() || g_rt_range_active;   // two target sets in one pass: only the first was noted when it began
     if (two) g_rt_since_n = 65;
-    if (g_pass_writes || g_pass_buf_rt || two) g_mem_since = 1;
+    if (g_pass_writes || g_pass_buf_rt || two) g_mem_since = g_prim_mem = 1;
 }
 static struct {
     uint64_t pass;
@@ -10672,7 +10689,7 @@ static id<MTL4RenderCommandEncoder> rp_begin_ex_(int clear_only) {
     ser_gate();
     g_enc = enc_r_begin_pass(pd);
     g_pass_buf_rt = 0;
-    if (mesh_wait_late()) for (int i = -1; i < R.rt.n && i < 8; i++) {
+    if (mesh_wait_late() || prim_late()) for (int i = -1; i < R.rt.n && i < 8; i++) {
         __typeof__(R.rt.depth) t = i < 0 ? R.rt.depth : R.rt.color[i]; if (!t) continue;
         rt_since_add(t); if (tex_mtl(t).buffer) g_pass_buf_rt = 1;
     }
@@ -24843,7 +24860,9 @@ static void draw(const p_draw *dw, const p_draw_idx *di) {
         if (wide_draw(en, pr, prim, dw, di)) return;
         static int once; if (!once++) MLOG("wide line: no compatible vertex entry for this draw, keeping native one-pixel lines");
     }
+    g_prim_safe = g_prim_enc && prim_draw_safe(pr);
     draw_emit(en, pr, mp, prim, dw, di, mdx, !!cur_pull);
+    g_prim_safe = 0;
 }
 // The draw itself, once the pass, pipeline and bindings are in place: picks the Metal draw call for the NVN draw (indirect, quads / fans, 8-bit indices, plain)
 // Repeat only the outside of a proven border piece. Its original inner
