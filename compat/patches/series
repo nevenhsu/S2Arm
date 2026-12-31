@@ -788,3 +788,4 @@
 20261229-0345-android-direct-managed-gpu-declaration.patch
 20261228-1353-shader-subgroup-stages.patch
 20261228-1855-raw-vector-load-one-branch.patch
+20261230-2348-amiibo-forget-previous-bin.patch
