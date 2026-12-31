@@ -26,5 +26,8 @@ namespace Ryujinx.Graphics.Shader.Translation
         SharedMemory = 1 << 11,
         Store = 1 << 12,
         VtgAsCompute = 1 << 13,
+
+        // An Ampere pixel shader reads SR_ORDERING_TICKET (the inline fragment shader interlock, AmpereInterlock)
+        OrderingTicket = 1 << 16,
     }
 }

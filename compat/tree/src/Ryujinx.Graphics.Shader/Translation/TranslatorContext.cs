@@ -816,7 +816,7 @@ namespace Ryujinx.Graphics.Shader.Translation
                         ref usedFeatures,
                         storageRange);
 
-                    Optimizer.RunPass(ref context);
+                    Optimizer.RunPass(ref context, isMain: i == 0);
                     TransformPasses.RunPass(context);
 
                     if (S2ADropStorageStores)

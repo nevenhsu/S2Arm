@@ -7,7 +7,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 {
     static class Optimizer
     {
-        public static void RunPass(ref TransformContext context)
+        public static void RunPass(ref TransformContext context, bool isMain = false)
         {
             for (int blkIndex = 0; blkIndex < context.Blocks.Length; blkIndex++)
             {
@@ -15,6 +15,13 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             }
 
             RunOptimizationPasses(ref context.Blocks, context.ResourceManager);
+
+            // The inline Ampere fragment shader interlock (SR_ORDERING_TICKET + the counter buffer at c[0][0x650]) becomes FSIBegin; the wait loop then folds away
+            if (context.Definitions.Ampere && context.Stage == ShaderStage.Fragment && context.UsedFeatures.HasFlag(FeatureFlags.OrderingTicket) &&
+                AmpereInterlock.RunPass(context.Blocks, isMain))
+            {
+                RunOptimizationPasses(ref context.Blocks, context.ResourceManager);
+            }
 
             // TODO: Some of those are not optimizations and shouldn't be here.
 
