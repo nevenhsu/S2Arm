@@ -4267,10 +4267,12 @@ def refresh_local(c, gid, game_page=False, push=False):
 def update_game(c):
     """作业 updateGame（11-21 维护者定：游戏页只有「更新」「导出」两件事）：「更新这款」只在电脑上做——重编这款的 iPhone 与 Mac 着色器库、
     按本版改写器刷新程序，不找设备、不推、不签名、不二次确认。做完再判一次 → {gameId, reasons}：还剩的「建议更新」原因，空 = 已是最新。
-    做不齐（缺原料 / 约定号变了 / Mac 上正在运行）照实给黄字 update_incomplete，作业照常算成功。没做过 iPhone 版 → ios_pack 照实报"""
+    做不齐（缺原料 / 约定号变了 / Mac 上正在运行）照实给黄字 update_incomplete，作业照常算成功。只有 Mac 版时直接更新 Mac 着色器库"""
     import host_update
     gid = (c.r.get("gameId") or "").upper()
-    ios_pack(c, gid)
+    mac_ready = (layout.image_mac(c, gid, create=False) / "manifest.json").is_file()
+    if layout.program_info(c, gid) or not mac_ready:
+        ios_pack(c, gid)
     update_local(c, gid)
     return dict(gameId=gid, reasons=host_update.game_reasons(c, gid))
 
@@ -4289,9 +4291,10 @@ def update_local(c, gid, step=(1, 1)):
         except filelock.Busy as busy:
             raise library_lock_failure(busy.holder, UPDATE_ALREADY_RUNNING, f"{gid} 已有一单「更新游戏」在跑或在排队") from None  # 非玩家句
         stack.enter_context(c.lock("update", wait=UPDATE_QUEUE_WAIT_S))
-        c.begin("更新这款的 iPhone 程序与着色器库", 2 * k - 1, 2 * n)
-        with packer.program_locks(c, [gid]):
-            refresh_local(c, gid, game_page=n == 1)
+        if layout.program_info(c, gid):
+            c.begin("更新这款的 iPhone 程序与着色器库", 2 * k - 1, 2 * n)
+            with packer.program_locks(c, [gid]):
+                refresh_local(c, gid, game_page=n == 1)
         c.begin("更新这款的 Mac 着色器库", 2 * k, 2 * n)
         update_mac_lib(c, gid)
 

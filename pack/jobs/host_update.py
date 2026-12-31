@@ -149,21 +149,21 @@ def update_hints(c):
 
 
 def game_reasons(c, gid, rid=None, want=None):
-    """一款的「建议更新」原因（update_hints 逐款判、updateGame 做完再判一次用同一处）。rid / want 不给就现取。
-    没打过 iPhone 包（只在 Mac 出包 / 玩）的款 → []：#1712，从没做过 iPhone 版的不出更新（11-21 维护者定）"""
-    if not layout.program_info(c, gid):
-        return []
-    if want is None:
-        want = engine_compat(c) or {}
-    if rid is None:
-        import rewrite_refresh
-        try:
-            rid = rewrite_refresh.rewriter_id(c)
-        except (Failure, OSError, subprocess.SubprocessError):
-            rid = None
-    why = _game_hint(c, gid, rid, want)
-    if shader_hint(c, gid):
-        why.append("shaderMiss")
+    """一款的「建议更新」原因（update_hints 逐款判、updateGame 做完再判一次用同一处）。rid / want 不给就现取。"""
+    has_ios = bool(layout.program_info(c, gid))
+    why = []
+    if has_ios:
+        if want is None:
+            want = engine_compat(c) or {}
+        if rid is None:
+            import rewrite_refresh
+            try:
+                rid = rewrite_refresh.rewriter_id(c)
+            except (Failure, OSError, subprocess.SubprocessError):
+                rid = None
+        why = _game_hint(c, gid, rid, want)
+        if shader_hint(c, gid):
+            why.append("shaderMiss")
     mac = layout.image_mac(c, gid, create=False) / "manifest.json"
     if "libGen" not in why and mac.is_file() and lib_stale(read(mac, {}).get("libGen")):
         why.append("libGen")   # Mac 运行版本的库是旧代数（iPhone 那份在 _game_hint 判）
