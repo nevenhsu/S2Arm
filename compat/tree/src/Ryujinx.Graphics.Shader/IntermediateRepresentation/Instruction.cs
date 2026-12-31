@@ -110,6 +110,8 @@ namespace Ryujinx.Graphics.Shader.IntermediateRepresentation
         ShuffleDown,
         ShuffleUp,
         ShuffleXor,
+        QuadBroadcast,
+        QuadSwap,
         Sine,
         SquareRoot,
         Store,

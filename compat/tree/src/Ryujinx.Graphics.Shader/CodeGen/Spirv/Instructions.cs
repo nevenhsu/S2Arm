@@ -132,6 +132,8 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             Add(Instruction.ShuffleDown,              GenerateShuffleDown);
             Add(Instruction.ShuffleUp,                GenerateShuffleUp);
             Add(Instruction.ShuffleXor,               GenerateShuffleXor);
+            Add(Instruction.QuadBroadcast,            GenerateQuadBroadcast);
+            Add(Instruction.QuadSwap,                 GenerateQuadSwap);
             Add(Instruction.Sine,                     GenerateSine);
             Add(Instruction.SquareRoot,               GenerateSquareRoot);
             Add(Instruction.Store,                    GenerateStore);
@@ -325,7 +327,8 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                 foreach (IAstNode node in new AstBlockVisitor(function.MainBlock).Visit())
                 {
                     if (node is AstOperation op && op.Inst is Instruction.Shuffle or Instruction.ShuffleDown or Instruction.ShuffleUp or
-                        Instruction.ShuffleXor or Instruction.Ballot or Instruction.VoteAll or Instruction.VoteAllEqual or Instruction.VoteAny)
+                        Instruction.ShuffleXor or Instruction.QuadBroadcast or Instruction.QuadSwap or
+                        Instruction.Ballot or Instruction.VoteAll or Instruction.VoteAllEqual or Instruction.VoteAny)
                     {
                         return true;
                     }
@@ -1544,6 +1547,42 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             SpvInstruction index = context.GetU32(operation.GetSource(1));
 
             SpvInstruction result = context.GroupNonUniformShuffleXor(context.TypeFP32(), context.Constant(context.TypeU32(), (int)Scope.Subgroup), value, index);
+
+            return new OperationResult(AggregateType.FP32, result);
+        }
+
+        private static OperationResult GenerateQuadBroadcast(CodeGenContext context, AstOperation operation)
+        {
+            SpvInstruction value = context.GetFP32(operation.GetSource(0));
+
+            if (SingleLane(context))
+            {
+                return new OperationResult(AggregateType.FP32, value);
+            }
+
+            context.AddCapability(Capability.GroupNonUniformQuad);
+
+            SpvInstruction index = context.GetU32(operation.GetSource(1));
+
+            SpvInstruction result = context.GroupNonUniformQuadBroadcast(context.TypeFP32(), context.Constant(context.TypeU32(), (int)Scope.Subgroup), value, index);
+
+            return new OperationResult(AggregateType.FP32, result);
+        }
+
+        private static OperationResult GenerateQuadSwap(CodeGenContext context, AstOperation operation)
+        {
+            SpvInstruction value = context.GetFP32(operation.GetSource(0));
+
+            if (SingleLane(context))
+            {
+                return new OperationResult(AggregateType.FP32, value);
+            }
+
+            context.AddCapability(Capability.GroupNonUniformQuad);
+
+            SpvInstruction direction = context.GetU32(operation.GetSource(1));
+
+            SpvInstruction result = context.GroupNonUniformQuadSwap(context.TypeFP32(), context.Constant(context.TypeU32(), (int)Scope.Subgroup), value, direction);
 
             return new OperationResult(AggregateType.FP32, result);
         }
