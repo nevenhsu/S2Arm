@@ -816,16 +816,25 @@ namespace Ryujinx.Graphics.Shader.Translation
                         ref usedFeatures,
                         storageRange);
 
-                    Optimizer.RunPass(context);
+                    Optimizer.RunPass(ref context);
                     TransformPasses.RunPass(context);
-                }
 
-                if (S2ADropStorageStores)
+                    if (S2ADropStorageStores)
+                    {
+                        S2AStripStorageStores(context.Blocks, resourceManager, funcs, functions.Length, s2aStoreHelpers);
+                    }
+
+                    funcs[i] = new Function(context.Blocks, $"fun{i}", false, inArgumentsCount, outArgumentsCount);
+                }
+                else
                 {
-                    S2AStripStorageStores(cfg.Blocks, resourceManager, funcs, functions.Length, s2aStoreHelpers);
-                }
+                    if (S2ADropStorageStores)
+                    {
+                        S2AStripStorageStores(cfg.Blocks, resourceManager, funcs, functions.Length, s2aStoreHelpers);
+                    }
 
-                funcs[i] = new Function(cfg.Blocks, $"fun{i}", false, inArgumentsCount, outArgumentsCount);
+                    funcs[i] = new Function(cfg.Blocks, $"fun{i}", false, inArgumentsCount, outArgumentsCount);
+                }
             }
 
             if (S2ADropStorageStores)

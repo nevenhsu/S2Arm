@@ -3,10 +3,10 @@ using Ryujinx.Graphics.Shader.Translation.Optimizations;
 
 namespace Ryujinx.Graphics.Shader.Translation
 {
-    readonly ref struct TransformContext
+    ref struct TransformContext
     {
         public readonly HelperFunctionManager Hfm;
-        public readonly BasicBlock[] Blocks;
+        public BasicBlock[] Blocks;
         public readonly ShaderDefinitions Definitions;
         public readonly ResourceManager ResourceManager;
         public readonly IGpuAccessor GpuAccessor;
