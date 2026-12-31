@@ -213,6 +213,13 @@ extension Stage {
             try await s.until("停在游戏上") { nav.focus("card.fixture"); return nav.focusedID == "card.fixture" }; nav.handle(.confirm)
             try await s.until("开始游戏") { s.model.playSession != nil }; s.model.stop()
         },
+        Flow(id: "pad-rest", title: "手柄：弹窗打开时没有框，走动才出现；删除不会被 A 直接按到", data: cloud("fine")) { s in
+            s.pad(.playstation); let nav = s.model.gamepad; try await saves(s); let n = s.runner.scene.saves.mac.count
+            nav.handle(.down); nav.handle(.up); try await s.pause(300); try s.expect("走动后有框", nav.visible)
+            nav.focus("saves.row.mac.m1.trash"); nav.activateFocused(); try await s.opened(2); try s.expect("确认窗没有框", !nav.visible)
+            nav.handle(.confirm); try await s.pause(300); try s.expect("按 A 只出框，停在取消", nav.visible && nav.focusedID == "saves.delete.cancel" && s.sheets == 2 && s.runner.scene.saves.mac.count == n)
+            nav.handle(.confirm); try await s.shut(1); try await s.until("回到垃圾桶") { nav.visible && nav.focusedID == "saves.row.mac.m1.trash" }
+        },
         Flow(id: "credits", title: "致谢名单：顶栏打开、点名字没有动作、免责声明、关闭") { s in
             try await s.press("top.credits"); try await s.opened(); try await s.press(try s.shown("credits.person.")); try await s.pause(300); try s.expect("点名字没有动作", s.sheets == 1)
             try await s.press("credits.disclaimer"); try await s.opened(2); try await s.press("disclaimer.close"); try await s.shut(1); try await s.press("credits.close"); try await s.shut()

@@ -117,7 +117,7 @@ struct EnvironmentView: View {
     private func land(_ focus: String, _ proxy: ScrollViewProxy) {
         guard focus == Self.cloudFocus else { proxy.scrollTo(Self.installModeID, anchor: .top); return }
         proxy.scrollTo(Self.cloudFocus, anchor: .bottom)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { if let pad = padControls as? LauncherPadNavigation, pad.visible { pad.focus("env.cloud.sync") } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { if let pad = padControls as? LauncherPadNavigation { pad.place("env.cloud.sync") } }
     }
 
     private func tabBar(failing: [ToolCheck]) -> some View {

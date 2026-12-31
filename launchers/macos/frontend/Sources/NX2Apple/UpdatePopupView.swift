@@ -260,7 +260,7 @@ struct UpdatePopupView: View {
                     if !actions.primaryEnabled {
                         LauncherSpinner().accessibilityHidden(true)
                     } else {
-                        Image(systemName: model.updateState == .ready ? "arrow.clockwise" : "arrow.down").accessibilityHidden(true)
+                        Image(systemName: model.updateState == .ready ? "arrow.clockwise" : "arrow.triangle.2.circlepath").accessibilityHidden(true)
                     }
                     Text(t(actions.primary))
                 }

@@ -29,6 +29,8 @@ let package = Package(
         .target(name: "NXCore", path: "Sources/NXCore"),
         .target(name: "NXModel", dependencies: ["NXCore"], path: "Sources/NXModel"),
         .target(name: "NXLauncher", dependencies: ["NXModel", "NXCore"], path: "Sources/NXLauncher"),
+        // 游戏窗口里的面板（金手指、amiibo）：成品由 launchers/macos/ingame_ui.sh 编成宿主装载的库，这里只为跑单测
+        .target(name: "InGameUI", dependencies: ["NXLauncher"], path: "Sources/InGameUI", exclude: ["amiibo.json", "LICENSES"]),
         .target(name: "NX2AppleUI",
                 dependencies: ["NXLauncher", "NXModel", "NXCore", "LauncherPadBridge", .product(name: "S2ArmAppleAdapter", package: "adapter"),
                                .product(name: "SaveSync", package: "SaveSync"), "Sparkle"],
@@ -43,6 +45,7 @@ let package = Package(
         .testTarget(name: "NXCoreTests", dependencies: ["NXCore", "TestLanguage"], path: "Tests/NXCoreTests"),
         .target(name: "TestPixels", path: "Tests/TestPixels"),
         .testTarget(name: "NXLauncherTests", dependencies: ["NXLauncher", "NX2AppleUI", "TestLanguage", "TestPixels"], path: "Tests/NXLauncherTests"),
+        .testTarget(name: "InGameUITests", dependencies: ["InGameUI", "NXLauncher", "TestLanguage", "TestPixels"], path: "Tests/InGameUITests"),
     ],
     swiftLanguageModes: [.v5]
 )

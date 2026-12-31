@@ -70,7 +70,7 @@ struct SavesTab: View {
                 asking = nil
                 guard yes else { return }
                 desk.delete(ask.row.id.backup, mac: ask.row.id.mac)
-                if let pad = padControls as? LauncherPadNavigation, pad.visible { pad.focus(ask.next) }
+                if let pad = padControls as? LauncherPadNavigation, pad.driving { pad.focus(ask.next) }
             }
             .environmentObject(loc)
         }
