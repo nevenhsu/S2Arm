@@ -10,7 +10,7 @@
 | 上游 `S2Arm` 倉庫（`upstream`） | `git@github.com:jhaizhou-ops/S2Arm.git` | `main` 基準以 `upstream/main` 為準 |
 | 來源 `nxnative` 倉庫 | `https://github.com/seedds/nxnative` | 另一台電腦可自行 clone 到 `<NXNATIVE_DIR>` |
 | 本次掃描起點（同源分叉點） | `86d9ba123967cfe520e556e882dcd4e0ef7ba272`（2026-10-23） | 記載於 `graphics/nvn/SOURCE.sha256` |
-| 本次掃描終點（Watermark） | **`7e2b0d48e`**（2026-12-31） | 已掃 10/23→11/27（2,166 筆）＋ 11/27→12/31（2,264 筆）＋ `28ae8bfb8`→`a6d34a0d8` 增量（4 筆相關，見 C 區末）＋至 `7e2b0d48e`（3 筆：崩潰紀錄、測試、OpenGL 混合，皆非效能項，未移） |
+| 本次掃描終點（Watermark） | **`155bc624b`**（2026-12-31） | 已掃 10/23→11/27（2,166 筆）＋ 11/27→12/31（2,264 筆）＋ `28ae8bfb8`→`a6d34a0d8` 增量（4 筆相關，見 C 區末）＋至 `7e2b0d48e`（3 筆：崩潰紀錄、測試、OpenGL 混合，皆非效能項，未移）＋ `7e2b0d48e`→`155bc624b`（僅遊戲設定，無通用 Mac 優化） |
 | `s2arm` 基準提交 | `upstream/main` @ `96c8bfcd7`（2026-12-31） | 接手前先 `git fetch upstream main` |
 | 專用整合分支 | **`self-pack/nxnative-opt`** | 自打包時由 `install_main.sh` 自動併入（`branch:self-pack/nxnative-opt`） |
 
@@ -18,7 +18,7 @@
 
 ```sh
 git -C <NXNATIVE_DIR> pull --ff-only
-git -C <NXNATIVE_DIR> log --oneline 7e2b0d48e..HEAD -- \
+git -C <NXNATIVE_DIR> log --oneline 155bc624b..HEAD -- \
   dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/ \
   dm/gfx/nvn/ \
   dm/gfx/msl/ \
@@ -153,7 +153,7 @@ git -C <NXNATIVE_DIR> log --oneline 7e2b0d48e..HEAD -- \
 
 **`s2arm` 沒有、值得做，但要在 Mac 上做（依建議順序）**
 
-1. **`c0fdbda57` 穩態關閉貼圖池讀取標記**。來源在一個重負載場景量到 24.27 → 15.78 ms。`dm_pool_mark` 在片元做 device atomic，使 GPU 無法剔除被遮住的像素。做法：`Dsh.cs` 的 `POOL_MARK` 加函數常量；`NvFnSpec` 重新特化（仿 `px_nowr_fn`）；PSO 鍵加一位（離線管線、預熱、網格與計算管線都要跟）；標記每約 30 幀開一幀，串流時常開。`s2arm` 靠標記決定建哪些貼圖（`pool_seen_scan`）與回收哪些（`tex_idle_reclaim`），關錯會缺貼圖，所以沒有在無法編譯的機器上寫。
+1. **`c0fdbda57` 穩態關閉貼圖池讀取標記**（`DONE*`，`e26f6985e` / `dee6e1d6d`）。加上函數常量 218、PSO 鍵、渲染／網格／計算特化與預熱，開局及串流時保留標記、每 30 幀探測一次。`s2arm` 的原尺寸讀取與圖像寫入需要精確標記，因此保留這些原子操作。僅 Mac 可用 `DM_NVN_POOL_MARK_SKIP=1` 開啟，預設維持標記；有回收額度或貼圖預建／更新待辦時也保持標記。已註冊但首遇的貼圖仍可能要等探測幀，須在實玩跑動／轉鏡確認才可決定預設啟用。來源的 active-RT uncompressed alias 延後同步沒有相同的 `ua_prepare_bindless` 機制，未移植。來源 24.27 → 15.78 ms 為其自家實測，尚無本專案實玩數字。
 2. **`9751ca41a`、`e99012d29` 等：把連續畫到同一貼圖不同層／面／級的 pass 合成一個分層 pass**（`sm_scan`、`fsm_plan`、`rg_plan`）。`s2arm` 沒有。改動大，牽涉管線建立與 vertex amplification。
 3. **`c0e1cb61e` 深度快照只複製用到的範圍**、WriteTexels 分段。
 4. **計算外提**（`cs_hoist_try` 系列，含 `4e4d06cd1`）。範圍判錯會改變讀寫順序。
@@ -191,7 +191,7 @@ git -C <NXNATIVE_DIR> log --oneline 7e2b0d48e..HEAD -- \
    git -C <NXNATIVE_DIR> pull --ff-only
    git -C <NXNATIVE_DIR> log -n 3 --oneline
    ```
-   若 `nxnative` 已超過目前 Watermark（`7e2b0d48e`），先用第 1 節指令補掃新增提交並更新本檔。
+   若 `nxnative` 已超過目前 Watermark（`155bc624b`），先用第 1 節指令補掃新增提交並更新本檔。
 2. **依序實作待辦項目（Mac 上先做下方「Mac 待驗證」；之後依 D5 的建議順序，以及 `ad0445be2` 的上屏佇列）**：
    - 用 `git -C <NXNATIVE_DIR> show <sha>` 核對完整 diff，解決與 `s2arm` 的架構差異與衝突。
    - 每項一個乾淨的邏輯 commit（遵守不含遊戲名／商標字樣規範）。
@@ -230,3 +230,5 @@ git -C <NXNATIVE_DIR> log --oneline 7e2b0d48e..HEAD -- \
 | 2026-12-31 | 第二批整合（Windows，**宿主改動未編譯**） | 增量掃描至 `a6d34a0d8`；完成 A6（half2 預設關）、C1–C3、C5、C9、C10（yield）、A7／D1 的可獨立部分、`31410af68`；C4、C7、`8bd608faa`、`409be941`、`7ce52bbc0`、`46b5a3bb2`、`71acee9c0`、`92e8db3f7` 查明已有等效或不適用；其餘 D 區維持 `DEFER`。D2、D3 只讀過提交說明，未逐行對照 diff | `15ba9b25f`（+ 本次文檔更新） | `a6d34a0d8` |
 | 2026-12-31 | 第三批整合（Windows，**宿主改動未編譯、效能未量**） | 完成 `7973a32a1`；D2、D3 逐 diff 比對完，移植可獨立部分（`b6b5e420e`、`b8689faaa`、`51e94e77e`）；全面重查並補上 `ffebfd593`、`be4196e54` 屏障部分；其餘大項與建議順序見 D5 | `7f6ae4dd6`（+ 本次文檔更新） | `7e2b0d48e` |
 | 2026-12-31 | Mac 驗證收尾（M1 Pro） | 修正 `thread.c` `ld32` 前置宣告與 `nvn_mtl.m` `mesh_wait_note_pass` `g_mem_since` 守衛；Mac 與 iOS 宿主編譯通過；重出 `dmsh_xlate_bin`/`dmsh_chain.lock`（`xlate_source` `0bff2fd4ef4ff792`）；生成 `compat` 補丁並通過 `compat/verify.sh`；補 `xlate_affected.tsv` `step` 行（`5d39ba7d7a6870b9`）並通過 `xlate_affected_test.sh`；20/20 項 Mac 單測全綠（含 `widen_unit` 1166/1166、`t_nvn_producer_barrier` 正負對照），並驗證共享位元組寫入與 `raster_order_group` Metal 著色器可編成 AIR | 本次 checkpoint | `7e2b0d48e` |
+
+| 2026-12-31 | Mac 第四批收尾 | `c0fdbda57` 採樣標記特化 Mac 試驗開關；Mac 宿主及 iOS 殼編譯通過；`dmsh_pool_arrays_test` 12/12、`t_nvn_pool_tex` 54/54、`t_nvn_aq_room` 正負對照、`xlate_affected_test` 通過；M1 Pro GPU 執行生成的 MSL 特化，預設 seen=520/exact=512，關採樣標記 seen=512/exact=512。翻譯器指紋 `c6c479b371e9483a`。與 #3440 的早測合併保留 `late` 入口及 sampler-emulation 遮罩，本機 rerere 可重用。實玩及效能待測，沒有 iPhone 測試。 | `dee6e1d6d` | `155bc624b` |
