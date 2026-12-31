@@ -72,6 +72,17 @@ static inline void *nvn_hm_get_prehashed(const nvn_hmap *m, const void *k, const
         }
     }
     const uint64_t h = hash ? hash->h : nvn_hm_hash(k, m->klen); const uint8_t tag = nvn_hm_tag(h);
+    if (m->klen == 16 || m->klen == 24) {   // 两 / 三个字的键同样按字比较（照上游参考实现（MIT）4ceb4384a）
+        const uint32_t last = m->klen - 8; uint64_t a, b, z; memcpy(&a, k, 8); memcpy(&b, (const uint8_t *)k + 8, 8); memcpy(&z, (const uint8_t *)k + last, 8);
+        for (uint32_t i = (uint32_t)h & mask;; i = (i + 1) & mask) {
+            const uint8_t c = m->ctrl[i];
+            if (!c) return NULL;
+            if (c != tag) continue;
+            const uint8_t *s = m->slots + (size_t)i * stride;
+            uint64_t x, y, w; memcpy(&x, s, 8); memcpy(&y, s + 8, 8); memcpy(&w, s + last, 8);
+            if (!((x ^ a) | (y ^ b) | (w ^ z))) { void *v; memcpy(&v, s + stride - sizeof v, sizeof v); return v; }
+        }
+    }
     for (uint32_t i = (uint32_t)h & mask;; i = (i + 1) & mask) {
         const uint8_t c = m->ctrl[i];
         if (!c) return NULL;

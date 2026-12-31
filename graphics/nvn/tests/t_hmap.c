@@ -146,7 +146,7 @@ static void hash_lengths(void) {
 int main(void) {
     hash_lengths();
     shared_probe();
-    run(8); run(20); run(32);
+    run(8); run(16); run(20); run(24); run(32);
     nvn_hmap s; nvn_hm_init(&s, 8);
     for (uint64_t v = 1000; v < 1000 + 6442; v++) nvn_hm_put(&s, &v, (void *)1);
     uint64_t hit = 0, miss_bad = 0;
