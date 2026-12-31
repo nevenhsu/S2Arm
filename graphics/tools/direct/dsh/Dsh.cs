@@ -477,7 +477,7 @@ namespace S2A.Dsh
                         src = Msl(Spv);
                     }
                 }
-                src = Precise(src);
+                src = ConstSubgroupShuffle(Precise(src));
                 ap = AllocProbe.Add("收尾·Precise（含顶点整数输入重翻）", ap);
                 int tensorMma = stage == "cs" ? j["tensor_mma_count"]?.GetValue<int>() ?? 0 : 0;
                 if (tensorMma > 0)
@@ -590,7 +590,7 @@ namespace S2A.Dsh
             void MeshFinish(JsonObject j, byte[] c1, MeshInfo mi)
             {
                 string kind = mi.Kind;
-                string src = Precise(Msl(Spv));
+                string src = ConstSubgroupShuffle(Precise(Msl(Spv)));
                 string full = MeshStage.ToStage(src, mi);
                 var res = JsonNode.Parse(XIo.ReadAllText(Path.Combine(W, Key + ".res.json"))).AsObject();
                 full = DshFlat.GiantFix(full).Item1;
@@ -1085,6 +1085,40 @@ namespace S2A.Dsh
         }
 
         internal static string Precise(string msl) => s_fast.Replace(msl, m => "precise::" + m.Groups[1].Value + "(");
+
+        // 子组洗牌 / 广播的值是编译期标量字面量时，直接换成那个字面量（照上游参考实现（MIT）fdf4416bd const_subgroup_shuffle）。每条在跑的通道拿的都是同一个常量，
+        //   读不在跑或越界的通道在 SPIR-V 与 Metal 里都是未定义，所以换掉逐位等价；通道号表达式有副作用（赋值、自增、不认识的函数调用）就不动。
+        // 为什么要换：M1 / M2 的 Metal 网格后端遇到小立即数（0、1、2、0.0f，以及整数 2 按浮点位读出的 2.8025969e-45）喂给 simd_shuffle 会在编管线时崩（SIGBUS）
+        static readonly Regex s_shflCall = R(@"\bspvSubgroup(?:Shuffle(?:Xor|Up|Down)?|Broadcast(?:First)?)\(");
+        static readonly Regex s_shflLit = R(@"^(?:\(\s*-(?:0[xX][0-9a-fA-F]+|[0-9]+(?:\.[0-9]*)?(?:[eE][-+]?[0-9]+)?[fhFH]?)(?:[uU][lL]?|[lL][uU]?)?\s*\)" +
+            @"|-?(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?[fhFH]?|-?[0-9]+[eE][-+]?[0-9]+[fhFH]?" +
+            @"|-?0[xX](?:[0-9a-fA-F]+\.[0-9a-fA-F]*|\.[0-9a-fA-F]+|[0-9a-fA-F]+)[pP][-+]?[0-9]+[fhFH]?" +
+            @"|-?(?:0[xX][0-9a-fA-F]+|[0-9]+)(?:[uU][lL]?|[lL][uU]?)?|true|false)\z");
+        static readonly Regex s_shflWrite = R(@"(?<![=!<>])=(?!=)|\+\+|--"), s_shflArgCall = R(@"\b([A-Za-z_][0-9A-Za-z_]*)\s*(?:<[A-Za-z0-9_ ,]+>)?\s*\(");
+        static readonly HashSet<string> s_shflPure = new() { "int", "uint", "short", "ushort", "char", "uchar", "long", "ulong", "bool", "as_type", "static_cast" };
+        internal static string ConstSubgroupShuffle(string msl)
+        {
+            if (!msl.Contains("spvSubgroup", StringComparison.Ordinal)) return msl;
+            StringBuilder sb = null; int pos = 0;
+            for (var m = s_shflCall.Match(msl); m.Success; m = m.NextMatch())
+            {
+                if (m.Index < pos) continue;
+                int depth = 1, i = m.Index + m.Length, from = i; var args = new List<string>();
+                for (; depth > 0 && i < msl.Length; i++)
+                {
+                    char ch = msl[i];
+                    if (ch == '(') depth++;
+                    else if (ch == ')') { if (--depth == 0) args.Add(msl[from..i].Trim()); }
+                    else if (ch == ',' && depth == 1) { args.Add(msl[from..i].Trim()); from = i + 1; }
+                }
+                bool unary = m.Value.EndsWith("BroadcastFirst(", StringComparison.Ordinal);
+                if (depth != 0 || args.Count != (unary ? 1 : 2) || !s_shflLit.IsMatch(args[0])) continue;
+                if (!unary && (s_shflWrite.IsMatch(args[1]) || s_shflArgCall.Matches(args[1]).Any(c => !s_shflPure.Contains(c.Groups[1].Value)))) continue;
+                sb ??= new StringBuilder();
+                sb.Append(msl, pos, m.Index - pos).Append(args[0][0] == '-' ? "(" + args[0] + ")" : args[0]); pos = i;
+            }
+            return sb == null ? msl : sb.Append(msl, pos, msl.Length - pos).ToString();
+        }
 
         // 仓内 SPIRV-Cross 用 fma 和一个 volatile 读来的 0 / 1 实现 NoContraction。写回字面量会让编译器重新融合相邻运算。
         // 同一次入口调用中反复用的防折叠操作数各读一次，仍将读到的值传给原来的 fma（减法仍先取负），保留每一步舍入。

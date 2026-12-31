@@ -47,6 +47,7 @@ static class Fn
                     "vs_pad_mask" => DshCompiler.VsPadMask(S(0), (uint)a[1]) is var (vp, vm) ? new List<object> { vp, vm.Cast<object>().ToList() } : null,
                     "vs_layer" => DshCompiler.VsLayer(S(0)),
                     "precise" => DshCompiler.Precise(S(0)),
+                    "const_subgroup_shuffle" => DshCompiler.ConstSubgroupShuffle(S(0)),   // t_const_shuffle.py
                     // 只有第一个调用做的存储（Dsh.cs FirstStore）：MSL、线程组尺寸 [x, y, z] 或 null → [改写后的 MSL, [[存储缓冲名, 字号, 值], …]]（t_first_store.py）
                     // 计算核线程数声明（Dsh.cs MaxThreads，#2118）：MSL、线程组尺寸 [x, y, z] 或 null → 改写后的 MSL（t_max_threads.py）
                     "max_threads" => DshCompiler.MaxThreads(S(0), a[1] as JsonArray),
