@@ -109,6 +109,9 @@ typedef struct thr {
     pthread_t pt; pthread_cond_t cv;
     // 发信号攒到返回游戏前才叫醒（wake_flush）：wl_on = 这次系统调用可以攒，wl = 攒着的；sigs = 还有几次唤醒没发到本线程（最高位 = 已经有人想释放）；
     struct { struct thr *t; int kq; } wl[WL_MAX]; int wl_n, wl_on; _Atomic uint32_t sigs;
+    // ArbitrateLock brief poll cache (2-way set-associative by owner handle), invalidated via g_thr_epoch.
+    struct lspin { uint32_t owner; uint8_t lost, skip; uint64_t epoch; } lspin[8][2];
+    uint8_t lspin_next[8];
 #if defined(__APPLE__)
     mach_port_t mport;
     int kqw, kqfd; // Apple timed waits use this thread-owned kqueue.
@@ -545,6 +548,60 @@ static void hlog_add(int op, uint32_t h, uint32_t kind, int cs, void *obj) {   /
     if (op == 0) { if (x.cs && x.ctx >= 0) hseq_on_create(x.h, x.ctx); else hseq_on_non_cs_create(x.h); }
     else hseq_on_close(x.h);
 }
+// Bumped under G on thread handle create/close, exit, or priority/core/affinity change so lock_spin_find cache entries self-invalidate.
+static _Atomic uint64_t g_thr_epoch = 1;
+static inline void thr_epoch_bump(void) { atomic_store_explicit(&g_thr_epoch, atomic_load_explicit(&g_thr_epoch, memory_order_relaxed) + 1, memory_order_release); }
+static uint64_t lock_spin_ns(void) {
+    static _Atomic int64_t cached = -1;
+    int64_t v = atomic_load_explicit(&cached, memory_order_relaxed);
+    if (v >= 0) return (uint64_t)v;
+    const char *e = getenv("S2A_LOCK_SPIN");
+    if (!e || !*e) e = getenv("DM_LOCK_SPIN");
+    v = (e && *e) ? (int64_t)strtoll(e, NULL, 10) * 1000 : 20000;
+    if (v < 0) v = 0;
+    if (v > 200000) v = 200000;
+    atomic_store_explicit(&cached, v, memory_order_relaxed);
+    return (uint64_t)v;
+}
+#if defined(__aarch64__)
+#define S2A_CPU_RELAX() __asm__ volatile("isb")
+#elif defined(__x86_64__)
+#define S2A_CPU_RELAX() __asm__ volatile("pause")
+#else
+#define S2A_CPU_RELAX() do {} while (0)
+#endif
+static int lock_spin_poll(uint64_t addr, uint32_t want, uint64_t limit_ns) {
+    uint64_t t0 = 0;
+    for (unsigned i = 1;; i++) {
+        if (ld32(addr) != want) return 1;
+        S2A_CPU_RELAX();
+        if (!(i & 15)) {
+            uint64_t now = now_ns();
+            if (!t0) t0 = now;
+            else if (now - t0 >= limit_ns) return 0;
+        }
+    }
+}
+static inline struct lspin *lock_spin_find(thr_t *t, uint32_t owner) {
+    struct lspin *s = t->lspin[owner & 7];
+    if (s[0].owner == owner) return &s[0];
+    if (s[1].owner == owner) return &s[1];
+    return NULL;
+}
+static void lock_spin_note(thr_t *t, thr_t *o, uint32_t owner) {
+    struct lspin *s = t->lspin[owner & 7], *e = lock_spin_find(t, owner);
+    uint64_t ep = atomic_load_explicit(&g_thr_epoch, memory_order_relaxed);
+    int same_single_core = t->mask && t->mask == o->mask && !(t->mask & (t->mask - 1));
+    int handoff = t->prio < o->prio && t->mask == (1ull << (o->core & 63)) && !(o->mask & ~t->mask);
+    if (handoff || same_single_core || o == t || o->exited) { if (e) e->owner = 0; return; }
+    if (!e) {
+        if (!s[0].owner || s[0].epoch != ep) e = &s[0];
+        else if (!s[1].owner || s[1].epoch != ep) e = &s[1];
+        else { e = &s[t->lspin_next[owner & 7] & 1]; t->lspin_next[owner & 7] ^= 1; }
+    }
+    if (e->owner != owner || e->epoch != ep) *e = (struct lspin){.owner = owner, .epoch = ep};
+}
+
 static uint32_t h_new_raw(uint32_t kind, void *obj, uint64_t cookie);
 static uint32_t h_new(uint32_t kind, void *obj, uint64_t cookie) {
     if (t_cs_h && t_iforce < t_nforce) {   // 恢复重放：按 A 的值放
@@ -577,6 +634,7 @@ static uint32_t h_new_raw(uint32_t kind, void *obj, uint64_t cookie) {   // 持 
     for (int i = lo; i < hi; i++) if (!g_h[i].kind) {
         if (!++*gen || *gen > 0x7fff) *gen = 1;
         g_h[i].kind = kind; g_h[i].gen = *gen; g_h[i].obj = obj; g_h[i].cookie = cookie;
+        if ((kind & 15) == S2A_OBJ_THREAD) thr_epoch_bump();
         if (++g_h_used > g_h_peak) g_h_peak = g_h_used;
         if (++g_kcnt[kind & 15] > g_kpeak[kind & 15]) g_kpeak[kind & 15] = g_kcnt[kind & 15];
         return (uint32_t)*gen << 15 | (uint32_t)i;
@@ -1225,7 +1283,7 @@ static void thread_exit(thr_t *t) {
     core_release(t);   // 0x0A 里 svc_exit 会重取核：退出前放开，否则带着核退出、同核线程永远等（单测抓到）
     s2a_cs_thread_exit(t->handle);
     glock();
-    t->exited = 1; atomic_fetch_add_explicit(&g_soft_keeps, atomic_exchange(&t->soft_keeps, 0), memory_order_relaxed); wake_sync_waiters();
+    t->exited = 1; thr_epoch_bump(); atomic_fetch_add_explicit(&g_soft_keeps, atomic_exchange(&t->soft_keeps, 0), memory_order_relaxed); wake_sync_waiters();
     pthread_setspecific(g_keythr, NULL);
     void *tlr = t->tlr; t->tlr = NULL; void *hstk = t->hstk;
     if (t->closed) thr_free(t);
@@ -1268,7 +1326,7 @@ static void thread_exit(thr_t *t) {
 #endif
     sw_xstack_thread_fini();
     glock();
-    t->exited = 1; atomic_fetch_add_explicit(&g_soft_keeps, atomic_exchange(&t->soft_keeps, 0), memory_order_relaxed); wake_sync_waiters();
+    t->exited = 1; thr_epoch_bump(); atomic_fetch_add_explicit(&g_soft_keeps, atomic_exchange(&t->soft_keeps, 0), memory_order_relaxed); wake_sync_waiters();
     pthread_setspecific(g_keythr, NULL);
     if (t->closed) thr_free(t);
     pthread_mutex_unlock(&G);
@@ -3421,7 +3479,7 @@ static uint32_t close_handle(uint32_t h) {   // 不持 G 进来
     case S2A_OBJ_TMEM: break;   // 放锁后还回源再释放：还回取 svc_mem 的锁，那边持锁时会来取 G（s2a_tmem_get）
     case S2A_OBJ_NATIVE_REF: if (--*(int *)o == 0) { if (cookie == 2) cm = o; else free(o); } break;   // 原生层内部对象（资源上限 / 代码内存，svc_mem.c）：首字段是引用计数；代码内存放锁后还回源再释放（同 TMEM）
     case S2A_OBJ_SHMEM: --((shmem_t *)o)->refs; break;   // 后备不释放：游戏可能还映射着，C# 还在写（量级 KB–MB，进程内常驻）
-    case S2A_OBJ_THREAD: { thr_t *t = o; t->closed = 1; if (t->exited) thr_free(t); break; }
+    case S2A_OBJ_THREAD: { thr_t *t = o; t->closed = 1; thr_epoch_bump(); if (t->exited) thr_free(t); break; }
     default: break;
     }
     pthread_mutex_unlock(&G);
@@ -3636,7 +3694,7 @@ static int svc_thread_impl(thr_t *me, int num, uint64_t *regs) {
     case 0x0D: {  // SetThreadPriority(w0 句柄, w1 优先级)：照 Horizon 先核优先级——0~63 且在 NPDM 允许的掩码里（同 0x08 的 g_cap_prio），否则 InvalidPriority，再找句柄
         { int prio = (int)regs[1]; if ((unsigned)prio >= 64 || (g_cap_prio && !(g_cap_prio >> prio & 1))) { regs[0] = 0xE001; return 1; } }
         glock(); thr_t *t = h_obj((uint32_t)regs[0], S2A_OBJ_THREAD);
-        if (t) { t->base_prio = (int)regs[1]; if (hz_pi() || hz_pin()) prio_update(t); else t->prio = (int)regs[1]; }
+        if (t) { int op = t->prio; t->base_prio = (int)regs[1]; if (hz_pi() || hz_pin()) prio_update(t); else t->prio = (int)regs[1]; if (t->prio != op) thr_epoch_bump(); }
         regs[0] = t ? 0 : R_BAD_HANDLE; pthread_mutex_unlock(&G); return 1; }
     case 0x0E: { glock(); thr_t *t = h_obj((uint32_t)regs[2], S2A_OBJ_THREAD);
                  regs[0] = t ? 0 : R_BAD_HANDLE; regs[1] = t ? (uint64_t)(uint32_t)t->core : 0; regs[2] = t ? t->mask : 0; pthread_mutex_unlock(&G); return 1; }
@@ -3663,8 +3721,10 @@ static int svc_thread_impl(thr_t *me, int num, uint64_t *regs) {
             //   原理想核是 -1 时，Ryujinx 的 1UL << -1 与 Horizon（arm64 移位按 64 取模）都查第 63 位 → 实际总是 InvalidCombination，照抄
             if (c == -3 && !(m >> (*pc & 63) & 1)) { int oc = *pc; pthread_mutex_unlock(&G); CM_REJECT(0xE801, "不改理想核（-3），原理想核不在新掩码里", oc); return 1; }
             if (c == -2) c = g_def_core;   // -2 同建线程：换成进程缺省核（Ryujinx Syscall.SetThreadCoreMask）；掩码在没开 S2A_HZ_CORE 时照游戏给的记
+            int oc = *pc; uint64_t om = t->pinned ? t->pin_mask : t->mask;
             if (c >= 0 || c == -1) *pc = c;
-            if (m) { if (t->pinned) t->pin_mask = m; else t->mask = m; } }
+            if (m) { if (t->pinned) t->pin_mask = m; else t->mask = m; }
+            if (*pc != oc || (t->pinned ? t->pin_mask : t->mask) != om) thr_epoch_bump(); }
         pthread_mutex_unlock(&G);
         regs[0] = t ? 0 : R_BAD_HANDLE; return 1;
     }
@@ -3677,17 +3737,36 @@ static int svc_thread_impl(thr_t *me, int num, uint64_t *regs) {
     case 0x25: { glock(); thr_t *t = h_obj((uint32_t)regs[1], S2A_OBJ_THREAD); regs[0] = t ? 0 : R_BAD_HANDLE; regs[1] = t ? t->id : 0; pthread_mutex_unlock(&G); return 1; }
 
     case 0x1A: {  // ArbitrateLock(w0 持有者句柄, x1 地址, w2 本线程标签)
-        uint64_t addr = regs[1]; int64_t r = 0;
+        uint64_t addr = regs[1]; uint32_t owner = (uint32_t)regs[0]; uint32_t want = owner | WAITERS_BIT; int64_t r = 0;
         if (addr & 3) { regs[0] = 0xCC01; return 1; }   // InvalidAddress：锁字要 4 字节对齐（Ryujinx IsAddressNotWordAligned）
         tag_check(me, (uint32_t)regs[2], "ArbitrateLock", addr);
         // 快路径（11-16 能耗线，借同赛道 MIT 移植的做法）：锁字已不是「持有者 | 等待位」就直接回 0、不拿全局锁 G——同 Horizon，游戏回用户态重抢。
         //   不拿锁读到旧值只等于一次本来就会发生的竞争（游戏照样重试）；宿主改锁字的 lock_handoff 都在 G 里，对得上时下面持 G 再核一遍。
         //   G 每秒上万次加锁、5.5% 要等（大金刚 Mac 局 S2A_DIAG_STAMP 读数）
-        if (ld32(addr) != ((uint32_t)regs[0] | WAITERS_BIT)) { regs[0] = 0; return 1; }
+        if (ld32(addr) != want) { regs[0] = 0; return 1; }
+#ifndef S2A_UNIT_TEST
+        if (!s2a_det_mode())
+#endif
+        {
+            uint64_t spin_ns = lock_spin_ns();
+            struct lspin *ls = (spin_ns && owner) ? lock_spin_find(me, owner) : NULL;
+            if (ls && ls->epoch == atomic_load_explicit(&g_thr_epoch, memory_order_acquire)) {
+                if (ls->skip) ls->skip--;
+                else if (lock_spin_poll(addr, want, spin_ns)) { ls->lost = 0; regs[0] = 0; return 1; }
+                else if (++ls->lost >= 2) { ls->lost = 0; ls->skip = 8; }
+            }
+        }
         glock();
-        if (ld32(addr) == ((uint32_t)regs[0] | WAITERS_BIT)) {
-            if (!h_obj((uint32_t)regs[0], S2A_OBJ_THREAD)) r = R_BAD_HANDLE;   // 持有者句柄无效：照 Ryujinx ArbitrateLock 回 InvalidHandle（原先挂上去永远等不到交锁）
-            else { me->waddr = addr; me->wtag = (uint32_t)regs[2]; if (hz_pi()) prio_raise(addr, me->prio); r = block(me, 1, -1); }
+        if (ld32(addr) == want) {
+            thr_t *o = h_obj(owner, S2A_OBJ_THREAD);
+            if (!o) r = R_BAD_HANDLE;   // 持有者句柄无效：照 Ryujinx ArbitrateLock 回 InvalidHandle（原先挂上去永远等不到交锁）
+            else {
+#ifndef S2A_UNIT_TEST
+                if (!s2a_det_mode())
+#endif
+                    lock_spin_note(me, o, owner);
+                me->waddr = addr; me->wtag = (uint32_t)regs[2]; if (hz_pi()) prio_raise(addr, me->prio); r = block(me, 1, -1);
+            }
         }
         pthread_mutex_unlock(&G);
         regs[0] = (uint64_t)r; return 1;
