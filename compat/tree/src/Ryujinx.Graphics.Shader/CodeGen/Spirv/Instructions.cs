@@ -662,6 +662,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                 AstOperand local = (AstOperand)operand;
                 Debug.Assert(local.Type == OperandType.LocalVariable);
                 args[i] = context.GetLocalPointer(local);
+                context.NoteLocalWrite(local, nonNan: false);   // S2Arm: the function may write it
             }
 
             AggregateType retType = function.ReturnType;
@@ -1732,6 +1733,109 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             return new OperationResult(AggregateType.FP32, result);
         }
 
+        // S2Arm: a NaN sample coordinate reads as 0. The check is left out when no coordinate can be NaN, and shared by samples of the same coordinates in one SPIR-V
+        // block (nxnative b39bfa851, MIT). A 2D sample of a fragment shader always keeps its own check: the offline and on-device MSL rewrites recognize a read of the
+        // pixel's own position (graphics/tools/direct/dsh/Fetch.cs, framebuffer fetch) by the text select(_N, float2(0.0), isnan(_N))
+        private static SpvInstruction SanitizeCoordinates(
+            CodeGenContext context,
+            AstTextureOperation texOp,
+            ref int srcIndex,
+            int count,
+            int arrayIndexElem,
+            Func<int, SpvInstruction> assemble)
+        {
+            bool keepCheck = context.Definitions.Stage == ShaderStage.Fragment && count == 2 && arrayIndexElem < 0;
+            bool neverNan = true;
+            bool canShare = !keepCheck;
+            object[] parts = new object[4];
+
+            for (int index = 0; index < count; index++)
+            {
+                IAstNode source = texOp.GetSource(srcIndex + index);
+
+                neverNan &= index == arrayIndexElem || IsNeverNan(context, source);
+
+                if (source is AstOperand { Type: OperandType.LocalVariable or OperandType.Constant } operand)
+                {
+                    parts[index] = operand.Type == OperandType.Constant ? operand.Value : operand;
+                }
+                else
+                {
+                    canShare = false;
+                }
+            }
+
+            if (neverNan && !keepCheck)
+            {
+                return assemble(count);
+            }
+
+            (bool, object, object, object, object) key = (arrayIndexElem >= 0, parts[0], parts[1], parts[2], parts[3]);
+
+            if (canShare && context.SanitizedCoords.TryGetValue(key, out SpvInstruction shared))
+            {
+                srcIndex += count;
+                return shared;
+            }
+
+            SpvInstruction coords = assemble(count);
+            SpvInstruction nfFp32 = context.TypeFP32();
+            SpvInstruction nfType = count > 1 ? context.TypeVector(nfFp32, count) : nfFp32;
+            SpvInstruction nfZero = context.Constant(nfFp32, 0f);
+
+            if (count > 1)
+            {
+                SpvInstruction[] nfElems = new SpvInstruction[count];
+                for (int nfI = 0; nfI < count; nfI++) { nfElems[nfI] = nfZero; }
+                nfZero = context.ConstantComposite(nfType, nfElems);
+            }
+
+            SpvInstruction nfBool = count > 1 ? context.TypeVector(context.TypeBool(), count) : context.TypeBool();
+            coords = context.Select(nfType, context.IsNan(nfBool, coords), nfZero, coords);
+
+            if (canShare)
+            {
+                context.SanitizedCoords[key] = coords;
+            }
+
+            return coords;
+        }
+
+        // Whether an fp32 expression is known not to be a NaN. Clamp, minimum and maximum are the NaN-aware operations here (GlslNClamp, GlslNMin, GlslNMax).
+        public static bool IsNeverNan(CodeGenContext context, IAstNode node, int depth = 0)
+        {
+            if (node is AstOperand operand)
+            {
+                return operand.Type == OperandType.Constant
+                    ? !float.IsNaN(BitConverter.Int32BitsToSingle(operand.Value))
+                    : operand.Type == OperandType.LocalVariable && context.IsNonNanLocal(operand);
+            }
+
+            if (depth > 8 || node is not AstOperation operation)
+            {
+                return false;
+            }
+
+            bool Source(int index) => IsNeverNan(context, operation.GetSource(index), depth + 1);
+
+            return operation.Inst switch
+            {
+                Instruction.ConvertS32ToFP32 or
+                Instruction.ConvertU32ToFP32 => true,
+                Instruction.FP32 | Instruction.Floor or
+                Instruction.FP32 | Instruction.Ceiling or
+                Instruction.FP32 | Instruction.Truncate or
+                Instruction.FP32 | Instruction.Round or
+                Instruction.FP32 | Instruction.Absolute or
+                Instruction.FP32 | Instruction.Negate => Source(0),
+                Instruction.FP32 | Instruction.Minimum or
+                Instruction.FP32 | Instruction.Maximum => Source(0) || Source(1),
+                Instruction.FP32 | Instruction.Clamp or
+                Instruction.ConditionalSelect => Source(1) && Source(2),
+                _ => false,
+            };
+        }
+
         private static OperationResult GenerateTextureSample(CodeGenContext context, AstOperation operation)
         {
             AstTextureOperation texOp = (AstTextureOperation)operation;
@@ -1803,23 +1907,15 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                 }
             }
 
-            SpvInstruction pCoords = AssemblePVector(pCount);
+            SpvInstruction pCoords;
 
-            if (!intCoords)
+            if (intCoords)
             {
-                SpvInstruction nfFp32 = context.TypeFP32();
-                SpvInstruction nfType = pCount > 1 ? context.TypeVector(nfFp32, pCount) : nfFp32;
-                SpvInstruction nfZero = context.Constant(nfFp32, 0f);
-
-                if (pCount > 1)
-                {
-                    SpvInstruction[] nfElems = new SpvInstruction[pCount];
-                    for (int nfI = 0; nfI < pCount; nfI++) { nfElems[nfI] = nfZero; }
-                    nfZero = context.ConstantComposite(nfType, nfElems);
-                }
-
-                SpvInstruction nfBool = pCount > 1 ? context.TypeVector(context.TypeBool(), pCount) : context.TypeBool();
-                pCoords = context.Select(nfType, context.IsNan(nfBool, pCoords), nfZero, pCoords);
+                pCoords = AssemblePVector(pCount);
+            }
+            else
+            {
+                pCoords = SanitizeCoordinates(context, texOp, ref srcIndex, pCount, arrayIndexElem, AssemblePVector);
             }
 
             SpvInstruction AssembleDerivativesVector(int count)

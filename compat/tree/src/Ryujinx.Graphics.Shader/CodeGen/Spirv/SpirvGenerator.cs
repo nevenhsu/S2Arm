@@ -603,8 +603,10 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
 
                     if (dest.Type == OperandType.LocalVariable)
                     {
+                        bool nonNan = dest.VarType == AggregateType.FP32 && Instructions.IsNeverNan(context, assignment.Source);
                         SpvInstruction source = context.Get(dest.VarType, assignment.Source);
                         context.Store(context.GetLocalPointer(dest), source);
+                        context.NoteLocalWrite(dest, nonNan);
                     }
                     else if (dest.Type == OperandType.Argument)
                     {
