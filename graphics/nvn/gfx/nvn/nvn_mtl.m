@@ -9769,7 +9769,10 @@ static void mesh_wait_note_pass(void) {   // the open pass ends: what it leaves 
     if (!mesh_wait_late() && !prim_late()) return;
     const int two = fz_active() || g_rt_range_active;   // two target sets in one pass: only the first was noted when it began
     if (two) g_rt_since_n = 65;
-    if (g_pass_writes || g_pass_buf_rt || two) g_mem_since = g_prim_mem = 1;
+    if (g_pass_writes || g_pass_buf_rt || two) {
+        if (mesh_wait_late()) g_mem_since = 1;
+        if (prim_late()) g_prim_mem = 1;
+    }
 }
 static struct {
     uint64_t pass;

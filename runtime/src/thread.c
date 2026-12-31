@@ -572,6 +572,7 @@ static uint64_t lock_spin_ns(void) {
 #else
 #define S2A_CPU_RELAX() do {} while (0)
 #endif
+static inline uint32_t ld32(uint64_t a);
 static int lock_spin_poll(uint64_t addr, uint32_t want, uint64_t limit_ns) {
     uint64_t t0 = 0;
     for (unsigned i = 1;; i++) {
