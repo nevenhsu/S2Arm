@@ -516,7 +516,7 @@ struct LauncherView: View {
                         wordmark.frame(width: 28, alignment: .leading).clipped()
                     }
                 }
-                .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Radius.small, outset: LauncherTheme.Focus.plainPaddingY).launcherHandCursor().launcherTooltip(model.playBusy ? loc.t("home.backToLibrary") : "", placement: .below).controllerID("top.brand").accessibilityLabel(brand).layoutPriority(1)
+                .controllerButtonStyle(.launcherGlyph(outset: 6, radius: LauncherTheme.Radius.small)).launcherHandCursor().launcherTooltip(model.playBusy ? loc.t("home.backToLibrary") : "", placement: .below).controllerID("top.brand").accessibilityLabel(brand).layoutPriority(1)
                 // 窄窗口先收版本号、再收致谢名单，不压右侧按钮
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: LauncherTheme.Space.small) { version; credits }

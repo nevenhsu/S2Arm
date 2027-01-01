@@ -418,6 +418,31 @@ static BOOL par_serialize(id<MTLBinaryArchive> a, NSString *path) {
     BOOL (*ser)(id, SEL, NSURL *, void **) = (void *)[(NSObject *)a methodForSelector:@selector(serializeToURL:error:)];
     return ser(a, @selector(serializeToURL:error:), [NSURL fileURLWithPath:path], &unread);
 }
+#if TARGET_OS_OSX
+// 从源码现编的库（网格管线的优化版、本机转译的着色器）编好也存一份在归档目录里（lib-<源码与选项的摘要>.metallib），下一局直接载入：M1 Pro 一份编 400 ms、载入 0.3 ms，
+//   载回来的库照样从归档里取得到管线（按库内容认）。目录按系统 / 转译链 / GPU 整体作废。存库用 Metal 没公开的 serializeToURL:error:（手机出包也用它），没有就照旧每局现编
+static _Atomic uint64_t g_parl_hit, g_parl_made;
+static NSString *par_lib_path(NSString *src, MTLCompileOptions *o) {
+    par_open_dir();
+    if (!g_par_on || g_par_harvest || !src.length || !o || o.preprocessorMacros.count || o.libraries.count) return nil;
+    NSString *all = [src stringByAppendingFormat:@"|%d|%ld|%ld|%lu|%ld|%ld", o.preserveInvariance, (long)o.mathMode, (long)o.mathFloatingPointFunctions, (unsigned long)o.languageVersion, (long)o.optimizationLevel, (long)o.libraryType];
+    const char *s = all.UTF8String; return [g_par_dir stringByAppendingFormat:@"/lib-%@.metallib", par_hash(s, strlen(s))];
+}
+static id<MTLLibrary> par_lib_get(NSString *path) {
+    NSData *d = path ? [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:nil] : nil; if (!d.length) return nil;
+    id<MTLLibrary> l = [g_dev newLibraryWithData:dispatch_data_create(d.bytes, d.length, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT) error:nil];
+    if (l) atomic_fetch_add(&g_parl_hit, 1); else unlink(path.fileSystemRepresentation);   // 写坏的：删掉重编
+    return l;
+}
+static void par_lib_keep(NSString *path, id<MTLLibrary> l) {
+    SEL q = @selector(serializeToURL:error:);
+    if (!path || !l || g_par_nowrite || atomic_load(&g_par_ending) || ![(NSObject *)l respondsToSelector:q]) return;
+    static _Atomic unsigned seq; NSString *temp = [path stringByAppendingFormat:@".%d-%u.tmp", getpid(), atomic_fetch_add(&seq, 1)]; void *unread = NULL;
+    BOOL (*ser)(id, SEL, NSURL *, void **) = (void *)[(NSObject *)l methodForSelector:q];
+    if (ser(l, q, [NSURL fileURLWithPath:temp], &unread) && !rename(temp.fileSystemRepresentation, path.fileSystemRepresentation)) atomic_fetch_add(&g_parl_made, 1);
+    else unlink(temp.fileSystemRepresentation);
+}
+#endif
 static void par_write(NSString *key, id desc) {
     hl_mutex_lock(&g_par_mu); BOOL have = [g_par_have containsObject:key]; pthread_mutex_unlock(&g_par_mu);
     if (have) return;
@@ -459,14 +484,15 @@ static const char *par_fn_name(id<MTLFunction> f) { return f ? (f.name.UTF8Strin
 static int par_fn_fc(id<MTLFunction> f) { return f && f.functionConstantsDictionary.count; }   // 声明了函数常量（特化版）
 // 把一批的描述写进 out（一行一条，至多 12 条，再加合计与目标路径状态）→ 写了多少字节。纯格式化，单测直接调
 static size_t par_crumb_fill(char *out, size_t cap, NSString *name, NSArray<NSArray *> *todo, NSString *dir, NSString *temp) {
-    size_t o = 0; unsigned nr = 0, nm = 0, nc = 0, nfc = 0;
+    size_t o = 0; unsigned nr = 0, nm = 0, nc = 0, nfc = 0, nfn = 0;
     #define PCF(...) do { int w_ = snprintf(out + o, o < cap ? cap - o : 0, __VA_ARGS__); if (w_ > 0) o += (size_t)w_; if (o >= cap) o = cap ? cap - 1 : 0; } while (0)
     for (NSArray *it in todo) { id d = it[1];
         if ([d isKindOfClass:MTLRenderPipelineDescriptor.class]) { MTLRenderPipelineDescriptor *r = d; nr++; nfc += par_fn_fc(r.vertexFunction) || par_fn_fc(r.fragmentFunction); }
         else if ([d isKindOfClass:MTLMeshRenderPipelineDescriptor.class]) { MTLMeshRenderPipelineDescriptor *m = d; nm++; nfc += par_fn_fc(m.objectFunction) || par_fn_fc(m.meshFunction) || par_fn_fc(m.fragmentFunction); }
+        else if ([d isKindOfClass:NvFnSpec.class]) nfn++;
         else { MTLComputePipelineDescriptor *c = d; nc++; nfc += par_fn_fc(c.computeFunction); } }
-    PCF("[s2a]   管线归档这一批（serializeToURL）：批 %s，%lu 条（渲染 %u、网格 %u、计算 %u，其中带函数常量 %u）\n",
-        name.UTF8String ?: "?", (unsigned long)todo.count, nr, nm, nc, nfc);
+    PCF("[s2a]   管线归档这一批（serializeToURL）：批 %s，%lu 条（渲染 %u、网格 %u、计算 %u，其中带函数常量 %u；特化函数 %u）\n",
+        name.UTF8String ?: "?", (unsigned long)todo.count, nr, nm, nc, nfc, nfn);
     unsigned k = 0;
     for (NSArray *it in todo) { if (k++ >= 12) break; NSString *key = it[0]; id d = it[1]; const char *ks = key.UTF8String ?: "?";
         if ([d isKindOfClass:MTLRenderPipelineDescriptor.class]) { MTLRenderPipelineDescriptor *r = d;
@@ -474,6 +500,7 @@ static size_t par_crumb_fill(char *out, size_t cap, NSString *name, NSArray<NSAr
                 par_fn_name(r.fragmentFunction), par_fn_fc(r.fragmentFunction) ? "(常量)" : "", (unsigned long)r.colorAttachments[0].pixelFormat, (unsigned long)r.depthAttachmentPixelFormat, (unsigned long)r.rasterSampleCount); }
         else if ([d isKindOfClass:MTLMeshRenderPipelineDescriptor.class]) { MTLMeshRenderPipelineDescriptor *m = d;
             PCF("[s2a]   %u 网格 %.16s 任务 %s 网格 %s 片元 %s\n", k, ks, par_fn_name(m.objectFunction), par_fn_name(m.meshFunction), par_fn_name(m.fragmentFunction)); }
+        else if ([d isKindOfClass:NvFnSpec.class]) PCF("[s2a]   %u 函数 %s\n", k, ((NvFnSpec *)d)->key.UTF8String ?: "?");
         else { MTLComputePipelineDescriptor *c = d; PCF("[s2a]   %u 计算 %.16s %s%s\n", k, ks, par_fn_name(c.computeFunction), par_fn_fc(c.computeFunction) ? "(常量)" : ""); } }
     struct stat st; int de = !stat(dir.fileSystemRepresentation, &st) && S_ISDIR(st.st_mode), dw = de && !access(dir.fileSystemRepresentation, W_OK);
     long long ts = stat(temp.fileSystemRepresentation, &st) ? -1 : (long long)st.st_size;
@@ -596,7 +623,11 @@ static ParBatch *par_batch_get(int may_wait) {
 }
 // e 非空才取 Metal 的错误（只在诊断开关 DM_PSO_REFUSE_WHY=1 下给，见 par_why_on）：#756 那次是序列化失败交回的 error 指针失效、读即崩；
 //   加管线这条路有没有同样的坑没证过，所以缺省不取、玩家机上不取，验收局开开关读拒收原因
+// 特化函数（NvFnSpec，nvn_mtl.m fn_spec_k）和管线走同一套批：加 = 特化一次，取 = 载入
+static int par_is_fn(id d) { return [d isKindOfClass:NvFnSpec.class]; }
+static MTLFunctionDescriptor *par_fn_desc(NvFnSpec *r) { MTLFunctionDescriptor *d = [MTLFunctionDescriptor new]; d.name = r->name; d.constantValues = r->cv; return d; }
 static BOOL par_add_to_e(id<MTLBinaryArchive> a, id d, NSError **e) {
+    if (par_is_fn(d)) return [a addFunctionWithDescriptor:par_fn_desc(d) library:((NvFnSpec *)d)->lib error:e];
     return [d isKindOfClass:MTLRenderPipelineDescriptor.class] ? [a addRenderPipelineFunctionsWithDescriptor:d error:e]
          : [d isKindOfClass:MTLMeshRenderPipelineDescriptor.class] ? [a addMeshRenderPipelineFunctionsWithDescriptor:d error:e]
          : [a addComputePipelineFunctionsWithDescriptor:d error:e];
@@ -606,7 +637,7 @@ static int par_why_on(void) { static int v = -1; if (v < 0) { const char *e = ge
 static NSMutableDictionary<NSString *, NSNumber *> *g_par_why;   // g_par_mu
 static _Atomic int g_par_why_said;
 static void par_why_note(id d, NSError *err) {
-    const char *cls = [d isKindOfClass:MTLMeshRenderPipelineDescriptor.class] ? "mesh" : [d isKindOfClass:MTLComputePipelineDescriptor.class] ? "compute"
+    const char *cls = par_is_fn(d) ? "function" : [d isKindOfClass:MTLMeshRenderPipelineDescriptor.class] ? "mesh" : [d isKindOfClass:MTLComputePipelineDescriptor.class] ? "compute"
                     : ((MTLRenderPipelineDescriptor *)d).depthAttachmentPixelFormat != MTLPixelFormatInvalid ? "render+depth" : "render";
     NSString *k = [NSString stringWithFormat:@"%s | %@:%ld", cls, err ? err.domain : @"(no error)", err ? (long)err.code : 0L];
     hl_mutex_lock(&g_par_mu); if (!g_par_why) g_par_why = [NSMutableDictionary dictionary]; g_par_why[k] = @(g_par_why[k].unsignedLongLongValue + 1); pthread_mutex_unlock(&g_par_mu);
@@ -614,6 +645,11 @@ static void par_why_note(id d, NSError *err) {
 }
 // a = nil：照旧编（error 交给调用方）；a 给了：只准从 a 取（不命中返回 nil）
 static id par_build_with(id d, id<MTLBinaryArchive> a, NSError **e) {
+    if (par_is_fn(d)) {
+        NvFnSpec *r = d; if (!a) return [r->lib newFunctionWithName:r->name constantValues:r->cv error:e];
+        MTLFunctionDescriptor *fd = par_fn_desc(r); fd.binaryArchives = @[a]; fd.options = MTLFunctionOptionFailOnBinaryArchiveMiss;
+        return [r->lib newFunctionWithDescriptor:fd error:nil];
+    }
     MTLPipelineOption o = a ? MTLPipelineOptionFailOnBinaryArchiveMiss : MTLPipelineOptionNone; id ps;
     if (a) [d setBinaryArchives:@[a]];
     if ([d isKindOfClass:MTLRenderPipelineDescriptor.class]) ps = a ? [g_dev newRenderPipelineStateWithDescriptor:d options:o reflection:nil error:nil] : [g_dev newRenderPipelineStateWithDescriptor:d error:e];
@@ -635,6 +671,7 @@ static id par_from_kept(NSString *key, id d) {
 }
 static void par_refused_note(id d, int noarch) {
     if (noarch) { atomic_fetch_add(&g_par_ref_cls[8], 1); return; }
+    if (par_is_fn(d)) return;
     if ([d isKindOfClass:MTLRenderPipelineDescriptor.class]) { MTLRenderPipelineDescriptor *r = d; atomic_fetch_add(&g_par_ref_cls[0], 1);
         if (r.depthAttachmentPixelFormat != MTLPixelFormatInvalid) atomic_fetch_add(&g_par_ref_cls[3], 1);
         if (r.stencilAttachmentPixelFormat != MTLPixelFormatInvalid) atomic_fetch_add(&g_par_ref_cls[4], 1);
@@ -712,6 +749,25 @@ static id par_compile_kept(NSString *key, id d, NSError **e) {
     }
     return ps;
 }
+#if TARGET_OS_OSX
+// 取一支特化好的函数：本机归档 → 还没落盘的那一批 → 现特化。新特化的都存下来：预热线程当场编进一批（那就是唯一的一次），别的线程先拿去用、后台再补进归档
+//   （本进程刚特化过的再加一次是毫秒以下）。要先有垫底的空管线（g_par_tiny）：一批里只有函数时 Metal 不建工作目录，写不出来。DM_PSO_FN_ARCHIVE=0 关
+static _Atomic uint64_t g_parf_hit, g_parf_made, g_parf_made_ns;
+static int par_fn_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_PSO_FN_ARCHIVE"); v = !(e && !strcmp(e, "0")); } return v; }
+static id<MTLFunction> par_fn_(NvFnSpec *r, NSString *key, NSError **e) {
+    id<MTLBinaryArchive> a = par_archive_for(key);
+    if (a) { id f = par_build_with(r, a, NULL); if (f) { atomic_fetch_add(&g_parf_hit, 1); return f; } par_drop(key); }
+    { id f = par_from_kept(key, r); if (f) { atomic_fetch_add(&g_parf_hit, 1); return f; } }
+    const uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); id f;
+    if (g_par_tiny && par_write_in_place) f = par_compile_kept(key, r, e);
+    else {
+        f = par_build_with(r, nil, e);
+        if (f && g_par_tiny && g_par_on && !g_par_nowrite) dispatch_async(s2a_qos_global(S2A_QOS_IO_BG), ^{ @autoreleasepool { par_write_in_place = 1; (void)par_compile_kept(key, r, NULL); par_write_in_place = 0; } });
+    }
+    atomic_fetch_add(&g_parf_made, 1); atomic_fetch_add(&g_parf_made_ns, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t0);
+    return f;
+}
+#endif
 // 全部批落盘（含别的线程已取走、还在写的）。deadline = 0 不限时；限时的按最近每条写盘耗时（g_par_item_ns）跳过剩下时间写不完的批，等在写的也只等到点
 static _Atomic uint64_t g_par_item_ns;
 static void par_seal_all(uint64_t deadline) {
@@ -838,6 +894,18 @@ static void par_fl_leave(NSString *key, ParFlight *mine, id result) {   // 编�
     os_unfair_lock_unlock(&g_par_fl_lock);
     dispatch_group_leave(mine->done);
 }
+#if TARGET_OS_OSX
+static id<MTLFunction> par_fn(NvFnSpec *r, NSError **e) {
+    par_open_dir();
+    if (!g_par_on || g_par_harvest || !par_fn_on()) return par_build_with(r, nil, e);
+    const char *k = r->key.UTF8String; NSString *key = [@"s" stringByAppendingString:par_hash(k, strlen(k))];
+    id got; ParFlight *mine;
+    if (par_fl_enter(key, &got, &mine) && got) return got;
+    id<MTLFunction> f = par_fn_(r, key, e);
+    par_fl_leave(key, mine, f);
+    return f;
+}
+#endif
 static id<MTLRenderPipelineState> par_render_(MTLRenderPipelineDescriptor *d, NSString *key, NSError **e);
 static id<MTLComputePipelineState> par_compute_(id<MTLFunction> fn, NSString *key, NSError **e);
 // A pipeline build that is still running after PAR_SLOW_MS says so, with its archive key, its functions (s<MSL digest>_<entry>: the package maps the digest to the shader key) and the building thread (11-05 Switch 2 Ocarina of Time, test device 2: the submit
