@@ -417,6 +417,7 @@ static pthread_mutex_t g_res_mu = PTHREAD_MUTEX_INITIALIZER;   // Dedicated lock
 // 弱链接[nvntest]：s2a_wg_member_leave（同上，退出的成员线程离组）
 __attribute__((weak)) void s2a_wg_member_tick(const char *who);   // runtime/src/thread.c 帧间隔工作组：本线程按需进 / 退组（安卓 / 鸿蒙 / 单测没有，弱引用为空）
 __attribute__((weak)) void s2a_wg_member_leave(void);   // 退出的成员线程退出前离组
+#include "../../../../runtime/include/s2a_port_sw.h"   // switches of the ported optimizations: one table, read only through s2a_port_sw
 #include "../../../../runtime/include/s2a_docs.h"  // 文档根唯一取法（S2A_DOCS，否则 $HOME/Documents）
 #include "nvn_rec.h"   // deferred encoding (DM_NVN_ENC_THREAD)
 #include "nvn_warm.h"   // the prewarm's progress for the host's loading page (s2a_warm_progress)
@@ -2588,7 +2589,7 @@ static void rt_since_add(const tex_t *t) {
 //   (g_prim_mem: a shader write, an attachment that lies in a buffer), the only thing left to wait for is an attachment read before the fragment stage, so the pass opens relaxed and the wait
 //   goes before the first draw that is not proven free of that (prim_draw_safe; every encode asks, prim_wait). Opening with the full barrier put the vertex work of every pass behind the
 //   fragments of the one before it. Metal 4 only: Metal 3 keeps its fences. DM_NVN_PRIM_LATE=0: the full barrier as before
-static inline int prim_late(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_NVN_PRIM_LATE"); on = !(e && !strcmp(e, "0")); if (!on) MLOG("DM_NVN_PRIM_LATE=0: ORDER_PRIMITIVES opens the next draw pass with the full barrier"); } return on && !g_m3; }
+static inline int prim_late(void) { return s2a_port_sw(S2A_SW_PRIM_LATE) && !g_m3; }
 static __unsafe_unretained id g_prim_enc;   // the open draw pass owes that wait; cleared once it was made and when a pass ends
 static int g_prim_mem;    // as g_mem_since, for the vertex stage: a task / mesh draw's wait does not cover it, so it is not cleared there
 static int g_prim_safe;   // draw() proved the draw it encodes now (set around draw_emit alone: any other encode waits)
@@ -18266,14 +18267,8 @@ static char k_pm_off_fn;
 static os_unfair_lock g_pm_fn_lock = OS_UNFAIR_LOCK_INIT;
 static int pool_mark_skip_on(void) {
 #if TARGET_OS_OSX
-    static dispatch_once_t once;
-    static int on;
-    dispatch_once(&once, ^{
-        const char *e = getenv("DM_NVN_POOL_MARK_SKIP");
-        on = !(e && !strcmp(e, "0"));
-    });
     uint64_t av;
-    return on && !mem_avail(&av);
+    return s2a_port_sw(S2A_SW_POOL_MARK_SKIP) && !mem_avail(&av);
 #else
     return 0;
 #endif
@@ -20407,7 +20402,7 @@ static int fdp_ubo(void *u, int binding, int off, uint32_t *bits) {
     if (!fdp_ubo_raw(u, binding, off, bits)) return 0;
     fdp_note((fdp_rd){1, 0, binding, off, 0, *bits}); return 1;
 }
-static int fdp_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_NVN_FDPOS"); on = !(e && !strcmp(e, "0")); } return on; }
+static int fdp_on(void) { return s2a_port_sw(S2A_SW_FDPOS); }
 // 0 with P filled, or the reason (g_fd_why)
 static int fdp_positions(__unsafe_unretained NvProg *pr, const p_draw *dw, const p_draw_idx *di, float P[64][4], fdp_ent **ent) {
     __unsafe_unretained NvShader *vs = pr->sh[0]; *ent = NULL;
@@ -23372,7 +23367,7 @@ static icbx_slot g_icbx_slot[ICBX_SLOTS]; static icbx_slot *g_icbx_cur; static i
 static const void *g_icbx_prog[ICBX_PROGS];   // programs whose pipeline of this kind is built (compared only, never followed)
 static int g_icbx_try, g_icbx_rej, g_icbx_done, g_icbx_last; static const icbx_ent *g_icbx_now;   // draw_multi ↔ draw: this range is to be executed; it cannot be; it was; the last one was
 static uint64_t g_icbx_runs, g_icbx_max;
-static int icbx_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_NVN_MDI_ICB"); v = !(e && !strcmp(e, "0")); if (!v) MLOG("DM_NVN_MDI_ICB=0: multi-draws are masked draw by draw instead of encoded by the GPU"); } return v && !g_m3; }
+static int icbx_on(void) { return s2a_port_sw(S2A_SW_MDI_ICB) && !g_m3; }
 static int icbx_ok(const p_multi_draw *m) {
     if (!icbx_on() || !m->cnt || m->max < ICBX_MIN || m->max > ICBX_CMDS || m->itype == 0 || m->itype > 2 || m->stride < (m->itype < 0 ? 16 : 20) || (m->stride & 3) || passdump()) return 0;
     return m->prim == 0 || m->prim == 1 || m->prim == 3 || m->prim == 4 || m->prim == 5;

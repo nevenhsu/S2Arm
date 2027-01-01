@@ -28,13 +28,14 @@ def pct(v, p):
     return s[min(len(s) - 1, int(round(p / 100 * (len(s) - 1))))]
 
 
-def one(d):
+def one(d, seg=None):
+    """一局的讀數。seg = (起, 止) 上屏幀號：手動跑的局沒有「固定输入回放段」行，由呼叫方給。"""
     d = Path(d)
     log = (d / 'host.log').read_text(encoding='utf-8', errors='replace')
     m = SEG.search(log)
-    if not m:
+    if not m and not seg:
         raise ValueError(f'{d}: host.log 没有「对照局：固定输入回放段」行（不是对照局，或回放没放成）')
-    a, b = int(m.group(1)), int(m.group(2))
+    a, b = seg or (int(m.group(1)), int(m.group(2)))
     wall, gpu, alloc, gcp = [], [], 0, 0
     with open(d / 'frames.tsv', encoding='utf-8') as f:
         head = f.readline().rstrip('\n').split('\t')
@@ -63,6 +64,23 @@ def one(d):
     return b - a, r
 
 
+def compare(ra, rb):
+    """兩組讀數（one 的第二項）逐項比：中位、B ÷ A、各組範圍；範圍不重疊 = beyond。"""
+    out = {}
+    for k in ra[0]:
+        va = [r[k] for r in ra if r[k] is not None]
+        vb = [r[k] for r in rb if r[k] is not None]
+        if not va or not vb:
+            out[k] = None
+            continue
+        ma, mb = statistics.median(va), statistics.median(vb)
+        beyond = max(vb) < min(va) or min(vb) > max(va)
+        out[k] = {'a': round(ma, 3), 'b': round(mb, 3), 'ratio': round(mb / ma, 3) if ma else None,
+                  'a_range': [round(min(va), 3), round(max(va), 3)], 'b_range': [round(min(vb), 3), round(max(vb), 3)], 'beyond': beyond}
+        print(f"{k}\tA {ma:.3f}（{min(va):.3f}–{max(va):.3f}）\tB {mb:.3f}（{min(vb):.3f}–{max(vb):.3f}）\tB÷A {mb / ma if ma else float('nan'):.3f}\t{'超出同组波动' if beyond else '在同组波动内'}")
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--a', nargs='+', required=True)
@@ -75,18 +93,7 @@ def main():
     if max(allf) > min(allf) * 1.01:
         print(json.dumps({'verdict': '不判', 'metrics': {}, 'why': f'回放段帧数不一致：A {na}、B {nb}（差 > 1%，输入没放成同一段）'}, ensure_ascii=False))
         return 2
-    out = {}
-    for k in runs['a'][0][1]:
-        va = [r[k] for _, r in runs['a'] if r[k] is not None]
-        vb = [r[k] for _, r in runs['b'] if r[k] is not None]
-        if not va or not vb:
-            out[k] = None
-            continue
-        ma, mb = statistics.median(va), statistics.median(vb)
-        beyond = max(vb) < min(va) or min(vb) > max(va)
-        out[k] = {'a': round(ma, 3), 'b': round(mb, 3), 'ratio': round(mb / ma, 3) if ma else None,
-                  'a_range': [round(min(va), 3), round(max(va), 3)], 'b_range': [round(min(vb), 3), round(max(vb), 3)], 'beyond': beyond}
-        print(f"{k}\tA {ma:.3f}（{min(va):.3f}–{max(va):.3f}）\tB {mb:.3f}（{min(vb):.3f}–{max(vb):.3f}）\tB÷A {mb / ma if ma else float('nan'):.3f}\t{'超出同组波动' if beyond else '在同组波动内'}")
+    out = compare([r for _, r in runs['a']], [r for _, r in runs['b']])
     print(json.dumps({'verdict': '已比', 'metrics': out, 'why': f'回放段 {allf[0]} 帧，A {len(na)} 局、B {len(nb)} 局'}, ensure_ascii=False))
     return 0
 

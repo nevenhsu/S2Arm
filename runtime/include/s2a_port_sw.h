@@ -1,0 +1,50 @@
+// 移植優化的環境開關登記表（純 C，單測 runtime/tests/t_port_sw.c）。從 nxnative 移植、還沒有實機 A/B 結論的優化都在這張表：
+//   名字、缺省值、上限、生效範圍、關掉時的行為、什麼時候可以刪。讀值只走 s2a_port_sw，別處不得再 getenv 這些名字。
+//   起局日誌「移植開關：」列出全部取值（* = 不是缺省值）。tools/port_ab.py 讀同一張表產生 A/B 對照。
+// 上限 1 = 開關：只有 "0" 是關，其餘（含未設、空字串）是缺省值或開。上限大於 1 = 數值：十進位，超界夾住，讀不出當 0。
+// 範圍：host = 宿主，改完重開就生效；xlate = 翻譯器（C# 自己讀），已譯好的著色器要重譯才會變。
+// 刪除規則：A/B 有收益 → 刪開關、留優化；沒有收益或變慢 → 開關和優化一起刪。
+#pragma once
+#include <stdatomic.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+//  識別字          環境變數                 缺省 上限 範圍   只在哪裡有作用   關掉時的行為
+#define S2A_PORT_SWITCHES(X) \
+    X(POOL_MARK_SKIP, "DM_NVN_POOL_MARK_SKIP", 1, 1,   host,  "Mac",         "貼圖池取樣一律寫讀取標記") \
+    X(PRIM_LATE,      "DM_NVN_PRIM_LATE",      1, 1,   host,  "Metal 4",     "ORDER_PRIMITIVES 讓下一遍繪製等前一遍片元全部做完") \
+    X(MDI_ICB,        "DM_NVN_MDI_ICB",        1, 1,   host,  "Metal 4",     "間接計數繪製逐筆遮罩，不由 GPU 編碼") \
+    X(FDPOS,          "DM_NVN_FDPOS",          1, 1,   host,  "Metal",       "著色器算出位置的滿屏繪製不證明覆蓋，照樣載入舊內容") \
+    X(YIELD_PRI,      "S2A_YIELD_PRI",         1, 1,   host,  "Apple",       "遊戲讓步走 sched_yield，會被臨時壓到最低優先權") \
+    X(LOCK_SPIN,      "S2A_LOCK_SPIN",         20, 200, host, "全平台",      "爭鎖不自旋，直接睡（數值 = 自旋微秒）") \
+    X(DSH_HALF2,      "S2A_DSH_HALF2",         1, 1,   xlate, "Metal 著色器", "half2 運算拆成 fp32")
+
+#define S2A_PORT_SW_ID(id, env, def, max, scope, where, off) S2A_SW_##id,
+enum { S2A_PORT_SWITCHES(S2A_PORT_SW_ID) S2A_SW_N };
+#undef S2A_PORT_SW_ID
+typedef struct { const char *env; int def, max; } s2a_port_sw_row;
+#define S2A_PORT_SW_ROW(id, env, def, max, scope, where, off) {env, def, max},
+static const s2a_port_sw_row s2a_port_sw_tab[S2A_SW_N] = {S2A_PORT_SWITCHES(S2A_PORT_SW_ROW)};
+#undef S2A_PORT_SW_ROW
+
+static inline int s2a_port_sw_parse(const s2a_port_sw_row *r, const char *e) {
+    if (!e || !*e) return r->def;
+    if (r->max == 1) return strcmp(e, "0") != 0;
+    long long v = strtoll(e, NULL, 10);
+    return v < 0 ? 0 : v > r->max ? r->max : (int)v;
+}
+// 首次用到時讀，之後每次是一次原子讀；各編譯單元各有一份快取，值相同
+static inline int s2a_port_sw(int id) {
+    static _Atomic int cache[S2A_SW_N];   // 值 + 1；0 = 還沒讀
+    int v = atomic_load_explicit(&cache[id], memory_order_relaxed);
+    if (!v) { v = s2a_port_sw_parse(&s2a_port_sw_tab[id], getenv(s2a_port_sw_tab[id].env)) + 1; atomic_store_explicit(&cache[id], v, memory_order_relaxed); }
+    return v - 1;
+}
+// 「名字=值」以空格相連，非缺省值後面加 *。返回 buf
+static inline const char *s2a_port_sw_line(char *buf, size_t n) {
+    size_t w = 0; if (n) buf[0] = 0;
+    for (int i = 0; i < S2A_SW_N && w < n; i++) { int v = s2a_port_sw(i); w += (size_t)snprintf(buf + w, n - w, "%s%s=%d%s", i ? " " : "", s2a_port_sw_tab[i].env, v, v == s2a_port_sw_tab[i].def ? "" : "*"); }
+    return buf;
+}

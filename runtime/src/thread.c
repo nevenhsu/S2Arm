@@ -37,6 +37,7 @@
 // 弱链接[host,ios,nvntest,autoplay,lab,touchtest]：s2a_wg_interval_finish
 #endif
 #include <dlfcn.h>
+#include "s2a_port_sw.h"   // 移植優化的開關（LOCK_SPIN、YIELD_PRI）
 #include "s2a_mono_wait.h"   // 带超时的等待按单调钟算截止（墙钟被校时会跳）：苹果与安卓都用（thread_android.inc 的停世界等待）
 #include "s2a_funcstart.h"   // 宿主地址越过最近有名符号时给真正所在的无符号函数（12-21 treg_sweep_gone+0x7b0 之鉴）
 #if defined(__APPLE__)
@@ -553,18 +554,6 @@ static void hlog_add(int op, uint32_t h, uint32_t kind, int cs, void *obj) {   /
 // Bumped under G on thread handle create/close, exit, or priority/core/affinity change so lock_spin_find cache entries self-invalidate.
 static _Atomic uint64_t g_thr_epoch = 1;
 static inline void thr_epoch_bump(void) { atomic_store_explicit(&g_thr_epoch, atomic_load_explicit(&g_thr_epoch, memory_order_relaxed) + 1, memory_order_release); }
-static uint64_t lock_spin_ns(void) {
-    static _Atomic int64_t cached = -1;
-    int64_t v = atomic_load_explicit(&cached, memory_order_relaxed);
-    if (v >= 0) return (uint64_t)v;
-    const char *e = getenv("S2A_LOCK_SPIN");
-    if (!e || !*e) e = getenv("DM_LOCK_SPIN");
-    v = (e && *e) ? (int64_t)strtoll(e, NULL, 10) * 1000 : 20000;
-    if (v < 0) v = 0;
-    if (v > 200000) v = 200000;
-    atomic_store_explicit(&cached, v, memory_order_relaxed);
-    return (uint64_t)v;
-}
 #if defined(__aarch64__)
 #define S2A_CPU_RELAX() __asm__ volatile("isb")
 #elif defined(__x86_64__)
@@ -2409,8 +2398,7 @@ static void sleep_hist(int64_t ns) { atomic_fetch_add_explicit(&g_sl_hist[ns < 1
 //   S2A_YIELD_PRI=0 退回 sched_yield；苹果以外照旧 sched_yield
 static void yield_cpu(int any) {
 #ifdef __APPLE__
-    static int pri = -1; if (pri < 0) { const char *e = getenv("S2A_YIELD_PRI"); pri = !(e && !strcmp(e, "0")); if (!pri) LOG("S2A_YIELD_PRI=0：游戏让步走 sched_yield（会被临时压到最低优先级）"); }
-    if (pri) { thread_switch(MACH_PORT_NULL, any ? SWITCH_OPTION_DEPRESS : SWITCH_OPTION_NONE, any ? 1 : 0); return; }
+    if (s2a_port_sw(S2A_SW_YIELD_PRI)) { thread_switch(MACH_PORT_NULL, any ? SWITCH_OPTION_DEPRESS : SWITCH_OPTION_NONE, any ? 1 : 0); return; }
 #else
     (void)any;
 #endif
@@ -3765,7 +3753,7 @@ static int svc_thread_impl(thr_t *me, int num, uint64_t *regs) {
         if (!s2a_det_mode())
 #endif
         {
-            uint64_t spin_ns = lock_spin_ns();
+            uint64_t spin_ns = (uint64_t)s2a_port_sw(S2A_SW_LOCK_SPIN) * 1000;
             struct lspin *ls = (spin_ns && owner) ? lock_spin_find(me, owner) : NULL;
             if (ls && ls->epoch == atomic_load_explicit(&g_thr_epoch, memory_order_acquire)) {
                 if (ls->skip) ls->skip--;

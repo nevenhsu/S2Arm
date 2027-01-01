@@ -9,11 +9,11 @@
 | --- | --- | --- | --- | --- |
 | 1 | 文檔更正、Mac 測試腳本、本文 | 完成 | 腳本語法 | 先跑一次基準 |
 | 2 | 貼圖池標記視窗抽成純 C 模組 `nvn_pool_mark.h`，附單測 | 完成 | 單測 267 項通過；把「例行登記不保溫」拿掉後單測變紅；語法比對一致 | `make native-test-nvn_pool_mark`；開局約 60 幀後日誌要出現 `pool mark skip active` |
-| 3 | 移植項開關集中登記 | 未開始 | | |
+| 3 | 移植項開關集中登記 `runtime/include/s2a_port_sw.h`，7 個；起局日誌印全部取值 | 完成 | 單測 43 項、繞過登記表直接讀環境會變紅；語法比對一致 | `make native-test-port_sw`；日誌要有 `移植開關：` 行 |
 | 4 | 著色器變體選擇集中 | 未開始 | | |
 | 5 | 拆開 `nvn_mtl.m` | 未開始 | | |
 | 6 | MetalFX 提交移出編碼執行緒 | 未開始 | | |
-| 7 | 效能 A/B 清單與腳本 | 未開始 | | |
+| 7 | 效能 A/B 腳本 `tools/port_ab.py` | 完成 | 單測 8 項 | 逐項跑，見「效能 A/B」 |
 | 8 | 第一性原理拆解、剃刀審計 | 未開始 | | |
 
 ## 接手步驟（Mac）
@@ -37,6 +37,34 @@ make host
 ```
 
 有新紅時按段往回找：每段是獨立提交，`git bisect start HEAD 655df3298` 配 `bash tools/nvn_mac_tests.sh <單測名>`。
+
+## 效能 A/B
+
+`python3 tools/port_ab.py list` 列出要判的開關。判法、每組為什麼要 4 局寫在腳本開頭。
+
+有 `S2A_PRIVATE_TOOLS`（`entry_check` 所在目錄）時一條指令跑完，起點快照與手柄錄像的做法見 [對照局模板.md](对照局模板.md)：
+
+```sh
+python3 tools/port_ab.py run <款> <快照目錄> <手柄錄像.tsv@起始幀>
+```
+
+沒有時手動跑：同一地點、同一段路線，關 / 開交替各 4 局，每局帶 `S2A_FRAMES_TSV=<局目錄>/frames.tsv`，宿主日誌存成 `<局目錄>/host.log`，再判：
+
+```sh
+python3 tools/port_ab.py judge DM_NVN_PRIM_LATE --off off1 off2 off3 off4 --on on1 on2 on3 on4 --frames 600-2400
+```
+
+| 開關 | 要挑什麼場景 | 讀數 | 結論 |
+| --- | --- | --- | --- |
+| `DM_NVN_POOL_MARK_SKIP` | 大量貼圖池片元 | 2026-12-31、M1 Pro：幀間隔 p50 21.02–21.25 → 19.57–19.82 ms，GPU p50 16.97 → 15.55 ms（局數未記，要照新判法補） | 待補 |
+| `DM_NVN_PRIM_LATE` | 多個繪製遍用 `ORDER_PRIMITIVES` | 未運行 | 未判 |
+| `DM_NVN_MDI_ICB` | 間接計數繪製很多 | 未運行 | 未判 |
+| `DM_NVN_FDPOS` | 全螢幕後處理多、記憶體頻寬緊 | 未運行 | 未判 |
+| `S2A_YIELD_PRI` | 整機 CPU 被其他程式占滿 | 未運行 | 未判 |
+| `S2A_LOCK_SPIN` | 多執行緒爭鎖；數值 0 / 20 | 未運行 | 未判 |
+| `S2A_DSH_HALF2` | 改值後要重譯著色器；只能用 `judge` | 未運行 | 未判 |
+
+判成「刪除」的，把開關、那條優化和登記表的列一起刪；判成「保留」的，刪開關和列，留優化。
 
 ## 驗證限制
 
