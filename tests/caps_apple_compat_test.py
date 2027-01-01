@@ -43,18 +43,18 @@ def main():
         root.mkdir(); repo.mkdir()
         for name in FILES:
             path = repo / name; path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text('fixture_value = 42\n' if name.endswith('.py') else 'int fixture_value = 42;\n')
+            path.write_bytes(b'fixture_value = 42\n' if name.endswith('.py') else b'int fixture_value = 42;\n')   # bytes: the hash must not depend on the platform's line ends
         for name, value in (('widen_enable.handheld.tsv', 'main\t0x10\tmovz\t1\n'),
                             ('fps.tsv', 'fps fixture\n'), ('cpatch.tsv', 'widescreen:fixture\nfps:fixture\n')):
-            (root / name).write_text(value)
+            (root / name).write_bytes(value.encode())
         module = load(SOURCE)
         check(module, root, repo)
         print('Apple baseline cap and signal golden: PASS')
-        text = SOURCE.read_text()
+        text = SOURCE.read_text(encoding='utf-8')
         salt = "if target == 'android': d.update(b'plat:' + target.encode() + b'\\0')"
         assert text.count(salt) == 2, 'expected exactly two platform salt seams'
         mutated = temp / 'salt.py'
-        mutated.write_text(text.replace(salt, "d.update(b'plat:' + target.encode() + b'\\0')"))
+        mutated.write_text(text.replace(salt, "d.update(b'plat:' + target.encode() + b'\\0')"), encoding='utf-8')
         try:
             check(load(mutated), root, repo)
         except AssertionError:

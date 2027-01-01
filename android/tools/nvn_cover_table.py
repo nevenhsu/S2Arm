@@ -2,9 +2,10 @@
 """C0：从真实源码生成 NVN API / 命令记录覆盖表（不读游戏数据）。
 
 输入（唯一来源）：
-  graphics/nvn/gfx/nvn/names.txt     —— 游戏 nvnBootstrapLoader 会查询的 536 个名字
+  graphics/nvn/gfx/nvn/names.txt     —— 游戏 nvnBootstrapLoader 会查询的名字
   graphics/nvn/gfx/nvn/hle_nvn.c     —— 实际注册的 NVN(...) / NVN_NOPROTO(...) 实现
   graphics/nvn/gfx/nvn/nvn_obj.h     —— 命令记录 opcode（OP_...，到 OP_COUNT_）
+  graphics/nvn/gfx/nvn/nvn2_cmd.h    —— 接在 OP_COUNT_ 之后的宿主 opcode（到 OP_NVN2_END_）
   graphics/nvn/gfx/nvn/nvn_mtl.m     —— Metal 回放实际处理了哪些 opcode（case OP_...）
 
 输出严格 JSON。测试会把重新生成的结果与仓库内 JSON 比较；源码变化必须同批更新覆盖表，
@@ -38,6 +39,11 @@ def record_table():
     if not match:
         raise SystemExit("nvn_obj.h: record opcode enum not found")
     opcodes = ["OP_END"] + re.findall(r"\bOP_[A-Z0-9_]+\b", match.group(1))
+    host = re.sub(r"//[^\n]*", "", (NVN_DIR / "nvn2_cmd.h").read_text(encoding="utf-8"))
+    match = re.search(r"enum\s*\{\s*(OP_\w+)\s*=\s*OP_COUNT_,(.*?)OP_NVN2_END_", host, re.DOTALL)
+    if not match:
+        raise SystemExit("nvn2_cmd.h: host opcode enum not found")
+    opcodes += [match.group(1)] + re.findall(r"\bOP_[A-Z0-9_]+\b", match.group(2))
     sys.path.insert(0, str(ROOT / "tools"))
     import nvn_src   # nvn_mtl.m with the parts split out of it joined back
     metal = nvn_src.load(ROOT)
@@ -75,9 +81,6 @@ def build():
         raise SystemExit("entry classification does not cover the frozen name table")
     counts = {kind: sum(value == kind for value in classes.values())
               for kind in ("已实现", "部分", "空操作", "未实现")}
-    expected = {"已实现": 538, "部分": 11, "空操作": 18, "未实现": 3}
-    if counts != expected:
-        raise SystemExit(f"entry classification changed: {counts} != {expected}")
     semantics = vulkan_semantics()
     duplicates = sorted({name for name in implemented if implemented.count(name) > 1})
     unknown = sorted(set(implemented) - set(names))
@@ -91,6 +94,7 @@ def build():
             "graphics/nvn/gfx/nvn/names.txt",
             "graphics/nvn/gfx/nvn/hle_nvn.c",
             "graphics/nvn/gfx/nvn/nvn_obj.h",
+            "graphics/nvn/gfx/nvn/nvn2_cmd.h",
             "graphics/nvn/gfx/nvn/nvn_mtl.m",
         ],
         "functions": {
@@ -135,16 +139,17 @@ def main():
             print("nvn cover table: inconsistent source inventory", file=sys.stderr)
             return 1
         print("nvn cover table: ok ({} functions: {} implemented / {} unimplemented; entry classes "
-              "538/11/18/3; Vulkan executed {} / unsupported {}; {} record opcodes: {} metal-handled / {} unhandled)".format(
+              "{}; Vulkan executed {} / unsupported {}; {} record opcodes: {} metal-handled / {} unhandled)".format(
                   document["functions"]["total"], document["functions"]["implemented"],
                   document["functions"]["unimplemented"],
+                  "/".join(str(n) for n in document["functions"]["entryClassCounts"].values()),
                   len(document["functions"]["vulkanSemantics"]["executed"]),
                   len(document["functions"]["vulkanSemantics"]["unsupported"]),
                   len(document["records"]["opcodes"]), len(document["records"]["metalHandled"]),
                   len(document["records"]["metalUnhandled"])))
         return 0
     if args.output:
-        Path(args.output).write_text(text, encoding="utf-8")
+        Path(args.output).write_text(text, encoding="utf-8", newline="\n")
     else:
         sys.stdout.write(text)
     return 0

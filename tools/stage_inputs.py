@@ -31,7 +31,7 @@ def nxgal_defs():   # 出库经 libnxgal 调的导出（C# DllImport / Python ct
 
 
 def norm(p):
-    p = os.path.normpath(p)
+    p = os.path.normpath(p).replace(os.sep, '/')   # 仓库路径一律用 /（git ls-files 的写法；Windows 上 normpath 给反斜杠，闭包会整个扫不到）
     return p[2:] if p.startswith('./') else p.lstrip('/')
 
 
@@ -178,4 +178,5 @@ if __name__ == '__main__':
     if a[:1] == ['--table']:
         STOP.update(l.split('\t')[1] for l in open(a[1]).read().split('\n') if l.startswith('外\t'))
         a = a[2:]
+    sys.stdout.reconfigure(newline='\n')   # 调用方拿输出逐行比对：Windows 上缺省写 CRLF
     for p in closure(a): print(p)

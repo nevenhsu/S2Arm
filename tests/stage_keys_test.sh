@@ -111,7 +111,8 @@ for st in shader_pack direct_lib extract; do
   ck "④ ${st}：外部文件变化后两种 locale 均保持原键、都退 0（rc=${kcr}/${kur}）" '[ $kcr = 0 ] && [ $kur = 0 ] && [ "$kc" = "$ku" ] && [ "$kc" = "$fixture_key" ]'
 done
 mkdir -p "$T/hash-bin" "$T/shasum-bin" "$T/sha256sum-bin"
-for cmd in awk cut env git grep; do ln -s "$(type -P "$cmd")" "$T/hash-bin/$cmd"; done
+# 转发脚本、不用符号链接：Git Bash 的 ln -s 是复制，程序离开原目录就找不到自己的库
+for cmd in awk cut env git grep; do printf '#!%s\nexec "%s" "$@"\n' "$BASH" "$(type -P "$cmd")" > "$T/hash-bin/$cmd"; chmod +x "$T/hash-bin/$cmd"; done
 export SHA_TEST_PYTHON=$(type -P python3)
 cat > "$T/shasum-bin/shasum" <<'SHA'
 #!/bin/sh

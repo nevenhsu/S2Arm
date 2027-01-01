@@ -91,7 +91,7 @@ csproj_pfx() {
 import os, re, sys
 root = os.getcwd(); out = set(); seen = set(); todo = [os.path.abspath(a) for a in sys.argv[1:]]
 def add(p, d=False):
-    r = os.path.relpath(p, root)
+    r = os.path.relpath(p, root).replace(os.sep, '/')   # 前缀与 git 路径比对，一律用 /
     if not r.startswith('..'): out.add(r + '/' if d else r)
 while todo:
     p = os.path.normpath(todo.pop())
@@ -117,6 +117,7 @@ while todo:
         if len(a) <= len(root): break
         a = os.path.dirname(a)
 dirs = [x for x in out if x.endswith('/')]
+sys.stdout.reconfigure(newline='\n')
 print(' '.join(sorted(x for x in out if not any(x != d and x.startswith(d) for d in dirs))))   # 已被所在工程目录盖住的不重复列
 PY
 }

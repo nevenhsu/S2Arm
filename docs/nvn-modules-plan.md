@@ -124,7 +124,6 @@ python3 tools/port_ab.py judge DM_NVN_PRIM_LATE --off off1 off2 off3 off4 --on o
 | 本文與 `nxnative-port-plan.md` | Mac 驗完後，留下的理由寫回程式碼註解，兩份一起刪，只留掃描終點和「不移的理由」 |
 | `graphics/nvn/tests` 的 45 支變異測試（4,933 行；判紅共用 `mut_red.py` 的只有 15 支，編譯與替換各寫各的） | 一支執行器加一張「檔案、原文、改成什麼」的表；負對照本身要留 |
 | 其餘還在用的環境開關 | 併進 `s2a_port_sw.h` 同一種登記表，起局日誌一行看完 |
-| 在 `655df3298` 上本來就紅的兩支（`caps_apple_compat_test`、`nvn_cover_table.py --check`） | 修好或刪掉。前者在 Windows 紅、疑似換行符造成，Mac 上先確認；後者是已登記的分類表過期 |
 
 保留：
 
@@ -145,6 +144,15 @@ python3 tools/port_ab.py judge DM_NVN_PRIM_LATE --off off1 off2 off3 off4 --on o
 
 「語法比對」指：用 clang 22 加自製的 Metal 替身標頭，對 `655df3298` 和目前的 `nvn_mtl.m` 各做一次 `-fsyntax-only`，比較兩邊的診斷訊息。替身不完整，兩邊都有同一批假錯誤；能抓到打錯的名字、少掉的宣告、型別不符，抓不到 Metal API 用錯和執行期行為。
 
-在 Windows 上跑、而且在 `655df3298` 上同樣是紅的（不是這個分支造成，Mac 上要再看一次）：`caps_apple_compat_test`、`nvn_cover_table.py --check`、`stage_keys_test.sh` 的五項、`graphics_hook_only_test.sh` 的 `inputs track_net` 一項；`nvn_mtl_view_test.sh` 要編譯的三項在 Windows 做不了。
+在 `655df3298` 上就紅的四支已修好，在 Windows 上全過，Mac 上要再跑一次：
+
+| 檢查 | 原因 | 修法 |
+| --- | --- | --- |
+| `caps_apple_compat_test` | 夾具在 Windows 寫成 CRLF，雜湊就變了 | 夾具按位元組寫；黃金值沒動 |
+| `stage_keys_test.sh` 五項 | `tools/stage_inputs.py` 在 Windows 產生反斜線路徑，閉包是空的（第 ① 項因此空過）；複製出去的系統指令找不到自己的庫 | 倉庫路徑一律用 `/`；指令改用轉發腳本 |
+| `graphics_hook_only_test.sh` 的 `inputs track_net` | `csproj_pfx` 同樣產生反斜線 | 一律用 `/` |
+| `nvn_cover_table.py --check` | 真的過期：名字表 570 → 779，產生器也沒讀 `nvn2_cmd.h` 的 4 個操作碼，而且沒有測試會跑它 | 補讀標頭、重新產生、接進 `tests/nvn_src_test.sh`；舊的 570 個名字都在，分類有 3 個變動，都是往已實現走 |
+
+Windows 上還做不了的：`nvn_mtl_view_test.sh` 有三項要在 Mac 上編譯；`gate_route_test.sh` 要 `make`，這台沒有，在 `655df3298` 上紅的是同一批。
 
 拆出去的 `.inc` 已加進 `graphics/gate.sh` 的 `NVN_MTL_SRC`，改到它們和改 `nvn_mtl.m` 選中同一批檢查；之後再拆要補進去，`tests/nvn_src_test.py` 會擋漏列。
