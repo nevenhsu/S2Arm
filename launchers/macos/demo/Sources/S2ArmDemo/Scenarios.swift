@@ -15,7 +15,7 @@ struct Scenario: Identifiable {
 struct ScenarioGroup: Identifiable { let id: String; let items: [Scenario] }
 
 @MainActor enum Scenarios {
-    static let groups = [games, keys, export, sheet, batch, login, console, signing, tv, saves, sgrade, pads, gameUpdate, ingame, others]
+    static let groups = [games, keys, export, sheet, batch, login, console, signing, tv, saves, sgrade, pads, gameUpdate, precompile, ingame, others]
     static var all: [Scenario] { groups.flatMap(\.items) }
 
     private static func signedOut(_ d: inout DemoScene) { d.account = ["account": "", "enabled": true] }
@@ -620,6 +620,10 @@ struct ScenarioGroup: Identifiable { let id: String; let items: [Scenario] }
         Scenario(id: "panel-players", title: "玩家面板") { try await $0.press("top.player"); try await $0.pause(500) },
         Scenario(id: "panel-home-more", title: "首页更多菜单") { try await $0.press("home.more"); try await $0.pause(500) },
         Scenario(id: "panel-game-more", title: "游戏更多菜单") { try await $0.press("hero.more"); try await $0.pause(500) },
+        Scenario(id: "panel-game-more-android", title: "游戏更多菜单 · Android 包") {
+            try await $0.press("hero.more"); try await $0.pause(300); try await $0.press("more.android")
+            let s = $0; try await s.until("导出弹窗") { s.model.deviceExport?.kind == .android }; try await s.pause(700)
+        },
         Scenario(id: "panel-players-two", title: "玩家面板 · 两位玩家") {
             let store = S2ArmLauncherModel.playerStore(firstDefault: "玩家 1")
             if store.all.count < 2 { _ = try? store.add("示例玩家") }
@@ -628,7 +632,39 @@ struct ScenarioGroup: Identifiable { let id: String; let items: [Scenario] }
         Scenario(id: "space", title: "存储空间", figma: "R05-08") { $0.model.spaceRequest = "fixture" },
         Scenario(id: "space-all", title: "存储总览") { s in s.model.spaceRequest = "fixture"; try await s.press("space.mode.overview") },
         Scenario(id: "update", title: "S2Arm 有新版", figma: "R08-01") { s in s.model.availableUpdate = DemoUpdateDriver.offer; s.model.updatePopup = DemoUpdateDriver.offer.merging(["kind": "update"]) { $1 } },
-        Scenario(id: "diag", title: "故障报修", figma: "R07-06") { $0.model.diagUploadFor = "fixture" },
+        Scenario(id: "diag", title: "故障报修（入口先关着）", figma: "R07-06") { $0.model.diagUploadFor = "fixture" },
+    ])
+
+    // ---- 预先编译（Figma N89） ----
+
+    /// 编到 45% 停住
+    private static func compiling(_ s: Stage) async throws {
+        s.hold(0.45); try await s.press("hero.precompile"); try await s.until("编到一半") { s.runner.holding }; try await s.pause(300)
+    }
+    /// 开着游戏，引擎在后台编到 52%
+    private static func playing(_ s: Stage) async throws {
+        try await s.press("hero.play"); try await s.until("开局") { s.model.playBusy }
+        for i in 0..<5 { DemoPaths.writePrecompile("fixture", "running", 27_280 - (4 - i) * 60); try await s.pause(1000) }
+        try await s.until("后台编译") { s.model.playCompile != nil }
+    }
+    private static let precompile = ScenarioGroup(id: "预先编译", items: [
+        Scenario(id: "pc-running", title: "编译中（停住）", figma: "N89-02", go: compiling),
+        Scenario(id: "pc-paused", title: "暂停了，可以继续", figma: "N89-03") { s in
+            try await compiling(s); s.model.pauseTask(S2ArmLauncherModel.precompileID("fixture")); try await s.until("暂停") { s.model.pausedTasks.count == 1 && !s.model.mainBusy }
+        },
+        Scenario(id: "pc-done", title: "编好了", figma: "N89-15") { s in
+            try await s.press("hero.precompile"); try await s.until("编好") { s.model.justPrecompiled.contains("fixture") }; try await s.pause(300)
+        },
+        Scenario(id: "pc-task", title: "任务：编译中（停住）", figma: "N89-16") { s in try await compiling(s); try await s.press("hero.precompile") },
+        Scenario(id: "pc-task-play", title: "任务：游戏中在后台编", figma: "N89-16") { s in try await playing(s); s.model.openTasks(S2ArmLauncherModel.precompileID("fixture")) },
+        Scenario(id: "pc-task-closed", title: "任务：游戏关闭后自动暂停", figma: "N89-09") { s in
+            try await playing(s); s.model.stopPlay(); try await s.until("自动暂停") { !s.model.playBusy && s.model.pausedTasks.count == 1 }
+            s.model.openTasks(S2ArmLauncherModel.precompileID("fixture"))
+        },
+        Scenario(id: "pc-ask", title: "开始别款：先暂停吗（停住）", figma: "N89-06") { s in
+            try await compiling(s); s.model.startPrecompile(s.model.games[2]); s.model.selectedID = s.model.games[1].id; try await s.pause(300)
+            s.model.play(s.model.games[1], uiLanguage: nil); try await s.until("弹窗") { s.window?.attachedSheet != nil }
+        },
     ])
 
     private static let gameUpdate = ScenarioGroup(id: "游戏更新与暂停任务", items: [

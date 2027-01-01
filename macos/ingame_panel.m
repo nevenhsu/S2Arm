@@ -12,7 +12,7 @@ static void load(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         void *lib = dlopen("@executable_path/libs2a_ingame.dylib", RTLD_NOW | RTLD_LOCAL);
-        if (!lib) { fprintf(stderr, "[s2a] 游戏中面板：库装不上，金手指和 amiibo 面板打不开：%s\n", dlerror()); return; }
+        if (!lib) { fprintf(stderr, "[s2a] 游戏中面板：库装不上，右上角的数字、金手指和 amiibo 面板都出不来：%s\n", dlerror()); return; }
         update_view = (void (*)(NSView *, NSDictionary *))dlsym(lib, "s2a_ingame_update");
         input_view = (void (*)(NSView *, int))dlsym(lib, "s2a_ingame_input");
         make_fn make = (make_fn)dlsym(lib, "s2a_ingame_view");
@@ -55,6 +55,7 @@ void s2a_ingame_update(NSView *view, NSDictionary *state) { if (view && update_v
     return self;
 }
 - (void)event:(NSDictionary *)event { (void)event; }
+- (CGFloat)fixedHeight { return 0; }
 - (void)show:(NSDictionary *)state {
     if ([state isEqual:_shown]) return;
     _shown = [state copy];

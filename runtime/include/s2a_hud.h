@@ -17,6 +17,8 @@ int s2a_hud_text(char *out, size_t n, const s2a_hud_host *h);
 // 简版性能浮层（齿轮菜单「性能浮层」）：s2a_hud_brief_set 开关上屏计时（ap_host.c），s2a_hud_brief 出一行「NN 帧 · X.X GB」
 void s2a_hud_brief_set(int on);
 int s2a_hud_brief(char *out, size_t n);
+typedef struct { unsigned long long game, mid; double gb; } s2a_hud_nums;   // 近 1 秒游戏帧、补出来的帧（没补 0）、本进程物理内存 GB（读不到 -1）
+void s2a_hud_numbers(s2a_hud_nums *out);   // Mac 右上角的数字（macos/perf_brief.m）自己排版，只要数
 int s2a_hud_brief_fps(char *out, size_t n);   // 同上只出帧数「NN 帧」（Mac「显示」菜单可选只看帧率，#2207）
 #ifdef __cplusplus
 }

@@ -59,7 +59,7 @@ extension S2ArmLauncherModel {
     static func reachable(_ game: GameSummary) -> Bool { !["offline", "missing"].contains(game.location.state) }
 
     /// 游戏卡片右键菜单：用不了的项直接不放（没连上在卡片上已写明；找不到文件换成「重新指定文件夹」；没出过包就没有文件夹可显示、可移动）。
-    ///   有作业在跑只是暂时的，移动、清除缓存照常放，点了才说在等谁（menuMustWait）
+    ///   有作业在跑只是暂时的，移动照常放，点了才说在等谁（menuMustWait）
     func cardMenuRows(_ game: GameSummary) -> [CardMenuRow] {
         let reachable = Self.reachable(game)
         var groups: [[CardMenuRow]] = [[]]
@@ -68,26 +68,25 @@ extension S2ArmLauncherModel {
         }
         item("relink", .shared("library.missing.relink"), LauncherIcon.missingFile, game.location.state == "missing")
         item("play", .mac("library.play"), LauncherIcon.play, game.playable && reachable)
-        item("export", .mac("home.menu.export"), LauncherIcon.pack, reachable)
+        item("export", .mac("home.menu.export"), LauncherIcon.packMenu, reachable)
         groups.append([])
-        item("launchSettings", .shared("library.menu.launchSettings"), LauncherIcon.settings, reachable)
+        item("launchSettings", .shared("library.menu.launchSettings"), LauncherIcon.launchSettings, reachable)
         item("saves", .shared("game.saves"), LauncherIcon.saves)
         item("input", .mac("home.menu.input"), LauncherIcon.controller)
         groups.append([])
-        item("reveal", .shared("library.menu.reveal"), LauncherIcon.folder, reachable && !game.location.path.isEmpty)
+        item("freeSpace", .mac("home.menu.storage"), LauncherIcon.storage, reachable)
         item("move", .shared("library.menu.move"), LauncherIcon.moveFile, reachable && game.location.state != "none")
-        item("clearCache", .mac("home.menu.clearCache"), LauncherIcon.clearCache, reachable)
+        item("reveal", .shared("library.menu.reveal"), LauncherIcon.folder, reachable && !game.location.path.isEmpty)
         groups.append([])
         item("delete", .shared("game.delete"), LauncherIcon.delete, danger: true)
         let filled = groups.filter { !$0.isEmpty }   // 整组都没有时，分隔线也不留
         return filled.enumerated().flatMap { i, rows in (i == 0 ? [] : [CardMenuRow(id: "divider.\(i)", kind: .divider)]) + rows }
     }
 
-    /// 点了移动 / 清除缓存，但有作业占着：出一条提示说在等谁，返回 true。移动只看这款（出别的款照常搬），清除缓存是整库口径（clearCache 注释）
+    /// 点了移动，但有作业占着：出一条提示说在等谁，返回 true。只看这款（出别的款照常搬）
     func menuMustWait(_ id: String, _ game: GameSummary) -> Bool {
         switch id {
         case "move" where gameJobHeld(game.id): refuseNotice(then: "move"); return true
-        case "clearCache" where busy: refuseNotice(then: "clearCache"); return true
         default: return false
         }
     }

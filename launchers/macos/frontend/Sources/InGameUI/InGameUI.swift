@@ -40,6 +40,12 @@ import NXLauncher
             view = InGameView(rootView: AnyView(AmiiboPanel(model: model))); view.model = model
             model.edit = { [weak view] in view?.editText() }
             model.window = { [weak view] in view?.window }
+        case "display":
+            let model = DisplayModel(text: words, send: send)
+            view = InGameView(rootView: AnyView(DisplayPanel(model: model))); view.model = model
+        case "hud":
+            view = InGameView(rootView: AnyView(InGameHud(state: config)))
+            view.apply = { [weak view] in view?.rootView = AnyView(InGameHud(state: $0)) }
         default:
             view = InGameView(rootView: AnyView(InGameBanner(config: config)))
             view.apply = { [weak view] in view?.rootView = AnyView(InGameBanner(config: $0)) }
@@ -58,7 +64,7 @@ import NXLauncher
 }
 
 extension PanelModel {
-    /// 两个面板都有的状态：手柄的按键图示
+    /// 几个面板都有的状态：手柄的按键图示
     func common(_ state: [String: Any]) {
         if let glyphs = state["glyphs"] as? [String: String] {
             if glyphs != self.glyphs { self.glyphs = glyphs }

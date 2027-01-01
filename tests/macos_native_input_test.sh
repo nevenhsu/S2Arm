@@ -14,7 +14,7 @@ export CLANG_MODULE_CACHE_PATH="$T/clang-cache"
 xcrun clang -fobjc-arc -O2 -Wall -Wextra -Wno-unused-parameter -Iruntime/include -Iios \
   launchers/macos/Tests/input_test.m runtime/src/input_config.c runtime/src/pad.c ios/input_config.m -o "$T/input" \
   macos/ns2_controller.c macos/joycon_imu.m macos/hid_pad.m runtime/ns2pro/*.c runtime/ns2pro/NS2Transport.m -Iruntime/ns2pro/include \
-  macos/textinput_mac.m runtime/src/text_input.c macos/perf_brief.m macos/ingame_panel.m macos/cheat_panel.m macos/amiibo_panel.m ios/cheats_parse.m \
+  macos/textinput_mac.m runtime/src/text_input.c macos/perf_brief.m macos/display_panel.m macos/ingame_panel.m macos/cheat_panel.m macos/amiibo_panel.m ios/cheats_parse.m \
   -framework AppKit -framework CoreGraphics -framework GameController -framework CoreHaptics -framework QuartzCore -framework CoreBluetooth -framework IOKit
 xcrun clang -fobjc-arc -dynamiclib launchers/macos/Tests/ingame_fake.m -o "$T/libs2a_ingame.dylib" -framework AppKit   # 面板画面用假库，这里只测数据和按键
 S2A_AMIIBO_DIR="$T/amiibo" "$T/input"

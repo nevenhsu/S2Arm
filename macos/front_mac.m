@@ -49,6 +49,7 @@ __attribute__((constructor)) static void cheats_register_host(void) { void (*f)(
 #import "perf_brief.h"
 #import "cheat_panel.h"
 #import "amiibo_panel.h"
+#import "display_panel.h"
 #import "dock_icon.h"   // 游戏封面 → Dock / Cmd+Tab 圆角图标（#2675）
 #include "../runtime/include/s2a_native.h"
 #include "../runtime/include/s2a_home_quit.h"
@@ -2645,7 +2646,6 @@ static void snap_mac_restart(int result, const char *detail, void *ctx) {
     [a beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) { if (r == NSAlertFirstButtonReturn) [ws snapRestoreNow:dir rollback:YES]; }];
 }
 - (void)toggleFullScreenItem:(id)sender { (void)sender; fullscreen_toggle(self.window); }
-// 帧率浮层（#2207，perf_brief.m）：偏好 S2APerfHUD 开关（跨局记住，与 iPhone 齿轮「性能浮层」同一个键）、S2APerfHUDMem 帧率旁带内存（缺省只看帧率）
 - (void)toggleCheats:(id)sender {
     (void)sender;
     BOOL opened = [game_panel isKindOfClass:S2ACheatPanel.class];
@@ -2664,6 +2664,14 @@ static void snap_mac_restart(int result, const char *detail, void *ctx) {
     [amiibo_reader refresh];
     [self openPanel:[[S2AAmiiboPanel alloc] initWithReader:amiibo_reader close:^{ close_panel(); }]];
     [self amiiboChanged];
+}
+- (void)toggleDisplay:(id)sender {
+    (void)sender;
+    BOOL opened = [game_panel isKindOfClass:S2ADisplayPanel.class];
+    if (game_panel) close_panel();
+    if (opened || !self.panelAllowed) return;
+    __weak S2AMacDelegate *weakSelf = self;
+    [self openPanel:[[S2ADisplayPanel alloc] initWithChanged:^{ [weakSelf perfApply]; } close:^{ close_panel(); }]];
 }
 - (BOOL)panelAllowed { return self.window.contentView && !g_hq.open && !self.window.attachedSheet; }
 - (void)openPanel:(S2AInGamePanel *)panel {
@@ -2686,9 +2694,14 @@ static void snap_mac_restart(int result, const char *detail, void *ctx) {
     [NSLayoutConstraint activateConstraints:@[
         width, [panel.leadingAnchor constraintGreaterThanOrEqualToAnchor:host.leadingAnchor constant:8],
         [panel.trailingAnchor constraintEqualToAnchor:host.trailingAnchor constant:-8],
-        [panel.topAnchor constraintEqualToAnchor:host.topAnchor constant:8],
-        [panel.bottomAnchor constraintEqualToAnchor:host.bottomAnchor constant:-8]
     ]];
+    NSLayoutConstraint *top = [panel.topAnchor constraintEqualToAnchor:host.topAnchor constant:panel.fixedHeight ? 112 : 8];
+    NSLayoutConstraint *bottom = panel.fixedHeight ? [panel.heightAnchor constraintEqualToConstant:panel.fixedHeight] : [panel.bottomAnchor constraintEqualToAnchor:host.bottomAnchor constant:-8];
+    if (panel.fixedHeight) {   // 112 = 右上角三项都开着时的下缘再空 16：开关数字时面板不动。窗口矮就往上挪
+        top.priority = NSLayoutPriorityDefaultHigh - 1; bottom.priority = NSLayoutPriorityDefaultHigh;
+        [NSLayoutConstraint activateConstraints:@[[panel.topAnchor constraintGreaterThanOrEqualToAnchor:host.topAnchor constant:8], [panel.bottomAnchor constraintLessThanOrEqualToAnchor:host.bottomAnchor constant:-8]]];
+    }
+    [NSLayoutConstraint activateConstraints:@[top, bottom]];
 }
 // 画面顶部的提示条（同一位置只有一条）；seconds = 0 一直留着，等 clearNotice
 - (void)showNotice:(NSDictionary *)config seconds:(NSTimeInterval)seconds {
@@ -2734,21 +2747,22 @@ static void snap_mac_restart(int result, const char *detail, void *ctx) {
     NSEventModifierFlags modifiers = event.modifierFlags &
         (NSEventModifierFlagShift | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand);
     NSString *key = modifiers == NSEventModifierFlagOption ? event.charactersIgnoringModifiers.lowercaseString : nil;
-    if ([key isEqual:@"z"] || [key isEqual:@"a"]) {
-        if (event.type == NSEventTypeKeyDown && !event.isARepeat) { if ([key isEqual:@"z"]) [self toggleCheats:nil]; else [self toggleAmiibo:nil]; }
+    if ([key isEqual:@"z"] || [key isEqual:@"a"] || [key isEqual:@"d"]) {
+        if (event.type == NSEventTypeKeyDown && !event.isARepeat) { if ([key isEqual:@"z"]) [self toggleCheats:nil]; else if ([key isEqual:@"a"]) [self toggleAmiibo:nil]; else [self toggleDisplay:nil]; }
         return nil;
     }
     if (!game_panel || (modifiers & NSEventModifierFlagCommand)) return event;
     if (event.type == NSEventTypeKeyDown) return [game_panel handleKeyDown:event] ? nil : event;
     return nil;
 }
-- (void)perfApply { NSUserDefaults *d = NSUserDefaults.standardUserDefaults; s2a_perf_brief_apply(self.window.contentView, [d boolForKey:@"S2APerfHUD"], [d boolForKey:@"S2APerfHUDMem"]); }
-- (void)togglePerfItem:(id)sender { (void)sender; NSUserDefaults *d = NSUserDefaults.standardUserDefaults; [d setBool:![d boolForKey:@"S2APerfHUD"] forKey:@"S2APerfHUD"]; [self perfApply]; }
-- (void)togglePerfMemItem:(id)sender { (void)sender; NSUserDefaults *d = NSUserDefaults.standardUserDefaults; [d setBool:![d boolForKey:@"S2APerfHUDMem"] forKey:@"S2APerfHUDMem"]; [self perfApply]; }
+- (void)perfApply { s2a_perf_brief_apply(self.window.contentView, s2a_perf_items()); }   // 右上角的数字（perf_brief.m）
+- (void)togglePerfItem:(id)sender { (void)sender; s2a_perf_set(S2APerfFPS, !(s2a_perf_items() & S2APerfFPS)); [self perfApply]; }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
-    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    if (item.action == @selector(togglePerfItem:)) item.state = [d boolForKey:@"S2APerfHUD"] ? NSControlStateValueOn : NSControlStateValueOff;
-    if (item.action == @selector(togglePerfMemItem:)) { item.state = [d boolForKey:@"S2APerfHUDMem"] ? NSControlStateValueOn : NSControlStateValueOff; return [d boolForKey:@"S2APerfHUD"]; }   // 浮层关着时不可选
+    if (item.action == @selector(togglePerfItem:)) item.state = s2a_perf_items() & S2APerfFPS ? NSControlStateValueOn : NSControlStateValueOff;
+    if (item.action == @selector(toggleDisplay:)) {
+        item.state = [game_panel isKindOfClass:S2ADisplayPanel.class] ? NSControlStateValueOn : NSControlStateValueOff;
+        return self.panelAllowed;
+    }
     if (item.action == @selector(toggleCheats:)) {
         item.state = [game_panel isKindOfClass:S2ACheatPanel.class] ? NSControlStateValueOn : NSControlStateValueOff;
         return self.panelAllowed;
@@ -2910,7 +2924,6 @@ void s2a_front_run(void (*guest_main)(void)) {
         [viewMenu addItem:NSMenuItem.separatorItem];
         NSMenuItem *perf = [viewMenu addItemWithTitle:s2a_ui_zh() ? @"显示帧率" : @"Show Frame Rate" action:@selector(togglePerfItem:) keyEquivalent:@"p"];
         perf.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagCommand; perf.target = delegate;
-        [viewMenu addItemWithTitle:s2a_ui_zh() ? @"帧率旁显示内存占用" : @"Show Memory Use Next to Frame Rate" action:@selector(togglePerfMemItem:) keyEquivalent:@""].target = delegate;
         viewRoot.submenu = viewMenu; [menu addItem:viewRoot];
         NSMenuItem *settingsRoot = [NSMenuItem new];
         NSMenu *gameSettings = [[NSMenu alloc] initWithTitle:s2a_mac_cheat_text(@"cheats.mac.settings", @"Game Settings")];
@@ -2922,6 +2935,10 @@ void s2a_front_run(void (*guest_main)(void)) {
                                                     action:@selector(toggleAmiibo:) keyEquivalent:@"a"];
         amiibo.keyEquivalentModifierMask = NSEventModifierFlagOption;
         amiibo.target = delegate;
+        NSMenuItem *display = [gameSettings addItemWithTitle:[s2a_mac_cheat_text(@"ingame.display.title", @"Display") stringByAppendingString:@"…"]
+                                                     action:@selector(toggleDisplay:) keyEquivalent:@"d"];
+        display.keyEquivalentModifierMask = NSEventModifierFlagOption;
+        display.target = delegate;
         settingsRoot.submenu = gameSettings; [menu addItem:settingsRoot];
         app.mainMenu = menu;
         NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1280, 720)

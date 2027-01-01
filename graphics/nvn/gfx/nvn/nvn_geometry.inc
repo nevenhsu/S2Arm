@@ -1165,6 +1165,9 @@ static id<MTLRenderPipelineState> mtk_build_with_opt(MTLMeshRenderPipelineDescri
         NSString *baseKey = par_mkey(pk, ts, ms, fs, pad, merged, has_fsfn ? (id)NSNull.null : nil, nil);
         return par_mesh(m, baseKey, error);
     }
+    // 预先编译（g_par_tiny）：归档里已经有这一条就不再做——优化版要先从源码编两份库才能去归档里取，一条几百毫秒到几秒，而这个进程取出来也不用（01-01 M1 Pro：接着编时 400 多条白等约 90 秒）。
+    //   只认两份源码都由本机转译的（归档目录按转译链分，源码随链不变）；片元来自游戏包的照旧取一次，包换过库就会重编
+    if (g_par_tiny && msSrc && (fsSrc || !fs) && par_has_key(optKey)) return (id)NSNull.null;
     id<MTLFunction> origMfn = m.meshFunction, origFfn = m.fragmentFunction;
     if (opt_tag && msSrc) {
         if (dev) (void)mtk_scratch_gpu();

@@ -146,7 +146,7 @@ final class DemoRunner: JobProcessRunner, @unchecked Sendable {
         let op = r["operation"] as? String ?? "", id = r["taskId"] ?? "", game = r["gameId"] as? String ?? ""
         FileHandle.standardError.write("[demo] \(op) \(game)\n".data(using: .utf8)!)
         let began = Date()   // 作业时钟：界面按它算速度和还剩多久。下载只演几秒，时钟走快 40 倍，剩余时间才像真的有几分钟
-        func send(_ d: [String: Any]) { onLine(try! JSONSerialization.data(withJSONObject: Self.event(id, d.merging(["elapsed": Date().timeIntervalSince(began) * (op.hasPrefix("download") ? 40 : 1)]) { a, _ in a }))) }
+        func send(_ d: [String: Any]) { onLine(try! JSONSerialization.data(withJSONObject: Self.event(id, d.merging(["elapsed": Date().timeIntervalSince(began) * (op.hasPrefix("download") || op == "precompile" ? 40 : 1)]) { a, _ in a }))) }
         func end(_ code: String = "", _ result: [String: Any] = [:]) {
             send(["type": "result", "state": code.isEmpty ? "succeeded" : "failed", "result": result, "message": code.isEmpty ? "" : Self.errors[code]?["detail"] ?? code, "code": code, "diagnostics": code.isEmpty ? [] : [Self.diagnostic(code)]])
             onExit(code.isEmpty ? 0 : 1)
@@ -314,6 +314,19 @@ final class DemoRunner: JobProcessRunner, @unchecked Sendable {
         case "forgetGame": return work { self.remove(game); end() }
         case "phoneChooseApp": return work { self.editPhone(r) { $0["needsChoice"] = nil; $0["bundleId"] = r["bundleId"]; $0["installedBy"] = r["bundleId"] as? String == "io.s2arm.games.teamfixa" ? "launcher" : "external" }; end() }
         case "import": if r["expectGameId"] == nil, let paths = r["paths"] as? [String] { return work { await self.importFiles(paths, h, send, end, cancelled) } }
+        case "precompile":   // 和真的引擎一样，边编边写 precompile.json；停了下次从那里接着
+            return work {
+                let total = Self.pipelines, first = DemoPaths.precompiled(game) ?? 0
+                for i in 0...40 {
+                    let done = first + (total - first) * i / 40
+                    if h.stop { DemoPaths.writePrecompile(game, "paused", done); return cancelled() }
+                    DemoPaths.writePrecompile(game, "running", done)
+                    send(["type": i == 0 ? "stage" : "progress", "stage": "预先编译", "stageKey": "precompile", "message": "", "done": done, "total": total])
+                    await self.hold(Double(done) / Double(total), h, send)
+                    try? await Task.sleep(for: .milliseconds(self.tick * 3))
+                }
+                DemoPaths.writePrecompile(game, "done", total); end()
+            }
         case "launch":   // 没有真的游戏可开：进度跑完停在「执行中」，按停止才结束
             return work {
                 guard await run(["检查存档状态", "拉起 App"], failing: self.scene.fail[op] != nil, send) else { return cancelled() }
@@ -732,5 +745,19 @@ struct DemoSaves {
     }
     var phoneRows: [[String: Any]] {
         phone.map { ["id": $0.id, "device": $0.device, "deviceName": "", "at": $0.at.timeIntervalSince1970, "files": 3, "bytes": $0.bytes, "legacy": false, "tv": false, "version": $0.version, "before": $0.kind == "restore", "indexed": true, "twinAt": twin($0, phone)] }
+    }
+}
+
+/// 预先编译的进度档（真的由游戏引擎写）
+extension DemoRunner { nonisolated static let pipelines = 52_470 }
+extension DemoPaths {
+    private static func precompileFolder(_ game: String) -> URL { run.appendingPathComponent("library/temp/\(game)/wire/\(game)") }
+    static func precompiled(_ game: String) -> Int? { PrecompileRecord(folder: precompileFolder(game))?.done }
+    static func writePrecompile(_ game: String, _ phase: String, _ done: Int) {
+        let folder = precompileFolder(game), seed = folder.appendingPathComponent("list.tsv"), identity = folder.appendingPathComponent("pipelines/identity.json")
+        try? FileManager.default.createDirectory(at: identity.deletingLastPathComponent(), withIntermediateDirectories: true)
+        for f in [seed, identity] where !FileManager.default.fileExists(atPath: f.path) { try? Data("{}".utf8).write(to: f) }
+        let o: [String: Any] = ["v": 1, "phase": phase, "done": done, "total": DemoRunner.pipelines, "seed": PrecompileRecord.fileID(seed.path), "seedPath": seed.path, "os": PrecompileRecord.system, "pid": Int(getpid())]
+        try? JSONSerialization.data(withJSONObject: o).write(to: folder.appendingPathComponent("precompile.json"), options: .atomic)
     }
 }

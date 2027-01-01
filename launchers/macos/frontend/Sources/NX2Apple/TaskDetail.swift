@@ -98,11 +98,15 @@ struct TaskDetail: View {
                 }
                 TaskFigure(loc.t("task.paused.status"), loc.t("task.paused.resumable"))
             }
-            Text(loc.t("task.paused.note"))
+            Text(loc.t(saved?.note ?? "task.paused.note"))
                 .font(LauncherTheme.TypeStyle.detailStrong)
                 .foregroundStyle(LauncherTheme.Colors.text)
                 .launcherWrap()
-            if let stage = saved?.stage, !stage.isEmpty {
+            if task.kind == .precompile {
+                if let done = saved?.done, let total = saved?.total {
+                    Text(text.compiled("task.precompile.resumeLater", done, total)).font(LauncherTheme.TypeStyle.detail).monospacedDigit().foregroundStyle(.secondary).launcherWrap()
+                }
+            } else if let stage = saved?.stage, !stage.isEmpty {
                 Text(loc.t("task.paused.at").replacingOccurrences(of: "{0}", with: JobRunningView.short(loc.backend(stage))))
                     .font(LauncherTheme.TypeStyle.detail)
                     .monospacedDigit()
@@ -133,11 +137,12 @@ struct TaskDetail: View {
                         TaskFigure(loc.t("task.wait.left"), TaskFigure.exact(max(0, w.until.timeIntervalSince(now)), loc))
                     } else if task.push == nil {
                         let est = s.progress.estimate(at: now)
-                        let stepLeft = s.progress.stepLeft(at: now) ?? est.stepRemainingByRate
+                        let stepLeft = s.progress.stepLeft(at: now) ?? est.stepRemainingByRate   // 预先编译只有一步，只写剩余
                         if let stepLeft, stepLeft > 0, stepLeft < 86_400 {
-                            TaskFigure(loc.t("s2arm.export.stepRemaining"), TaskFigure.about(stepLeft, loc))
+                            let about = TaskFigure.about(stepLeft, loc), pre = task.kind == .precompile
+                            TaskFigure(loc.t(pre ? "task.precompile.left" : "s2arm.export.stepRemaining"), pre ? loc.t("task.precompile.about").replacingOccurrences(of: "{0}", with: about) : about)
                         }
-                        if let overallLeft = est.remaining, overallLeft > 0,
+                        if let overallLeft = est.remaining, overallLeft > 0, task.kind != .precompile,
                            stepLeft == nil || abs(overallLeft - (stepLeft ?? 0)) >= 30 {
                             TaskFigure(loc.t("s2arm.export.remaining"), TaskFigure.about(overallLeft, loc))
                         }
@@ -145,7 +150,12 @@ struct TaskDetail: View {
                 }
             }
             if let run = s?.export { VStack(alignment: .leading, spacing: LauncherTheme.Space.small) { ForEach(run.platforms, id: \.self) { platform($0, run) } } }
-            if let s, s.export == nil || task.device != nil {
+            if task.kind == .precompile {
+                if let p = s?.progress, let done = p.done, let total = p.total {
+                    Text(text.compiled("task.precompile.count", Int(done), Int(total))).font(LauncherTheme.TypeStyle.detailStrong).monospacedDigit().launcherProcessing(task.moving)
+                }
+                if task.place == .playCompile { Text(loc.t("task.precompile.autoPause")).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary) }
+            } else if let s, s.export == nil || task.device != nil {
                 let stageText = (s.stages.last ?? (s.stage.isEmpty ? nil : s.stage)).map { JobRunningView.short(loc.backend($0)) }
                 let countText = s.progress.countText.isEmpty ? nil : s.progress.countText + (s.progress.unit == "MB" ? " MB" : "")
                 let line = [stageText, countText].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
@@ -154,7 +164,7 @@ struct TaskDetail: View {
                 }
             }
             // 上次前进 N 秒前（#1770 / 8ac5f62d56）：计数停着、这个数一直涨 = 真卡住；隔几秒就归零 = 后台在走
-            if let s, task.state == .running, let since = s.progress.sinceAdvance(at: now) {
+            if let s, task.state == .running, task.kind != .precompile, let since = s.progress.sinceAdvance(at: now) {
                 TaskFigure.inline(x("step.advanced"), TaskFigure.exact(max(1, since), loc))
                     .font(LauncherTheme.TypeStyle.detail).monospacedDigit().foregroundStyle(.secondary).accessibilityIdentifier("tasks.advanced")
             }

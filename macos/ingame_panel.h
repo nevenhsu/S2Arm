@@ -14,7 +14,7 @@ NSString *s2a_mac_cheat_language(void);   // en / zh-Hans / zh-Hant / ja / es / 
 
 // 后台先装好库（第一次装载约 0.3 秒，等玩家打开面板才装会顿一下）
 void s2a_ingame_preload(void);
-// kind：cheats / amiibo / banner。库装不上返回 nil，原因记日志
+// kind：cheats / amiibo / display / hud / banner。库装不上返回 nil，原因记日志
 NSView *s2a_ingame_make(NSString *kind, NSDictionary *config, void (^event)(NSDictionary *event));
 void s2a_ingame_update(NSView *view, NSDictionary *state);
 
@@ -31,5 +31,7 @@ void s2a_ingame_update(NSView *view, NSDictionary *state);
 // 子类用：内容没变就不送
 - (void)show:(NSDictionary *)state;
 - (void)event:(NSDictionary *)event;
+// 0 = 上下撑满窗口；给了高度的放在右上角数字的下面
+@property (nonatomic, readonly) CGFloat fixedHeight;
 @property (nonatomic, readonly) NSDictionary *shown;   // 最近一次送给画面的状态
 @end
