@@ -114,7 +114,7 @@ static int dlss_q_on(void) {
     MLOG("DLSS：MetalFX 走獨立佇列");
     return on = 1;
 }
-static void dlss_q_drain(void) { if (g_dlssq) dispatch_sync(g_dlssq, ^{}); }
+static void dlss_q_drain(void) { if (g_dlssq) hl_dispatch_sync(g_dlssq, ^{}); }
 static void dlss_q_done(uint64_t n) { if (g_dlssq_out.signaledValue < n) g_dlssq_out.signaledValue = n; }
 // 安全停 / 收局：兩邊還在等的都放掉（mtl_gpu_waits_release）
 static void dlss_q_release(void) {

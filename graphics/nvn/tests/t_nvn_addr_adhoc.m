@@ -10,8 +10,8 @@
 //   ⑥ 持 g_rmu 时兜底（11-29 现场：encode_args_ 持 g_rmu 查绑定地址 → addr_adhoc → nvn_be_pool_add → ptba_drop_range 再拿 g_rmu，
 //      os_unfair_lock 不可重入，系统 abort 整局）：子进程（本程序带 relock 参数）照 encode_args_ 的姿势 rmu_lock 后 mtl_gpu_addr 一个没登记的地址，
 //      要返回 1、GPU 地址非 0、出来时仍记着本线程持锁（t_rmu_held），子进程正常退出 0
-//   ⑦ 生产代码拿放 g_rmu 只经 rmu_lock / rmu_trylock / rmu_unlock（t_rmu_held 才可信）：nvn_mtl.m 里裸的 os_unfair_lock_*(&g_rmu) 只在这三个包装里各 1 处，
-//      它包含的 .inc 里 0 处
+//   ⑦ 生产代码拿放 g_rmu 只经 rmu_lock / rmu_trylock / rmu_unlock（t_rmu_held 才可信）：nvn_mtl.m 与全部 .inc 里裸的 *(&g_rmu) 只有这三个包装里
+//      各 1 处，一共 3 处
 //   负对照：换回 main 的 nvn_mtl.m（没有兜底）→ ①②⑤ 不通；ptba_drop_range 改回无条件 rmu_lock → ⑥ 子进程被系统杀（SIGTRAP / SIGKILL）
 #ifndef NVN_ADHOC_SOURCE
 #define NVN_ADHOC_SOURCE "../gfx/nvn/nvn_mtl.m"
@@ -20,6 +20,7 @@
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <spawn.h>
+#include <glob.h>
 extern char **environ;
 
 static uint64_t g_wb, g_ws;
@@ -94,13 +95,11 @@ int main(int argc, char **argv) {
                   WIFSIGNALED(st) ? [NSString stringWithFormat:@"被信号 %d 杀", WTERMSIG(st)].UTF8String : [NSString stringWithFormat:@"退出 %d", WEXITSTATUS(st)].UTF8String);
         }
         {   // ⑦
-            static const char *incs[] = {"graphics/nvn/widen_glue.inc", "graphics/nvn/gfx/nvn/nvn_rscale_ops.inc", "graphics/nvn/gfx/nvn/nvn_tensor.inc",
-                                         "graphics/nvn/gfx/nvn/nvn_session.inc", "graphics/nvn/gfx/nvn/nvn_frame_rec.inc", "graphics/nvn/gfx/nvn/nvn_snap.inc"};
-            const char *m = "graphics/nvn/gfx/nvn/nvn_mtl.m";
-            int l = count_file(m, "os_unfair_lock_lock(&g_rmu)") + count_file(m, "hl_unfair_lock(&g_rmu)"),   // 宿主阻塞原语（s2a_hlock.h）包着的也算那一处
-                u = count_file(m, "os_unfair_lock_unlock(&g_rmu)"), t = count_file(m, "os_unfair_lock_trylock(&g_rmu)"), inc = 0;
-            for (size_t i = 0; i < sizeof incs / sizeof *incs; i++) { int c = count_file(incs[i], "(&g_rmu)"); inc += c < 0 ? 100 : c; }
-            CHECK(l == 1 && u == 1 && t == 1 && inc == 0, "⑦ g_rmu 只经包装拿放：nvn_mtl.m 裸 lock %d / unlock %d / trylock %d（期望各 1，在包装里），.inc 里 %d（期望 0）", l, u, t, inc);
+            glob_t g = {0}; REQUIRE(!glob("graphics/nvn/gfx/nvn/*.inc", 0, NULL, &g) && !glob("graphics/nvn/gfx/nvn/nvn_mtl.m", GLOB_APPEND, NULL, &g) && !glob("graphics/nvn/widen_glue.inc", GLOB_APPEND, NULL, &g));
+            static const char *raw[] = {"hl_unfair_lock(&g_rmu)", "os_unfair_lock_unlock(&g_rmu)", "os_unfair_lock_trylock(&g_rmu)", "(&g_rmu)"}; int n[4] = {0};   // 宿主阻塞原语（s2a_hlock.h）包着的 lock
+            for (size_t i = 0; i < g.gl_pathc; i++) for (int k = 0; k < 4; k++) { int c = count_file(g.gl_pathv[i], raw[k]); REQUIRE(c >= 0); n[k] += c; }
+            globfree(&g);
+            CHECK(n[0] == 1 && n[1] == 1 && n[2] == 1 && n[3] == 3, "⑦ g_rmu 只经包装拿放：后端全部源码里 lock %d / unlock %d / trylock %d（期望各 1，在包装里），一共 %d 处（期望 3）", n[0], n[1], n[2], n[3]);
         }
         printf("%s t_nvn_addr_adhoc: %u checks %u failures; backend Metal%d\n", failures ? "✗" : "✓", checks, failures, g_m3 ? 3 : 4);
         return failures != 0;

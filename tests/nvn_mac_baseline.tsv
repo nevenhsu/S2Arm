@@ -1,1 +1,4 @@
-# 重構前（origin/main 655df3298）在 Mac 上就紅的 NVN 單測（名字 TAB 紅）；由 tools/nvn_mac_tests.sh --base 填入，目前還沒跑過
+# 重構前（origin/main 655df3298）在 Mac 上就紅的 NVN 單測（名字 TAB 紅）；由 tools/nvn_mac_tests.sh --base 填入
+nvn_mtl_keepopt	紅
+nvn_rscale	紅
+nvn_size_abi	紅

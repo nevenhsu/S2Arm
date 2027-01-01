@@ -13,7 +13,7 @@ while [ $# -gt 0 ]; do case "$1" in --base) setbase=1;; -j) jobs=$2; shift;; *) 
 out=build/nvn-mac-tests base=tests/nvn_mac_baseline.tsv
 mkdir -p "$out"; res=$out/result.tsv; : > "$res"
 if [ ${#want[@]} = 0 ]; then
-  mapfile -t want < <(grep -lE 'nvn_mtl|NVN_TEST_LIB|NVN_MTL_VIEW_LIB|nvn/gfx/nvn' runtime/tests/mk/*.mk | xargs -n1 basename | sed 's/\.mk$//' | sort)
+  mapfile -t want < <(grep -lE 'nvn_mtl|NVN_TEST_LIB|NVN_MTL_VIEW_LIB|nvn/gfx/nvn' runtime/tests/mk/*.mk | xargs grep -hoE '^native-test-[A-Za-z0-9_]+' | sed 's/^native-test-//' | sort -u)
 fi
 make -j"$(sysctl -n hw.ncpu)" native-test-prereq > "$out/prereq.log" 2>&1 || { tail -n 60 "$out/prereq.log"; echo "【紅】前置編不過，單測都沒跑"; exit 1; }
 run_one() {

@@ -266,6 +266,7 @@ int main(void) { @autoreleasepool {
       warm_fb_seen_drop(); if (nr) chmod([fb2 stringByAppendingPathComponent:@"f000000000000003_b.json"].fileSystemRepresentation, 0644);
       unsetenv("S2A_WARM_FB_PAR"); fallback = fb0; setenv("DM_MSL_FALLBACK", fb0.fileSystemRepresentation, 1);
       NSString *src = [NSString stringWithContentsOfFile:@NVN_WARM_FB_SOURCE encoding:NSUTF8StringEncoding error:nil];
+      src = [src stringByAppendingString:[NSString stringWithContentsOfFile:[@NVN_WARM_FB_SOURCE.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"nvn_warm.inc"] encoding:NSUTF8StringEncoding error:nil] ?: @""];   // warm_start 在 nvn_warm.inc
       NSRange a = [src rangeOfString:@"warm_fb_prefill(&pf_files, &pf_ok);"], b = [src rangeOfString:@"NSArray<WarmTask *> *tasks = warm_front_apply(pt, marks); warm_fb_seen_drop();"];
       VERIFY(a.location != NSNotFound && b.location != NSNotFound && a.location < b.location, "⑬ 接线：warm_start 里先过兜底目录排在解析清单之前，解析完清掉「见过」"); }
 
