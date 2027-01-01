@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+# 開發分支的 Mac 編譯與 NVN 單測：沒有 Mac 的開發機靠它拿到真的編譯結果。只在 dev/** 觸發，不讀任何 secret。
+# 託管機是虛擬 GPU：GPU 單測的紅要和基準比（docs/dev/nvn-modules.md 的基準一節），效能讀數一律不採用。
+name: mac-nvn
+on:
+  push:
+    branches: ['dev/**']
+    paths: ['graphics/**', 'runtime/**', 'macos/**', 'platform/**', 'tools/nvn_mtl_view.py', 'tools/ci_mac_nvn.sh', '.github/workflows/mac-nvn.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  nvn:
+    runs-on: macos-26
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73  # v6.1.0
+        with:
+          global-json-file: compat/tree/global.json
+      - name: bash 5 / timeout
+        run: |
+          brew install bash coreutils
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
+          echo "$pythonLocation/bin" >> "$GITHUB_PATH"
+      - name: 共用前置（宿主物件、libnvn、寬螢幕核心、共用視圖）
+        run: make -j"$(sysctl -n hw.ncpu)" native-test-prereq
+      - name: iOS 靜態庫
+        if: matrix.shard == 0
+        run: make -C graphics/nvn ios OUT="$PWD/build/ci-ios"
+      - name: NVN 單測分片
+        run: bash tools/ci_mac_nvn.sh ${{ matrix.shard }} 4
+      - name: 上傳結果
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6.0.0
+        with:
+          name: nvn-${{ matrix.shard }}
+          path: build/ci-nvn
+          if-no-files-found: ignore
