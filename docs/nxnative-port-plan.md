@@ -1,18 +1,18 @@
 # nxnative → S2Arm Mac / iOS 遊戲優化整合計畫與共用進度帳
 
-> **跨機器／跨 AI 共用文檔**：本檔直接追蹤在個人倉庫 `origin`（`git@github.com:nevenhsu/S2Arm.git`）的 **`self-pack/nxnative-opt`** 分支內（`docs/nxnative-port-plan.md`）。任何電腦上的 AI 接手時，一律先同步兩個 repo，再直接更新本檔並連同實作 commit 一起 push 到 `origin/self-pack/nxnative-opt`。
+> **跨機器／跨 AI 共用文檔**：本檔只記「從 nxnative 移植了什麼、還有什麼能移」。2027-01-01 起上游 S2Arm 已不再維護，開發與測試一律以 `nevenhsu/S2Arm`（`origin`）為準，不再同步上游。
+> **進行中的重構與 Mac 交接**看 [nvn-modules-plan.md](nvn-modules-plan.md)，從那份開始讀。
 
 ## 1. 基準資訊與下次增量起點
 
 | 項目 | 值 | 備註 |
 | --- | --- | --- |
-| 個人 `S2Arm` 倉庫（`origin`） | `git@github.com:nevenhsu/S2Arm.git` | 整合 commit 與本進度文檔**一律 push 到這個 repo 的 `self-pack/nxnative-opt` 分支** |
-| 上游 `S2Arm` 倉庫（`upstream`） | `git@github.com:jhaizhou-ops/S2Arm.git` | `main` 基準以 `upstream/main` 為準 |
+| 個人 `S2Arm` 倉庫（`origin`） | `git@github.com:nevenhsu/S2Arm.git` | 唯一的開發倉庫；新工作從 `origin/main` 開分支 |
 | 來源 `nxnative` 倉庫 | `https://github.com/seedds/nxnative` | 另一台電腦可自行 clone 到 `<NXNATIVE_DIR>` |
 | 本次掃描起點（同源分叉點） | `86d9ba123967cfe520e556e882dcd4e0ef7ba272`（2026-10-23） | 記載於 `graphics/nvn/SOURCE.sha256` |
 | 本次掃描終點（Watermark） | **`155bc624b`**（2026-12-31） | 已掃 10/23→11/27（2,166 筆）＋ 11/27→12/31（2,264 筆）＋ `28ae8bfb8`→`a6d34a0d8` 增量（4 筆相關，見 C 區末）＋至 `7e2b0d48e`（3 筆：崩潰紀錄、測試、OpenGL 混合，皆非效能項，未移）＋ `7e2b0d48e`→`155bc624b`（僅遊戲設定，無通用 Mac 優化） |
-| `s2arm` 基準提交 | `upstream/main` @ `96c8bfcd7`（2026-12-31） | 接手前先 `git fetch upstream main` |
-| 專用整合分支 | **`self-pack/nxnative-opt`** | 自打包時由 `install_main.sh` 自動併入（`branch:self-pack/nxnative-opt`） |
+| `s2arm` 基準提交 | `origin/main` @ `655df3298`（2027-01-01） | 已含 `self-pack/nxnative-opt` 的全部移植項 |
+| 目前開發分支 | **`dev/nvn-modules`** | 從 `origin/main` 開出；舊分支 `self-pack/nxnative-opt` 已併入 `main`，不再使用 |
 
 **下次增量掃描指令**（不必從頭掃，只看 Watermark 之後的新提交）：
 
@@ -38,10 +38,10 @@ git -C <NXNATIVE_DIR> log --oneline 155bc624b..HEAD -- \
    - 著色器編譯補齊（例如 16 KB payload spill、interlock、格式/遮罩相容性）
    - 記憶體壓力 / 載入速度 / 控制器體感與輸入修正
 2. **邏輯 Commit 規範**：
-   - 每個獨立優化一個乾淨的邏輯 commit，解決與 `s2arm` 的架構差異與衝突，方便 bisect 或在上游已併入時單獨移除。
+   - 每個獨立優化一個乾淨的邏輯 commit，解決與 `s2arm` 的架構差異與衝突，方便 bisect 或單獨移除。
    - **禁止**在 commit message、程式註解或文件裡寫出具體遊戲名稱或特定主機商標字樣（遵守專案規範）。
    - 修改 `compat/tree/src/Ryujinx.Graphics.Shader/` 後，最後單獨一個 commit 重出 `translator/dmsh_xlate_bin/`、`translator/dmsh_chain.lock`、`graphics/nvn/gfx/nvn/dmsh_chain.h`。
-3. **共用進度更新**：每完成一批移植並通過編譯，務必更新本檔（`docs/nxnative-port-plan.md`）的狀態欄、commit SHA、Watermark 與第 5 節進度日誌，一起 push 到 `origin/self-pack/nxnative-opt`。
+3. **共用進度更新**：每完成一批移植並通過編譯，務必更新本檔（`docs/nxnative-port-plan.md`）的狀態欄、commit SHA、Watermark 與第 5 節進度日誌，一起 push 到目前開發分支。
 
 ---
 
@@ -49,7 +49,7 @@ git -C <NXNATIVE_DIR> log --oneline 155bc624b..HEAD -- \
 
 狀態代碼：`DONE`（已提交）｜`TODO`（優先待做）｜`DEFER`（二期/需深查）｜`SKIP`（已有等效或不適用）
 
-**`DONE*`＝程式已提交，但在沒有 Apple 工具鏈的 Windows 上寫成，從未編譯或執行；先做完第 4 節「Mac 待驗證」才算數。**
+**`DONE*`＝在 Windows 上寫成。2026-12-31 已在 Mac 上編譯並過單測（第 5 節），但除了貼圖池標記以外，都還沒有開／關對照的效能讀數。**
 
 ### A. 第一批核心效能優化（A1–A5 已完成；A6–A7 留待二期）
 
@@ -181,18 +181,17 @@ git -C <NXNATIVE_DIR> log --oneline 155bc624b..HEAD -- \
 
 1. **同步兩個 Repo（必做起手式）**：
    ```sh
-   # ① 個人 S2Arm repo（origin）與上游（upstream）
-   git -C <S2ARM_DIR> fetch origin self-pack/nxnative-opt
-   git -C <S2ARM_DIR> fetch upstream main
-   git -C <S2ARM_DIR> checkout self-pack/nxnative-opt
-   git -C <S2ARM_DIR> pull --ff-only origin self-pack/nxnative-opt
+   # ① S2Arm repo（origin 是唯一來源）
+   git -C <S2ARM_DIR> fetch origin
+   git -C <S2ARM_DIR> checkout dev/nvn-modules
+   git -C <S2ARM_DIR> pull --ff-only
 
    # ② nxnative repo（若尚未 clone，先 git clone https://github.com/seedds/nxnative <NXNATIVE_DIR>）
    git -C <NXNATIVE_DIR> pull --ff-only
    git -C <NXNATIVE_DIR> log -n 3 --oneline
    ```
    若 `nxnative` 已超過目前 Watermark（`155bc624b`），先用第 1 節指令補掃新增提交並更新本檔。
-2. **依序實作待辦項目（Mac 上先做下方「Mac 待驗證」；之後依 D5 的建議順序，以及 `ad0445be2` 的上屏佇列）**：
+2. **依序實作待辦項目（依 D5 的建議順序，以及 `ad0445be2` 的上屏佇列）**：
    - 用 `git -C <NXNATIVE_DIR> show <sha>` 核對完整 diff，解決與 `s2arm` 的架構差異與衝突。
    - 每項一個乾淨的邏輯 commit（遵守不含遊戲名／商標字樣規範）。
 3. **若有改動 `compat/tree/src/Ryujinx.Graphics.Shader/`，重出翻譯器預編產物**：
@@ -205,20 +204,13 @@ git -C <NXNATIVE_DIR> log --oneline 155bc624b..HEAD -- \
    單獨 commit `translator/dmsh_xlate_bin/`、`translator/dmsh_chain.lock`、`graphics/nvn/gfx/nvn/dmsh_chain.h`。
 4. **更新本檔（`docs/nxnative-port-plan.md`）與推送**：
    - 將完成的項目狀態改為 `DONE (<commit sha>)`，更新第 5 節進度日誌與 Watermark。
-   - 推送：`git -C <S2ARM_DIR> push origin self-pack/nxnative-opt`。
+   - 推送：`git -C <S2ARM_DIR> push`。
 
 ---
 
-### Mac 待驗證（標 `DONE*` 的項目，自打包前先做）
+### Mac 驗證狀態
 
-以下只能在有 Xcode 的 Mac 上做，請依序：
-
-1. **重出預編產物並單獨 commit**（A6、互鎖、共享寫入改了 `compat/tree/`，C9、共享寫入改了 `dsh/`，指紋都變了；未重出前自打包可能被指紋檢查擋下）：跑本節第 3 步的三條指令。Windows 重出的結果與入庫的不一致，所以沒有在 Windows 出。
-2. **補 `translator/xlate_affected.tsv` 的 `step` 行**：`xlate_affected_test` 目前是紅的（最後指紋 `a1fba2dda54a2083`，之後 `compat/tree/` 又改過，以實際值為準）。
-3. **補丁紀錄**：`compat/改動清單.md` 要求的 `compat/patch_new.sh`、`compat/verify.sh`，A3–A6、互鎖、共享寫入都還沒做。
-4. **編譯 Mac 與 iOS 宿主**：C1、C2、C3、C5、C10、A7、D1、D2、D4、D5 的宿主改動從未編譯過。寬螢幕函式庫也要重出（新增匯出 `s2a_widen_clip`）。
-5. **跑測試**：`native-test-drawable_fit`、`native-test-hmap`、`t_nvn_blend`（含模板判定窮舉）、`t_present_aspect`、`t_nvn_cut_busy`、`t_nvn_aq*`、`t_nvn_udc`、`t_nvn_noload*`、`t_thread`、`launchers/macos/Tests/input_test.m`、`tests/const_shuffle_test.sh`、`tests/ampere_isa_test.sh`；第三批另加 `t_nvn_producer_barrier`、`t_nvn_visfold`、`t_nvn_icl`、`t_nvn_px_store`、`tests/shared_store_test.sh`、`widen_unit`，以及一支用到共享位元組寫入的網格著色器和一支用到片元互鎖的著色器要能編成 Metal 函式庫。
-6. **實機看**：模板／深度特效（`15ba9b25f` 判錯會丟寫回）、縮小視窗畫質、縮放 HiDPI 桌面的全螢幕、高負載時的 yield。有問題各筆都可單獨 revert；yield 可先用 `S2A_YIELD_PRI=0` 排除。第三批：先用 `DM_NVN_LOADPROBE=1`（再試 2、3）確認省掉的載入沒有露出舊內容；閃爍或缺幾何時依序試 `DM_NVN_PRIM_LATE=0`、`DM_NVN_MDI_ICB=0`、`DM_NVN_FDPOS=0`。各開關開／關的幀時間也在這時量，目前沒有任何 `s2arm` 上的效能數字。
+2026-12-31 已在 M1 Pro 上做完（細節見第 5 節日誌）：Mac 與 iOS 宿主編譯通過、預編產物重出、`compat` 補丁與 `xlate_affected` 登記補齊、20 項 Mac 單測全過。**還沒做的只有實機畫面檢查與逐項效能 A/B**（只有貼圖池標記有讀數），清單與指令在 [nvn-modules-plan.md](nvn-modules-plan.md)。
 
 ---
 
