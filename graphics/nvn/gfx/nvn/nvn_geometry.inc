@@ -1223,12 +1223,9 @@ static MTLMeshRenderPipelineDescriptor *mtk_desc(pso_key *k, NvShader *ts, NvSha
     if (nofrag && !(ff = mtk_nofrag_fn())) return nil;
     MTLMeshRenderPipelineDescriptor *m = [MTLMeshRenderPipelineDescriptor new];
     id<MTLFunction> mf = pf ?: ms->fn;
-    if ((k->fc & PSO_FC_PM_OFF) && ms->pm_fc && mf) { id<MTLFunction> g = pool_mark_off_fn(mf); if (g) mf = g; }
-    m.meshFunction = mf; m.fragmentFunction = ff; m.maxTotalThreadsPerMeshThreadgroup = ms->mesh_threads;
+    m.meshFunction = fc_pm_fn(ms, mf, k->fc); m.fragmentFunction = ff; m.maxTotalThreadsPerMeshThreadgroup = ms->mesh_threads;
     if (ts) {
-        id<MTLFunction> tf = ts->fn;
-        if ((k->fc & PSO_FC_PM_OFF) && ts->pm_fc && tf) { id<MTLFunction> g = pool_mark_off_fn(tf); if (g) tf = g; }
-        m.objectFunction = tf; m.payloadMemoryLength = ts->mesh_relay ? 16 : ((NSUInteger)ts->mesh_payload + 15) & ~(NSUInteger)15; m.maxTotalThreadsPerObjectThreadgroup = ts->mesh_threads;
+        m.objectFunction = fc_pm_fn(ts, ts->fn, k->fc); m.payloadMemoryLength = ts->mesh_relay ? 16 : ((NSUInteger)ts->mesh_payload + 15) & ~(NSUInteger)15; m.maxTotalThreadsPerObjectThreadgroup = ts->mesh_threads;
     }   // relayed: object_data carries the task workgroup alone
     m.rasterSampleCount = d.rasterSampleCount; m.alphaToCoverageEnabled = nofrag ? NO : d.alphaToCoverageEnabled;
     for (int i = 0; i < 8; i++) { m.colorAttachments[i] = d.colorAttachments[i]; if (nofrag) { m.colorAttachments[i].writeMask = MTLColorWriteMaskNone; m.colorAttachments[i].blendingEnabled = NO; } }
@@ -1255,7 +1252,7 @@ static id mtk_warm(const pso_skey *sk, NSString *mkey, NSString *fkey, NSString 
     id<MTLFunction> pf = nil;
     if (pad && !(pf = vp_warm(ms, pad))) return nil;   // the padded variant: made now from this device's translation on disk (vp_warm); none there yet: the draw makes it (vp_ask)
     mtk_key mk; mtk_warm_key(sk, ts, ms, fs, pad, &mk);
-    if ((mk.k.fc & ~PSO_FC_PM_OFF) && fs && !se_warm(fs, mk.k.fc & ~PSO_FC_PM_OFF)) return nil;   // a sampler-emulation variant this device has not made yet (as R rows)
+    if (FC_SE(mk.k.fc) && fs && !se_warm(fs, FC_SE(mk.k.fc))) return nil;   // a sampler-emulation variant this device has not made yet (as R rows)
     MTLMeshRenderPipelineDescriptor *m = mtk_desc(&mk.k, ts, ms, fs, pf, 0, nil);
     if (!m) return nil;   // a fragment shader without a function: the draw reports it (mtk_pso)
     NSError *e = nil; uint64_t t0 = bp_now();
@@ -1391,8 +1388,8 @@ static id<MTLRenderPipelineState> mtk_pso(NvProg *raster) {
     pso_key_fill(k, ms, fs, g_pass.cfmt, g_pass.dfmt, g_pass.sfmt, g_pass.samples, merged);
     memset(k->attr, 0, sizeof k->attr); memset(k->stream, 0, sizeof k->stream);   // no vertex fetch
     if (merged) { memcpy(k->lmap, g_pso_lmap, 8); k->fsfn = (__bridge void *)g_pso_fsfn; }   // as pso_get_vs keys a merged pass's pipeline
-    if ((g_pso_fc & ~PSO_FC_PM_OFF) && !merged && !g_pso_fsfn && fs && !pso_fout_need(k, fs, 0)) k->fc = (uint8_t)(g_pso_fc & ~PSO_FC_PM_OFF);
-    if (((ts && ts->pm_fc) || (ms && ms->pm_fc) || (fs && fs->pm_fc)) && pool_mark_off()) k->fc |= PSO_FC_PM_OFF;
+    if (FC_SE(g_pso_fc) && !merged && !g_pso_fsfn && fs && !pso_fout_need(k, fs, 0)) k->fc = (uint8_t)FC_SE(g_pso_fc);
+    k->fc |= fc_pm_now(ts, ms, fs);
     g_pso_color_round = pso_color_round_mask(k, fs, merged);
     pso_pb_pick(k, fs, merged, g_pso_fsfn != nil);   // #674: mtk_desc takes pso_desc's fragment function, specialized the same way; slot 27 must carry this draw's states
     mk.ts = (__bridge void *)ts; mk.emu = g_mtk.emu ? 1 : 0;   // #770: the host ran the stages, an ordinary pipeline of its vertex function draws them

@@ -192,7 +192,6 @@ static int se_mask(void) { return SE_RD; }
 static int pool_mark_skip_on(void);
 static int pool_mark_off(void);
 static void pool_mark_event(nvn_pm_ev ev);
-static id<MTLFunction> pool_mark_off_fn(id<MTLFunction> f);
 // Bindings below a buffer's start (vertex conversion, transform feedback; #329 D3-4 class 1): Metal 3 has no GPU address arithmetic below a buffer, so the scratch keeps a prefix
 // in front of the payload and the logical vertex-zero pointer stays inside a real MTLBuffer. Switch semantics, so on whenever the path is Metal 3
 static int m3_origin_on(void) { return g_m3; }
@@ -14757,7 +14756,7 @@ static _Atomic uint64_t g_pb_pipes, g_pb_fallback;   // pipelines blending in th
 //   is a plain copy without the switches). Decided from the key and the shader alone: the background prewarm (pso_desc) and the draw (pso_get_vs_ptr) agree
 static uint32_t pso_int_need(const pso_key *k, NvShader *fs, int merged);
 static uint32_t pso_pb_eff(const pso_key *k, NvShader *fs, int merged, int note) {
-    if (!fs || merged || (k->fc & ~PSO_FC_PM_OFF) || fs->pb_bad) return 0;
+    if (!fs || merged || FC_SE(k->fc) || fs->pb_bad) return 0;
     uint32_t want = pso_pb_want(k, merged);
     if (fs->rf.color_known) want &= fs->rf.color_mask;
     if (!want) return 0;
@@ -14811,6 +14810,47 @@ static NvPbSpec *fs_pb_find(NvShader *fs, const pb_spec_key *key) {   // 调用�
     for (NvPbSpec *e in fs->pb_specs) if (!memcmp(&e->k, key, sizeof *key)) return e;
     return nil;
 }
+static char k_pm_off_fn;
+static os_unfair_lock g_pm_fn_lock = OS_UNFAIR_LOCK_INIT;
+static id<MTLFunction> pool_mark_off_fn(id<MTLFunction> f) {
+    if (!f) return nil;
+    hl_unfair_lock(&g_pm_fn_lock);
+    id cached = objc_getAssociatedObject(f, &k_pm_off_fn);
+    os_unfair_lock_unlock(&g_pm_fn_lock);
+    if (cached) return cached == [NSNull null] ? nil : cached;
+    NvFnSpec *r = objc_getAssociatedObject(f, &k_fn_spec);
+    if (!r || !r->lib || !r->name) {
+        hl_unfair_lock(&g_pm_fn_lock); objc_setAssociatedObject(f, &k_pm_off_fn, [NSNull null], OBJC_ASSOCIATION_RETAIN_NONATOMIC); os_unfair_lock_unlock(&g_pm_fn_lock);
+        return nil;
+    }
+    id<MTLFunction> base = [r->lib newFunctionWithName:r->name];
+    if (!base || !fc_has_index(base.functionConstantsDictionary, POOL_MARK_FC)) {
+        hl_unfair_lock(&g_pm_fn_lock); objc_setAssociatedObject(f, &k_pm_off_fn, [NSNull null], OBJC_ASSOCIATION_RETAIN_NONATOMIC); os_unfair_lock_unlock(&g_pm_fn_lock);
+        return nil;
+    }
+    MTLFunctionConstantValues *cv = r->cv ? [r->cv copy] : [MTLFunctionConstantValues new];
+    BOOL yes = YES; [cv setConstantValue:&yes type:MTLDataTypeBool atIndex:POOL_MARK_FC];
+    NSError *e = nil;
+    id<MTLFunction> g = fn_spec(r->lib, r->name, cv, &e);
+    hl_unfair_lock(&g_pm_fn_lock);
+    id prev = objc_getAssociatedObject(f, &k_pm_off_fn);
+    if (!prev) objc_setAssociatedObject(f, &k_pm_off_fn, g ? (id)g : (id)[NSNull null], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    else g = prev == [NSNull null] ? nil : prev;
+    os_unfair_lock_unlock(&g_pm_fn_lock);
+    return g;
+}
+// The pool-mark part of fc: f with the read marks off when fc asks for it and its shader has the constant, else f itself (also when the specialization failed: marks on is always right)
+static id<MTLFunction> fc_pm_fn(const NvShader *sh, id<MTLFunction> f, int fc) {
+    id<MTLFunction> g = f && sh && sh->pm_fc && FC_PM(fc) ? pool_mark_off_fn(f) : nil;
+    return g ? g : f;
+}
+// The pool-mark part a draw / dispatch of these shaders asks for now (nil = no such stage)
+static int fc_pm_now(const NvShader *a, const NvShader *b, const NvShader *c) {
+    return ((a && a->pm_fc) || (b && b->pm_fc) || (c && c->pm_fc)) && pool_mark_off() ? PSO_FC_PM_OFF : 0;
+}
+static int fc_mask(void) { return se_mask() | (pool_mark_skip_on() ? PSO_FC_PM_OFF : 0); }   // the parts this device runs: recorded pipelines keep only these
+static const char *fc_suffix(int fc) { return FC_PM(fc) ? " (pool-mark-off variant)" : FC_SE(fc) ? " (sampler-emulation variant)" : ""; }
+static NSString *fc_note(const NvShader *sh, int fc) { return FC_SE(fc) ? [@"sampler-emulation variant of " stringByAppendingString:sh->mslnote ?: @"?"] : sh->mslnote; }
 static id<MTLFunction> fs_pb_fn(NvShader *fs, const pso_key *k, int at, int msoff, uint32_t need, uint32_t pb, uint32_t mode) {
     id<MTLLibrary> lib = fs->has_atms ? fs->at_lib : fs->plib;
     int late = fs_late(fs, k);
@@ -15204,6 +15244,31 @@ static id<MTLFunction> fs_atms_fn(NvShader *fs, int u, int at, int msoff, int la
     hl_unfair_lock(&g_atfn_lock); if (!fs->at_fns) fs->at_fns = [NSMutableDictionary dictionary]; fs->at_fns[key] = f; os_unfair_lock_unlock(&g_atfn_lock);
     return f;
 }
+// The fragment function this pipeline runs, chosen in one place for the prewarm, the draw and the task / mesh pipelines. base: the entry point so far (main0, a merged pass's own
+//   function when given, DM_NVN_HILITE's). First that applies: blending in the shader, output types together with the alpha test, main0_u, the typed entry, sampler emulation; then the
+//   alpha test / sample mask / missing attachments on a plain main0 / main0_u. *pbo = targets the returned function blends itself. The pool-mark part comes last (fc_pm_fn in pso_desc)
+static id<MTLFunction> fs_variant(const pso_key *k, NvShader *fs, id<MTLFunction> base, int given, int merged, uint32_t *pbo) {
+    id<MTLFunction> cur = base;   // this file's parameters are read-only under ARC
+    uint32_t need = fs && !given && cur == fs->fn ? pso_fout_need(k, fs, merged) : 0;
+    // #674: targets blended in the fragment shader: main0 specialized with the switches (and the constants below in the same specialization), their fixed blending off further down
+    uint32_t pb = fs && !given && cur == fs->fn ? pso_pb_eff(k, fs, merged, 1) : 0;   // one count per pipeline built (prewarm or first use) that wanted the switch and has none
+    id<MTLFunction> pbf = pb ? fs_pb_fn(fs, k, k->at, k->msoff, need, pb, advb_mode(k, pb)) : nil;
+    if (!pbf) pb = 0;
+    int late = fs_late(fs, k);
+    uint32_t nd = pso_nd_bits(fs, k);   // 片元写深度 / 模板、这一遍没有那种附件：特化掉（否则 Mac 建不出、iPhone 归档拒收）
+    id<MTLFunction> fcf = !pb && need && fs->fout_fc ? fs_atms_fn(fs, 0, k->at, k->msoff, late, need, nd) : nil;   // #427: output types, alpha test and sample mask in one specialization of main0
+    if (pbf) cur = pbf;
+    else if (fcf) cur = fcf;
+    else if (need && fs->fn_u && need == fs->u_mask) cur = fs->fn_u;   // the integer attachments are exactly the outputs main0_u turns (dmsh_build.py fs_uint u_mask)
+    else if (need) { id<MTLFunction> t = fs_typed_fn(fs, need); if (t) cur = t; }   // S2Arm: mixed float / integer targets, dual-source blending (pso_fout_variant)
+    else if (FC_SE(k->fc) && fs && cur == fs->fn) {   // S2Arm #800: the sampler-emulation variant (se_want: never with integer outputs)
+        int se = FC_SE(k->fc);
+        id<MTLFunction> f = se_fn(fs, se); if (f) cur = f; else MLOG("【红】 fragment shader %s: pipeline keyed for its sampler-emulation variant (bits %d), which is not there: main0", fs->key, se); }
+    if (fs && (k->at || k->msoff || late || nd) && (cur == fs->fn || (fs->fn_u && cur == fs->fn_u))) {   // gap families 34 / 37: main0 / main0_u with the alpha test / full sample mask (and no depth / stencil output without the attachment)
+        id<MTLFunction> f = fs_atms_fn(fs, cur == fs->fn_u, k->at, k->msoff, late, 0, nd); if (f) cur = f; }
+    else if (fs && (k->at || k->msoff) && !fcf && !pbf) RED_ONCE(135, "fragment shader %s: alpha test %d / multisampling off %d on a variant entry point without the constants (typed / sampler-emulation / merged): drawn without them", fs->key, k->at, k->msoff);
+    *pbo = pb; return cur;
+}
 static MTLRenderPipelineDescriptor *pso_desc(const pso_key *k, NvShader *vs, NvShader *fs, id<MTLFunction> fsfn, int merged) {
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
     // vs nil: no vertex stage, the fragment half of a task / mesh pipeline (mtk_pso copies it into its mesh descriptor). Setting the mesh function as vertexFunction is what Metal's
@@ -15224,24 +15289,8 @@ static MTLRenderPipelineDescriptor *pso_desc(const pso_key *k, NvShader *vs, NvS
         for (int i = 0; i < nk; i++) if (!strncmp(fs->key, keys[i], strlen(keys[i]))) {
             if (hl) d.fragmentFunction = [hl newFunctionWithName:[NSString stringWithFormat:@"hl%d", i]];
             break; } }
-    uint32_t need = fs && !fsfn && d.fragmentFunction == fs->fn ? pso_fout_need(k, fs, merged) : 0;
-    // #674: targets blended in the fragment shader: main0 specialized with the switches (and the constants below in the same specialization), their fixed blending off further down
-    uint32_t pb = fs && !fsfn && d.fragmentFunction == fs->fn ? pso_pb_eff(k, fs, merged, 1) : 0;   // one count per pipeline built (prewarm or first use) that wanted the switch and has none
-    id<MTLFunction> pbf = pb ? fs_pb_fn(fs, k, k->at, k->msoff, need, pb, advb_mode(k, pb)) : nil;
-    if (!pbf) pb = 0;
-    int late = fs_late(fs, k);
-    uint32_t nd = pso_nd_bits(fs, k);   // 片元写深度 / 模板、这一遍没有那种附件：特化掉（否则 Mac 建不出、iPhone 归档拒收）
-    id<MTLFunction> fcf = !pb && need && fs->fout_fc ? fs_atms_fn(fs, 0, k->at, k->msoff, late, need, nd) : nil;   // #427: output types, alpha test and sample mask in one specialization of main0
-    if (pbf) d.fragmentFunction = pbf;
-    else if (fcf) d.fragmentFunction = fcf;
-    else if (need && fs->fn_u && need == fs->u_mask) d.fragmentFunction = fs->fn_u;   // the integer attachments are exactly the outputs main0_u turns (dmsh_build.py fs_uint u_mask)
-    else if (need) { id<MTLFunction> t = fs_typed_fn(fs, need); if (t) d.fragmentFunction = t; }   // S2Arm: mixed float / integer targets, dual-source blending (pso_fout_variant)
-    else if ((k->fc & ~PSO_FC_PM_OFF) && fs && d.fragmentFunction == fs->fn) {   // S2Arm #800: the sampler-emulation variant (se_want: never with integer outputs)
-        uint8_t se = k->fc & ~PSO_FC_PM_OFF;
-        id<MTLFunction> f = se_fn(fs, se); if (f) d.fragmentFunction = f; else MLOG("【红】 fragment shader %s: pipeline keyed for its sampler-emulation variant (bits %d), which is not there: main0", fs->key, se); }
-    if (fs && (k->at || k->msoff || late || nd) && (d.fragmentFunction == fs->fn || (fs->fn_u && d.fragmentFunction == fs->fn_u))) {   // gap families 34 / 37: main0 / main0_u with the alpha test / full sample mask (and no depth / stencil output without the attachment)
-        id<MTLFunction> f = fs_atms_fn(fs, d.fragmentFunction == fs->fn_u, k->at, k->msoff, late, 0, nd); if (f) d.fragmentFunction = f; }
-    else if (fs && (k->at || k->msoff) && !fcf && !pbf) RED_ONCE(135, "fragment shader %s: alpha test %d / multisampling off %d on a variant entry point without the constants (typed / sampler-emulation / merged): drawn without them", fs->key, k->at, k->msoff);
+    uint32_t pb = 0;   // targets blended in the fragment shader: their fixed blending is off below
+    d.fragmentFunction = fs_variant(k, fs, d.fragmentFunction, fsfn != nil, merged, &pb);
     if (vs && vs->layer_out && k->fsfn != GEO_MARK) d.inputPrimitiveTopology = vs->geo_output == 1 ? MTLPrimitiveTopologyClassPoint : vs->geo_output == 6 ? MTLPrimitiveTopologyClassLine : MTLPrimitiveTopologyClassTriangle;
     if (vs && (k->fsfn == TF_MARK || k->fsfn == GEO_MARK)) { d.vertexFunction = k->fsfn == GEO_MARK ? vs->geo_fn : vs->tf_fn; d.fragmentFunction = nil; d.rasterizationEnabled = NO; }   // transform feedback capture (tf_draw)
     d.rasterSampleCount = k->samples ? k->samples : 1;
@@ -15280,17 +15329,13 @@ static MTLRenderPipelineDescriptor *pso_desc(const pso_key *k, NvShader *vs, NvS
                                     fs ? fs->key : "-", s1, nc, (unsigned long long)n);
         }
     }
-    if ((k->fc & PSO_FC_PM_OFF) && fs && fs->pm_fc && d.fragmentFunction) {
-        id<MTLFunction> f = pool_mark_off_fn(d.fragmentFunction); if (f) d.fragmentFunction = f;
-    }
+    d.fragmentFunction = fc_pm_fn(fs, d.fragmentFunction, k->fc);
     d.depthAttachmentPixelFormat = (MTLPixelFormat)k->dfmt; d.stencilAttachmentPixelFormat = (MTLPixelFormat)k->sfmt;
     if (!vs) return d;   // no vertex fetch
     MTLVertexDescriptor *vd = [MTLVertexDescriptor vertexDescriptor];
     const nvn_refl *rf = &vs->rf; int nconv = 0, on = vin_on(vs, k, k->fsfn == TF_MARK || k->fsfn == GEO_MARK);
     if (on) { d.vertexFunction = vs->vfn; g_vin_psos++; }   // the shadow-input entry point (see vin_on)
-    if ((k->fc & PSO_FC_PM_OFF) && vs->pm_fc && d.vertexFunction) {
-        id<MTLFunction> f = pool_mark_off_fn(d.vertexFunction); if (f) d.vertexFunction = f;
-    }
+    d.vertexFunction = fc_pm_fn(vs, d.vertexFunction, k->fc);
     #define ZERO_ATTR(i, ct_) do { vd.attributes[i].format = (ct_) == NVN_CT_UINT ? MTLVertexFormatUInt4 : (ct_) == NVN_CT_INT ? MTLVertexFormatInt4 : MTLVertexFormatFloat4; vd.attributes[i].offset = 0; vd.attributes[i].bufferIndex = 30; \
                                   vd.layouts[30].stride = 16; vd.layouts[30].stepFunction = MTLVertexStepFunctionConstant; vd.layouts[30].stepRate = 0; } while (0)   // reads the zero buffer
     for (int v = 0; v < rf->nv; v++) {
@@ -15841,12 +15886,12 @@ static void *pso_get_vs_ptr(NvProg *pr, NvShader *vs) {   // borrowed: g_pso hol
     // S2Arm #800: the reduction variant is another fragment function of the same shader, its pipelines keyed apart from main0's (pso_desc picks it from k.fc). Picked by the caller
     //   (se_want reads the bound samplers) and not in pso_key_fill: that one also runs in the parallel precompile's lookahead. The variant rewrites main0 only: a pipeline that needs integer
     //   outputs (main0_u / main0_t) keeps them, averaged (the LOD bias they have: it is in every entry point), reported once
-    int se_fc = g_pso_fc & ~PSO_FC_PM_OFF;
+    int se_fc = FC_SE(g_pso_fc);
     if (se_fc && !g_pso_lmap && !g_pso_fsfn && fs) {
         if (!pso_fout_need(&k, fs, 0)) k.fc = (uint8_t)se_fc;
         else { static int once; if (!once++) MLOG("【红】 fragment shader %s: a min / max sampler the GPU cannot reduce natively, bound with integer outputs or dual-source blending, which the reduction variant does not have: averaged (first case)", fs->key); }
     }
-    if (g_pso_fc & PSO_FC_PM_OFF) k.fc |= PSO_FC_PM_OFF;
+    k.fc |= FC_PM(g_pso_fc);
     id<MTLFunction> ms_fn = ms_fs_override(fs); if (ms_fn) k.fsfn = (__bridge void *)ms_fn;   // DM_NVN_MAGSCAN phases 2 / 3
     g_pso_color_round = ms_fn ? 0 : pso_color_round_mask(&k, fs, g_pso_lmap != NULL);
     pso_pb_pick(&k, fs, g_pso_lmap != NULL, ms_fn || g_pso_fsfn);
@@ -16302,12 +16347,12 @@ static NSArray<WarmTask *> *warm_parse_marks(NSArray<NSString *> *paths, long *l
                 pso_skey sk; if (c.count < 3 || pso_skey_parse(c[1].UTF8String, &sk)) continue;
                 const char *fe = c[2].UTF8String; char *fend; unsigned long long fr = strtoull(fe, &fend, 10);
                 if (fend == fe || *fend || (fr > mark_n && (!recent || fr > FFREC_FRAMES))) continue;
-                skey_canon(&sk); sk.k.fc &= (uint8_t)(se_mask() | (pool_mark_skip_on() ? PSO_FC_PM_OFF : 0));
+                skey_canon(&sk); sk.k.fc &= (uint8_t)fc_mask();
                 [(fr <= mark_n ? mk : recent) addObject:[NSData dataWithBytes:&sk length:sizeof sk]]; continue;
             }
             // S2Arm #800: a reduction-variant pipeline line (an R line's fc, a C line's third column: recorded where a GPU without the native reduction built one; the package's seed may
             //   carry them) is built as fc & the bits this GPU runs (se_mask): 0 on an Apple10 GPU, where it is the main0 pipeline and goes when another line already names that
-            int wmask = se_mask() | (pool_mark_skip_on() ? PSO_FC_PM_OFF : 0);
+            int wmask = fc_mask();
             int fc = 0;
             if ([c[0] isEqualToString:@"C"] && c.count >= 3) {
                 fc = (int)strtol(c[2].UTF8String, NULL, 16) & wmask;
@@ -16600,11 +16645,11 @@ static void warm_task_(WarmTask *t) {
             NvShader *cs = warm_shader(t->key, 5); NSError *e = nil;
             if (tr && !cs) MLOG("pipeline prewarm trace: compute shader %s: %s", t->key.UTF8String, warm_trace_miss(had));
             if (cs && cs->tensor == 1) { if (tr) MLOG("pipeline prewarm trace: compute shader %s: built, a tensor-core program: no pipeline", t->key.UTF8String); g_warm_skip_fz++; g_warm_done++; return; }   // a tensor-core network program: never dispatched (nvn_tensor.inc), no pipeline
-            int se_fc = t->fc & ~PSO_FC_PM_OFF;
+            int se_fc = FC_SE(t->fc);
             id<MTLFunction> fn = cs && se_fc ? se_warm(cs, se_fc) : cs ? cs->fn : nil;   // S2Arm #800: a C line's emulation bits (warm_parse): the variant a run before made, else made at its first use
-            if (fn && (t->fc & PSO_FC_PM_OFF) && cs->pm_fc) { id<MTLFunction> g = pool_mark_off_fn(fn); if (g) fn = g; }
+            fn = fc_pm_fn(cs, fn, t->fc);
             if (cs && !fn) { if (tr) MLOG("pipeline prewarm trace: compute shader %s: built, its sampler-emulation variant is made at first use: no pipeline yet", t->key.UTF8String); g_warm_skip_fz++; g_warm_done++; return; }
-            t_par_msl_note = !cs ? NULL : (t->fc ? [@"sampler-emulation variant of " stringByAppendingString:cs->mslnote ?: @"?"] : cs->mslnote).UTF8String; t_par_msl_src = cs && !t->fc ? cs->mslsrc.fileSystemRepresentation : NULL;
+            t_par_msl_note = !cs ? NULL : fc_note(cs, t->fc).UTF8String; t_par_msl_src = cs && !t->fc ? cs->mslsrc.fileSystemRepresentation : NULL;
             id ps = fn ? par_compute(fn, par_ckey(cs, t->fc), &e) : nil;
             t_par_msl_note = t_par_msl_src = NULL;
             if (cs && !ps) MLOG("【红】 background compute pipeline creation failed: %s", e.localizedDescription.UTF8String);
@@ -16629,7 +16674,7 @@ static void warm_task_(WarmTask *t) {
                 if (!fsfn) { g_warm_skip_fz++; g_warm_done++; continue; }
             }
             pso_key k = sk.k; k.vs = (__bridge void *)vs; k.fs = (__bridge void *)fs; k.fsfn = (__bridge void *)fsfn; pso_key_norm(&k, vs, fs, sk.merged);   // seeds written before the normalisation, and keys from elsewhere, still hit
-            if ((k.fc & ~PSO_FC_PM_OFF) && !se_warm(fs, k.fc & ~PSO_FC_PM_OFF)) { g_warm_skip_fz++; g_warm_done++; continue; }   // S2Arm #800: a sampler-emulation pipeline (fc masked to this GPU's bits, warm_parse) whose variant this device has not made (yet): made at its first use
+            if (FC_SE(k.fc) && !se_warm(fs, FC_SE(k.fc))) { g_warm_skip_fz++; g_warm_done++; continue; }   // S2Arm #800: a sampler-emulation pipeline (fc masked to this GPU's bits, warm_parse) whose variant this device has not made (yet): made at its first use
             // 整数颜色目标 / 双源混合要的输出类型变体（pso_fout_variant）本机还没有（包里没带 <键>_ft、兜底目录里也没有）：同上一行跳过，绘制首遇时按游戏的程序现出。
             //   原先照普通入口建，Metal 拒（「output of type float4 is not compatible with a MTLPixelFormatR32Uint color attachment」），诊断里 42 份报成预热失败的红行
             { uint32_t fneed = fs && !fsfn ? pso_fout_need(&k, fs, sk.merged) : 0;
@@ -18263,8 +18308,6 @@ static void pool_seen_scan(void) {
 //   Exact-size reads and image writes always set both marks. On by default on the Mac (DM_NVN_POOL_MARK_SKIP=0 keeps the marks), never elsewhere.
 //   Memory-pressure reclaim needs exact read timestamps, so a known headroom keeps the marks.
 static nvn_pool_mark g_pool_markwin = NVN_POOL_MARK_INIT;
-static char k_pm_off_fn;
-static os_unfair_lock g_pm_fn_lock = OS_UNFAIR_LOCK_INIT;
 static int pool_mark_skip_on(void) {
 #if TARGET_OS_OSX
     uint64_t av;
@@ -18286,33 +18329,6 @@ static int pool_mark_off(void) {
     nvn_pm_answer a = nvn_pm_ask(&g_pool_markwin, f, backlog, &first);
     if (first) MLOG("pool mark skip active at frame %llu", (unsigned long long)f);
     return a == NVN_PM_OFF;
-}
-static id<MTLFunction> pool_mark_off_fn(id<MTLFunction> f) {
-    if (!f) return nil;
-    hl_unfair_lock(&g_pm_fn_lock);
-    id cached = objc_getAssociatedObject(f, &k_pm_off_fn);
-    os_unfair_lock_unlock(&g_pm_fn_lock);
-    if (cached) return cached == [NSNull null] ? nil : cached;
-    NvFnSpec *r = objc_getAssociatedObject(f, &k_fn_spec);
-    if (!r || !r->lib || !r->name) {
-        hl_unfair_lock(&g_pm_fn_lock); objc_setAssociatedObject(f, &k_pm_off_fn, [NSNull null], OBJC_ASSOCIATION_RETAIN_NONATOMIC); os_unfair_lock_unlock(&g_pm_fn_lock);
-        return nil;
-    }
-    id<MTLFunction> base = [r->lib newFunctionWithName:r->name];
-    if (!base || !fc_has_index(base.functionConstantsDictionary, POOL_MARK_FC)) {
-        hl_unfair_lock(&g_pm_fn_lock); objc_setAssociatedObject(f, &k_pm_off_fn, [NSNull null], OBJC_ASSOCIATION_RETAIN_NONATOMIC); os_unfair_lock_unlock(&g_pm_fn_lock);
-        return nil;
-    }
-    MTLFunctionConstantValues *cv = r->cv ? [r->cv copy] : [MTLFunctionConstantValues new];
-    BOOL yes = YES; [cv setConstantValue:&yes type:MTLDataTypeBool atIndex:POOL_MARK_FC];
-    NSError *e = nil;
-    id<MTLFunction> g = fn_spec(r->lib, r->name, cv, &e);
-    hl_unfair_lock(&g_pm_fn_lock);
-    id prev = objc_getAssociatedObject(f, &k_pm_off_fn);
-    if (!prev) objc_setAssociatedObject(f, &k_pm_off_fn, g ? (id)g : (id)[NSNull null], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    else g = prev == [NSNull null] ? nil : prev;
-    os_unfair_lock_unlock(&g_pm_fn_lock);
-    return g;
 }
 // Once a frame, while there is room: the textures the budget left out, in the order they were left out (first in, first made). Made smallest first, a stream of small new
 //   textures took each frame's room and a large one waited until a shader read it, the dummy that submission (#2269: 1920x1920 BC textures of 14 MB on Ocarina of Time at 60 Hz,
@@ -24817,8 +24833,7 @@ static void draw(const p_draw *dw, const p_draw_idx *di) {
     //   GPU has no native reduction (0 at once on Apple10)
     g_fold_sh[1] = NULL;   // reset here too: the readable-tile paths below skip se_want
     int fc = g_pso_lmap || g_pso_fsfn ? 0 : se_want(pr->gp, pr->sh[1], 1);
-    int pm_off = (((pr->sh[0] && pr->sh[0]->pm_fc) || (pr->sh[1] && pr->sh[1]->pm_fc)) && pool_mark_off()) ? PSO_FC_PM_OFF : 0;
-    int dfc = fc | pm_off;
+    int dfc = fc | fc_pm_now(pr->sh[0], pr->sh[1], nil);
     if (g_mtk.on) {   // a task / mesh draw (mesh_tasks_draw): its own pipeline kind; the next draw fetches its own again (cur_pr nil)
         g_pso_fc = dfc; cur_ps = mtk_pso(pr); cur_ps_round = g_pso_color_round; cur_ps_pb = g_pso_pb; if (cur_ps_pb) memcpy(cur_ps_pbst, g_pso_pbst, sizeof cur_ps_pbst); g_pso_fc = 0; cur_pr = nil;
         if (!cur_ps) { g_mtk.miss = 1; vis_skip_floor(); if (g_pso_lmap) { g_pso_lmap = NULL; g_pso_fsfn = nil; memset(&g_pso_fz, 0, sizeof g_pso_fz); g_pso_dirty = 1; } return; } }
@@ -25413,7 +25428,7 @@ static void dispatch(const p_dispatch *dp) {
     g_gmem_disp_all++; if (prep & PREP_GMEM) g_gmem_disp++;
     const void *k = (__bridge const void *)cs;
     int se_fc = se_want(S.cprog, cs, 5);   // S2Arm #800: this dispatch binds a sampler the GPU cannot reduce natively: the reduction variant (see se_bind)
-    int fc = se_fc | (cs->pm_fc && pool_mark_off() ? PSO_FC_PM_OFF : 0);
+    int fc = se_fc | fc_pm_now(cs, nil, nil);
     cps_se_key fk = {k, (uintptr_t)fc}; nvn_hmap *cps = fc ? &g_cps_se : &g_cps; const void *ck = fc ? (const void *)&fk : (const void *)&k;
     pb_tick();   // 管线额度（nvn_pso_budget.inc）
     nvn_hmap *pb_use = fc ? &g_pb_use_s : &g_pb_use_c, *pb_gone = fc ? &g_pb_gone_s : &g_pb_gone_c;
@@ -25427,7 +25442,7 @@ static void dispatch(const p_dispatch *dp) {
         static int64_t cwait = -2; if (cwait == -2) { const char *v = getenv("DM_NVN_CPSO_WAIT_MS"); long ms = v && *v ? strtol(v, NULL, 10) : 60000; cwait = ms > 0 ? (int64_t)ms * 1000000 : -1; }
         static int slow_env; if (!slow_env++) { const char *v = getenv("DM_NVN_PSO_SLOW_MS"); if (v && *v) g_par_slow_ms = atoi(v); }   // 慢编译提示与重译抢跑的起点（缺省 5000；诊断 / 核对重译时设小）
         NSError *e = nil; uint64_t bt = bp_now(); int gave_up = 0;
-        t_par_msl_note = (fc ? [@"sampler-emulation variant of " stringByAppendingString:cs->mslnote ?: @"?"] : cs->mslnote).UTF8String; t_par_msl_src = fc ? NULL : cs->mslsrc.fileSystemRepresentation;
+        t_par_msl_note = fc_note(cs, fc).UTF8String; t_par_msl_src = fc ? NULL : cs->mslsrc.fileSystemRepresentation;
         ParRace race = nil;   // 撑住 t_par_race 到 par_compute_wait 返回
         if (!fc && cs->pkg_oldx && !cs->rt_tried && cwait >= 0) {   // v0.4.1 重译抢跑（cps_retrans）：控制段只在这时还对得上键，拷一份给后台
             uint8_t md[8] = {0}; const prog_t *pp = S.cprog; int at = prog_stage_of(pp, cs->key, md);
@@ -25435,16 +25450,15 @@ static void dispatch(const p_dispatch *dp) {
             if (snap) { cs->rt_tried = 1; NSData *own = [NSData dataWithBytesNoCopy:snap length:1 freeWhenDone:YES]; NvShader *c2 = cs; uint64_t mk; memcpy(&mk, md, 8);
                 race = ^id<MTLComputePipelineState>{ (void)own; uint8_t m[8]; memcpy(m, &mk, 8); return cps_retrans(c2, m, code, ctl); }; t_par_race = race; }
         }
-        id<MTLFunction> cfn = se_fc ? se_fn(cs, se_fc) : cs->fn;
-        if ((fc & PSO_FC_PM_OFF) && cfn) { id<MTLFunction> g = pool_mark_off_fn(cfn); if (g) cfn = g; }
+        id<MTLFunction> cfn = fc_pm_fn(cs, se_fc ? se_fn(cs, se_fc) : cs->fn, fc);
         ps = par_compute_wait(cfn, par_ckey(cs, fc), &e, cwait, &gave_up);
         t_par_msl_note = t_par_msl_src = NULL; t_par_race = nil;
         { uint64_t d_ = bp_now() - bt; g_bp_pso_n++; g_bp_pso_ns += d_; fe_sync_note(d_); }
         if (gave_up) { if (!(cs->logged & (1ull << 40))) { cs->logged |= 1ull << 40; MLOG("【红】 compute pipeline %s%s still compiling after %lld ms: this dispatch skipped (not recorded as failed; used once the background build returns)",
-                                                    cs->key, fc & PSO_FC_PM_OFF ? " (pool-mark-off variant)" : se_fc ? " (sampler-emulation variant)" : "", (long long)(cwait / 1000000)); } return; }
+                                                    cs->key, fc_suffix(fc), (long long)(cwait / 1000000)); } return; }
         // A failure is remembered like a success: it was rebuilt at every dispatch (Monster Hunter Rise's 36,880-byte threadgroup memory, over Apple's 32,768: 2,472–6,450 builds in one
         // Mac run; on the test device the compiles kept the frame from ending for 45 s, 10-26 cold run, frame 1150)
-        if (!ps) { MLOG("【红】 failed to create compute pipeline %s%s: %s", cs->key, fc & PSO_FC_PM_OFF ? " (pool-mark-off variant)" : se_fc ? " (sampler-emulation variant)" : "", e.localizedDescription.UTF8String); hm_put_id(cps, ck, NSNull.null); pb_cfail_note(); return; }
+        if (!ps) { MLOG("【红】 failed to create compute pipeline %s%s: %s", cs->key, fc_suffix(fc), e.localizedDescription.UTF8String); hm_put_id(cps, ck, NSNull.null); pb_cfail_note(); return; }
         pso_record("C\t%s\n", cs->key);
         if (cs->key[0]) { if (fc) pso_user_record("C\t%s\t%x\n", cs->key, fc); else pso_user_record("C\t%s\n", cs->key); }   // a reduction variant's: its bits (warm_parse masks them per GPU)
         hm_put_id(cps, ck, ps); pb_built(pb_use, pb_gone, ck);

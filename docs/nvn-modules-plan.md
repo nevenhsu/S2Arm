@@ -10,7 +10,7 @@
 | 1 | 文檔更正、Mac 測試腳本、本文 | 完成 | 腳本語法 | 先跑一次基準 |
 | 2 | 貼圖池標記視窗抽成純 C 模組 `nvn_pool_mark.h`，附單測 | 完成 | 單測 267 項通過；把「例行登記不保溫」拿掉後單測變紅；語法比對一致 | `make native-test-nvn_pool_mark`；開局約 60 幀後日誌要出現 `pool mark skip active` |
 | 3 | 移植項開關集中登記 `runtime/include/s2a_port_sw.h`，7 個；起局日誌印全部取值 | 完成 | 單測 43 項、繞過登記表直接讀環境會變紅；語法比對一致 | `make native-test-port_sw`；日誌要有 `移植開關：` 行 |
-| 4 | 著色器變體選擇集中 | 未開始 | | |
+| 4 | 著色器變體選擇集中：片元函式的優先序只在 `fs_variant`，關標記只在 `fc_pm_fn` / `fc_pm_now` | 完成 | 語法比對只剩替身標頭的假差異 | 單測 `nvn_color_round`、`nvn_pblend`、`nvn_udc`、`nvn_shader_flight`、`nvn_warm_fb`；遊戲裡看有取樣模擬、整數目標、可編程混合的畫面 |
 | 5 | 拆開 `nvn_mtl.m` | 未開始 | | |
 | 6 | MetalFX 提交移出編碼執行緒 | 未開始 | | |
 | 7 | 效能 A/B 腳本 `tools/port_ab.py` | 完成 | 單測 8 項 | 逐項跑，見「效能 A/B」 |

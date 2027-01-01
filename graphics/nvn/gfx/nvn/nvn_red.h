@@ -19,7 +19,11 @@
 #include <stdint.h>
 #include <string.h>
 
-enum { SE_RD = 2, PSO_FC_PM_OFF = 0x80, POOL_MARK_FC = 218 };   // pso_key.fc: SE_RD = sampler emulation variant; PSO_FC_PM_OFF = dm_pool_mark_off specialized true (POOL_MARK_FC, Dsh.cs)
+enum { SE_RD = 2, PSO_FC_PM_OFF = 0x80, POOL_MARK_FC = 218 };
+// pso_key.fc / the fc of a compute pipeline says which variant of its shaders a pipeline uses, two independent parts: PSO_FC_PM_OFF = dm_pool_mark_off specialized true in every
+//   stage that declares it (POOL_MARK_FC, Dsh.cs); the other bits = the sampler-emulation variant of the fragment / compute shader (SE_RD). FC_SE / FC_PM take one part
+#define FC_SE(fc) ((fc) & 0xff & ~PSO_FC_PM_OFF)
+#define FC_PM(fc) ((fc) & PSO_FC_PM_OFF)
 typedef struct { float q[12]; uint64_t s0, s1; } nvn_se_ent;   // = S2ASe (Dsh.cs RedHelp): float4 m, l, c; sampler s0, s1 (MTLResourceID)
 _Static_assert(sizeof(nvn_se_ent) == 64, "nvn_se_ent is S2ASe: 3 float4 + 2 sampler handles");
 
