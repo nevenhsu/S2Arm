@@ -14,12 +14,13 @@ export CLANG_MODULE_CACHE_PATH="$T/clang-cache"
 xcrun clang -fobjc-arc -O2 -Wall -Wextra -Wno-unused-parameter -Iruntime/include -Iios \
   launchers/macos/Tests/input_test.m runtime/src/input_config.c runtime/src/pad.c ios/input_config.m -o "$T/input" \
   macos/ns2_controller.c macos/joycon_imu.m macos/hid_pad.m runtime/ns2pro/*.c runtime/ns2pro/NS2Transport.m -Iruntime/ns2pro/include \
-  macos/textinput_mac.m runtime/src/text_input.c macos/perf_brief.m macos/display_panel.m macos/ingame_panel.m macos/cheat_panel.m macos/amiibo_panel.m ios/cheats_parse.m \
+  macos/textinput_mac.m runtime/src/text_input.c macos/perf_brief.m macos/display_panel.m macos/ingame_panel.m macos/ingame_dialog.m macos/cheat_panel.m macos/amiibo_panel.m ios/cheats_parse.m \
   -framework AppKit -framework CoreGraphics -framework GameController -framework CoreHaptics -framework QuartzCore -framework CoreBluetooth -framework IOKit
 xcrun clang -fobjc-arc -dynamiclib launchers/macos/Tests/ingame_fake.m -o "$T/libs2a_ingame.dylib" -framework AppKit   # 面板画面用假库，这里只测数据和按键
 S2A_AMIIBO_DIR="$T/amiibo" "$T/input"
 # 系统键盘桥接 Mac 端（textinput_mac.m + runtime/src/text_input.c）：真起 AppKit 表单，程序代填字 / 点按钮核回调
 xcrun clang -fobjc-arc -O2 -Wall -Wextra -Wno-unused-parameter -Iruntime/include -Iios \
-  launchers/macos/Tests/textinput_test.m -o "$T/textinput" -framework AppKit
+  launchers/macos/Tests/textinput_test.m macos/ingame_panel.m macos/cheat_panel.m ios/cheats_parse.m -o "$T/textinput" -framework AppKit
 "$T/textinput"
+mkdir "$T/alone"; cp "$T/textinput" "$T/alone/"; "$T/alone/textinput"   # 旁边没有面板库：退回系统对话框，同一套期望
 echo "macos_native_input 单测全过"

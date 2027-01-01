@@ -11,6 +11,12 @@ import NXLauncher
 @MainActor final class InGameView: NSHostingView<AnyView> {
     var model: PanelModel?
     var apply: ([String: Any]) -> Void = { _ in }
+    /// 提示条：只有按钮接鼠标，其余点落到下面的游戏画面。nil = 整块都接
+    var buttons: [CGRect]?
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let buttons, !buttons.contains(where: { $0.contains(convert(point, from: superview)) }) { return nil }
+        return super.hitTest(point)
+    }
     override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { false }
     /// 游戏在别的窗口后面时，点一下开关就算数
@@ -46,9 +52,14 @@ import NXLauncher
         case "hud":
             view = InGameView(rootView: AnyView(InGameHud(state: config)))
             view.apply = { [weak view] in view?.rootView = AnyView(InGameHud(state: $0)) }
+        case "dialog":
+            let field = config["field"] as? NSTextField
+            view = InGameView(rootView: AnyView(InGameDialog(config: config, field: field, send: send)))
+            view.apply = { [weak view] in view?.rootView = AnyView(InGameDialog(config: $0, field: field, send: send)) }
         default:
-            view = InGameView(rootView: AnyView(InGameBanner(config: config)))
-            view.apply = { [weak view] in view?.rootView = AnyView(InGameBanner(config: $0)) }
+            view = InGameView(rootView: AnyView(EmptyView())); view.buttons = []
+            view.apply = { [weak view] in view?.rootView = AnyView(InGameBanner(config: $0, send: send) { [weak view] in view?.buttons = $0 }) }
+            view.apply(config)
         }
         if let model = view.model { view.apply = { model.common($0); model.apply($0) }; view.sizingOptions = [] } else { view.sizingOptions = [.intrinsicContentSize] }
         view.appearance = NSAppearance(named: .darkAqua)
@@ -72,18 +83,58 @@ extension PanelModel {
     }
 }
 
-/// 画面顶部的提示：游戏在等 amiibo，或面板关掉之后的扫描结果。不接鼠标
+/// 提示条和对话框上的按钮：接着手柄时画那颗键，没接时画一般图示
+struct InGameButton: View {
+    /// id、title、icon；`pad` = a / b / x（这颗键也能按），`primary` = 奶油色主按钮
+    let button: [String: Any], glyphs: [String: String]
+    let send: ([String: Any]) -> Void
+    var body: some View {
+        let id = button["id"] as? String ?? "", title = button["title"] as? String ?? ""
+        let press = { send(["type": "button", "id": id]) }
+        let label = HStack(spacing: LauncherTheme.Space.small) {
+            Group {
+                if let pad = button["pad"] as? String, let symbol = glyphs[pad] { PadGlyph(symbol).font(.system(size: LauncherTheme.IconSize.row)) }
+                else { Image(systemName: button["icon"] as? String ?? LauncherIcon.close).font(.system(size: LauncherTheme.IconSize.button, weight: .medium)) }
+            }
+            .frame(width: 20, height: 20)   // 换手柄、插拔时按钮不变宽
+            Text(title)
+        }
+        Group {
+            if button["primary"] as? Bool == true {
+                Button(action: press) { label }.controllerButtonStyle(LauncherPrimaryButtonStyle())
+            } else {
+                Button(action: press) { label }.controllerButtonStyle(LauncherSecondaryButtonStyle())
+            }
+        }
+        .fixedSize().disabled(button["enabled"] as? Bool == false).accessibilityIdentifier("ingame.button." + id)
+    }
+}
+
+/// 画面顶部的提示（同一位置只有一条）：图示、一句话加一行说明，右边是按键、按钮或收起
 struct InGameBanner: View {
     let config: [String: Any]
+    let send: ([String: Any]) -> Void
+    /// 按钮在提示条里的位置变了
+    let hot: ([CGRect]) -> Void
+    private struct HotKey: PreferenceKey {
+        static var defaultValue: [CGRect] { [] }
+        static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) { value += nextValue() }
+    }
     var body: some View {
         let icon = config["icon"] as? String ?? "", tone = PanelTone(rawValue: config["tone"] as? String ?? "") ?? .good
         let keys = config["keys"] as? [String] ?? [], detail = config["detail"] as? String ?? ""
+        let buttons = config["buttons"] as? [[String: Any]] ?? [], glyphs = config["glyphs"] as? [String: String] ?? [:]
         HStack(spacing: LauncherTheme.Space.medium) {
-            Image(systemName: icon).font(.system(size: LauncherTheme.IconSize.row, weight: .medium)).foregroundStyle(tone == .plain ? LauncherTheme.Colors.text : tone.color).frame(width: 22, height: 22)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(config["title"] as? String ?? "").font(LauncherTheme.TypeStyle.section).foregroundStyle(LauncherTheme.Colors.text)
-                if !detail.isEmpty { Text(detail).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary) }
+            if !icon.isEmpty {
+                Image(systemName: icon).font(.system(size: LauncherTheme.IconSize.row, weight: .medium)).foregroundStyle(tone == .plain ? LauncherTheme.Colors.text : tone.color).frame(width: 22, height: 22)
             }
+            PanelTextFit(limit: 320) {   // 最窄的窗口 640：放不下就折行，不撑出画面
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(config["title"] as? String ?? "").font(LauncherTheme.TypeStyle.section).foregroundStyle(LauncherTheme.Colors.text)
+                    if !detail.isEmpty { Text(detail).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary) }
+                }
+            }
+            .accessibilityElement(children: .combine)
             if !keys.isEmpty {
                 HStack(spacing: 6) {
                     if let pad = config["pad"] as? [String], !pad.isEmpty {   // 这只手柄上的键：Home，或同时按的两颗
@@ -97,16 +148,64 @@ struct InGameBanner: View {
                             .overlay { RoundedRectangle(cornerRadius: LauncherTheme.Radius.small).strokeBorder(LauncherTheme.Colors.borderStrong) }
                     }
                 }
+                .lineLimit(1)
+            }
+            if !buttons.isEmpty {
+                HStack(spacing: LauncherTheme.Space.small) { ForEach(buttons.indices, id: \.self) { measured(InGameButton(button: buttons[$0], glyphs: glyphs, send: send)) } }
+                    .padding(.leading, LauncherTheme.Space.small)
+            }
+            if let dismiss = config["dismiss"] as? String {
+                measured(PanelGlyphButton(symbol: LauncherIcon.close, label: dismiss, focused: false) { send(["type": "button", "id": "dismiss"]) })
             }
         }
-        .lineLimit(1).fixedSize()
+        .fixedSize()
         .padding(.horizontal, LauncherTheme.Space.large).padding(.vertical, LauncherTheme.Space.medium)
         .launcherFloatingSurface(radius: PanelMetrics.radius)
         .background { RoundedRectangle(cornerRadius: PanelMetrics.radius, style: .continuous).fill(LauncherPalette.floating.opacity(0.3)) }
-        .overlay { RoundedRectangle(cornerRadius: PanelMetrics.radius, style: .continuous).strokeBorder(LauncherTheme.Colors.border) }
-        .allowsHitTesting(false).accessibilityElement(children: .combine)
+        .overlay { RoundedRectangle(cornerRadius: PanelMetrics.radius, style: .continuous).strokeBorder(LauncherTheme.Colors.border).allowsHitTesting(false) }
+        .coordinateSpace(name: "banner").onPreferenceChange(HotKey.self) { rects in MainActor.assumeIsolated { hot(rects) } }
+        .accessibilityElement(children: .contain)
         .environment(\.colorScheme, .dark)
     }
+    private func measured<V: View>(_ view: V) -> some View {
+        view.background { GeometryReader { Color.clear.preference(key: HotKey.self, value: [$0.frame(in: .named("banner"))]) } }
+    }
+}
+
+/// 要玩家回答的对话框（macos/ingame_dialog.m 挂成窗口的表单）：标题、几行说明、输入框、按钮
+struct InGameDialog: View {
+    let config: [String: Any]
+    let field: NSTextField?
+    let send: ([String: Any]) -> Void
+    var body: some View {
+        let lines = config["lines"] as? [String] ?? [], buttons = config["buttons"] as? [[String: Any]] ?? []
+        let glyphs = config["glyphs"] as? [String: String] ?? [:], shape = RoundedRectangle(cornerRadius: PanelMetrics.radius, style: .continuous)
+        VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
+            Text(config["title"] as? String ?? "").font(LauncherTheme.TypeStyle.panelTitle).foregroundStyle(LauncherTheme.Colors.text).accessibilityAddTraits(.isHeader)
+            ForEach(lines.indices, id: \.self) { Text(lines[$0]).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherTheme.Colors.secondary) }
+            if let field {
+                DialogField(field: field).frame(height: 20).padding(.horizontal, LauncherTheme.Space.medium).frame(height: 36)
+                    .background(LauncherTheme.Colors.control, in: RoundedRectangle(cornerRadius: LauncherTheme.Metrics.controlRadius, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: LauncherTheme.Metrics.controlRadius, style: .continuous).strokeBorder(LauncherTheme.Colors.borderStrong) }
+            }
+            HStack(spacing: LauncherTheme.Space.medium) {
+                Spacer(minLength: 0)
+                ForEach(buttons.indices, id: \.self) { InGameButton(button: buttons[$0], glyphs: glyphs, send: send) }
+            }
+            .padding(.top, LauncherTheme.Space.small)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(20).frame(width: 420, alignment: .leading)
+        .background { shape.fill(LauncherPalette.floating) }   // 自己一个窗口，后面透不到画面，用实底
+        .overlay { shape.strokeBorder(LauncherTheme.Colors.border) }
+        .environment(\.colorScheme, .dark)
+    }
+}
+/// 输入框用 AppKit 那边给的同一个：输入法、过滤、字数都由它的代理管（macos/textinput_mac.m）
+private struct DialogField: NSViewRepresentable {
+    let field: NSTextField
+    func makeNSView(context: Context) -> NSTextField { field }
+    func updateNSView(_ view: NSTextField, context: Context) {}
 }
 
 /// 提示里的手柄键：系统符号名，或 `create`（PlayStation 的 Create，系统没有公开的图示）

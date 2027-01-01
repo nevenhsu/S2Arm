@@ -712,7 +712,7 @@ package struct LauncherScroll<Content: View>: View {
     package static var edge: CGFloat { 40 }
     let axis: Axis
     let indicators: Bool
-    let bar: Bool
+    let bar: Bool, barInset: CGFloat
     let content: Content
     /// 每次滚动都会变，只拿来算两边还有没有内容，不触发重画
     private final class Extent { var frame = CGRect.zero, size = CGSize.zero }
@@ -723,8 +723,8 @@ package struct LauncherScroll<Content: View>: View {
     @State private var after = false
 
     /// `bar`：右边一直看得到的细条（4 宽），画在内容右侧的空白里；系统的滚动条就不出了
-    package init(_ axis: Axis = .vertical, indicators: Bool = true, bar: Bool = false, @ViewBuilder _ content: () -> Content) {
-        self.axis = axis; self.indicators = indicators && !bar; self.bar = bar; self.content = content()
+    package init(_ axis: Axis = .vertical, indicators: Bool = true, bar: Bool = false, barInset: CGFloat = LauncherTheme.Space.small, @ViewBuilder _ content: () -> Content) {
+        self.axis = axis; self.indicators = indicators && !bar; self.bar = bar; self.barInset = barInset; self.content = content()
     }
 
     package var body: some View {
@@ -748,7 +748,7 @@ package struct LauncherScroll<Content: View>: View {
                 }
             }
         }
-        .overlay(alignment: .topTrailing) { if bar { LauncherScrollBar(thumb: thumb) } }
+        .overlay(alignment: .topTrailing) { if bar { LauncherScrollBar(thumb: thumb, inset: barInset) } }
     }
 
     private func fade(_ more: Bool, _ from: UnitPoint, _ to: UnitPoint) -> some View {
@@ -783,9 +783,10 @@ package struct LauncherScroll<Content: View>: View {
 }
 private struct LauncherScrollBar: View {
     @ObservedObject var thumb: LauncherScrollThumb
+    let inset: CGFloat
     var body: some View {
         Capsule(style: .circular).fill(LauncherTheme.Colors.placeholder.opacity(0.74)).frame(width: 4, height: thumb.height)
-            .padding(.trailing, LauncherTheme.Space.small).offset(y: thumb.y)
+            .padding(.trailing, inset).offset(y: thumb.y)
             .allowsHitTesting(false).accessibilityHidden(true)
     }
 }

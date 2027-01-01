@@ -1,17 +1,18 @@
 // 系统键盘桥接 Mac 玩家前端（约定见 runtime/include/s2a_text_input.h，规则与 iOS 共用 s2a_text_input_rules.h）：
-//   游戏要玩家输入文字时，在游戏窗口上挂一个 NSAlert 表单（输入框 + 确定 / 取消），可用系统输入法。
+//   游戏要玩家输入文字时，在游戏窗口上挂一个对话框（macos/ingame_dialog.m：输入框 + 确定 / 取消），可用系统输入法。
 //   不到最短时「确定」置灰；游戏 / 服务线程不在这里等，弹框排到主线程，玩家点了再回调。
 #import <AppKit/AppKit.h>
-#include <stdatomic.h>
 #include "s2a_text_input.h"
 #import "s2a_text_input_rules.h"
+#import "ingame_dialog.h"
+#import "ingame_panel.h"
 
 @interface S2ATextInputMac : NSObject <NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate>
 @property(nonatomic) int64_t ident;
 @property(nonatomic) s2a_text_input_cb cb;
 @property(nonatomic, copy) NSString *mode;
 @property(nonatomic) NSInteger min, max;
-@property(nonatomic, strong) NSAlert *alert;
+@property(nonatomic, strong) S2ADialog *dialog;
 @property(nonatomic, strong) NSTextField *field;
 @property(nonatomic, weak) NSWindow *host;
 @property(nonatomic) BOOL answered;
@@ -42,7 +43,15 @@ static NSMutableDictionary<NSNumber *, S2ATextInputMac *> *g_inputs;   // 只在
     NSString *fit = s2a_text_input_clip(s2a_text_input_filter(now, self.mode), self.max);
     if (![fit isEqualToString:now]) self.field.stringValue = fit;
     self.saveButton.enabled = [fit stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0;
-    self.alert.buttons.firstObject.enabled = (NSInteger)fit.length >= self.min;
+    self.dialog.primaryEnabled = (NSInteger)fit.length >= self.min;
+}
+// 回车 = 确定，Esc = 取消；输入法正在组字时系统不送到这里
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)view doCommandBySelector:(SEL)command {
+    (void)control; (void)view;
+    if (!self.dialog) return NO;
+    if (command == @selector(insertNewline:)) { [self.dialog pressPrimary]; return YES; }
+    if (command == @selector(cancelOperation:)) { [self.dialog pressCancel]; return YES; }
+    return NO;
 }
 @end
 
@@ -74,9 +83,6 @@ static NSString *playerLabel(NSString *zh, NSString *en) {
     NSString *language = lang ? @(lang) : NSLocale.preferredLanguages.firstObject;
     return [language hasPrefix:@"zh"] ? zh : en;
 }
-
-static _Atomic uint32_t player_sheet_buttons;
-void s2a_mac_player_sheet_sample(uint32_t buttons) { atomic_store(&player_sheet_buttons, buttons); }
 
 @implementation S2ATextInputMac (Players)
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)table { return self.players.count + 1; }
@@ -203,9 +209,9 @@ void s2a_mac_player_sheet_sample(uint32_t buttons) { atomic_store(&player_sheet_
     self.panel.titlebarAppearsTransparent = YES;
     self.panel.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     [self showPlayerPage:!self.players.count];
-    __block uint32_t previous = atomic_load(&player_sheet_buttons);
+    __block uint32_t previous = s2a_mac_sheet_buttons();
     self.padTimer = [NSTimer scheduledTimerWithTimeInterval:1.0/60 repeats:YES block:^(NSTimer *timer) {
-        uint32_t buttons = atomic_load(&player_sheet_buttons);
+        uint32_t buttons = s2a_mac_sheet_buttons();
         uint32_t pressed = buttons & ~previous;
         previous = buttons;
         if (!self.panel.isKeyWindow) return;
@@ -234,28 +240,26 @@ static void present(S2ATextInputMac *in, NSDictionary *a) {
         else [in finish:0];
         return;
     }
-    NSAlert *alert = [NSAlert new];
-    alert.messageText = [a[@"header"] length] ? a[@"header"] : @"输入";
     NSMutableArray *lines = [NSMutableArray array];
     if ([a[@"subtitle"] length]) [lines addObject:a[@"subtitle"]];
-    if (in.min > 1 || in.max > 0) [lines addObject:in.max > 0 ? [NSString stringWithFormat:@"%ld–%ld 个字", (long)MAX(in.min, 0), (long)in.max] : [NSString stringWithFormat:@"至少 %ld 个字", (long)in.min]];
-    alert.informativeText = [lines componentsJoinedByString:@"\n"];
-    [alert addButtonWithTitle:[a[@"submit"] length] ? a[@"submit"] : @"确定"];
-    [alert addButtonWithTitle:@"取消"];
-    NSTextField *f = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 260, 24)];
+    NSString *least = @(MAX(in.min, 0)).stringValue;
+    if (in.max > 0) [lines addObject:[[s2a_mac_cheat_text(@"ingame.input.range", @"%1$@ to %2$@ characters") stringByReplacingOccurrencesOfString:@"%1$@" withString:least]
+                                      stringByReplacingOccurrencesOfString:@"%2$@" withString:@(in.max).stringValue]];
+    else if (in.min > 1) [lines addObject:[s2a_mac_cheat_text(@"ingame.input.least", @"At least %1$@ characters") stringByReplacingOccurrencesOfString:@"%1$@" withString:least]];
+    NSTextField *f = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 260, 20)];
     f.stringValue = s2a_text_input_clip(s2a_text_input_filter(a[@"initial"] ?: @"", in.mode), in.max);
     f.placeholderString = [a[@"guide"] length] ? a[@"guide"] : nil;
+    f.font = [NSFont systemFontOfSize:14]; f.textColor = NSColor.whiteColor; f.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    f.bordered = NO; f.drawsBackground = NO; f.focusRingType = NSFocusRingTypeNone;
+    f.usesSingleLineMode = YES; f.cell.scrollable = YES;   // 长文字在框里横着卷，不折到下一行
     f.delegate = in;
-    alert.accessoryView = f;
-    in.alert = alert; in.field = f; in.host = w;
-    alert.buttons.firstObject.enabled = (NSInteger)f.stringValue.length >= in.min;
-    void (^done)(NSModalResponse) = ^(NSModalResponse r) { [in finish:r == NSAlertFirstButtonReturn ? 1 : 0]; };
-    if (w) {
-        [alert beginSheetModalForWindow:w completionHandler:done];
-    } else {
-        done([alert runModal]);
-    }
-    [alert.window makeFirstResponder:f];
+    in.field = f; in.host = w;
+    in.dialog = [[S2ADialog alloc] initWithTitle:[a[@"header"] length] ? a[@"header"] : s2a_mac_cheat_text(@"ingame.input.title", @"Enter text") lines:lines
+        buttons:@[@{@"id": @"cancel", @"title": s2a_mac_cheat_text(@"ingame.cancel", @"Cancel"), @"icon": @"xmark", @"pad": @"b"},
+                  @{@"id": @"ok", @"title": [a[@"submit"] length] ? a[@"submit"] : s2a_mac_cheat_text(@"ingame.ok", @"OK"), @"icon": @"checkmark", @"pad": @"a", @"primary": @YES}]
+        field:f answer:^(NSString *button) { [in finish:[button isEqual:@"ok"] ? 1 : 0]; }];
+    in.dialog.primaryEnabled = (NSInteger)f.stringValue.length >= in.min;
+    [in.dialog showOn:w];
 }
 
 static int begin_input(int64_t id, const char *json, s2a_text_input_cb cb) {
@@ -281,15 +285,14 @@ static void cancel_input(int64_t id) {
         in.answered = YES;   // 调用方自己按取消处理，不再回调
         [g_inputs removeObjectForKey:@(id)];
         if (in.panel.sheetParent) [in.host endSheet:in.panel returnCode:NSModalResponseAbort];
-        else if (in.host && in.alert.window.sheetParent) [in.host endSheet:in.alert.window returnCode:NSModalResponseAbort];
-        else if (NSApp.modalWindow == in.alert.window) [NSApp abortModal];
+        else [in.dialog dismiss];
     });
 }
 
 // 游戏窗口判失焦用（#279，macos/front_mac.m，规则在 runtime/include/s2a_mac_focus.h）：w 是不是登记中、还没答复的系统输入框。只在主线程调
 int s2a_text_input_mac_is_input_window(NSWindow *w) {
     if (!w) return 0;
-    for (S2ATextInputMac *in in g_inputs.allValues) if (!in.answered && (in.alert.window == w || in.panel == w)) return 1;
+    for (S2ATextInputMac *in in g_inputs.allValues) if (!in.answered && (in.dialog.window == w || in.panel == w)) return 1;
     return 0;
 }
 

@@ -9,5 +9,5 @@ void s2a_perf_set(S2APerfItems item, BOOL on);          // 记下一项的开关
 void s2a_perf_brief_apply(NSView *view, S2APerfItems items);
 // 立即刷新一次（定时器每 0.5 秒也会刷新）；没有浮层返回 nil，否则返回这一次画的内容 {fps?, rows: [[名称, 值]]}
 NSDictionary *s2a_perf_brief_refresh(void);
-// 编译进度给「显示」面板：{title, detail}；这款没有清单返回 nil
-NSDictionary *s2a_perf_compile_info(void);
+// 编译进度给数据显示面板的一行小字；这款没有清单返回 nil
+NSString *s2a_perf_compile_info(void);

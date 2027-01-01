@@ -25,24 +25,23 @@ static NSString *fill(NSString *format, NSString *a, NSString *b) {
 }
 static NSString *percent(long done, long total) { return number(MIN(done / (double)total, 0.99), NSNumberFormatterPercentStyle, 0); }
 
-NSDictionary *s2a_perf_compile_info(void) {
+NSString *s2a_perf_compile_info(void) {
     s2a_warm_state w = {0};
     if (!&s2a_precompile_progress || !&s2a_warm_progress || !s2a_warm_progress(&w) || w.total <= 0) return nil;
     long done = 0, total = 0;
     int state = s2a_precompile_progress(&done, &total);
     if (!state) {
         if (w.phase != WARM_DONE) return nil;
-        return @{@"title": s2a_mac_cheat_text(@"ingame.display.compiled", @"Precompiled"),
-                 @"detail": fill(s2a_mac_cheat_text(@"ingame.display.all", @"%1$@ items in all"), number(w.total, NSNumberFormatterDecimalStyle, 0), nil)};
+        return [NSString stringWithFormat:@"%@ · %@", s2a_mac_cheat_text(@"ingame.display.compiled", @"Precompiled"),
+                fill(s2a_mac_cheat_text(@"ingame.display.all", @"%1$@ items in all"), number(w.total, NSNumberFormatterDecimalStyle, 0), nil)];
     }
-    NSString *detail = fill(s2a_mac_cheat_text(@"ingame.display.items", @"%1$@ / %2$@ items"), number(done, NSNumberFormatterDecimalStyle, 0), number(total, NSNumberFormatterDecimalStyle, 0));
-    if (state == 2) detail = [detail stringByAppendingFormat:@" · %@", s2a_mac_cheat_text(@"ingame.display.paused", @"paused")];
-    else if (w.rate > 0 && w.done >= done) {   // 还在取上次编好的那一段时，速度不是编译的速度，不估
-        double minutes = (total - done) / w.rate / 60;
-        detail = [detail stringByAppendingFormat:@" · %@", minutes < 1 ? s2a_mac_cheat_text(@"ingame.display.soon", @"less than 1 min left")
-                  : fill(s2a_mac_cheat_text(@"ingame.display.left", @"about %1$@ min left"), number(ceil(minutes), NSNumberFormatterDecimalStyle, 0), nil)];
-    }
-    return @{@"title": [NSString stringWithFormat:@"%@ %@", s2a_mac_cheat_text(@"ingame.display.precompile", @"Precompile"), percent(done, total)], @"detail": detail};
+    NSString *items = fill(s2a_mac_cheat_text(@"ingame.display.items", @"%1$@ / %2$@ items"), number(done, NSNumberFormatterDecimalStyle, 0), number(total, NSNumberFormatterDecimalStyle, 0));
+    NSString *line = [NSString stringWithFormat:@"%@ · %@", percent(done, total), items];
+    if (state == 2) return [NSString stringWithFormat:@"%@ · %@", s2a_mac_cheat_text(@"ingame.display.paused", @"Paused"), line];
+    if (w.rate <= 0 || w.done < done) return line;   // 还在取上次编好的那一段时，速度不是编译的速度，不估
+    double minutes = (total - done) / w.rate / 60;
+    return [line stringByAppendingFormat:@" · %@", minutes < 1 ? s2a_mac_cheat_text(@"ingame.display.soon", @"less than 1 min left")
+            : fill(s2a_mac_cheat_text(@"ingame.display.left", @"about %1$@ min left"), number(ceil(minutes), NSNumberFormatterDecimalStyle, 0), nil)];
 }
 
 @interface S2APerfBrief : NSView
