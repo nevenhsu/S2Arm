@@ -93,6 +93,80 @@ static void dlss_fx_run(id cb, const uint64_t *a) {
     }
     [(id)s encodeToCommandBuffer:cb];
 }
+// ---------- 獨立佇列（DM_NVN_DLSS_QUEUE，缺省關；參考 nxnative f89d14ef6，MIT） ----------
+// MetalFX 的提交可能在呼叫端同步跑一段神經引擎排程（nxnative 讀數 1.1–1.6 ms），編進主命令緩衝時這段時間落在編碼執行緒上。開了之後：
+//   主命令緩衝在這裡切開，放大器編進自己的命令緩衝，由自己的執行緒交給自己的 Metal 佇列；主佇列後面的工作在 GPU 上等它。
+// 次序用兩個共享事件，值都是求值序號 n：主佇列交完輸入後把 in 推到 n，放大佇列等到才做，做完把 out 推到 n，主佇列等到才繼續。
+//   分成兩個事件，是因為出錯時 CPU 要能直接放行 out；同一個事件的話，GPU 之後才補上的較小值會把它蓋回去。
+// 放大佇列掛整個 g_res（同 g_q4b）：輸入輸出可能住在回收堆或稀疏堆裡，另列一份清單容易漏。
+// 切不開（清除還掛著、遍合併中）、第二佇列的段、Metal 3：走原路，編進主命令緩衝。
+static dispatch_queue_t g_dlssq; static id g_dlssq4; static id<MTLSharedEvent> g_dlssq_in, g_dlssq_out;
+static _Atomic uint64_t g_dlssq_n; static uint64_t g_dlssq_nocut;
+static int dlss_q_on(void) {
+    static int on = -1; if (on >= 0) return on;
+    on = 0;
+    if (!s2a_port_sw(S2A_SW_DLSS_QUEUE) || g_m3) return 0;
+    NSError *e = nil;
+    g_dlssq4 = m4_queue_new(&e); g_dlssq_in = [g_dev newSharedEvent]; g_dlssq_out = [g_dev newSharedEvent];
+    if (!g_dlssq4 || !g_dlssq_in || !g_dlssq_out) { MLOG("【红】 DLSS：建獨立佇列失敗（%s），編進主命令緩衝", e.localizedDescription.UTF8String); return 0; }
+    [g_dlssq4 addResidencySet:g_res];
+    g_dlssq = dispatch_queue_create("dm.nvn.dlss", s2a_qos_queue_attr(DISPATCH_QUEUE_SERIAL, S2A_QOS_ENCODE));
+    MLOG("DLSS：MetalFX 走獨立佇列");
+    return on = 1;
+}
+static void dlss_q_drain(void) { if (g_dlssq) dispatch_sync(g_dlssq, ^{}); }
+static void dlss_q_done(uint64_t n) { if (g_dlssq_out.signaledValue < n) g_dlssq_out.signaledValue = n; }
+// 安全停 / 收局：兩邊還在等的都放掉（mtl_gpu_waits_release）
+static void dlss_q_release(void) {
+    uint64_t n = atomic_load(&g_dlssq_n); if (!n) return;
+    if (g_dlssq_in.signaledValue < n) g_dlssq_in.signaledValue = n;
+    dlss_q_done(n);
+}
+// 編碼執行緒放 RO_FX_Q 時呼叫（沒有編碼執行緒時提交執行緒直接呼叫）：a[0..13] 同 dlss_fx_run，a[14] 求值序號
+static void dlss_q_run(const uint64_t *a) {
+    if (mtl_gpu_halted()) return;
+    typedef struct { uint64_t a[15]; } args_t; args_t p; memcpy(&p, a, sizeof p);
+    const uint64_t n = a[14], f = atomic_load(&g_cur_frame);
+    NSMutableArray *keep = [NSMutableArray arrayWithCapacity:5]; for (int i = 0; i < 5; i++) if (a[i]) [keep addObject:rec_id(a[i])];
+    dispatch_async(g_dlssq, ^{ @autoreleasepool {
+        static id al[4]; static uint64_t used[4];   // 只有這條佇列碰
+        if (!gpu_go()) { dlss_q_done(n); return; }
+        int i = (int)(n % 4);
+        if (al[i] && g_dlssq_out.signaledValue >= used[i]) [al[i] reset];
+        else al[i] = m4_alloc_new(@"nvn-mtl MetalFX allocator", NULL);   // 舊的還在飛：由它的完成回呼持有到做完
+        id alloc = al[i], cb = [g_dev newCommandBuffer];
+        if (!alloc || !cb) MDIE("DLSS: no command buffer for the MetalFX queue");
+        used[i] = n;
+        [cb beginCommandBufferWithAllocator:alloc];
+        dlss_fx_run(cb, p.a);
+        [cb endCommandBuffer];
+        double sub = gpu_tag_begin(f);
+        id o = fb_new();
+        fb_add(o, ^(id fb) {
+            (void)keep; (void)alloc;
+            gpu_tag_done(f, 0, sub, [fb GPUStartTime], [fb GPUEndTime]);   // 主佇列這段時間在等它，和主佇列記在同一條時間線
+            NSError *err = [fb error]; if (!err) return;
+            atomic_store(&g_last_commit_error, 1); atomic_fetch_add(&g_commit_error_n, 1);
+            if (!mtl_gpu_cb_error(err, "MetalFX", n)) MLOG("【红】 DLSS：獨立佇列的命令緩衝出錯：%s", err.description.UTF8String);
+            dlss_q_done(n);
+        });
+        [g_dlssq4 waitForEvent:g_dlssq_in value:n];
+        m4_commit_to(g_dlssq4, cb, o);
+        [g_dlssq4 signalEvent:g_dlssq_out value:n];
+    } });
+    [g_q4 waitForEvent:g_dlssq_out value:n];
+}
+// 切開主命令緩衝、把這次求值排進獨立佇列。0 = 做不到，呼叫端編進主命令緩衝
+static int dlss_q_submit(const uint64_t a[15]) {
+    if (!dlss_q_on() || g_xq_tgt) return 0;
+    if (!sub_cut_now()) { g_dlssq_nocut++; RED_ONCE(221, "DLSS：主命令緩衝在這裡切不開，這次編進主命令緩衝"); return 0; }
+    uint64_t p[15]; memcpy(p, a, sizeof p); p[14] = atomic_fetch_add(&g_dlssq_n, 1) + 1;
+    rec_signal(g_dlssq_in, p[14]);
+    sub_held();
+    if (rec_on()) { rec_t *r = rec_put(RO_FX_Q, 5); memcpy(r->a, p, sizeof p); for (int i = 0; i < 5; i++) r->a[i] = rec_obj(rec_id(p[i])); }
+    else dlss_q_run(p);
+    return 1;
+}
 // 这张图满足放大器要的用途（读 / 写 / 渲染目标），不满足就升级（tex_upgrade：同格式同尺寸新建、拷内容、换进序号表）
 static id<MTLTexture> dlss_usage(const tex_t *t, id<MTLTexture> m, MTLTextureUsage need) { return (m.usage & need) == need ? m : tex_upgrade(t, m, need & ~m.usage, m.pixelFormat); }
 static void dlss_eval(const p_dlss *d, uint32_t size) {
@@ -127,17 +201,17 @@ static void dlss_eval(const p_dlss *d, uint32_t size) {
     zskip_del(to->serial);
     pkg_gpu_wrote(to, 0, 0, 1, 0, 0, (uint32_t)to->d.width, (uint32_t)to->d.height);
     if (g_wd > 0) { hl_mutex_lock(&g_wd_mu); s2a_widen_gpu_wrote((uint32_t)to->serial, (uint32_t)tc->serial); pthread_mutex_unlock(&g_wd_mu); }
-    // 前一侧的全屏障：一个空的拷贝编码器（开时等此前全部工作、关时让此后全部等它），MetalFX 的编码器排在它之后
-    rp_flush(); (void)blit(); enc_close_blit();
     uint64_t a[15] = {0};
+    a[0] = (uint64_t)(__bridge void *)f->scaler; a[1] = (uint64_t)(__bridge void *)c; a[2] = (uint64_t)(__bridge void *)(ts ? dp : nil); a[3] = (uint64_t)(__bridge void *)(ts ? mv : nil); a[4] = (uint64_t)(__bridge void *)o;
     a[5] = rec_f(d->jitter[0]); a[6] = rec_f(d->jitter[1]); a[7] = rec_f(d->mv_scale[0]); a[8] = rec_f(d->mv_scale[1]); a[9] = rec_f(d->pre_exposure);
     a[10] = d->reset; a[11] = cw; a[12] = ch; a[13] = f->spatial;
-    if (rec_on()) {   // 编码线程：放大器与四张图由记录持有到调用完
-        rec_t *r = rec_put(RO_FX, 5); memcpy(r->a, a, sizeof a);
-        r->a[0] = rec_obj(f->scaler); r->a[1] = rec_obj(c); r->a[2] = rec_obj(ts ? dp : nil); r->a[3] = rec_obj(ts ? mv : nil); r->a[4] = rec_obj(o);
-    } else {
-        a[0] = (uint64_t)(__bridge void *)f->scaler; a[1] = (uint64_t)(__bridge void *)c; a[2] = (uint64_t)(__bridge void *)dp; a[3] = (uint64_t)(__bridge void *)mv; a[4] = (uint64_t)(__bridge void *)o;
-        dlss_fx_run(g_cb, a);
+    if (!ts || !dlss_q_submit(a)) {
+        // 前一侧的全屏障：一个空的拷贝编码器（开时等此前全部工作、关时让此后全部等它），MetalFX 的编码器排在它之后
+        rp_flush(); (void)blit(); enc_close_blit();
+        if (rec_on()) {   // 编码线程：放大器与四张图由记录持有到调用完
+            rec_t *r = rec_put(RO_FX, 5); memcpy(r->a, a, sizeof a);
+            for (int i = 0; i < 5; i++) r->a[i] = rec_obj(rec_id(a[i]));
+        } else { dlss_q_drain(); dlss_fx_run(g_cb, a); }
     }
     // 后一侧：下一个编码器开时做全屏障（不按放宽的上一遍结尾算），也不沿用「上一编码器已全屏障」的证明
     g_last_end_relaxed = 0; main_barrier_reset();

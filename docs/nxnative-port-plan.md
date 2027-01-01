@@ -10,7 +10,7 @@
 | 個人 `S2Arm` 倉庫（`origin`） | `git@github.com:nevenhsu/S2Arm.git` | 唯一的開發倉庫；新工作從 `origin/main` 開分支 |
 | 來源 `nxnative` 倉庫 | `https://github.com/seedds/nxnative` | 另一台電腦可自行 clone 到 `<NXNATIVE_DIR>` |
 | 本次掃描起點（同源分叉點） | `86d9ba123967cfe520e556e882dcd4e0ef7ba272`（2026-10-23） | 記載於 `graphics/nvn/SOURCE.sha256` |
-| 本次掃描終點（Watermark） | **`155bc624b`**（2026-12-31） | 已掃 10/23→11/27（2,166 筆）＋ 11/27→12/31（2,264 筆）＋ `28ae8bfb8`→`a6d34a0d8` 增量（4 筆相關，見 C 區末）＋至 `7e2b0d48e`（3 筆：崩潰紀錄、測試、OpenGL 混合，皆非效能項，未移）＋ `7e2b0d48e`→`155bc624b`（僅遊戲設定，無通用 Mac 優化） |
+| 本次掃描終點（Watermark） | **`b70d5eefa`**（2027-01-01） | 已掃 10/23→11/27（2,166 筆）＋ 11/27→12/31（2,264 筆）＋ `28ae8bfb8`→`a6d34a0d8` 增量（4 筆相關，見 C 區末）＋至 `7e2b0d48e`（3 筆：崩潰紀錄、測試、OpenGL 混合，皆非效能項，未移）＋ `7e2b0d48e`→`155bc624b`（僅遊戲設定，無通用 Mac 優化）＋ `155bc624b`→`b70d5eefa`（11 筆，見第 5 節末列） |
 | `s2arm` 基準提交 | `origin/main` @ `655df3298`（2027-01-01） | 已含 `self-pack/nxnative-opt` 的全部移植項 |
 | 目前開發分支 | **`dev/nvn-modules`** | 從 `origin/main` 開出；舊分支 `self-pack/nxnative-opt` 已併入 `main`，不再使用 |
 
@@ -18,7 +18,7 @@
 
 ```sh
 git -C <NXNATIVE_DIR> pull --ff-only
-git -C <NXNATIVE_DIR> log --oneline 155bc624b..HEAD -- \
+git -C <NXNATIVE_DIR> log --oneline b70d5eefa..HEAD -- \
   dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/ \
   dm/gfx/nvn/ \
   dm/gfx/msl/ \
@@ -190,7 +190,7 @@ git -C <NXNATIVE_DIR> log --oneline 155bc624b..HEAD -- \
    git -C <NXNATIVE_DIR> pull --ff-only
    git -C <NXNATIVE_DIR> log -n 3 --oneline
    ```
-   若 `nxnative` 已超過目前 Watermark（`155bc624b`），先用第 1 節指令補掃新增提交並更新本檔。
+   若 `nxnative` 已超過目前 Watermark（`b70d5eefa`），先用第 1 節指令補掃新增提交並更新本檔。
 2. **依序實作待辦項目（依 D5 的建議順序，以及 `ad0445be2` 的上屏佇列）**：
    - 用 `git -C <NXNATIVE_DIR> show <sha>` 核對完整 diff，解決與 `s2arm` 的架構差異與衝突。
    - 每項一個乾淨的邏輯 commit（遵守不含遊戲名／商標字樣規範）。
@@ -227,3 +227,4 @@ git -C <NXNATIVE_DIR> log --oneline 155bc624b..HEAD -- \
 | 2026-12-31 | Mac 正式版自打包 | `upstream/main` `96c8bfcd7` ＋ #3418、#3440、#3449、#3644、#3645 ＋ `dee6e1d6d`；合併結果 `45d36dee4`，版本 0.8.6 / 16432 / BuildID `45d36dee-655e2ed2`，新宿主 `b56b08dde430`。合併後重出翻譯器 `077d68d1a39ef8f5`，pool array 12/12、受影響表與 792 份 compat 補丁核對通過，已安裝並驗過簽名及宿主視窗符號。等實玩跑動／轉鏡與同一遊戲包的開關 A/B。 | `dee6e1d6d` | `155bc624b` |
 | 2026-12-31 | 實機 A/B 驗證與 `pool_mark_off` 修正 | 實機固定路線測得 `nvn_be_reg_tex` 每幀例行貼圖重註冊（~73 次/幀）會讓 `pool_mark_warm(2)` 鎖死 `pool_mark_off()` 永遠回傳 0。修正 `nvn_mtl.m`（`cc2671262`）：移除 `nvn_be_reg_tex` `!same` 的無條件 `pool_mark_warm(2)` 與 `pool_mark_off()` 對未排空 `g_pdirty` 的預檢（保留 `g_pleft`、回收／首遇未建圖 `pool_mark_warm(2)` 與每 30 幀探測），`t_nvn_pool_tex` 54/54 通過。同宿主（`109af1d409f1`）重測 7 支重譯池貼圖片元著色器（同視角 96 draws 含 3 筆）：`PSO_FC_PM_OFF` 實際建出 22 條管線並於第 1408 幀啟用，OFF→ON 穩態幀時間 p50 **21.02–21.25 ms → 19.57–19.82 ms**（46.0–46.7 → 49.2–50.8 FPS，+3.8 FPS）、GPU p50 **16.97 → 15.55 ms**（-1.42 ms / -8.4%）、GPU p95 **19.85 → 16.53 ms**（-3.3 ms / -16.7%），跑動與轉鏡截圖畫面均無異常。 | `cc2671262` | `155bc624b` |
 | 2026-12-31 | 兩項開關預設開啟並驗證 | `S2A_DSH_HALF2=1` 補齊 `Dsh.cs` `IntOutputs` `half` 辨識，通過 `ampere_isa_test.sh` 336/336、M1 Pro GPU 針對 `HADD2`/`HMUL2`/`HFMA2`/`HMNMX2`（含 sat/max/zero/NaN）讀回逐位元一致（MSL -900 B），以及 205/205 真實著色器零錯翻譯。已將 `DM_NVN_POOL_MARK_SKIP`（Mac）與 `S2A_DSH_HALF2`（MSL）改為預設開啟（皆留 `=0` 退路，`eea01b1ac`），重出翻譯器鎖檔與受影響表（指紋 `958a48b11a7c6b11`，`cd2d770ec`），通過 `dmsh_pool_arrays_test` 12/12 與 `xlate_affected_test` 並推上 `origin/self-pack/nxnative-opt`。 | `cd2d770ec` | `155bc624b` |
+| 2027-01-01 | 增量掃描（Windows，**宿主改動未編譯**） | `155bc624b`→`b70d5eefa` 11 筆。移植 1 筆：`f89d14ef6` 裡 MetalFX 獨立佇列那一部分，重寫成兩個事件、整份駐留集，開關 `DM_NVN_DLSS_QUEUE` 缺省關；同一筆裡參數區塊與預掃描的加速未移（改的是 nxnative 自己的結構，要先在 Mac 取得本倉庫的熱點讀數）。不移 2 筆：`e6854355a`（空訊息佇列輪詢退避等，收益與本倉庫的讓步改動重疊）、`efd836dfc`（依賴 nxnative 的池緩衝生命週期）。遊戲設定 3 筆、`nvn_mtl.m` 拆檔 5 筆（`2b815c3ac`、`617dbe466`、`d2cddd60b`、`68b727879`、`b70d5eefa`）無行為改動；之後掃描要先把純搬移和行為改動分開看。**待 Mac 確認**：nxnative 記載「只有屏障、沒有工作的編碼器排不了次序」，本倉庫 `dlss_eval` 走原路時前側正是空的拷貝編碼器；單測 `nvn_dlss_queue` 在開關關著時若紅，就是這個問題。 | 分支 `dev/nvn-modules` | `b70d5eefa` |

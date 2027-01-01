@@ -61,6 +61,12 @@ class T(unittest.TestCase):
         a, b = self.run_dir('x', 20, 15, {SW: '0'}), self.run_dir('y', 19, 14)
         self.assertEqual(port_ab.judge(SW, [b] * 4, [a] * 4)['verdict'], '不判')
 
+    def test_switch_that_defaults_to_off(self):
+        sw = 'DM_NVN_DLSS_QUEUE'
+        off, on = self.run_dir('x', 20, 15), self.run_dir('y', 19, 14, {sw: '1'})
+        self.assertEqual(port_ab.judge(sw, [off] * 4, [on] * 4)['verdict'], '保留')
+        self.assertEqual(port_ab.judge(sw, [off] * 4, [off] * 4)['verdict'], '不判')
+
     def test_manual_frame_window(self):
         d = self.run_dir('m', 20, 15)
         (d / 'host.log').write_text('沒有回放段\n', encoding='utf-8')

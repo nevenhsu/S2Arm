@@ -3,6 +3,7 @@
 //   起局日誌「移植開關：」列出全部取值（* = 不是缺省值）。tools/port_ab.py 讀同一張表產生 A/B 對照。
 // 上限 1 = 開關：只有 "0" 是關，其餘（含未設、空字串）是缺省值或開。上限大於 1 = 數值：十進位，超界夾住，讀不出當 0。
 // 範圍：host = 宿主，改完重開就生效；xlate = 翻譯器（C# 自己讀），已譯好的著色器要重譯才會變。
+// 缺省 0 的開關：移植了但還沒在實機跑過，要設 1 才生效；A/B 的「開」組是 1。
 // 刪除規則：A/B 有收益 → 刪開關、留優化；沒有收益或變慢 → 開關和優化一起刪。
 #pragma once
 #include <stdatomic.h>
@@ -17,6 +18,7 @@
     X(PRIM_LATE,      "DM_NVN_PRIM_LATE",      1, 1,   host,  "Metal 4",     "ORDER_PRIMITIVES 讓下一遍繪製等前一遍片元全部做完") \
     X(MDI_ICB,        "DM_NVN_MDI_ICB",        1, 1,   host,  "Metal 4",     "間接計數繪製逐筆遮罩，不由 GPU 編碼") \
     X(FDPOS,          "DM_NVN_FDPOS",          1, 1,   host,  "Metal",       "著色器算出位置的滿屏繪製不證明覆蓋，照樣載入舊內容") \
+    X(DLSS_QUEUE,    "DM_NVN_DLSS_QUEUE",     0, 1,   host,  "Metal 4",     "MetalFX 時域放大編碼進主命令緩衝，由編碼執行緒提交") \
     X(YIELD_PRI,      "S2A_YIELD_PRI",         1, 1,   host,  "Apple",       "遊戲讓步走 sched_yield，會被臨時壓到最低優先權") \
     X(LOCK_SPIN,      "S2A_LOCK_SPIN",         20, 200, host, "全平台",      "爭鎖不自旋，直接睡（數值 = 自旋微秒）") \
     X(DSH_HALF2,      "S2A_DSH_HALF2",         1, 1,   xlate, "Metal 著色器", "half2 運算拆成 fp32")

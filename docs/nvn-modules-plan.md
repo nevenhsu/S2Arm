@@ -9,11 +9,11 @@
 | --- | --- | --- | --- | --- |
 | 1 | 文檔更正、Mac 測試腳本、本文 | 完成 | 腳本語法 | 先跑一次基準 |
 | 2 | 貼圖池標記視窗抽成純 C 模組 `nvn_pool_mark.h`，附單測 | 完成 | 單測 267 項通過；把「例行登記不保溫」拿掉後單測變紅；語法比對一致 | `make native-test-nvn_pool_mark`；開局約 60 幀後日誌要出現 `pool mark skip active` |
-| 3 | 移植項開關集中登記 `runtime/include/s2a_port_sw.h`，7 個；起局日誌印全部取值 | 完成 | 單測 43 項、繞過登記表直接讀環境會變紅；語法比對一致 | `make native-test-port_sw`；日誌要有 `移植開關：` 行 |
+| 3 | 移植項開關集中登記 `runtime/include/s2a_port_sw.h`，8 個；起局日誌印全部取值 | 完成 | 單測 55 項、繞過登記表直接讀環境會變紅；語法比對一致 | `make native-test-port_sw`；日誌要有 `移植開關：` 行 |
 | 4 | 著色器變體選擇集中：片元函式的優先序只在 `fs_variant`，關標記只在 `fc_pm_fn` / `fc_pm_now` | 完成 | 語法比對只剩替身標頭的假差異 | 單測 `nvn_color_round`、`nvn_pblend`、`nvn_udc`、`nvn_shader_flight`、`nvn_warm_fb`；遊戲裡看有取樣模擬、整數目標、可編程混合的畫面 |
 | 5 | 拆開 `nvn_mtl.m`：29.3k → 14.4k 行，11 個 `.inc` | 完成 | `.inc` 展回原位與拆檔前逐位元組相同；`nvn_mtl_view.py` 產出的共用物件原始碼相同、`nvn_mtl_view.h` 只差空行；語法比對 0 差異；能力雜湊相同 | 兩個平台編譯、全部單測 |
-| 6 | MetalFX 提交移出編碼執行緒 | 未開始 | | |
-| 7 | 效能 A/B 腳本 `tools/port_ab.py` | 完成 | 單測 8 項 | 逐項跑，見「效能 A/B」 |
+| 6 | MetalFX 時域放大走獨立佇列（`DM_NVN_DLSS_QUEUE`，**缺省關**） | 程式完成，效果未知 | 登記表單測 55 項；語法比對只剩替身的假差異；Metal 4 直接使用處維持 245 | 單測 `nvn_dlss_queue`（寫好了，**從未編譯或執行過**）；過了才值得量效能，見「效能 A/B」 |
+| 7 | 效能 A/B 腳本 `tools/port_ab.py` | 完成 | 單測 9 項 | 逐項跑，見「效能 A/B」 |
 | 8 | 第一性原理拆解、剃刀審計 | 未開始 | | |
 
 ## 接手步驟（Mac）
@@ -79,6 +79,7 @@ python3 tools/port_ab.py judge DM_NVN_PRIM_LATE --off off1 off2 off3 off4 --on o
 | `DM_NVN_PRIM_LATE` | 多個繪製遍用 `ORDER_PRIMITIVES` | 未運行 | 未判 |
 | `DM_NVN_MDI_ICB` | 間接計數繪製很多 | 未運行 | 未判 |
 | `DM_NVN_FDPOS` | 全螢幕後處理多、記憶體頻寬緊 | 未運行 | 未判 |
+| `DM_NVN_DLSS_QUEUE` | 第二代主機的遊戲、有用時域超分的場景；缺省關，「開」組是 1 | 未運行（nxnative 在 M5 Max 讀到同步提交佔 1.1–1.6 ms） | 未判 |
 | `S2A_YIELD_PRI` | 整機 CPU 被其他程式占滿 | 未運行 | 未判 |
 | `S2A_LOCK_SPIN` | 多執行緒爭鎖；數值 0 / 20 | 未運行 | 未判 |
 | `S2A_DSH_HALF2` | 改值後要重譯著色器；只能用 `judge` | 未運行 | 未判 |

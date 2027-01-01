@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""移植優化逐項 A/B（Mac 上跑）。開關清單讀 runtime/include/s2a_port_sw.h，一次只變一個：A = 關、B = 缺省。
+"""移植優化逐項 A/B（Mac 上跑）。開關清單讀 runtime/include/s2a_port_sw.h，一次只變一個：A = 關、B = 開（缺省值；缺省就是關的開關用 1）。
 
   port_ab.py list
         列出登記的開關。
@@ -12,7 +12,7 @@
 
 判法：看幀間隔 p50 / p95 和 GPU 均值。兩組範圍不重疊才算有差別；有變好、沒有變差 = 保留，其餘 = 刪除。
 每組至少 4 局才下結論：每組 2 局時，兩組其實相同也有三分之一的機會「範圍不重疊」；每組 4 局降到 35 分之 1。
-先核起局日誌「移植開關：」行：A 組這個開關是 0，B 組是缺省，其他開關全部缺省；對不上就不判。
+先核起局日誌「移植開關：」行：A 組這個開關是 0，B 組是開，其他開關全部缺省；對不上就不判。
 退出碼：0 判完；2 不判；3 有局沒跑成。
 """
 import argparse
@@ -38,13 +38,17 @@ def table(path=ROOT / 'runtime/include/s2a_port_sw.h'):
     return {r[1]: dict(zip(keys, r)) for r in ROW.findall(Path(path).read_text(encoding='utf-8'))}
 
 
+def on_value(row):
+    return row['def'] if row['def'] != '0' else '1'
+
+
 def bad_switches(d, sw, off, tab):
     """這局的開關取值不對就返回說明，對就返回 None。"""
     m = LINE.search((Path(d) / 'host.log').read_text(encoding='utf-8', errors='replace'))
     if not m:
         return f'{d}: host.log 沒有「移植開關：」行（宿主太舊）'
     got = dict(x.rstrip('*').split('=') for x in m.group(1).split())
-    want = {k: ('0' if off and k == sw else v['def']) for k, v in tab.items()}
+    want = {k: v['def'] for k, v in tab.items()} | {sw: '0' if off else on_value(tab[sw])}
     diff = [f'{k}={got.get(k)}（應 {v}）' for k, v in want.items() if got.get(k) != v]
     return f'{d}: ' + '、'.join(diff) if diff else None
 
@@ -108,7 +112,7 @@ def main():
     rc = 0
     for sw in sws:
         d = Path(o.out) / sw
-        p = subprocess.run(['bash', str(ROOT / 'tools/ab_fixed.sh'), 'perf', o.game, o.snap, o.pad, f'{sw}=0', f"{sw}={tab[sw]['def']}", str(o.rounds), str(d)])
+        p = subprocess.run(['bash', str(ROOT / 'tools/ab_fixed.sh'), 'perf', o.game, o.snap, o.pad, f'{sw}=0', f"{sw}={on_value(tab[sw])}", str(o.rounds), str(d)])
         if p.returncode:
             print(json.dumps({'switch': sw, 'verdict': '不判', 'why': f'ab_fixed.sh 退出 {p.returncode}'}, ensure_ascii=False))
             rc = 3

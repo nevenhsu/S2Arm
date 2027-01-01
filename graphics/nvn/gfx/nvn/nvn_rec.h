@@ -97,6 +97,7 @@ enum {
     RO_M3_WAIT, RO_M3_UPD, RO_M3_MB, RO_M3_BUF, RO_M3_TEX, RO_M3_SMP, RO_CB_BLIT, RO_CE_BEGIN_D, RO_COMMIT_M3,
     RO_R_DRAW_IND_B, RO_R_DRAW_IDX_B, RO_R_DRAW_IDX_IND_B, RO_C_DISPATCH_IND_B,
     RO_FX,   // NVN2 EvaluateDlss: a MetalFX temporal scaler encoded into the command buffer itself, its textures and parameters set right before (nvn_dlss.inc dlss_fx_run)
+    RO_FX_Q,   // the same on a Metal queue of its own (nvn_dlss.inc dlss_q_run): a[0..13] as RO_FX, a[14] the evaluation's number
     RO_QWAIT,   // XQ2: a[0] shared event, a[1] value, a[2] queue (0 = g_q4, 1 = g_q4b)
     RO_R_MESH, RO_R_MESH_IND, RO_R_MESH_IND_B,   // NVN2 task / mesh draws (nvn_mtl.m enc_r_mesh / enc_r_mesh_indirect): direct; indirect by GPU address (Metal 4) / buffer + offset (Metal 3)
     RO_R_IDX_ONE_ADDR, RO_R_IDX_TWO_ADDRS,
@@ -141,6 +142,8 @@ static void m3_commit(id<MTLCommandBuffer> cb, NSArray *fb, id<MTLSharedEvent> e
 static id<MTLCommandBuffer> m3_cb(void);
 static id g_rx_cb, g_rx_enc;   // the encode thread's real command buffer and open encoder
 static void dlss_fx_run(id cb, const uint64_t *a);   // nvn_dlss.inc: a[0] scaler, a[1..4] color / depth / motion / output (retained by the record), the rest its parameters
+static void dlss_q_run(const uint64_t *a);   // nvn_dlss.inc: RO_FX_Q
+static void dlss_q_drain(void);
 // A separate update and the indexed-draw forms use the same table, address and slot layout.
 static inline void rec_apply_address(const uint64_t *a) {
     [(id<MTL4ArgumentTable>)rec_id(a[0]) setAddress:a[1] atIndex:a[2]];
@@ -168,7 +171,8 @@ static void rec_exec(const rec_t *r) {
         break; }
     case RO_SIGNAL: if (!mtl_gpu_halted()) [(a[2] && g_q4b ? g_q4b : g_q4) signalEvent:rec_id(a[0]) value:a[1]]; break;
     case RO_QWAIT: if (!mtl_gpu_halted()) [(a[2] && g_q4b ? g_q4b : g_q4) waitForEvent:rec_id(a[0]) value:a[1]]; break;
-    case RO_FX: dlss_fx_run(g_rx_cb, a); break;
+    case RO_FX: dlss_q_drain(); dlss_fx_run(g_rx_cb, a); break;   // a scaler the other queue's thread may still be setting up
+    case RO_FX_Q: dlss_q_run(a); break;
     case RO_RE_BEGIN: g_rx_enc = [(id<MTL4CommandBuffer>)g_rx_cb renderCommandEncoderWithDescriptor:rec_id(a[0])]; break;
     case RO_CE_BEGIN: g_rx_enc = [(id<MTL4CommandBuffer>)g_rx_cb computeCommandEncoder]; break;
     case RO_END: [(id<MTL4CommandEncoder>)e endEncoding]; g_rx_enc = nil; break;
