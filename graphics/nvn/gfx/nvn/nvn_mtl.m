@@ -61,6 +61,7 @@ _Static_assert(NVN_REFL_PUSH_SLOTS == NVN2_PUSH_SLOTS && NVN_REFL_PUSH_BYTES == 
 #include "nvn_tex3d_bridge.h"   // #674: a 2D / 2D array texture in a 3D slot reads its own texels through a 3D copy (tex3d_prepare)
 #include "../../../metal/gal_samp_caps.h"   // whether this GPU reduces / biases natively (#800; the generic path's same test)
 #include "nvn_cover.h"
+#include "nvn_pool_mark.h"   // when the pool read marks may be left out (pool_mark_off)
 #include "dmsh_chain.h"   // DMSH_CHAIN: the translation chain version of the B shader library expected by this source tree, one for every game (beside this file, tools/dmsh_chain.py --header)
 #include "game_profile.h"   // game profile constants (profile id, the profile's switches)
 // Texture slot table per stage: 0-127 the combined handles (nvnCommandBufferBindTexture), 128-255 the separate texture binds (NVN_SEPTEX_SLOT0, nvn_obj.h)
@@ -190,7 +191,7 @@ static _Atomic unsigned g_se_any;
 static int se_mask(void) { return SE_RD; }
 static int pool_mark_skip_on(void);
 static int pool_mark_off(void);
-static void pool_mark_warm(uint64_t frames);
+static void pool_mark_event(nvn_pm_ev ev);
 static id<MTLFunction> pool_mark_off_fn(id<MTLFunction> f);
 // Bindings below a buffer's start (vertex conversion, transform feedback; #329 D3-4 class 1): Metal 3 has no GPU address arithmetic below a buffer, so the scratch keeps a prefix
 // in front of the payload and the logical vertex-zero pointer stays inside a real MTLBuffer. Switch semantics, so on whenever the path is Metal 3
@@ -13082,7 +13083,7 @@ static void tex_idle_reclaim_run(uint64_t av, uint64_t lo, uint64_t held, uint64
     g_rcs.win_full += cnt - nproxy; g_rcs.win_proxy += nproxy; g_rcs.win_bytes += freed;
     for (uint32_t j = 0; j < m; j++) CFRelease(c[j].tx);
     free(rc); free(c);
-    if (cnt) { pool_mark_warm(2); MLOG("idle textures let go: %llu (%llu as tail-mip stand-ins), %llu MB (held %llu MB over a budget of %llu MB, headroom %llu MB under %llu MB; %llu candidates); %llu, %llu MB in %llu runs so far; once GPU-written %llu; kept as GPU content %llu",
+    if (cnt) { pool_mark_event(NVN_PM_RECLAIMED); MLOG("idle textures let go: %llu (%llu as tail-mip stand-ins), %llu MB (held %llu MB over a budget of %llu MB, headroom %llu MB under %llu MB; %llu candidates); %llu, %llu MB in %llu runs so far; once GPU-written %llu; kept as GPU content %llu",
                   (unsigned long long)cnt, (unsigned long long)nproxy, (unsigned long long)(freed >> 20), (unsigned long long)(held >> 20), (unsigned long long)(budget >> 20), (unsigned long long)(av >> 20), (unsigned long long)(lo >> 20), (unsigned long long)n,
                   (unsigned long long)g_reclaim_n, (unsigned long long)(g_reclaim_b >> 20), (unsigned long long)g_reclaim_runs, (unsigned long long)g_reclaim_gpw_ever, (unsigned long long)g_reclaim_gpu_kept); }
 }
@@ -13166,7 +13167,7 @@ void nvn_be_reg_tex(int tid, const tex_t *t, const view_t *v) {
                     rr->t.set_swz == t->set_swz && (!t->set_swz || rr->t.swz == t->swz) &&
                     !memcmp(&rr->t.d, &t->d, sizeof t->d) &&
                     rr->has_v == (v != NULL) && (!v || !memcmp(&rr->v, v, sizeof *v));
-    if (rr->gone) { rr->gone = 0; g_reg_gen++; pool_dirty(0, id_); pool_mark_warm(2); }   // registered again (pool storage made anew), even with the same data
+    if (rr->gone) { rr->gone = 0; g_reg_gen++; pool_dirty(0, id_); pool_mark_event(NVN_PM_REMADE); }   // registered again (pool storage made anew), even with the same data
     uint64_t olds = 0;   // the serial this ID named before, if it changes: maybe its last registration (pool_held_check, below)
     if (same_tbuf) {
         olds = rr->t.serial;   // same buffer view under a new serial: the old serial may have lost its last registration as well
@@ -13181,7 +13182,7 @@ void nvn_be_reg_tex(int tid, const tex_t *t, const view_t *v) {
     } else if (!same) {
         int ws = (t != NULL) && (rr->was_seen || pool_seen_any(id_));
         rr->was_seen = (uint8_t)ws;
-        g_reg_gen++; pool_seen_clear(id_); pool_dirty(0, id_); rr->tt1 = 0;
+        g_reg_gen++; pool_seen_clear(id_); pool_dirty(0, id_); rr->tt1 = 0; pool_mark_event(NVN_PM_REGISTERED);
         ptba_drop_tid(id_); treg_drop_views(rr);
         if (rr->ok) { olds = rr->t.serial; treg_ser_unlink(id_); }
         rr->ok = t != NULL; if (t) rr->t = *t; rr->has_v = v != NULL; if (v) rr->v = *v;
@@ -18187,7 +18188,7 @@ static void pool_seen_word(unsigned i, int recheck, int dg_chg, int sg_chg, uint
                                              "dropped: its storage taken over", "dropped: idle reclaim"};
         int dwhy = 0; uint64_t dframe = 0;
         if (unmade) {
-            pool_mark_warm(2);
+            pool_mark_event(NVN_PM_UNMADE_READ);
             hl_mutex_lock(&g_smu); uint64_t ser = g_treg[id_].t.serial;
             for (uint32_t k = 0; k < DROP_RING && k < g_drop_next; k++) { uint32_t j = (g_drop_next - 1 - k) % DROP_RING; if (g_drop_ring[j].ser == ser) { dwhy = g_drop_ring[j].why; dframe = g_drop_ring[j].frame; break; } }
             pthread_mutex_unlock(&g_smu); }
@@ -18256,14 +18257,11 @@ static void pool_seen_scan(void) {
     }
     if (g_ph_dirty) ph_save_maybe(0, 0);
 }
-// Steady-state bindless pool read-mark specialization (Dsh.cs POOL_MARK_FC = 218, ported from nxnative c0fdbda57):
-// compiles out sampled pool bitmap loads and device atomic OR when no new textures / deferred budget items / evictions
-// need GPU read discovery, restoring Apple Silicon TBDR HSR and early-Z while keeping 1-in-30 probe frames and startup/streaming windows active.
-// Exact-size reads and image writes always set both marks.
-// Mac opt-in until first-use texture discovery has been exercised during live streaming.
-// Memory-pressure reclaim needs exact read timestamps and must keep the marks enabled.
-static _Atomic uint64_t g_pm_on_until = 60;
-static _Atomic uint64_t g_pm_stat_off, g_pm_stat_pleft, g_pm_stat_warm, g_pm_stat_probe;
+// Steady-state bindless pool read-mark specialization (Dsh.cs POOL_MARK_FC = 218, ported from nxnative c0fdbda57): the variant without the sampled-pool bitmap load and atomic OR
+//   gives Apple GPUs hidden surface removal and early Z back. When it may be used is nvn_pool_mark.h; here are the switch, the locks and the Metal functions.
+//   Exact-size reads and image writes always set both marks. On by default on the Mac (DM_NVN_POOL_MARK_SKIP=0 keeps the marks), never elsewhere.
+//   Memory-pressure reclaim needs exact read timestamps, so a known headroom keeps the marks.
+static nvn_pool_mark g_pool_markwin = NVN_POOL_MARK_INIT;
 static char k_pm_off_fn;
 static os_unfair_lock g_pm_fn_lock = OS_UNFAIR_LOCK_INIT;
 static int pool_mark_skip_on(void) {
@@ -18280,27 +18278,19 @@ static int pool_mark_skip_on(void) {
     return 0;
 #endif
 }
-static void pool_mark_warm(uint64_t frames) {
-#if TARGET_OS_OSX
-    if (!pool_mark_skip_on()) return;
-    uint64_t want = atomic_load_explicit(&g_cur_frame, memory_order_relaxed) + frames;
-    uint64_t cur = atomic_load_explicit(&g_pm_on_until, memory_order_relaxed);
-    while (want > cur && !atomic_compare_exchange_weak_explicit(&g_pm_on_until, &cur, want, memory_order_relaxed, memory_order_relaxed)) {}
-#endif
+static void pool_mark_event(nvn_pm_ev ev) {
+    if (pool_mark_skip_on()) nvn_pm_event(&g_pool_markwin, atomic_load_explicit(&g_cur_frame, memory_order_relaxed), ev);
 }
 static int pool_mark_off(void) {
     if (!pool_mark_skip_on()) return 0;
-    int held = t_rmu_held;
+    int held = t_rmu_held, first;
     if (!held) rmu_lock();
-    int ready = g_seen_buf && !g_pleft.n;
+    int backlog = !g_seen_buf || g_pleft.n;
     if (!held) rmu_unlock();
-    if (!ready) { atomic_fetch_add_explicit(&g_pm_stat_pleft, 1, memory_order_relaxed); return 0; }
     uint64_t f = atomic_load_explicit(&g_cur_frame, memory_order_relaxed);
-    if (f <= atomic_load_explicit(&g_pm_on_until, memory_order_relaxed)) { atomic_fetch_add_explicit(&g_pm_stat_warm, 1, memory_order_relaxed); return 0; }
-    if ((f % 30) == 0) { atomic_fetch_add_explicit(&g_pm_stat_probe, 1, memory_order_relaxed); return 0; }
-    if (!atomic_fetch_add_explicit(&g_pm_stat_off, 1, memory_order_relaxed))
-        MLOG("pool mark skip active at frame %llu", (unsigned long long)f);
-    return 1;
+    nvn_pm_answer a = nvn_pm_ask(&g_pool_markwin, f, backlog, &first);
+    if (first) MLOG("pool mark skip active at frame %llu", (unsigned long long)f);
+    return a == NVN_PM_OFF;
 }
 static id<MTLFunction> pool_mark_off_fn(id<MTLFunction> f) {
     if (!f) return nil;
@@ -18559,14 +18549,10 @@ static int pool_gpu_settled(void) {
 }
 // New session (nvn_be_shutdown_session, the GPU idle): the tables and their pins go, before the owners below remove what they hold from the residency set
 static void pool_session_reset(void) {
-    uint64_t pm_off = atomic_exchange_explicit(&g_pm_stat_off, 0, memory_order_relaxed);
-    uint64_t pm_pleft = atomic_exchange_explicit(&g_pm_stat_pleft, 0, memory_order_relaxed);
-    uint64_t pm_warm = atomic_exchange_explicit(&g_pm_stat_warm, 0, memory_order_relaxed);
-    uint64_t pm_probe = atomic_exchange_explicit(&g_pm_stat_probe, 0, memory_order_relaxed);
-    if (pm_off || pm_pleft || pm_warm || pm_probe)
+    uint64_t pm[NVN_PM_ANSWERS]; nvn_pm_reset(&g_pool_markwin, pm);
+    if (pm[NVN_PM_OFF] || pm[NVN_PM_BACKLOG] || pm[NVN_PM_WARM] || pm[NVN_PM_PROBE])
         MLOG("pool mark skip summary: off=%llu, kept-on: pleft=%llu warm=%llu probe=%llu",
-             (unsigned long long)pm_off, (unsigned long long)pm_pleft, (unsigned long long)pm_warm, (unsigned long long)pm_probe);
-    atomic_store_explicit(&g_pm_on_until, 60, memory_order_relaxed);
+             (unsigned long long)pm[NVN_PM_OFF], (unsigned long long)pm[NVN_PM_BACKLOG], (unsigned long long)pm[NVN_PM_WARM], (unsigned long long)pm[NVN_PM_PROBE]);
     for (int k = 0; k < POOL_TABS; k++) { pool_tab *t = &g_ptab[k]; if (!t->used) continue;
         for (uint32_t i = 0; i < t->n; i++) if (t->obj[i]) CFRelease(t->obj[i]);
         free(t->obj); res_remove(t->buf); *t = (pool_tab){0}; }
