@@ -3028,5 +3028,21 @@
   "update.menu.reason.shader": "著色器更新",
   "update.menu.reason.program": "程式更新",
   "update.menu.reason.both": "程式與著色器更新",
-  "update.menu.playingBlocked": "Mac 正在更新，完成後即可遊玩"
+  "update.menu.playingBlocked": "Mac 正在更新，完成後即可遊玩",
+  "s2arm.export.stepRemaining": "本步驟剩餘",
+  "task.section.paused": "已暫停",
+  "task.pause": "暫停",
+  "task.resume": "繼續",
+  "task.paused": "已暫停",
+  "task.keepPaused": "保留",
+  "task.paused.status": "狀態",
+  "task.paused.resumable": "可接續",
+  "task.paused.note": "已保留快取與進度，重開 S2Arm 後仍可從中斷處接續",
+  "task.paused.at": "中斷於：{0}",
+  "task.paused.cancelTitle": "原本的版本仍可正常使用",
+  "task.paused.cancelNote": "已編譯的快取仍會保留，之後可隨時重新開始",
+  "task.remove": "清除",
+  "task.remove.title": "清除任務",
+  "task.remove.historyTitle": "從任務清單移除這筆紀錄",
+  "task.remove.historyNote": "不會影響已安裝或已匯出的遊戲檔案"
 }

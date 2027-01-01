@@ -340,8 +340,12 @@ public final class S2ArmLauncherModel: ObservableObject {
     @Published var gamePlatformUpdates: [String: [String: PlatformUpdateRun]] = [:]
     /// 按平台更新的排队列表（与打包 / 导出共用单重型任务槽，一次只跑一件）
     @Published var platformUpdateQueue: [QueuedPlatformUpdate] = []
-    /// 正在执行的按平台更新 Task（供任务页「停止」按钮取消）
+    /// 正在执行的按平台更新 Task（供任务页「暂停 / 停止」按钮取消）
     var platformUpdateTasks: [String: Task<Void, Never>] = [:]
+    /// 已暂停 / 重开后保留的可接续任务（持久化保存，重开 S2Arm 不丢失）
+    @Published var pausedTasks: [SavedTask] = []
+    /// 正在执行「暂停」的任务 ID（退出时保留在 pausedTasks，不记为已取消）
+    var pausingTaskIDs: Set<String> = []
     /// 导出确认页开着哪一款（S2ArmLauncherModel+ExportSheet）；preselect = 续签时预勾的那一台
     @Published var exportSheet: ExportSheetRequest?
     /// 「导出 Android 包」/「安装到 Apple TV」弹窗
@@ -713,6 +717,7 @@ public final class S2ArmLauncherModel: ObservableObject {
             : URL(fileURLWithPath: "/tmp/s2arm-xbox-gip-\(getuid()).sock")
         exportChoice = provider.settings.exportTargets
         watchVolumes()
+        loadPersistedTasks()
         // 启动首帧即先载入上次列表快照，避免先闪出加载占位页再切换成首页卡片排
         if let known = provider.library.lastKnownGames(), !known.isEmpty {
             games = known
@@ -2511,6 +2516,7 @@ public final class S2ArmLauncherModel: ObservableObject {
         else if mainBusy, Self.sideKinds.contains(fresh.kind) { let side = SideJob(session: fresh); sideJobs.append(side); slot = .side(side.id) }
         else { slot = .main }
         setJob(slot, fresh)
+        if !Self.unlistedKinds.contains(fresh.kind) { savePersistedTasks() }
         if Self.pageKinds.contains(fresh.kind), !isInline(fresh), !pumping { openTasks(kind: fresh.kind, gameID: fresh.gameID) }
         if fresh.isPhoneJob { pushChoice = nil }   // 上一次「还没选」的失败页换成这一单了
         let sink = EventSink { [weak self] event in self?.ingest(event, slot: slot) }
@@ -2604,7 +2610,13 @@ public final class S2ArmLauncherModel: ObservableObject {
             }
         }
         setJob(slot, session)
-        recordTask(session)
+        let tid = LauncherTask.key(session.kind, session.gameID, session.device, session.name)
+        if state == .cancelled, pausingTaskIDs.remove(tid) != nil {
+            // 手动暂停：任务已保存在 pausedTasks，不记为已取消
+        } else {
+            recordTask(session)
+        }
+        if !Self.unlistedKinds.contains(session.kind) { savePersistedTasks() }
         if session.kind == .export, let gid = session.gameID { dropFollowing(gid, after: session.export) }   // 没有可安装的档案：接着装的一起取消
         if session.isPhoneJob { lastPhoneSession = session; offerAppleLogin(after: session) }
         // 出包 / 推完 / 装完：game.json 的产物记录和设备记录才会变，建议更新和总控台再读一次（开关关着不读）

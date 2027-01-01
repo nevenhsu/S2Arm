@@ -52,6 +52,7 @@ import S2ArmAppleAdapter
         case .running: return items(t) ?? t.fraction.map { noun(t) + " \(Int($0 * 100))%" } ?? about("task.doing", t)
         case .stopping: return loc.t("task.stopping")
         case .waiting(let w): return loc.t("task.wait." + w.reason.rawValue)
+        case .paused: return t.fraction.map { loc.t("task.paused") + " · \(Int($0 * 100))%" } ?? loc.t("task.paused")
         case .queued: return loc.t(!t.note.isEmpty ? t.note : Self.verb(t) == "pack" ? "task.queued." + Self.word(t) : "task.queued")
         case .completed: return about("task.done.verb", t)
         case .failed: return t.session?.wrong(in: t) == .reconnect ? loc.t("task.wait.lost") : about("task.failed", t)
@@ -64,10 +65,10 @@ import S2ArmAppleAdapter
     }
     func color(_ t: LauncherTask) -> Color {
         switch t.state {
-        case .waiting: return LauncherPalette.warning
+        case .waiting, .paused: return LauncherPalette.warning
         case .failed: return LauncherPalette.danger
         case .completed: return LauncherPalette.ready
-        case .running: return LauncherPalette.cream
+        case .running: return LauncherTheme.Colors.secondary
         default: return LauncherTheme.Colors.secondary
         }
     }
@@ -160,10 +161,10 @@ struct TaskPage: View {
                 footer(narrow && !opened ? nil : selected)
             }
         }
-        .sheet(item: Binding(get: { all.first { $0.id == model.taskConfirm && $0.action != .none } }, set: { if $0 == nil { model.taskConfirm = nil } })) { task in
+        .sheet(item: Binding(get: { all.first { $0.id == model.taskConfirm && $0.state != .stopping } }, set: { if $0 == nil { model.taskConfirm = nil } })) { task in
             TaskConfirmSheet(model: model, task: task).environmentObject(loc)
         }
-        .onChange(of: all.first { $0.id == model.taskConfirm }?.action == LauncherTask.Action.none) { over in if over { model.taskConfirm = nil } }   // 问着的时候它做完了，或开始装进手机
+        .onChange(of: all.first { $0.id == model.taskConfirm } == nil) { gone in if gone { model.taskConfirm = nil } }
         .accessibilityElement(children: .contain).accessibilityIdentifier("tasks.page")
     }
 
@@ -179,7 +180,7 @@ struct TaskPage: View {
             }
             Spacer(minLength: LauncherTheme.Space.medium)
             if !all.isEmpty {
-                Button(loc.t("task.clear"), icon: "trash") { model.clearFinishedTasks() }
+                Button(loc.t("task.clear"), icon: "eraser") { model.clearFinishedTasks() }
                     .controllerButtonStyle(LauncherSecondaryButtonStyle(capsule: true, size: .compact)).disabled(model.taskHistory.isEmpty)
                     .launcherTooltip(loc.t("task.clear.tip")).controllerID("tasks.clear")
             }
@@ -256,15 +257,20 @@ struct TaskPage: View {
 
     @ViewBuilder private func actions(_ t: LauncherTask) -> some View {
         switch t.action {
-        case .stop:
-            Button { model.taskConfirm = t.id } label: { Label(loc.t("task.stop"), systemImage: "stop.fill") }
-                .controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.danger, prominent: true)).controllerID("tasks.stop")
+        case .pause:
+            Button { model.pauseTask(t.id) } label: { Label(loc.t("task.pause"), systemImage: "pause.fill") }
+                .controllerButtonStyle(LauncherSecondaryButtonStyle(prominent: true)).controllerID("tasks.pause")
+        case .resume:
+            Button(loc.t("task.cancel"), icon: "xmark") { model.taskConfirm = t.id }
+                .controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.danger, prominent: true)).controllerID("tasks.cancel")
+            Button { model.resumePausedTask(t.id) } label: { Label(loc.t("task.resume"), systemImage: "play.fill") }
+                .controllerButtonStyle(LauncherPrimaryButtonStyle(prominent: true)).keyboardShortcut(.defaultAction).controllerShortcut(.rightTrigger).controllerID("tasks.resume")
         case .cancel:
             Button(loc.t("task.cancel"), icon: "xmark") { model.taskConfirm = t.id }
                 .controllerButtonStyle(LauncherSecondaryButtonStyle(prominent: true)).controllerID("tasks.cancel")
         case .none:
             if t.state == .stopping {
-                Button(loc.t("task.stopping"), icon: "stop.fill") {}.controllerButtonStyle(LauncherSecondaryButtonStyle(prominent: true)).disabled(true)
+                Button(loc.t("task.stopping"), icon: "pause.fill") {}.controllerButtonStyle(LauncherSecondaryButtonStyle(prominent: true)).disabled(true)
             } else if t.state.live == false, let run = t.session?.export { results(t, run) }
         }
     }
@@ -333,36 +339,32 @@ private struct TaskRow: View {
     private var onEnd: Bool { overEnd || holds(.end) }
     private var onRow: Bool { !onEnd && (over || holds(.row)) }
 
-    /// 右边那颗按下去做什么；nil = 没有按钮（正在装进手机、正在停止）
+    /// 右边那颗按下去做什么：進行中為「暫停」；已暫停／錯誤／取消／完成／排隊在 hover 或導航時均為「× 清除」（點開確認彈窗）
     private var end: (symbol: String, title: String, run: () -> Void)? {
-        switch task.action {
-        case .stop: return ("stop.fill", loc.t("task.stop"), { model.taskConfirm = task.id })
-        case .cancel: return ("xmark", loc.t("task.cancel"), { model.taskConfirm = task.id })
-        case .none:
-            guard !task.state.live, task.place == .history else { return nil }
-            return ("xmark", loc.t("task.forget"), forget)
+        switch task.state {
+        case .running, .waiting:
+            guard task.action == .pause else { return nil }
+            return ("pause.fill", loc.t("task.pause"), { model.pauseTask(task.id) })
+        case .paused, .queued, .failed, .cancelled, .completed:
+            return ("xmark", loc.t("task.remove"), { model.taskConfirm = task.id })
+        case .stopping:
+            return nil
         }
-    }
-    /// 清掉以后焦点移到下一列，没有就上一列，都没有就到分页
-    private func forget() {
-        let next = model.taskAfter(task.id), here = navigation.visible && [rowID, endID].contains(navigation.focusedID)
-        model.clearTask(task.id)
-        if here { navigation.focus(next.map { "task." + $0 } ?? "tasks.tab." + model.taskPage.rawValue) }
     }
 
     var body: some View {
-        let end = end, stops = task.action == .stop, time = LauncherClock.short(task.time, now: max(day, Date()), locale: LauncherClock.locale(loc.lang.code))
+        let end = end, alwaysShow = task.action == .pause, time = LauncherClock.short(task.time, now: max(day, Date()), locale: LauncherClock.locale(loc.lang.code))
         Button(action: open) {
             HStack(spacing: LauncherTheme.Space.medium) {
                 artwork
                 VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
                     Text(text.name(task)).font(LauncherTheme.TypeStyle.detailStrong).foregroundStyle(LauncherTheme.Colors.text).launcherWrap()
                     status
-                    if let f = task.fraction, task.section == .running { LauncherProgressBar(value: f, moving: !task.state.waits).frame(height: 2) }
+                    if let f = task.fraction, task.section == .running || task.section == .paused { LauncherProgressBar(value: f, moving: task.section == .running && !task.state.waits).frame(height: 2) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Text(time).font(LauncherTheme.TypeStyle.caption).monospacedDigit().foregroundStyle(LauncherTheme.Colors.secondary).lineLimit(1).minimumScaleFactor(0.85)
-                    .opacity(end != nil && (onRow || onEnd || stops) ? 0 : 1)
+                    .opacity(end != nil && (onRow || onEnd || alwaysShow) ? 0 : 1)
                     .frame(width: 64, alignment: .trailing)
             }
             .padding(LauncherTheme.Space.small)
@@ -375,9 +377,9 @@ private struct TaskRow: View {
         .accessibilityActions { if let end { Button(end.title, action: end.run) } }
         .overlay(alignment: .trailing) {
             if let end {
-                Button(action: end.run) { Image(systemName: end.symbol) }.controllerButtonStyle(LauncherRowEndStyle(stops: stops, lit: stops ? overEnd : onEnd, dim: onRow))
+                Button(action: end.run) { Image(systemName: end.symbol) }.controllerButtonStyle(LauncherRowEndStyle(stops: false, lit: alwaysShow ? overEnd : onEnd, dim: onRow))
                     .onHover { overEnd = $0 }.controllerID(endID).focused($key, equals: .end).launcherTooltip(end.title).accessibilityLabel(end.title + " · " + text.name(task))
-                    .opacity(onRow || onEnd || stops ? 1 : 0).padding(.trailing, LauncherTheme.Space.small)
+                    .opacity(onRow || onEnd || alwaysShow ? 1 : 0).padding(.trailing, LauncherTheme.Space.small)
             }
         }
         .onHover { over = $0 }
@@ -448,7 +450,7 @@ private struct PlatformPill: View {
     let platform: ExportPlatform
     let state: LauncherTask.Section
     var body: some View {
-        let color: Color? = [.running: LauncherPalette.cream, .done: LauncherPalette.ready, .failed: LauncherPalette.danger][state]
+        let color: Color? = [.done: LauncherPalette.ready, .failed: LauncherPalette.danger][state]
         HStack(spacing: 3) {
             PlatformMark(symbol: platform.mark, size: LauncherTheme.IconSize.tiny, color: color ?? LauncherTheme.Colors.secondary)
             if let badge = [LauncherTask.Section.done: "checkmark", .failed: "exclamationmark"][state] {
@@ -478,7 +480,8 @@ struct TaskConfirmSheet: View {
     @EnvironmentObject var loc: Localizer
     let task: LauncherTask
     private var text: TaskText { TaskText(loc: loc) }
-    private var stops: Bool { task.action == .stop }
+    private var isHistory: Bool { !task.state.live }
+    private var isClearFlow: Bool { task.state == .paused || task.state == .queued || isHistory }
 
     /// 第一句是后果，第二句是之后怎么办；`warn`：停下后这款不能玩
     static func lines(_ t: LauncherTask, installed: Bool) -> (first: String, second: String, warn: Bool) {
@@ -504,23 +507,40 @@ struct TaskConfirmSheet: View {
         let l = Self.lines(task, installed: installed)
         let chained = task.page == .pack && task.gameID.map { id in model.tasks.contains { $0.gameID == id && $0.note == "task.after.pack" } } == true
         VStack(alignment: .leading, spacing: 0) {
-            LauncherSheetHeading(text.about(stops ? "task.stop.title" : "task.cancel.title", task),
+            LauncherSheetHeading(isClearFlow ? loc.t("task.remove.title") : text.about("task.stop.title", task),
                                  game: task.name == "S2Arm" || task.kind == .installUpdate ? task.device.map(text.deviceName) ?? "" : text.name(task)).launcherSheetHeader()
             VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
-                Text(loc.t(l.first)).font(LauncherTheme.TypeStyle.section).foregroundStyle(l.warn ? LauncherPalette.warning : LauncherTheme.Colors.text).launcherWrap()
-                ForEach([l.second, chained ? "task.end.chained" : ""].filter { !$0.isEmpty }, id: \.self) {
-                    Text(loc.t($0)).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).launcherWrap()
+                if isHistory {
+                    Text(loc.t("task.remove.historyTitle")).font(LauncherTheme.TypeStyle.section).foregroundStyle(LauncherTheme.Colors.text).launcherWrap()
+                    Text(loc.t("task.remove.historyNote")).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).launcherWrap()
+                } else if task.state == .paused || task.state == .queued {
+                    Text(loc.t("task.paused.cancelTitle")).font(LauncherTheme.TypeStyle.section).foregroundStyle(LauncherPalette.warning).launcherWrap()
+                    Text(loc.t("task.paused.cancelNote")).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).launcherWrap()
+                } else {
+                    Text(loc.t(l.first)).font(LauncherTheme.TypeStyle.section).foregroundStyle(l.warn ? LauncherPalette.warning : LauncherTheme.Colors.text).launcherWrap()
+                    ForEach([l.second, chained ? "task.end.chained" : ""].filter { !$0.isEmpty }, id: \.self) {
+                        Text(loc.t($0)).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).launcherWrap()
+                    }
                 }
             }
             .launcherSheetBody()
             LauncherSheetFooter {
                 Spacer()
-                Button(loc.t("task.goOn"), icon: "play.fill") { model.taskConfirm = nil }
-                    .controllerButtonStyle(LauncherSecondaryButtonStyle()).keyboardShortcut(.cancelAction).controllerID("task.goOn").controllerShortcut(.back)
-                Button { let id = task.id; model.taskConfirm = nil; model.endTask(id) } label: {
-                    if stops { Label(loc.t("task.stop"), systemImage: "stop.fill") } else { Label(text.about("task.cancel.title", task), systemImage: "xmark") }
+                if isClearFlow {
+                    Button(loc.t("action.close"), icon: "xmark") { model.taskConfirm = nil }
+                        .controllerButtonStyle(LauncherSecondaryButtonStyle()).keyboardShortcut(.cancelAction).controllerID("task.goOn").controllerShortcut(.back)
+                    Button { let id = task.id; model.taskConfirm = nil; model.removeTask(id) } label: {
+                        Label(loc.t("task.remove"), systemImage: "eraser")
+                    }
+                    .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("task.end")
+                } else {
+                    Button(loc.t("task.goOn"), icon: "play.fill") { model.taskConfirm = nil }
+                        .controllerButtonStyle(LauncherSecondaryButtonStyle()).keyboardShortcut(.cancelAction).controllerID("task.goOn").controllerShortcut(.back)
+                    Button { let id = task.id; model.taskConfirm = nil; model.endTask(id) } label: {
+                        Label(loc.t("task.stop"), systemImage: "stop.fill")
+                    }
+                    .controllerButtonStyle(LauncherSecondaryButtonStyle(accent: LauncherPalette.danger)).controllerID("task.end")
                 }
-                .controllerButtonStyle(LauncherSecondaryButtonStyle(accent: stops ? LauncherPalette.danger : nil)).controllerID("task.end")
             }
         }
         .launcherSheet(.compact, height: nil)
