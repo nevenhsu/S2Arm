@@ -3025,5 +3025,21 @@
   "update.menu.reason.shader": "シェーダー更新",
   "update.menu.reason.program": "プログラム更新",
   "update.menu.reason.both": "プログラムとシェーダー更新",
-  "update.menu.playingBlocked": "Mac の更新が完了するとプレイできます"
+  "update.menu.playingBlocked": "Mac の更新が完了するとプレイできます",
+  "s2arm.export.stepRemaining": "この手順の残り",
+  "task.section.paused": "一時停止中",
+  "task.pause": "一時停止",
+  "task.resume": "再開",
+  "task.paused": "一時停止中",
+  "task.keepPaused": "残す",
+  "task.paused.status": "状態",
+  "task.paused.resumable": "再開可能",
+  "task.paused.note": "進捗とキャッシュは保持され、S2Arm を再起動しても再開できます",
+  "task.paused.at": "中断位置：{0}",
+  "task.paused.cancelTitle": "現在のバージョンはそのまま使えます",
+  "task.paused.cancelNote": "コンパイル済みキャッシュは残るため、いつでもやり直せます",
+  "task.remove": "削除",
+  "task.remove.title": "タスクを削除",
+  "task.remove.historyTitle": "この履歴をタスクリストから削除します",
+  "task.remove.historyNote": "インストール済みや書き出し済みのゲームファイルには影響しません"
 }

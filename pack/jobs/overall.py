@@ -117,7 +117,7 @@ class Overall:
         if not steps or not step:
             return None if self.value is None else round(self.value, 4)
         if step != getattr(self, "step_at", None):
-            self.step_at, self.own, self.subs = step, None, {}
+            self.step_at, self.own, self.own_pair, self.subs = step, None, None, {}
         if kind == "progress":
             rows = updates if sub and updates is not None else [(None, done, total)]
             for name, d, t in rows:
@@ -125,9 +125,25 @@ class Overall:
                     continue
                 if not sub:
                     self.own = min(1.0, max(0.0, d / t))
+                    if t < FINE_TOTAL and t > 1:
+                        prev_d = self.own_pair[0] if self.own_pair else None
+                        if prev_d is None or d != prev_d:
+                            self.subs = {}
+                        self.own_pair = (min(d, t), t)
+                    else:
+                        self.own_pair = None
                 elif t >= FINE_TOTAL:
                     self.subs[name] = min(1.0, max(0.0, d / t))
-        inside = self.own if self.own is not None else min(STEP_CAP, sum(self.subs.values()) / len(self.subs)) if self.subs else 0.0
+        if self.own_pair is not None and self.own_pair[0] < self.own_pair[1] and self.subs:
+            # 粗步序计数（如 2/5）内有细子计数在走：把子计数插进当前这一格 [k/N, (k+1)/N)，避免几十分钟停在 40% / 80%
+            sub_avg = min(STEP_CAP, sum(self.subs.values()) / len(self.subs))
+            inside = min(STEP_CAP, (self.own_pair[0] + sub_avg) / self.own_pair[1])
+        elif self.own is not None:
+            inside = self.own
+        elif self.subs:
+            inside = min(STEP_CAP, sum(self.subs.values()) / len(self.subs))
+        else:
+            inside = 0.0
         raw = min(RUN_CAP, (min(step, steps) - 1 + inside) / steps)
         self.value = max(self.value or 0.0, raw)
         self.stepped = True

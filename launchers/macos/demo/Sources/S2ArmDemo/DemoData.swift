@@ -229,7 +229,14 @@ final class DemoRunner: JobProcessRunner, @unchecked Sendable {
         case "sgradeUpgradeStatus": return work { end("", self.sgradeStatus) }
         case "sgradeUpgradeStop": return work { self.sgradeRun?.stop = true; try? await Task.sleep(for: .milliseconds(200)); end("", ["stopped": true]) }
         case "sgradeUpgradeBatch": return work { await self.sgradeUpgrade(r["gameIds"] as? [String] ?? [], h, send, end, cancelled) }
-        case "updateHints": return work { end("", ["games": self.scene.hints.map { ["gameId": $0.key, "reasons": $0.value] as [String: Any] }]) }
+        case "updateHints": return work {
+            let rows: [[String: Any]] = self.scene.hints.map { gid, reasons in
+                let plats = ["mac", "ios"]
+                let pr: [String: [String]] = ["mac": reasons, "ios": reasons]
+                return ["gameId": gid, "reasons": reasons, "platforms": plats, "platformReasons": pr]
+            }
+            end("", ["games": rows])
+        }
         case "locations":
             let lib = URL(fileURLWithPath: r["library"] as? String ?? "/Demo/S2Arm").path
             return work { end("", ["last": "L1", "locations": [["id": "L1", "path": lib, "default": true, "connected": true, "freeBytes": 183_000_000_000], ["id": "L2", "path": "/Volumes/Example/S2Arm", "connected": true, "freeBytes": 920_000_000_000]]]) }
@@ -485,7 +492,13 @@ final class DemoRunner: JobProcessRunner, @unchecked Sendable {
         case "delete": edit(game, ["ready": false, "needsPreparation": true, "iphoneReady": false, "iphoneExportable": false, "androidReady": false, "appleTvReady": false])   // 真后端也只删做好的包，原始文件和存档都留着
         case "build": edit(game, ["ready": true, "needsPreparation": false])
         case "ipa": edit(game, ["ready": true, "needsPreparation": false, "iphoneReady": true, "iphoneExportable": true])
-        case "updateGame": scene.hints = scene.hints.filter { !same($0.key, game) }; return ["reasons": []]
+        case "updateGame":
+            let plat = r["platform"] as? String
+            if let plat, plat == "mac", let cur = scene.hints.first(where: { same($0.key, game) })?.value {
+                return ["reasons": cur, "platforms": ["ios"], "platformReasons": ["ios": cur]]
+            }
+            scene.hints = scene.hints.filter { !same($0.key, game) }
+            return ["reasons": [], "platforms": [], "platformReasons": [:]]
         case "install":
             // 没选设备：只导出到文件夹，没有装到手机
             if r["mode"] as? String == "export" { return ["exported": true, "outputPath": DemoPaths.fakePackage(), "games": [game], "exportBytes": 6_296_000_000, "fresh": [game], "reused": 0, "notes": [String]()] }

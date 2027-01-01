@@ -227,6 +227,7 @@ extension S2ArmLauncherModel {
             gamePlatformUpdates[id] = byPlatform
             let item = QueuedPlatformUpdate(gameID: game.id, gameName: game.name, platform: platform)
             if !platformUpdateQueue.contains(item) { platformUpdateQueue.append(item) }
+            savePersistedTasks()
             return
         }
 
@@ -242,6 +243,7 @@ extension S2ArmLauncherModel {
         byPlatform[platform] = PlatformUpdateRun(state: .running, session: session)
         gamePlatformUpdates[id] = byPlatform
         gameUpdates[id] = GameUpdateRun()
+        savePersistedTasks()
 
         let sink = EventSink { [weak self] event in
             guard let self else { return }
@@ -307,9 +309,11 @@ extension S2ArmLauncherModel {
                 finishedSession.phase = .finished(.cancelled)
                 finishedSession.ended = Date()
                 finishedSession.progress.finish()
-                self.recordTask(finishedSession, idOverride: taskKey)
+                if self.pausingTaskIDs.remove(taskKey) == nil {
+                    self.recordTask(finishedSession, idOverride: taskKey)
+                }
 
-                // 使用者主動停止：還原為待更新狀態（不顯示失敗）
+                // 使用者主動暫停／停止：清出進行中狀態（暫停者已保留於 pausedTasks）
                 self.gamePlatformUpdates[id]?[platform] = nil
                 if self.gamePlatformUpdates[id]?.isEmpty == true { self.gamePlatformUpdates[id] = nil }
             } catch let failure as JobFailure where failure.state == .cancelled {
@@ -317,7 +321,9 @@ extension S2ArmLauncherModel {
                 finishedSession.phase = .finished(.cancelled)
                 finishedSession.ended = Date()
                 finishedSession.progress.finish()
-                self.recordTask(finishedSession, idOverride: taskKey)
+                if self.pausingTaskIDs.remove(taskKey) == nil {
+                    self.recordTask(finishedSession, idOverride: taskKey)
+                }
 
                 self.gamePlatformUpdates[id]?[platform] = nil
                 if self.gamePlatformUpdates[id]?.isEmpty == true { self.gamePlatformUpdates[id] = nil }
@@ -327,7 +333,9 @@ extension S2ArmLauncherModel {
                     finishedSession.phase = .finished(.cancelled)
                     finishedSession.ended = Date()
                     finishedSession.progress.finish()
-                    self.recordTask(finishedSession, idOverride: taskKey)
+                    if self.pausingTaskIDs.remove(taskKey) == nil {
+                        self.recordTask(finishedSession, idOverride: taskKey)
+                    }
                     self.gamePlatformUpdates[id]?[platform] = nil
                     if self.gamePlatformUpdates[id]?.isEmpty == true { self.gamePlatformUpdates[id] = nil }
                 } else {
@@ -349,6 +357,7 @@ extension S2ArmLauncherModel {
             run.progress.finish()
             self.gameUpdates[id] = run
 
+            self.savePersistedTasks()
             self.pumpQueue()
             self.refreshUpdateHints()
         }

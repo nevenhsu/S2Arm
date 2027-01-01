@@ -15,7 +15,7 @@ struct Scenario: Identifiable {
 struct ScenarioGroup: Identifiable { let id: String; let items: [Scenario] }
 
 @MainActor enum Scenarios {
-    static let groups = [games, keys, export, sheet, batch, login, console, signing, tv, saves, sgrade, pads, ingame, others]
+    static let groups = [games, keys, export, sheet, batch, login, console, signing, tv, saves, sgrade, pads, gameUpdate, ingame, others]
     static var all: [Scenario] { groups.flatMap(\.items) }
 
     private static func signedOut(_ d: inout DemoScene) { d.account = ["account": "", "enabled": true] }
@@ -629,6 +629,73 @@ struct ScenarioGroup: Identifiable { let id: String; let items: [Scenario] }
         Scenario(id: "space-all", title: "存储总览") { s in s.model.spaceRequest = "fixture"; try await s.press("space.mode.overview") },
         Scenario(id: "update", title: "S2Arm 有新版", figma: "R08-01") { s in s.model.availableUpdate = DemoUpdateDriver.offer; s.model.updatePopup = DemoUpdateDriver.offer.merging(["kind": "update"]) { $1 } },
         Scenario(id: "diag", title: "故障报修", figma: "R07-06") { $0.model.diagUploadFor = "fixture" },
+    ])
+
+    private static let gameUpdate = ScenarioGroup(id: "游戏更新与暂停任务", items: [
+        Scenario(id: "update-menu-multi", title: "多平台待更新菜单（Mac + iPhone）", figma: "R16-02", data: {
+            ready(&$0); $0.hints = ["FIXTURE": ["shader"]]
+        }) { s in
+            try await s.until("读到更新提示") { !s.model.updatePlatformHints.isEmpty }
+            try await s.press("hero.update"); try await s.pause(500)
+        },
+        Scenario(id: "update-task-running", title: "更新中（本步骤剩余 + 单槽排队 + 暂停）", figma: "R16-07", data: {
+            ready(&$0); $0.hints = ["FIXTURE": ["shader"]]
+        }) { s in
+            try await s.until("读到更新提示") { !s.model.updatePlatformHints.isEmpty }
+            s.hold(0.55)
+            s.model.updateAllPlatforms(s.game("fixture"))
+            try await s.until("更新到一半") { s.runner.holding }
+            s.model.openTasks(); try await s.pause(400)
+        },
+        Scenario(id: "update-task-paused", title: "已暂停任务（重开保留・可继续或取消）", figma: "R16-08", data: {
+            ready(&$0); $0.hints = ["FIXTURE": ["shader"]]
+        }) { s in
+            let g = s.game("fixture")
+            let saved = SavedTask(
+                id: S2ArmLauncherModel.platformUpdateTaskID(g.id, "mac"),
+                kindRaw: JobSession.Kind.updateGame.rawValue,
+                gameID: g.id,
+                name: S2ArmLauncherModel.platformUpdateTaskName(g.name, "mac"),
+                platform: "mac",
+                exportPlatforms: [],
+                rebuild: false,
+                deviceID: nil,
+                deviceName: nil,
+                deviceKind: nil,
+                fraction: 0.86,
+                elapsed: 3840,
+                stage: "更新这款的 Mac 着色器库 · 6,090 / 19,054",
+                addedAt: Date().addingTimeInterval(-3900),
+                pausedAt: Date().addingTimeInterval(-60)
+            )
+            s.model.pausedTasks = [saved]
+            s.model.openTasks(saved.id); try await s.pause(400)
+        },
+        Scenario(id: "update-task-clear-confirm", title: "清除任务确认弹窗（返回 + 清除，点外侧关闭）", figma: "R16-09", data: {
+            ready(&$0); $0.hints = ["FIXTURE": ["shader"]]
+        }) { s in
+            let g = s.game("fixture")
+            let saved = SavedTask(
+                id: S2ArmLauncherModel.platformUpdateTaskID(g.id, "mac"),
+                kindRaw: JobSession.Kind.updateGame.rawValue,
+                gameID: g.id,
+                name: S2ArmLauncherModel.platformUpdateTaskName(g.name, "mac"),
+                platform: "mac",
+                exportPlatforms: [],
+                rebuild: false,
+                deviceID: nil,
+                deviceName: nil,
+                deviceKind: nil,
+                fraction: 0.86,
+                elapsed: 3840,
+                stage: "更新这款的 Mac 着色器库 · 6,090 / 19,054",
+                addedAt: Date().addingTimeInterval(-3900),
+                pausedAt: Date().addingTimeInterval(-60)
+            )
+            s.model.pausedTasks = [saved]
+            s.model.openTasks(saved.id); try await s.pause(300)
+            s.model.taskConfirm = saved.id; try await s.pause(400)
+        },
     ])
 
     private static let ingame = ScenarioGroup(id: "游戏中面板", items: [
