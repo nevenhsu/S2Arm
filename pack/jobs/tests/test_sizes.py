@@ -344,6 +344,49 @@ class Sizes(JobCase):
             out, n = self._overview(quick=True)
             self.assertGreater(n, 0, "镜像换过"); self._same(out)
 
+    def test_space_survey_uses_the_remembered_store(self):
+        """释放空间：仓没变就不再逐个量，各勾选组合和逐个文件量的一样；别款记着的不丢"""
+        entry = library.direct_cache_dir(self.c, GID) / "store" / "dshb" / "ab" / ("ab" + "0" * 62 + ".e")
+        write(entry, 2 * MIB); write(entry.with_name("ab" + "1" * 62 + ".e"), 1 * MIB)
+        lib = self.dir / "image" / "mac" / "shaders" / "direct"
+        core.clone(entry, lib / "one.bin")                                       # 仓和 Mac 镜像共用：两项都勾才腾出
+        core.clone(entry.with_name("ab" + "1" * 62 + ".e"), entry.with_name("ab" + "3" * 62 + ".e"))   # 仓内两份共用：只勾这一项就腾出
+        store, real, listed = str(library.direct_cache_dir(self.c, GID) / "store"), library._children, []
+
+        def children(folder, memo=None):
+            if (memo is None or folder not in memo) and str(folder).startswith(store):
+                listed.append(folder)
+            return real(folder, memo)
+
+        def survey():
+            listed.clear()
+            with patch.object(library, "_children", children):
+                row = library.space_survey(self.context("spaceSurvey", gameId=GID))["games"][0]
+            return row["combos"], len(listed)
+
+        def exact():
+            with patch.object(sizes.StoreSizes, "fill", lambda *a: None), patch.object(sizes.StoreSizes, "save", lambda *a, **k: None):
+                return survey()[0]
+        path = self.c.private / "storage-stores.json"
+        with patch.object(sizes.StoreSizes, "SETTLE_NS", 0):
+            library.atomic(path, {"library": str(self.c.library), "stores": {OTHER: {"path": "x"}}})
+            first, n = survey()
+            self.assertGreater(n, 0, "没记过：要量")
+            self.assertEqual(set(read(path, {})["stores"]), {GID, OTHER})
+            again, n = survey()
+            self.assertEqual(n, 0, "仓没变：不再读仓里的目录")
+            self.assertEqual(again, first); self.assertEqual(again, exact())
+            if self.cloned:
+                self.assertGreaterEqual(again["mac+shaders"] - again["mac"] - again["shaders"], 2 * MIB)
+            old = read(path, {}); del old["stores"][GID]["copies"]; library.atomic(path, old)   # 旧版 App 记的
+            self.assertGreater(survey()[1], 0, "旧版记的没有份数：重量")
+            write(entry.with_name("ab" + "2" * 62 + ".e"), 3 * MIB)
+            got, n = survey()
+            self.assertGreater(n, 0, "仓里多了条目"); self.assertEqual(got, exact())
+            (lib / "one.bin").unlink()
+            got, n = survey()
+            self.assertGreater(n, 0, "镜像换过"); self.assertEqual(got, exact())
+
     def test_store_total_not_remembered_when_unsure(self):
         """刚写过的、有硬链接的仓不记；记的文件坏了当没记过"""
         entry = write(library.direct_cache_dir(self.c, GID) / "store" / "dshb" / "ab" / ("ab" + "0" * 62 + ".e"), 1 * MIB)

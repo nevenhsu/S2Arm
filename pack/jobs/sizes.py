@@ -15,11 +15,13 @@ from __future__ import annotations
 import os
 import shutil
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import layout
 from core import atomic, read
 
+WALKERS = 8   # 32 万个文件的仓（M1 Pro）：1 个线程 21 秒，4 个 7 秒，8 个 3～5 秒
 PARTS = ("imageMac", "imageIos", "saves", "cache", "sources")
 
 
@@ -277,7 +279,9 @@ class StoreSizes:
         try:
             row = self.old.get(gid)
             if row and row["path"] == store and row["image"] == self._image(gid) and all(_mtime_ns(os.path.join(store, p)) == t for p, t in row["dirs"].items()):
-                memo[store] = Summed((int(row["bytes"]), {int(k): int(b) for k, b in row["clones"].items()}))
+                clones = {int(k): int(b) for k, b in row["clones"].items()}
+                copies = {k: (int(row["copies"][str(k)][0]), int(row["copies"][str(k)][1])) for k in clones}   # 旧版记的没有这一项：重量一次
+                memo[store] = Summed((int(row["bytes"]), clones, copies))
                 self.now[gid] = row
                 return
         except (KeyError, TypeError, ValueError, AttributeError):   # 记的东西坏了：当没记过
@@ -291,29 +295,45 @@ class StoreSizes:
         top, image = _node(store), self._image(gid)
         if top is None or top[3] != "d":
             return None
-        total, clones, dirs, stack, sure = 0, {}, {}, [store], True
-        while stack:
-            folder = stack.pop()
-            dirs[os.path.relpath(folder, store)] = _mtime_ns(folder)   # 先记时间再读目录：读的时候又写进来的，下次对不上
-            for path, dev, _, kind, alloc, links, clone in _children(folder, memo):
-                if kind == "l":
-                    continue
-                sure = sure and dev == top[1] and (kind == "d" or links == 1)
-                if kind == "d":
-                    total += alloc
-                    stack.append(path)
-                elif clone and clone[2] >= 2 and 0 <= clone[0] <= alloc:   # 同 disk_bytes
-                    total += clone[0]
-                    clones[clone[1]] = max(clones.get(clone[1], 0), alloc - clone[0])
-                else:
-                    total += alloc
+        total, clones, copies, dirs, level, sure = 0, {}, {}, {}, [store], True
+
+        def read_dir(folder):
+            return _mtime_ns(folder), _children(folder, memo)   # 先记时间再读目录：读的时候又写进来的，下次对不上
+
+        with ThreadPoolExecutor(WALKERS) as pool:   # 时间几乎全在等系统逐个给出文件的占用，几个目录一起问
+            while level:
+                found, level = zip(level, pool.map(read_dir, level)), []
+                for folder, (mtime, kids) in found:
+                    self.c.check()
+                    dirs[os.path.relpath(folder, store)] = mtime
+                    for path, dev, _, kind, alloc, links, clone in kids:
+                        if kind == "l":
+                            continue
+                        sure = sure and dev == top[1] and (kind == "d" or links == 1)
+                        if kind == "d":
+                            total += alloc
+                            level.append(path)
+                        elif clone and clone[2] >= 2 and 0 <= clone[0] <= alloc:   # 同 disk_bytes
+                            total += clone[0]
+                            clones[clone[1]] = max(clones.get(clone[1], 0), alloc - clone[0])
+                            copies[clone[1]] = [clone[2], copies.get(clone[1], (0, 0))[1] + 1]
+                        else:
+                            total += alloc
         newest = max((t for t in [*dirs.values(), *(image or ())] if t is not None), default=0)
         if not sure or None in dirs.values() or newest > time.time_ns() - self.SETTLE_NS:
             return None
-        return dict(path=store, image=image, dirs=dirs, bytes=total, clones={str(k): b for k, b in clones.items()})   # 键用文字：和从 JSON 读回来的一样
+        return dict(path=store, image=image, dirs=dirs, bytes=total, clones={str(k): b for k, b in clones.items()},
+                    copies={str(k): v for k, v in copies.items()})   # 键用文字：和从 JSON 读回来的一样
 
-    def save(self):
-        new = dict(library=str(self.c.library), stores=self.now)
+    def save(self, only=None):
+        """only：只量了这一款（释放空间），别款记着的原样留下"""
+        stores = self.now
+        if only:
+            got = read(self.path, {})   # 现读：量的时候总览可能刚写过
+            self.disk = got if isinstance(got, dict) else {}
+            old = self.disk.get("stores") if self.disk.get("library") == str(self.c.library) else None
+            stores = {**{k: v for k, v in (old if isinstance(old, dict) else {}).items() if k != only}, **self.now}
+        new = dict(library=str(self.c.library), stores=stores)
         if new != self.disk:
             atomic(self.path, new)
 
