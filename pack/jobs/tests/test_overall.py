@@ -86,7 +86,7 @@ class Replay(unittest.TestCase):
         self.assertEqual(o.feed("stage", 0.1, None, "running", 1, 2), 0.0)
         self.assertEqual(o.feed("progress", 1.0, None, "running", 1, 2, 2, 7), round((0 + 2 / 7) / 2, 4))
         self.assertEqual(o.feed("progress", 2.0, None, "running", 1, 2, 1, 1, sub=True), round((0 + 2 / 7) / 2, 4), "子计数报满不把本步算完")
-        self.assertEqual(o.feed("progress", 3.0, None, "running", 1, 2, 3214, 8191, sub=True), round((0 + 2 / 7) / 2, 4))
+        self.assertEqual(o.feed("progress", 3.0, None, "running", 1, 2, 3214, 8191, sub=True), round((0 + (2 + 3214 / 8191) / 7) / 2, 4))
         self.assertEqual(o.feed("progress", 4.0, None, "running", 1, 2, 3, 7), round((0 + 3 / 7) / 2, 4))
         self.assertEqual(o.feed("stage", 5.0, None, "running", 2, 2), 0.5)
 

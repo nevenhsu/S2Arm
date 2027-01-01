@@ -3025,5 +3025,21 @@
   "update.menu.reason.shader": "Shader update",
   "update.menu.reason.program": "Program update",
   "update.menu.reason.both": "Program and shader update",
-  "update.menu.playingBlocked": "Mac update in progress, playable once finished"
+  "update.menu.playingBlocked": "Mac update in progress, playable once finished",
+  "s2arm.export.stepRemaining": "This step left",
+  "task.section.paused": "Paused",
+  "task.pause": "Pause",
+  "task.resume": "Resume",
+  "task.paused": "Paused",
+  "task.keepPaused": "Keep",
+  "task.paused.status": "Status",
+  "task.paused.resumable": "Resumable",
+  "task.paused.note": "Progress and cache are kept, even after restarting S2Arm",
+  "task.paused.at": "Paused at: {0}",
+  "task.paused.cancelTitle": "The current version still works",
+  "task.paused.cancelNote": "Compiled cache is kept so you can start again anytime",
+  "task.remove": "Clear",
+  "task.remove.title": "Clear task",
+  "task.remove.historyTitle": "Remove this entry from the task list",
+  "task.remove.historyNote": "Installed or exported game files are not affected"
 }

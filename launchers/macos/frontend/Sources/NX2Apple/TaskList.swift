@@ -87,23 +87,104 @@ struct QueuedPhone: Identifiable {
     let run: () -> Void
 }
 
+/// 持久化保存的已結束任務紀錄（完成 / 失敗 / 已取消，每類各自保留最近 50 筆）
+struct SavedHistoryTask: Codable, Equatable, Identifiable {
+    let id: String
+    let kindRaw: String
+    let gameID: String?
+    let name: String
+    let deviceID: String?
+    let deviceName: String?
+    let deviceKind: String?
+    let stateRaw: String   // completed / failed / cancelled
+    let note: String
+    let exportPlatforms: [String]
+    let rebuild: Bool
+    let ended: Date
+    let failureMessage: String
+
+    var kind: JobSession.Kind { JobSession.Kind(rawValue: kindRaw) ?? .updateGame }
+    var device: TaskDevice? {
+        guard let deviceID, !deviceID.isEmpty else { return nil }
+        return TaskDevice(id: deviceID, name: deviceName ?? "", kind: deviceKind ?? "")
+    }
+    var platforms: [ExportPlatform] { exportPlatforms.compactMap(ExportPlatform.init(rawValue:)) }
+    var state: LauncherTask.State {
+        switch stateRaw {
+        case "completed": return .completed
+        case "failed": return .failed
+        default: return .cancelled
+        }
+    }
+    func toTask() -> LauncherTask {
+        var session: JobSession? = nil
+        if state == .failed, !failureMessage.isEmpty {
+            var s = JobSession(kind: kind, gameID: gameID, name: name)
+            s.phase = .finished(.failed)
+            s.message = failureMessage
+            s.ended = ended
+            s.device = device
+            session = s
+        }
+        return LauncherTask(
+            id: id, kind: kind, gameID: gameID, name: name, device: device,
+            state: state, place: .history, session: session, note: note,
+            platforms: platforms, rebuild: rebuild, ended: ended
+        )
+    }
+}
+
+/// 持久化保存的任務快照（手動暫停或 S2Arm 關閉時保留，重開後可接續或取消）
+struct SavedTask: Codable, Equatable, Identifiable {
+    let id: String
+    let kindRaw: String
+    let gameID: String?
+    let name: String
+    let platform: String?
+    let exportPlatforms: [String]
+    let rebuild: Bool
+    let deviceID: String?
+    let deviceName: String?
+    let deviceKind: String?
+    var fraction: Double?
+    var elapsed: TimeInterval
+    var stage: String
+    let addedAt: Date
+    var pausedAt: Date
+
+    var kind: JobSession.Kind { JobSession.Kind(rawValue: kindRaw) ?? .updateGame }
+    var device: TaskDevice? {
+        guard let deviceID, !deviceID.isEmpty else { return nil }
+        return TaskDevice(id: deviceID, name: deviceName ?? "", kind: deviceKind ?? "")
+    }
+    var platforms: [ExportPlatform] { exportPlatforms.compactMap(ExportPlatform.init(rawValue:)) }
+}
+
 struct LauncherTask: Identifiable, Equatable {
     enum State: Equatable {
-        case running, stopping, waiting(JobWait), queued, completed, failed, cancelled
+        case running, stopping, waiting(JobWait), paused, queued, completed, failed, cancelled
         /// 还没结束
         var live: Bool { ![.completed, .failed, .cancelled].contains(self) }
         /// 停着等人解锁或接回设备
         var waits: Bool { if case .waiting = self { return true }; return false }
-        /// 进行中、排队中、已结束
-        var rank: Int { self == .queued ? 1 : live ? 0 : 2 }
+        /// 进行中、已暂停、排队中、已结束
+        var rank: Int {
+            switch self {
+            case .running, .stopping, .waiting: return 0
+            case .paused: return 1
+            case .queued: return 2
+            case .completed, .failed, .cancelled: return 3
+            }
+        }
     }
-    /// 真的在走：排队、等人解锁或接线都不算
+    /// 真的在走：排队、已暂停、等人解锁或接线都不算
     var moving: Bool { state == .running || state == .stopping }
     enum Page: String { case pack, device }
     /// 清单上的分区，由上到下
-    enum Section: String, CaseIterable { case running, queued, failed, done, cancelled }
+    enum Section: String, CaseIterable { case running, paused, queued, failed, done, cancelled }
     var section: Section {
         switch state {
+        case .paused: return .paused
         case .queued: return .queued
         case .completed: return .done
         case .failed: return .failed
@@ -111,16 +192,16 @@ struct LauncherTask: Identifiable, Equatable {
         case .running, .stopping, .waiting: return .running
         }
     }
-    /// 分区排好的样子：区内新的在上，同一刻加进来的照原来的先后
+    /// 分区排好的样子：预设按时间 ASC（由早到晚），同一刻加进来的照原来的先后
     static func sections(_ tasks: [LauncherTask]) -> [(section: Section, tasks: [LauncherTask])] {
         Section.allCases.compactMap { section in
             let mine = tasks.enumerated().filter { $0.element.section == section }
-                .sorted { ($0.element.time, $1.offset) > ($1.element.time, $0.offset) }.map(\.element)
+                .sorted { ($0.element.time, $0.offset) < ($1.element.time, $1.offset) }.map(\.element)
             return mine.isEmpty ? nil : (section, mine)
         }
     }
-    /// 在哪里：停、取消时找它
-    enum Place: Equatable { case slot(S2ArmLauncherModel.Slot), export, batch, phone(UUID), afterPack, tv, flow, delete, update(String, String), history }
+    /// 在哪里：暂停、继续、取消时找它
+    enum Place: Equatable { case slot(S2ArmLauncherModel.Slot), export, batch, phone(UUID), afterPack, tv, flow, delete, update(String, String), paused(String), history }
 
     var id: String
     let kind: JobSession.Kind
@@ -131,6 +212,8 @@ struct LauncherTask: Identifiable, Equatable {
     let place: Place
     var session: JobSession?
     var push: PushItem?
+    /// 已暂停任务的持久化快照
+    var paused: SavedTask?
     /// 排着的在等什么、取消是因为什么：界面文案的键
     var note = ""
     /// 出包：要出的平台（还没开始的也列得出来）
@@ -143,24 +226,26 @@ struct LauncherTask: Identifiable, Equatable {
     var ended = Date.distantPast
     /// 排着的：什么时候加进来的
     var added = Date.distantPast
-    /// 清单上写的时间：排着的是加入，在做的是开始，结束的是结束
-    var time: Date { state == .queued ? added : state.live ? session?.started ?? added : ended }
+    /// 清单上写的时间：排着的是加入，暂停的是加入时刻，在做的是开始，结束的是结束
+    var time: Date { state == .queued || state == .paused ? added : state.live ? session?.started ?? added : ended }
 
     var page: Page { device == nil ? .pack : .device }
-    /// 按下去真的停得下来，还是还没开始、只是不做了；正在装进手机的那一步两样都不行
-    enum Action { case stop, cancel, none }
+    /// 所有进行中任务皆可暂停；暂停中可继续或取消；排队中可取消；正在装进手机或删除中不可中断
+    enum Action { case pause, resume, cancel, none }
     var action: Action {
         switch state {
         case .queued: return .cancel
+        case .paused: return .resume
         case .stopping, .completed, .failed, .cancelled: return .none
         case .running, .waiting:
-            guard let session, kind != .delete else { return .none }   // 删除：已经从清单拿掉，停下来也回不去
+            guard let session, kind != .delete else { return .none }
             if session.installing { return .none }
-            return device == nil || session.wrote ? .stop : .cancel
+            return .pause
         }
     }
     /// 这一款的进度；还算不出为 nil
     var fraction: Double? {
+        if let paused { return paused.fraction }
         if let items { return state.live ? Double(items.done) / Double(max(1, items.count)) : nil }
         guard let session else { return nil }
         if let push { return push.state == .running ? session.progress.unit == "B" ? session.progress.fraction : nil : nil }
@@ -310,15 +395,32 @@ extension S2ArmLauncherModel {
         return tasks.map { t in var t = t; if t.state == .queued { t.added = taskQueuedAt[t.id] ?? now }; return t }
     }
 
-    /// 全部任务：进行中、排队中、已结束；已结束的新的在上
+    /// 全部任务：进行中、已暂停、排队中、已结束
     var tasks: [LauncherTask] {
         var running = runningTasks
-        let live = Set(running.filter(\.state.live).map(\.id)), queued = queuedTasks.filter { !live.contains($0.id) }
-        let waiting = Set(queued.map(\.id))
-        running.removeAll { !$0.state.live && waiting.contains($0.id) }   // 这一单里没传成、又重新排上的：只留排着的那一条
+        let live = Set(running.filter(\.state.live).map(\.id))
+        let paused = pausedTasks.filter { !live.contains($0.id) }.map { s in
+            LauncherTask(
+                id: s.id,
+                kind: s.kind,
+                gameID: s.gameID,
+                name: s.name,
+                device: s.device,
+                state: .paused,
+                place: .paused(s.id),
+                paused: s,
+                platforms: s.platforms,
+                rebuild: s.rebuild,
+                added: s.addedAt
+            )
+        }
+        let pausedIDs = Set(paused.map(\.id))
+        let queued = queuedTasks.filter { !live.contains($0.id) && !pausedIDs.contains($0.id) }
+        let waiting = Set(queued.map(\.id)).union(pausedIDs)
+        running.removeAll { !$0.state.live && waiting.contains($0.id) }
         let shown = waiting.union(running.map(\.id))
-        let pushed = running.filter { $0.state == .queued || !$0.state.live }   // 更新所选里还没轮到的、已经推完的
-        return stampQueued(running.filter { $0.state.rank == 0 } + (pushed + queued).filter { $0.state == .queued }
+        let pushed = running.filter { $0.state == .queued || !$0.state.live }
+        return stampQueued(running.filter { $0.state.rank == 0 } + paused + (pushed + queued).filter { $0.state == .queued }
             + (pushed.filter { $0.state != .queued } + taskHistory.reversed().filter { !shown.contains($0.id) }))
     }
     var liveTaskCount: Int { tasks.filter(\.state.live).count }
@@ -332,6 +434,8 @@ extension S2ArmLauncherModel {
             var copy = r; copy.id = idOverride; return copy
         }
         for row in fresh { settle(row.id); taskHistory.append(row) }
+        trimTaskHistory()
+        savePersistedHistory()
         if fresh.contains(where: { $0.state == .failed }), !tasksOpen { taskAlert = true }
         if !taskHistory.contains(where: { $0.state == .failed }) { taskAlert = false }
         if !fresh.isEmpty, fresh.allSatisfy({ $0.state == .completed }), liveTaskCount == 0 {
@@ -349,6 +453,8 @@ extension S2ArmLauncherModel {
         var row = LauncherTask(id: task.id, kind: task.kind, gameID: task.gameID, name: task.name, device: task.device, state: .cancelled, place: .history, session: nil, note: note, platforms: task.platforms, rebuild: task.rebuild)
         row.ended = Date()
         taskHistory.append(row)
+        trimTaskHistory()
+        savePersistedHistory()
     }
     private func settle(_ id: String) {
         guard let i = taskHistory.firstIndex(where: { $0.id == id }) else { return }
@@ -405,10 +511,12 @@ extension S2ArmLauncherModel {
     func clearTask(_ id: String) {
         if taskSelection == id { taskSelection = taskAfter(id) }
         taskHistory.removeAll { $0.id == id }
+        savePersistedHistory()
     }
     func clearFinishedTasks() {
         taskHistory = []
         if !tasks.contains(where: { $0.id == taskSelection }) { taskSelection = tasks.first?.id }
+        savePersistedHistory()
     }
 
     /// 确认过了：停下，或不做了。确认期间它自己做完的什么也不做
@@ -452,9 +560,243 @@ extension S2ArmLauncherModel {
             if task.state == .queued {
                 cancelQueuedPlatformUpdate(gameID: gid, platform: platform)
                 recordCancelled(task)
+                savePersistedTasks()
             } else {
                 stopPlatformUpdate(gameID: gid, platform: platform)
             }
+        case .paused(let pid):
+            pausedTasks.removeAll { $0.id == pid }
+            if taskSelection == id { taskSelection = taskAfter(id) }
+            savePersistedTasks()
+            pumpQueue()
+        }
+    }
+
+    /// 清除任務（已暫停 / 排隊 / 失敗 / 取消 / 完成）：從清單移除，不留殘影
+    func removeTask(_ id: String) {
+        guard let task = tasks.first(where: { $0.id == id }) else { return }
+        switch task.place {
+        case .history:
+            clearTask(id)
+        case .paused(let pid):
+            if taskSelection == id { taskSelection = taskAfter(id) }
+            pausedTasks.removeAll { $0.id == pid }
+            savePersistedTasks()
+            pumpQueue()
+        case .export:
+            if taskSelection == id { taskSelection = taskAfter(id) }
+            if let gid = task.gameID { cancelQueuedExport(gid); dropFollowing(gid) }
+            savePersistedTasks()
+        case .batch:
+            if taskSelection == id { taskSelection = taskAfter(id) }
+            if let gid = task.gameID { dropFollowing(gid); dropBatchGame(gid) }
+            savePersistedTasks()
+        case .tv:
+            if taskSelection == id { taskSelection = taskAfter(id) }
+            tvAfterPack.removeAll { $0.id == task.gameID && $0.device.id == task.device?.id }
+            savePersistedTasks()
+        case .phone(let queued):
+            if taskSelection == id { taskSelection = taskAfter(id) }
+            if let i = phoneQueue.firstIndex(where: { $0.id == queued }) {
+                if phoneQueue[i].pushes.count > 1, let gid = task.gameID { phoneQueue[i].pushes.removeAll { $0.id == gid } }
+                else { phoneQueue.remove(at: i).dropped() }
+            }
+            savePersistedTasks()
+        case .afterPack:
+            if taskSelection == id { taskSelection = taskAfter(id) }
+            if let gid = task.gameID { dropAfterPack(gid, device: task.device?.id) }
+            savePersistedTasks()
+        case .flow:
+            if taskSelection == id { taskSelection = taskAfter(id) }
+            if let gid = task.gameID, let i = exportFlows[gid]?.rows.firstIndex(where: { $0.device == task.device?.id }) { exportFlows[gid]?.rows[i].state = .cancelled }
+            savePersistedTasks()
+        case .delete:
+            if taskSelection == id { taskSelection = taskAfter(id) }
+            if let gid = task.gameID { cancelQueuedDelete(gid) }
+            savePersistedTasks()
+        case .update(let gid, let platform):
+            if task.state == .queued {
+                if taskSelection == id { taskSelection = taskAfter(id) }
+                cancelQueuedPlatformUpdate(gameID: gid, platform: platform)
+                savePersistedTasks()
+            } else {
+                stopPlatformUpdate(gameID: gid, platform: platform)
+            }
+        case .slot:
+            endTask(id)
+        }
+    }
+
+    // ---- 任務持久化 / 暫停 / 繼續 ----
+
+    private static let persistedTasksKey = "S2APersistedTasksV1"
+    private static let persistedHistoryKey = "S2APersistedTaskHistoryV1"
+    private static let maxHistoryPerState = 50
+
+    /// 已結束紀錄按類型（完成 / 失敗 / 已取消）各自保留最近 50 筆
+    private func trimTaskHistory() {
+        var counts: [String: Int] = [:]
+        var kept: [LauncherTask] = []
+        for t in taskHistory.reversed() {
+            let key: String
+            switch t.state {
+            case .completed: key = "completed"
+            case .failed: key = "failed"
+            default: key = "cancelled"
+            }
+            let c = counts[key, default: 0]
+            if c < Self.maxHistoryPerState {
+                counts[key] = c + 1
+                kept.append(t)
+            }
+        }
+        taskHistory = kept.reversed()
+    }
+
+    func savePersistedHistory() {
+        trimTaskHistory()
+        if taskHistory.isEmpty {
+            updateDefaults.removeObject(forKey: Self.persistedHistoryKey)
+            return
+        }
+        let rows: [SavedHistoryTask] = taskHistory.map { t in
+            let stateRaw: String
+            switch t.state {
+            case .completed: stateRaw = "completed"
+            case .failed: stateRaw = "failed"
+            default: stateRaw = "cancelled"
+            }
+            return SavedHistoryTask(
+                id: t.id, kindRaw: t.kind.rawValue, gameID: t.gameID, name: t.name,
+                deviceID: t.device?.id, deviceName: t.device?.name, deviceKind: t.device?.kind,
+                stateRaw: stateRaw, note: t.note, exportPlatforms: t.platforms.map(\.rawValue),
+                rebuild: t.rebuild, ended: t.ended, failureMessage: t.session?.message ?? ""
+            )
+        }
+        if let data = try? JSONEncoder().encode(rows) {
+            updateDefaults.set(data, forKey: Self.persistedHistoryKey)
+        }
+    }
+
+    /// 將目前執行中、已暫停、排隊中的任務快照寫入偏好設定（重開 S2Arm 後自動恢復至已暫停分區）
+    func savePersistedTasks() {
+        var items: [SavedTask] = pausedTasks
+        var seen = Set(items.map(\.id))
+        let now = Date()
+        for t in runningTasks where t.state.live && t.kind != .delete {
+            guard seen.insert(t.id).inserted else { continue }
+            items.append(snapshot(t, now: now))
+        }
+        for t in queuedTasks where t.kind != .delete {
+            guard seen.insert(t.id).inserted else { continue }
+            items.append(snapshot(t, now: now))
+        }
+        if items.isEmpty {
+            updateDefaults.removeObject(forKey: Self.persistedTasksKey)
+        } else if let data = try? JSONEncoder().encode(items) {
+            updateDefaults.set(data, forKey: Self.persistedTasksKey)
+        }
+    }
+
+    func loadPersistedTasks() {
+        if let data = updateDefaults.data(forKey: Self.persistedTasksKey),
+           let saved = try? JSONDecoder().decode([SavedTask].self, from: data) {
+            pausedTasks = saved
+        }
+        if let data = updateDefaults.data(forKey: Self.persistedHistoryKey),
+           let saved = try? JSONDecoder().decode([SavedHistoryTask].self, from: data) {
+            taskHistory = saved.map { $0.toTask() }
+            trimTaskHistory()
+        }
+    }
+
+    private func snapshot(_ t: LauncherTask, now: Date) -> SavedTask {
+        let platform: String? = t.kind == .updateGame
+            ? (t.id.hasSuffix("|mac") ? "mac" : t.id.hasSuffix("|ios") ? "ios" : nil)
+            : nil
+        let elapsed = t.session.map { max(0, now.timeIntervalSince($0.started)) } ?? (t.paused?.elapsed ?? 0)
+        var stageText = t.session?.stage ?? t.paused?.stage ?? ""
+        if let p = t.session?.progress, !p.countText.isEmpty {
+            let suffix = p.countText + (p.unit == "MB" ? " MB" : "")
+            stageText = stageText.isEmpty ? suffix : "\(stageText) · \(suffix)"
+        }
+        return SavedTask(
+            id: t.id,
+            kindRaw: t.kind.rawValue,
+            gameID: t.gameID,
+            name: t.name,
+            platform: platform,
+            exportPlatforms: t.platforms.map(\.rawValue),
+            rebuild: t.rebuild,
+            deviceID: t.device?.id,
+            deviceName: t.device?.name,
+            deviceKind: t.device?.kind,
+            fraction: t.fraction,
+            elapsed: elapsed,
+            stage: stageText,
+            addedAt: t.time == .distantPast ? now : t.time,
+            pausedAt: now
+        )
+    }
+
+    /// 暫停進行中的任務：保留快照到 pausedTasks 並中斷底層作業（不記為取消，不丟失快取）
+    func pauseTask(_ id: String) {
+        guard let task = tasks.first(where: { $0.id == id }), task.action == .pause else { return }
+        let snap = snapshot(task, now: Date())
+        pausedTasks.removeAll { $0.id == snap.id }
+        pausedTasks.append(snap)
+        pausingTaskIDs.insert(snap.id)
+        savePersistedTasks()
+        switch task.place {
+        case .slot(.main):
+            if batchRunning, task.kind == .export { batchDrop = task.gameID }
+            stop()
+        case .slot(.phone):
+            stopPhone()
+        case .slot(.side(let side)):
+            stopSide(side)
+        case .update(let gid, let platform):
+            stopPlatformUpdate(gameID: gid, platform: platform)
+        default:
+            pausingTaskIDs.remove(snap.id)
+        }
+    }
+
+    /// 繼續已暫停的任務：移出 pausedTasks 並依任務種類重新啟動（沿用已編好的磁碟快取）
+    func resumePausedTask(_ id: String) {
+        guard let idx = pausedTasks.firstIndex(where: { $0.id == id }) else { return }
+        let saved = pausedTasks.remove(at: idx)
+        savePersistedTasks()
+        let game = games.first { $0.id.uppercased() == saved.gameID?.uppercased() }
+        switch saved.kind {
+        case .updateGame:
+            guard let game else { return }
+            if let platform = saved.platform {
+                updateGame(game, platform: platform)
+            } else {
+                updateAllPlatforms(game)
+            }
+        case .export:
+            guard let game else { return }
+            let plats = saved.platforms.isEmpty ? [ExportPlatform.mac] : saved.platforms
+            export(game, platforms: plats)
+        case .install:
+            guard let game else { return }
+            install(game, device: saved.deviceID)
+        case .pushSelected:
+            if let gid = saved.gameID { updateSelected(ids: [gid], device: saved.deviceID) }
+        case .installUpdate:
+            if lastUpdateArgs != nil { retryPhoneUpdate() }
+        case .installRestore:
+            restorePhone(device: saved.deviceID)
+        case .installRemove:
+            if let game { removeFromPhone(game, device: saved.deviceID) }
+        case .installTV:
+            if let game { runAppleTV(game, install: true, export: false, folder: nil, device: saved.deviceID) }
+        case .clearCache:
+            if let game { clearCache(game) }
+        default:
+            break
         }
     }
 

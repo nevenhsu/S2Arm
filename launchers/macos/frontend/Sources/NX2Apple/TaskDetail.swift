@@ -60,6 +60,8 @@ struct TaskDetail: View {
         switch task.state {
         case .running, .stopping, .waiting:
             TimelineView(.periodic(from: .now, by: 1)) { working(at: $0.date) }
+        case .paused:
+            pausedDetail
         case .queued:
             Text(text.status(task)).font(LauncherTheme.TypeStyle.title)
             if task.note == "task.batch.paused" { batchPaused }
@@ -77,6 +79,37 @@ struct TaskDetail: View {
             Text(title).font(LauncherTheme.TypeStyle.title).launcherWrap()
         }
         .accessibilityElement(children: .combine).accessibilityIdentifier("tasks.result")
+    }
+
+    // ---- 已暫停（可接續） ----
+
+    @ViewBuilder private var pausedDetail: some View {
+        let f = task.fraction
+        let saved = task.paused
+        VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
+            Text(f.map { loc.t("task.paused") + " · \(Int($0 * 100))%" } ?? loc.t("task.paused"))
+                .font(LauncherTheme.TypeStyle.title)
+                .foregroundStyle(LauncherPalette.warning)
+                .monospacedDigit()
+            if let f { LauncherProgressBar(value: f, moving: false) }
+            HStack(alignment: .top, spacing: LauncherTheme.Space.wide) {
+                if let elapsed = saved?.elapsed, elapsed > 0 {
+                    TaskFigure(loc.t("s2arm.export.elapsed"), TaskFigure.exact(elapsed, loc))
+                }
+                TaskFigure(loc.t("task.paused.status"), loc.t("task.paused.resumable"))
+            }
+            Text(loc.t("task.paused.note"))
+                .font(LauncherTheme.TypeStyle.detailStrong)
+                .foregroundStyle(LauncherTheme.Colors.text)
+                .launcherWrap()
+            if let stage = saved?.stage, !stage.isEmpty {
+                Text(loc.t("task.paused.at").replacingOccurrences(of: "{0}", with: JobRunningView.short(loc.backend(stage))))
+                    .font(LauncherTheme.TypeStyle.detail)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
     }
 
     // ---- 进行中 ----
@@ -100,18 +133,26 @@ struct TaskDetail: View {
                         TaskFigure(loc.t("task.wait.left"), TaskFigure.exact(max(0, w.until.timeIntervalSince(now)), loc))
                     } else if task.push == nil {
                         let est = s.progress.estimate(at: now)
-                        let elapsed = max(0, now.timeIntervalSince(s.started))
-                        let linear: Double? = fraction.flatMap { f in
-                            (f >= 0.02 && f < 1 && elapsed >= 5) ? elapsed * (1 - f) / f : nil
+                        let stepLeft = s.progress.stepLeft(at: now) ?? est.stepRemainingByRate
+                        if let stepLeft, stepLeft > 0, stepLeft < 86_400 {
+                            TaskFigure(loc.t("s2arm.export.stepRemaining"), TaskFigure.about(stepLeft, loc))
                         }
-                        if let left = est.remaining ?? est.stepRemainingByRate ?? s.progress.stepLeft(at: now) ?? linear {
-                            TaskFigure(loc.t("s2arm.export.remaining"), TaskFigure.about(left, loc))
+                        if let overallLeft = est.remaining, overallLeft > 0,
+                           stepLeft == nil || abs(overallLeft - (stepLeft ?? 0)) >= 30 {
+                            TaskFigure(loc.t("s2arm.export.remaining"), TaskFigure.about(overallLeft, loc))
                         }
                     }
                 }
             }
             if let run = s?.export { VStack(alignment: .leading, spacing: LauncherTheme.Space.small) { ForEach(run.platforms, id: \.self) { platform($0, run) } } }
-            if let s, s.export == nil || task.device != nil, let stage = s.stages.last { Text(JobRunningView.short(loc.backend(stage))).font(LauncherTheme.TypeStyle.detailStrong).lineLimit(1).launcherProcessing(task.moving) }
+            if let s, s.export == nil || task.device != nil {
+                let stageText = (s.stages.last ?? (s.stage.isEmpty ? nil : s.stage)).map { JobRunningView.short(loc.backend($0)) }
+                let countText = s.progress.countText.isEmpty ? nil : s.progress.countText + (s.progress.unit == "MB" ? " MB" : "")
+                let line = [stageText, countText].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                if !line.isEmpty {
+                    Text(line).font(LauncherTheme.TypeStyle.detailStrong).monospacedDigit().lineLimit(1).launcherProcessing(task.moving)
+                }
+            }
             // 上次前进 N 秒前（#1770 / 8ac5f62d56）：计数停着、这个数一直涨 = 真卡住；隔几秒就归零 = 后台在走
             if let s, task.state == .running, let since = s.progress.sinceAdvance(at: now) {
                 TaskFigure.inline(x("step.advanced"), TaskFigure.exact(max(1, since), loc))

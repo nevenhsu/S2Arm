@@ -27,6 +27,9 @@ struct JobProgress: Equatable {
     private(set) var rate: Double?
     /// 本计数器第一次读数：作业时钟与已完成量（速率的起点）。
     private var origin: (t: Double, done: Double)?
+    /// 本计数器最近 60 秒的滑动窗口样本：避免前段命中缓存的极快速度拉偏后段实际编译的剩余时间
+    private struct Sample: Equatable { let t: Double, done: Double }
+    private var recentSamples: [Sample] = []
     /// 上次前进时刻（作业事件 advancedAt，pack/jobs/core.py emit：换了一步或计数变了才更新，心跳不算）。给「上次前进 N 秒前」：
     ///   玩家据此分得清「后台还在走、只是慢」和「卡住了」（#1770 / #1773）
     private(set) var advancedAt: Date?
@@ -41,6 +44,8 @@ struct JobProgress: Equatable {
 
     /// 速率至少要量这么久（作业时钟秒）才报剩余时间：头一两次读数的速度不稳。
     static let minimumSpan = 2.0
+    /// 滑动窗口长度（秒）：兼顾响应速度变化与平滑度
+    static let windowSpan = 60.0
 
     mutating func ingest(_ e: EngineEvent, now: Date = Date()) {
         track.ingest(e, now: now.timeIntervalSince1970)
@@ -50,7 +55,7 @@ struct JobProgress: Equatable {
         let newIndex = number("stageIndex").map { Int($0) }
         if e.ev == "stage" || name != stage || (newIndex != nil && newIndex != index) {
             stage = name; stageStarted = now
-            done = nil; total = nil; unit = ""; origin = nil; eta = nil; etaAt = nil; rate = nil; keychainPrompt = false
+            done = nil; total = nil; unit = ""; origin = nil; recentSamples = []; eta = nil; etaAt = nil; rate = nil; keychainPrompt = false
         }
         if let newIndex { index = newIndex }
         if let a = number("advancedAt") { advancedAt = Date(timeIntervalSince1970: a) }
@@ -58,13 +63,33 @@ struct JobProgress: Equatable {
         if let c = number("stageCount") { count = Int(c) }
         if let o = number("overall") { overall = max(overall ?? 0, min(1, o)) }
         guard let d = number("done"), let t = number("total"), t > 0 else { return }
-        // 换了一个计数器（总量变了 / 从头数起）：速率从这一次读数重算
-        if t != total || d < (done ?? 0) || origin == nil { origin = (e.t, d); eta = nil; etaAt = nil; rate = nil }
-        done = min(d, t); total = t; unit = e.fields["unit"] as? String ?? ""
-        if let origin, e.t - origin.t >= Self.minimumSpan, d > origin.done {
-            let speed = (d - origin.done) / (e.t - origin.t)
-            rate = speed
-            eta = max(0, t - d) / speed; etaAt = now
+        let clockT = e.t > 0 ? e.t : now.timeIntervalSince1970
+        let newUnit = e.fields["unit"] as? String ?? ""
+        // 换了一个计数器（总量 / 单位变了或从头数起）：速率与窗口从这一次读数重算
+        if t != total || newUnit != unit || d < (done ?? 0) || origin == nil {
+            origin = (clockT, d); recentSamples = [Sample(t: clockT, done: d)]
+            eta = nil; etaAt = nil; rate = nil
+        } else if recentSamples.last.map({ clockT - $0.t >= 0.5 || d > $0.done }) ?? true {
+            recentSamples.append(Sample(t: clockT, done: d))
+            let cutoff = clockT - Self.windowSpan
+            while recentSamples.count > 2, recentSamples[1].t < cutoff {
+                recentSamples.removeFirst()
+            }
+        }
+        done = min(d, t); total = t; unit = newUnit
+        if let origin, clockT - origin.t >= Self.minimumSpan, d > origin.done {
+            let cumSpeed = (d - origin.done) / (clockT - origin.t)
+            let speed: Double
+            if let first = recentSamples.first, clockT - first.t >= 6.0, d > first.done {
+                let winSpeed = (d - first.done) / (clockT - first.t)
+                speed = winSpeed * 0.7 + cumSpeed * 0.3
+            } else {
+                speed = cumSpeed
+            }
+            if speed > 0 {
+                rate = speed
+                eta = max(0, t - d) / speed; etaAt = now
+            }
         }
     }
 

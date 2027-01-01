@@ -3025,5 +3025,21 @@
   "update.menu.reason.shader": "Actualización de shaders",
   "update.menu.reason.program": "Actualización de programa",
   "update.menu.reason.both": "Programa y shaders",
-  "update.menu.playingBlocked": "Actualización de Mac en curso, jugable al terminar"
+  "update.menu.playingBlocked": "Actualización de Mac en curso, jugable al terminar",
+  "s2arm.export.stepRemaining": "Restante del paso",
+  "task.section.paused": "En pausa",
+  "task.pause": "Pausar",
+  "task.resume": "Reanudar",
+  "task.paused": "En pausa",
+  "task.keepPaused": "Mantener",
+  "task.paused.status": "Estado",
+  "task.paused.resumable": "Reanudable",
+  "task.paused.note": "El progreso y la caché se conservan, incluso al reiniciar S2Arm",
+  "task.paused.at": "Detenido en: {0}",
+  "task.paused.cancelTitle": "La versión actual sigue funcionando",
+  "task.paused.cancelNote": "La caché compilada se conserva para empezar de nuevo cuando quieras",
+  "task.remove": "Borrar",
+  "task.remove.title": "Borrar tarea",
+  "task.remove.historyTitle": "Quitar esta entrada de la lista de tareas",
+  "task.remove.historyNote": "Los archivos de juego instalados o exportados no se verán afectados"
 }
