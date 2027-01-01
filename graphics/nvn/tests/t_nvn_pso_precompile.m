@@ -5,6 +5,10 @@
 //   ③ 随包种子多一行再预先编译：只编记着的那一种深度模式——4 行、真现编 1
 //   ④ 一开始就收到停：回 2，phase paused，进度不倒退（同一份清单上次 4 / 4 → 仍是 4）
 //   ④b 停下时记着编到第几条、清单没变：从那条接着编，前面的不再碰（归档清空后仍只编剩下的 1 条）
+//   ⑥ 整张编完之后开一局（pc_ready）：清单一行都不跑；游戏登记到这支着色器才取它的行，全从归档取
+//   ⑦ 编完之后本机清单又录了新的一行：开局只编这一行，记下清单的新大小
+//   ⑧ 没有 fn 的旧记录（归档里没存特化函数）：不算编完，这一局照旧跑整张，跑完补上 fn
+//   ⑨ 特化函数、从源码现编的库：第一个进程编、存，第二个进程直接取；库内容换了、键没换：不取旧的
 //   ⑤ 系统 / 清单换了（seed 对不上）：从 0 数
 #include "nvn_mtl_view.h"
 #include <spawn.h>
@@ -35,9 +39,40 @@ static void env_for(NSString *root) {
     setenv("S2A_PROGRESS", [root stringByAppendingPathComponent:@"progress"].fileSystemRepresentation, 1);
     setenv("DM_PSO_PREPARE_MAX_MS", "0", 1); unsetenv("DM_PSO_MANIFEST"); unsetenv("DM_PSO_ARCHIVE"); unsetenv("DM_SAVE");
 }
+// ⑥⑦：回码 1 = 没走 pc_ready；2 = 开局那段多建了；4 = 登记之后没取齐；8 = 有真现编以外的；其余低位见用处
+static int child_ready(int fresh) {
+    mtl_init(); nvn_be_set_depth_zero(1); shmap_load(); int bad = 0;
+    for (int i = 0; i < 3000 && atomic_load(&g_warm_running); i++) usleep(10000);
+    if (!atomic_load(&g_pc_ready) || g_pc_sweep != fresh) bad |= 1;
+    if ((int)g_warm_rps != fresh) bad |= 2;
+    warm_bump_stage([F stringByAppendingString:@"_b"].UTF8String);
+    for (int i = 0; i < 500 && (int)g_warm_rps < 4 + fresh; i++) usleep(10000);
+    if ((int)g_warm_rps != 4 + fresh) bad |= 4;
+    if ((int)atomic_load(&g_par_compiled) != fresh) bad |= 8;
+    atomic_store(&g_cur_frame, 1); usleep(2500000); par_seal_all(0);
+    return bad;
+}
+// ⑨：回码 = 特化函数取到 | 现特化 << 1 | 库取到 << 2 | 库存下 << 3 | 画得出管线 << 4
+static int child_fn(int variant) {
+    mtl_init(); nvn_be_set_depth_zero(1); shmap_load(); pc_tiny();
+    for (int i = 0; i < 3000 && atomic_load(&g_warm_running); i++) usleep(10000);
+    uint64_t h0 = atomic_load(&g_parf_hit), m0 = atomic_load(&g_parf_made), l0 = atomic_load(&g_parl_hit), k0 = atomic_load(&g_parl_made); NSError *e = nil;
+    NSString *src = [NSString stringWithFormat:@"#include <metal_stdlib>\nusing namespace metal;\nconstant float c [[function_constant(0)]];\nkernel void k(device float *o [[buffer(0)]]) { o[0] = c * %d.0f; }\n", variant];
+    par_write_in_place = 1; id<MTLLibrary> l = s2a_src_lib(g_dev, src, dm_msl_opts(), &e); float c = 3;
+    MTLFunctionConstantValues *cv = [MTLFunctionConstantValues new]; [cv setConstantValue:&c type:MTLDataTypeFloat atIndex:0];
+    id<MTLFunction> f = fn_spec_k(l, @"k", cv, @"t|k|3", &e); par_write_in_place = 0;
+    id<MTLComputePipelineState> ps = f ? [g_dev newComputePipelineStateWithFunction:f error:&e] : nil; int drawn = 0;
+    if (ps) { id<MTLBuffer> b = [g_dev newBufferWithLength:16 options:MTLResourceStorageModeShared]; id<MTLCommandBuffer> cb = [[g_dev newCommandQueue] commandBuffer]; id<MTLComputeCommandEncoder> en = [cb computeCommandEncoder];
+        [en setComputePipelineState:ps]; [en setBuffer:b offset:0 atIndex:0]; [en dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; [en endEncoding]; [cb commit]; [cb waitUntilCompleted];
+        drawn = *(float *)b.contents == 3.0f * (float)variant; }
+    par_seal_all(0);
+    return (atomic_load(&g_parf_hit) > h0) | (atomic_load(&g_parf_made) > m0) << 1 | (atomic_load(&g_parl_hit) > l0) << 2 | (atomic_load(&g_parl_made) > k0) << 3 | drawn << 4;
+}
 // 子进程：回码 = 预先编译的回码 × 16 + 真现编条数（≤ 15）
 static int child(NSString *root, const char *how) {
     env_for(root); int rc = 0;
+    if (!strncmp(how, "ready", 5)) return child_ready(atoi(how + 5));
+    if (!strncmp(how, "fn", 2)) return child_fn(atoi(how + 2));
     if (!strcmp(how, "play")) {
         mtl_init(); nvn_be_set_depth_zero(1); shmap_load();
         for (int i = 0; i < 3000 && atomic_load(&g_warm_running); i++) usleep(10000);
@@ -79,6 +114,20 @@ int main(int argc, char **argv) { @autoreleasepool {
     REQUIRE([[NSJSONSerialization dataWithJSONObject:m options:0 error:nil] writeToFile:[root stringByAppendingPathComponent:@"wire/G/precompile.json"] atomically:YES]);
     rc = run(argv[0], root, "compile"); s = state(root);
     VERIFY(rc == 1 && is(s, "done", 4, 4, 1, "zero"), "③ 只编记着的深度模式、只编新的那条：回码 %d（期望 1），%s", rc, s.description.UTF8String);
+    NSString *user = [root stringByAppendingPathComponent:@"wire/G/pso_user.tsv"], *rec = [root stringByAppendingPathComponent:@"wire/G/precompile.json"];
+    rc = run(argv[0], root, "ready0"); s = state(root);
+    VERIFY(rc == 0 && is(s, "done", 4, 4, 1, "zero") && [s[@"fn"] intValue] == 1, "⑥ 编完之后开一局：清单不重跑、登记才取，回码 %d（期望 0），%s", rc, s.description.UTF8String);
+    { pso_skey sk; memset(&sk, 0, sizeof sk); snprintf(sk.vs, sizeof sk.vs, "%s_b", F.UTF8String); sk.k.cfmt[0] = MTLPixelFormatR32Float; char hx[sizeof sk * 2 + 1]; pso_skey_hex(&sk, hx);
+      REQUIRE([[NSString stringWithFormat:@"R\t%s\n", hx] writeToFile:user atomically:YES encoding:NSUTF8StringEncoding error:nil]); }
+    rc = run(argv[0], root, "ready1"); s = state(root); { struct stat st; REQUIRE(!stat(user.fileSystemRepresentation, &st));
+      VERIFY(rc == 0 && is(s, "done", 5, 5, 1, "zero") && [s[@"user"] longLongValue] == st.st_size, "⑦ 新录的一行：开局就编它、别的照旧登记才取，回码 %d（期望 0），%s", rc, s.description.UTF8String); }
+    m = [s mutableCopy]; [m removeObjectForKey:@"fn"]; REQUIRE([[NSJSONSerialization dataWithJSONObject:m options:0 error:nil] writeToFile:rec atomically:YES]);
+    rc = run(argv[0], root, "ready0"); s = state(root);
+    VERIFY((rc & 1) && is(s, "done", 5, 5, 1, "zero") && [s[@"fn"] intValue] == 1, "⑧ 没有 fn 的旧记录：照旧跑整张，跑完补上，回码 %d（最低位期望 1），%s", rc, s.description.UTF8String);
+    rc = run(argv[0], root, "fn2"); VERIFY(rc == (2 | 8 | 16), "⑨ 第一个进程：现特化、现编库都存下，回码 %d（期望 26）", rc);
+    rc = run(argv[0], root, "fn2"); VERIFY(rc == (1 | 4 | 16), "⑨ 第二个进程：都直接取到、算得对，回码 %d（期望 21）", rc);
+    rc = run(argv[0], root, "fn5"); VERIFY(rc == (2 | 8 | 16), "⑨ 库换了、键没换：不取旧的、算得对，回码 %d（期望 26）", rc);
+    REQUIRE([fm removeItemAtPath:user error:nil]); m = [state(root) mutableCopy]; m[@"user"] = @0; m[@"done"] = m[@"total"] = @4; REQUIRE([[NSJSONSerialization dataWithJSONObject:m options:0 error:nil] writeToFile:rec atomically:YES]);
     rc = run(argv[0], root, "stop"); s = state(root);
     VERIFY(rc == 32 && is(s, "paused", 4, 4, 1, "zero"), "④ 收到停：回码 %d（期望 2×16），%s", rc, s.description.UTF8String);
     m = [s mutableCopy]; m[@"next"] = @3; m[@"done"] = @3; NSString *pl = [root stringByAppendingPathComponent:@"wire/G/pipelines"];

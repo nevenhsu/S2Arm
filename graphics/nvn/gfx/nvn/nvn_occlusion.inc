@@ -414,7 +414,16 @@ static void up_flush(void);
 static pthread_t g_sub_thread; static _Atomic int g_sub_thread_set;
 static int on_sub_thread(void) { return atomic_load(&g_sub_thread_set) && pthread_equal(pthread_self(), g_sub_thread); }
 id<MTLLibrary> s2a_src_lib(id<MTLDevice> dev, NSString *src, MTLCompileOptions *o, NSError **e) {   // nvn_helper.h：直连层游戏着色器现编，在提交线程上的记进出图路计数
+#if TARGET_OS_OSX
+    NSString *kept = !dev || dev == g_dev ? par_lib_path(src, o) : nil; id<MTLLibrary> l = par_lib_get(kept);   // 上次编过的直接载入（pso_archive.h）
+    if (l) return l;
+    l = s2a_src_lib_counted(dev ?: g_dev, src, o, e, on_sub_thread(), "游戏着色器（提交线程上）");
+    if (l && kept && par_write_in_place) par_lib_keep(kept, l);   // 预热 / 预先编译的线程：当场写（预先编译编完就退出）
+    else if (l && kept) dispatch_async(s2a_qos_global(S2A_QOS_IO_BG), ^{ @autoreleasepool { par_lib_keep(kept, l); } });
+    return l;
+#else
     return s2a_src_lib_counted(dev ?: g_dev, src, o, e, on_sub_thread(), "游戏着色器（提交线程上）");
+#endif
 }
 static void up_owner_check(const char *where) {
     if (!atomic_load(&g_sub_thread_set) || on_sub_thread()) return;

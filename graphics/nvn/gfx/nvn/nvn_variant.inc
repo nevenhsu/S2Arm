@@ -47,7 +47,7 @@ static id<MTLFunction> pool_mark_off_fn(id<MTLFunction> f) {
     MTLFunctionConstantValues *cv = r->cv ? [r->cv copy] : [MTLFunctionConstantValues new];
     BOOL yes = YES; [cv setConstantValue:&yes type:MTLDataTypeBool atIndex:POOL_MARK_FC];
     NSError *e = nil;
-    id<MTLFunction> g = fn_spec(r->lib, r->name, cv, &e);
+    id<MTLFunction> g = fn_spec_k(r->lib, r->name, cv, r->key ? [r->key stringByAppendingString:@"|pm"] : nil, &e);
     hl_unfair_lock(&g_pm_fn_lock);
     id prev = objc_getAssociatedObject(f, &k_pm_off_fn);
     if (!prev) objc_setAssociatedObject(f, &k_pm_off_fn, g ? (id)g : (id)[NSNull null], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -91,7 +91,8 @@ static id<MTLFunction> fs_pb_fn(NvShader *fs, const pso_key *k, int at, int msof
     if (has_at && msoff) { bool b = true; [cv setConstantValue:&b type:MTLDataTypeBool withName:@"S2A_MSOFF"]; }
     if (need && has_fu) { uint32_t fu = need & 0xff, fsg = need >> 8; [cv setConstantValue:&fu type:MTLDataTypeUInt withName:@"S2A_FU"]; [cv setConstantValue:&fsg type:MTLDataTypeUInt withName:@"S2A_FS"]; }
     if (nd && (mode ? fc_has_index(afc, 104) : fs->nd_fc)) [cv setConstantValue:&nd type:MTLDataTypeUInt atIndex:104];   // S2A_ND（Dsh.cs ND_DECL），按编号设
-    NSError *e = nil; f = fn_spec(lib, name, cv, &e);
+    NSString *ck = [NSString stringWithFormat:@"pb%@|%d%d%d%d", par_hash(&key, sizeof key), fs->native_lb, stav, has_at, has_fu];
+    NSError *e = nil; f = fn_spec_k(lib, name, cv, fn_key(fs->key, name, ck), &e);
     if (!f) { MLOG("【红】 fragment shader %s: specializing programmable blending for targets %#x failed (%s): its pipelines keep Metal's blender", fs->key, pb, e.localizedDescription.UTF8String); fs->pb_bad = 1; }
     NvPbSpec *ne = [NvPbSpec new]; ne->k = key; ne->fn = f; ne->failed = !f;
     hl_unfair_lock(&g_atfn_lock); if (!fs_pb_find(fs, &key)) { if (!fs->pb_specs) fs->pb_specs = [NSMutableArray array]; [fs->pb_specs addObject:ne]; } os_unfair_lock_unlock(&g_atfn_lock);
@@ -231,7 +232,7 @@ static id<MTLFunction> se_spec(NvShader *sh) {
     id<MTLLibrary> lib = sh->se_lib; NSString *nm = sh->se_name; if (!lib || !nm) return nil;
     MTLFunctionConstantValues *cv = [MTLFunctionConstantValues new]; bool on = true; [cv setConstantValue:&on type:MTLDataTypeBool atIndex:SE_FC];
     set_native_lod(sh, cv);
-    NSError *e = nil; id<MTLFunction> f = fn_spec(lib, nm, cv, &e);
+    NSError *e = nil; id<MTLFunction> f = fn_spec_k(lib, nm, cv, fn_key(sh->key, nm, sh->native_lb ? @"se|lb" : @"se"), &e);
     NSUInteger al = fn_arg_len(f, sh);
     if (!f || al != sh->arg_len) { MLOG("【红】 shader %s: specializing main0's sampler emulation (S2A_SE) %s", sh->key, f ? "gave another argument buffer than main0" : e.localizedDescription.UTF8String); return nil; }
     sh->se_fold = se_lib_fold(lib);
@@ -455,7 +456,8 @@ static id<MTLFunction> fs_atms_fn(NvShader *fs, int u, int at, int msoff, int la
     if (need) { uint32_t fu = need & 0xff, fsg = need >> 8; [cv setConstantValue:&fu type:MTLDataTypeUInt withName:@"S2A_FU"]; [cv setConstantValue:&fsg type:MTLDataTypeUInt withName:@"S2A_FS"]; }
     if (nd) [cv setConstantValue:&nd type:MTLDataTypeUInt atIndex:104];   // S2A_ND（Dsh.cs ND_DECL）：没有深度 / 模板附件，不写深度 / 模板（pso_nd_bits）；按编号设
     if (!u) set_native_lod(fs, cv);
-    NSError *e = nil; f = fn_spec(fs->at_lib, u ? fs->at_u : late ? fs->at_late : fs->at_main, cv, &e);
+    NSString *nm = u ? fs->at_u : late ? fs->at_late : fs->at_main;
+    NSError *e = nil; f = fn_spec_k(fs->at_lib, nm, cv, fn_key(fs->key, nm, [NSString stringWithFormat:@"at%@|%d", key, !u && fs->native_lb]), &e);
     if (!f) { MLOG("【红】 fragment shader %s: specializing alpha test %d / multisampling off %d / output types %#x failed: %s", fs->key, at, msoff, need, e.localizedDescription.UTF8String); return nil; }
     hl_unfair_lock(&g_atfn_lock); if (!fs->at_fns) fs->at_fns = [NSMutableDictionary dictionary]; fs->at_fns[key] = f; os_unfair_lock_unlock(&g_atfn_lock);
     return f;

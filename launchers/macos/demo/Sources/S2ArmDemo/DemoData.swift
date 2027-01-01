@@ -757,7 +757,7 @@ extension DemoPaths {
         let folder = precompileFolder(game), seed = folder.appendingPathComponent("list.tsv"), identity = folder.appendingPathComponent("pipelines/identity.json")
         try? FileManager.default.createDirectory(at: identity.deletingLastPathComponent(), withIntermediateDirectories: true)
         for f in [seed, identity] where !FileManager.default.fileExists(atPath: f.path) { try? Data("{}".utf8).write(to: f) }
-        let o: [String: Any] = ["v": 1, "phase": phase, "done": done, "total": DemoRunner.pipelines, "seed": PrecompileRecord.fileID(seed.path), "seedPath": seed.path, "os": PrecompileRecord.system, "pid": Int(getpid())]
+        let o: [String: Any] = ["v": 1, "fn": PrecompileRecord.currentFunctions, "phase": phase, "done": done, "total": DemoRunner.pipelines, "seed": PrecompileRecord.fileID(seed.path), "seedPath": seed.path, "os": PrecompileRecord.system, "pid": Int(getpid())]
         try? JSONSerialization.data(withJSONObject: o).write(to: folder.appendingPathComponent("precompile.json"), options: .atomic)
     }
 }

@@ -1104,6 +1104,14 @@ static id<MTLLibrary> mtk_opt_compile(NSString *cacheKey, NSString *src) {
     }
     return existing == NSNull.null ? nil : existing;
 }
+// 这份源码编好的库在归档目录里（一局开场直接载入）：没有就还得编一次存下来
+static int mtk_opt_kept(NSString *src) {
+#if TARGET_OS_OSX
+    NSString *p = par_lib_path(src, dm_msl_opts()); return p && !access(p.fileSystemRepresentation, R_OK);
+#else
+    return 1;
+#endif
+}
 static NSString *mtk_base_src(NvShader *sh, int st, BOOL cached_only) {
     const char *out = getenv("DM_MSL_FALLBACK");
     if (!sh || !sh->key[0] || !out || !*out) return nil;
@@ -1167,7 +1175,7 @@ static id<MTLRenderPipelineState> mtk_build_with_opt(MTLMeshRenderPipelineDescri
     }
     // 预先编译（g_par_tiny）：归档里已经有这一条就不再做——优化版要先从源码编两份库才能去归档里取，一条几百毫秒到几秒，而这个进程取出来也不用（01-01 M1 Pro：接着编时 400 多条白等约 90 秒）。
     //   只认两份源码都由本机转译的（归档目录按转译链分，源码随链不变）；片元来自游戏包的照旧取一次，包换过库就会重编
-    if (g_par_tiny && msSrc && (fsSrc || !fs) && par_has_key(optKey)) return (id)NSNull.null;
+    if (g_pb_only && g_par_tiny && msSrc && (fsSrc || !fs) && par_has_key(optKey) && mtk_opt_kept(msSrc) && (!fsSrc || mtk_opt_kept(fsSrc))) return (id)NSNull.null;
     id<MTLFunction> origMfn = m.meshFunction, origFfn = m.fragmentFunction;
     if (opt_tag && msSrc) {
         if (dev) (void)mtk_scratch_gpu();

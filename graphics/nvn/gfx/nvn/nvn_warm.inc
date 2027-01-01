@@ -284,6 +284,10 @@ static void skey_canon(pso_skey *sk) {
 //   （云端种子在另一条队列上、本机清单同时在预热路径上），全局在这里重新赋值会被并发释放（12-11 t_nvn_warm_fb ⑫ 4 线程 × 30 轮崩在 objc_release）
 static unsigned long long warm_mark_frames(void) { const char *e = getenv("DM_PSO_MARK_FRAMES"); return e && *e ? strtoull(e, NULL, 10) : 300; }   // 放行只等帧号 ≤ N 的标记；0 = 标记机制关
 static int warm_marks_on(void) { return warm_mark_frames() > 0; }
+#if TARGET_OS_OSX
+static _Atomic int g_pc_ready;   // 整张清单上次就编完了（pc_ready_check）：这一局不再从头跑一遍，见 warm_bump
+static long g_pc_sweep = -1;     // 那样的一局开局要先取好的行数（排在最前面）；-1 = 整张清单
+#endif
 static NSArray<WarmTask *> *warm_parse_marks(NSArray<NSString *> *paths, long *lines, NSSet<NSData *> **marks) {
     NSMutableSet<NSData *> *mk = [NSMutableSet set];
     unsigned long long mark_n = warm_mark_frames();   // 放行只等帧号 ≤ N 的标记（见 warm_front_apply）
@@ -292,6 +296,7 @@ static NSArray<WarmTask *> *warm_parse_marks(NSArray<NSString *> *paths, long *l
     NSMutableArray<WarmTask *> *tasks = [NSMutableArray array];
     NSMutableSet<NSString *> *seen = [NSMutableSet set], *stale = [NSMutableSet set]; long n = 0;
     for (NSString *path in paths) {
+        const int own = [path isEqualToString:pso_user_path() ?: @""];   // 本机清单：这台机器自己录的
         NSString *txt = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
         if (!txt) { MLOG("【红】 cannot read prewarm list: %s", path.UTF8String); continue; }
         { unsigned long nl = 0; for (NSString *l in [txt componentsSeparatedByString:@"\n"]) nl += l.length && ![l hasPrefix:@"#"] && ![l hasPrefix:@"F\t"];
@@ -344,7 +349,7 @@ static NSArray<WarmTask *> *warm_parse_marks(NSArray<NSString *> *paths, long *l
                 t = [WarmTask new]; t->kind = 4; t->vkey = mkey; t->fkey = fkey; t->tkey = tkey; t->pad = (uint32_t)strtoul(c[3].UTF8String, NULL, 16);
                 t->rs = [NSMutableArray arrayWithObject:[NSData dataWithBytes:&sk length:sizeof sk]]; [tasks addObject:t];
             } else continue;
-            n++;
+            t->mine = own && t->kind; n++;
         }
     }
     // 同一对网格 / 片元（同一 pso_skey、同一任务着色器）既有补齐行（pad ≠ 0）又有不补齐行（pad 0）：不补齐那行丢掉。不补齐的那条是被拒过的——网格没写片元读的
@@ -383,7 +388,7 @@ static NSArray<WarmTask *> *warm_parse_marks(NSArray<NSString *> *paths, long *l
             return t->kind == 1 && t->rs.count == 1 && [recent containsObject:t->rs[0]];
         }];
         if (hits.count) {
-            NSArray *earlier = [tasks objectsAtIndexes:hits];
+            NSArray *earlier = [tasks objectsAtIndexes:hits]; for (WarmTask *t in earlier) t->mine = 1;
             [tasks removeObjectsAtIndexes:hits];
             [tasks insertObjects:earlier atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, hits.count)]];
             MLOG("pipeline prewarm: %lu previously used background pipelines moved up", (unsigned long)hits.count);
@@ -406,14 +411,22 @@ static _Atomic uint64_t g_wu_bumped, g_wu_taken;                        // 放�
 static void warm_urgent_index(NSArray<WarmTask *> *tasks) {
     NSMutableDictionary<NSString *, NSMutableArray<NSNumber *> *> *m = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSData *, NSNumber *> *rows = [NSMutableDictionary dictionary];
-    for (NSUInteger i = 0; i < tasks.count; i++) { WarmTask *t = tasks[i]; if (t->kind != 1 && t->kind != 4) continue;
+    for (NSUInteger i = 0; i < tasks.count; i++) { WarmTask *t = tasks[i];
+#if TARGET_OS_OSX
+        if (t->kind == 2 && t->key) { NSString *k = [t->key stringByAppendingString:@"|" WARM_CS]; if (!m[k]) m[k] = [NSMutableArray array]; [m[k] addObject:@(i)]; }
+#endif
+        if (t->kind != 1 && t->kind != 4) continue;
         NSString *k = [NSString stringWithFormat:@"%@|%@", t->vkey, t->fkey ?: @""];
         NSMutableArray *a = m[k]; if (!a) m[k] = a = [NSMutableArray array]; [a addObject:@(i)];
         for (NSData *r in t->rs) if (!rows[r]) rows[r] = @(i); }
     _Atomic(uint8_t) *c = calloc(tasks.count ? tasks.count : 1, sizeof *c);
     hl_unfair_lock(&g_wu_lock); free((void *)g_wu_claim); g_wu_claim = c; g_wu_n = (long)tasks.count; g_wu_pairs = m; g_wu_rows = rows; g_wu_q = [NSMutableArray array]; os_unfair_lock_unlock(&g_wu_lock);
 }
-static void warm_urgent_end(void) { hl_unfair_lock(&g_wu_lock); g_wu_pairs = nil; [g_wu_q removeAllObjects]; os_unfair_lock_unlock(&g_wu_lock); }   // 标记数组留给还没退出的工人读（随下一次索引换掉）
+static void warm_urgent_end(void) {
+#if TARGET_OS_OSX
+    if (atomic_load(&g_pc_ready)) return;   // 整局都按登记取（pc_urgent_kick）
+#endif
+    hl_unfair_lock(&g_wu_lock); g_wu_pairs = nil; [g_wu_q removeAllObjects]; os_unfair_lock_unlock(&g_wu_lock); }   // 标记数组留给还没退出的工人读（随下一次索引换掉）
 // 工人领下一行：先急件，再按清单顺序；已领的跳过。→ 下标，-1 = 没有了
 static void warm_yield(void) {
     if (fu_yield_on() && atomic_load(&g_fu_waiting)) {   // 首遇让路：提交线程在等首遇管线时不领新行
@@ -448,13 +461,72 @@ static long warm_pick(_Atomic long *next, long n) {
         if (!c || i >= cn || !atomic_exchange(&c[i], 1)) { if (urgent) atomic_fetch_add(&g_wu_taken, 1); return i; }
     }
 }
+#if TARGET_OS_OSX
+// 整张清单已经编完的一局（g_pc_ready）：后台不再从头跑清单（01-01 M1 Pro：几万行跑 480 秒、一直吃两个多核、多占 1.5 GB，而那一局用到的只有两千来行），
+//   只取开局那一批（g_pc_sweep），之后游戏登记到哪支程序就取哪支的行。跑清单的工人已经收工，取急件的由这里派，至多 PC_URGENT_MAX 路
+enum { PC_URGENT_MAX = 3 };
+static NSArray<WarmTask *> *g_pc_tasks; static _Atomic int g_pc_uw;
+static void warm_task(WarmTask *t); static long warm_pick_urgent(void);
+static void pc_urgent_kick(void) {
+    if (!atomic_load(&g_pc_ready)) return;
+    int n = atomic_load(&g_pc_uw);
+    do { if (n >= PC_URGENT_MAX) return; } while (!atomic_compare_exchange_weak(&g_pc_uw, &n, n + 1));
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{ @autoreleasepool { PAR_WHO_SCOPE(PAR_WHO_EXACT);   // 同 WARM_BG_QOS
+        long i; while (!dm_gfx_session_stopping() && (i = warm_pick_urgent()) >= 0) warm_task(g_pc_tasks[(NSUInteger)i]);
+        atomic_fetch_sub(&g_pc_uw, 1);
+        hl_unfair_lock(&g_wu_lock); NSUInteger left = g_wu_q.count; os_unfair_lock_unlock(&g_wu_lock);
+        if (left && !dm_gfx_session_stopping()) pc_urgent_kick();   // 退出前一刻又来了
+    } });
+}
+// 清单还没读完就登记了的程序（开局头几支）：记下来，索引好了补取。从头跑清单的一局用不着（早晚轮到）
+static NSMutableArray<NSArray *> *g_pc_early; static int g_pc_indexed;   // g_wu_lock
+static int pc_early(const char *vk, const char *fk) {   // fk = nil：只有一个阶段的程序
+    hl_unfair_lock(&g_wu_lock); int keep = !g_pc_indexed && !(fk && g_wu_pairs);   // 成对的：插队索引在了就直接查
+    if (keep) { if (!g_pc_early) g_pc_early = [NSMutableArray array]; if (g_pc_early.count < 20000) [g_pc_early addObject:fk ? @[@(vk), @(fk)] : @[@(vk)]]; }
+    os_unfair_lock_unlock(&g_wu_lock); return keep;
+}
+// 只有顶点或只有片元的程序：按对查不到，两个阶段都登记过的行才取（同云端种子 cloud_od_stage）
+static warm_od g_pc_od;   // g_wu_lock；只在 g_pc_ready 时建
+static void warm_bump_stage(const char *k) {
+    if (!k || pc_early(k, nil) || !atomic_load(&g_pc_ready)) return;
+    uint64_t h = warm_od_hash1(k); if (!h) return; long rows[64], n; uint64_t added = 0;
+    do {
+        hl_unfair_lock(&g_wu_lock); n = g_pc_od.n ? warm_od_stage(&g_pc_od, h, rows, 64) : 0;
+        for (long i = 0; i < n; i++) if (rows[i] < g_wu_n && !atomic_load(&g_wu_claim[rows[i]])) { [g_wu_q addObject:@(rows[i])]; added++; }
+        os_unfair_lock_unlock(&g_wu_lock);
+    } while (n == 64);
+    if (added) { atomic_fetch_add(&g_wu_bumped, added); pc_urgent_kick(); }
+}
+static void warm_bump(const char *vk, const char *fk);
+static void pc_ready_index(NSArray<WarmTask *> *tasks) {
+    NSUInteger n = tasks.count; uint64_t *keys = calloc(n + 1, sizeof *keys), *vk = calloc(n + 1, sizeof *vk), *fk = calloc(n + 1, sizeof *fk); warm_od o; memset(&o, 0, sizeof o);
+    for (NSUInteger i = 0; keys && vk && fk && i < n; i++) { WarmTask *t = tasks[i]; if (t->kind != 1 && t->kind != 4) continue;
+        keys[i] = warm_od_hash(t->vkey.UTF8String, t->fkey.length ? t->fkey.UTF8String : NULL); if (!keys[i]) keys[i] = 1;
+        vk[i] = warm_od_hash1(t->vkey.UTF8String); fk[i] = t->fkey.length ? warm_od_hash1(t->fkey.UTF8String) : 0; }
+    int ok = keys && vk && fk && !warm_od_build(&o, keys, (long)n) && !warm_od_build_stage(&o, keys, vk, fk); free(keys); free(vk); free(fk);
+    if (!ok) { warm_od_free(&o); return; }   // 内存不够：只有一个阶段的程序照首遇走
+    hl_unfair_lock(&g_wu_lock); warm_od_free(&g_pc_od); g_pc_od = o; os_unfair_lock_unlock(&g_wu_lock);
+}
+static void pc_indexed(NSArray<WarmTask *> *tasks) {   // warm_urgent_index 之后
+    if (g_pc_sweep >= 0) { pc_ready_index(tasks); g_pc_tasks = tasks; atomic_store(&g_pc_ready, 1); }
+    hl_unfair_lock(&g_wu_lock); g_pc_indexed = 1; NSArray<NSArray *> *e = g_pc_early; g_pc_early = nil; os_unfair_lock_unlock(&g_wu_lock);
+    for (NSArray<NSString *> *p in e) if (p.count == 2) warm_bump(p[0].UTF8String, p[1].UTF8String); else warm_bump_stage(p[0].UTF8String);
+    pc_urgent_kick();   // 两个索引之间登记的已经在急件里，没人派
+}
+#endif
 static void warm_bump(const char *vk, const char *fk) {
     if (!vk) return;
+#if TARGET_OS_OSX
+    if (pc_early(vk, fk ? fk : "")) return;
+#endif
     NSString *k = [NSString stringWithFormat:@"%s|%s", vk, fk ? fk : ""]; uint64_t added = 0;
     hl_unfair_lock(&g_wu_lock);
     NSArray<NSNumber *> *rows = g_wu_pairs[k];
     for (NSNumber *r in rows) if (r.longValue < g_wu_n && !atomic_load(&g_wu_claim[r.longValue])) { [g_wu_q addObject:r]; added++; }
     os_unfair_lock_unlock(&g_wu_lock);
+#if TARGET_OS_OSX
+    if (added) pc_urgent_kick();
+#endif
     if (added) { uint64_t n = atomic_fetch_add(&g_wu_bumped, added) + added;
         if (!((n - added) & (n - added - 1)) || n == added) MLOG("pipeline prewarm: the game registered a program whose pipelines were still queued: %llu lines moved to the front so far (%llu taken from the front)", (unsigned long long)n, (unsigned long long)atomic_load(&g_wu_taken)); }
 }
@@ -781,6 +853,10 @@ static void warm_finish(void) {
     atomic_store(&g_warm_running, 0); atomic_store(&g_wp_phase, WARM_DONE);   // the host's progress (nvn_warm.h)
     warm_urgent_end();
     if (atomic_load(&g_fu_yield_n)) MLOG("pipeline prewarm: workers held back %llu times while the submit thread waited for a first-use pipeline, %.1f ms in all", (unsigned long long)atomic_load(&g_fu_yield_n), atomic_load(&g_fu_yield_ns) / 1e6);
+#if TARGET_OS_OSX
+    MLOG("specialized functions: %llu from the archive, %llu specialized here (%.1f ms in all); libraries compiled from source: %llu loaded from the archive folder, %llu kept there", (unsigned long long)atomic_load(&g_parf_hit),
+         (unsigned long long)atomic_load(&g_parf_made), atomic_load(&g_parf_made_ns) / 1e6, (unsigned long long)atomic_load(&g_parl_hit), (unsigned long long)atomic_load(&g_parl_made));
+#endif
     if (atomic_load(&g_wu_bumped)) MLOG("pipeline prewarm: %llu lines moved to the front when the game registered their programs, %llu of them built from the front", (unsigned long long)atomic_load(&g_wu_bumped), (unsigned long long)atomic_load(&g_wu_taken));
     warm_tick_full(atomic_load(&g_wp_total));   // the whole list is built (the front end's "fully prewarmed" mark)
     par_flush_bg();
@@ -927,7 +1003,11 @@ static void warm_bg_worker(warm_bg *b) {
         (unsigned long long)atomic_load(&g_hy_pb_pkg), (unsigned long long)atomic_load(&g_hy_pb_built), atomic_load(&g_hy_pb_ns) / 1e6, (unsigned long long)atomic_load(&g_hy_pb_fail), (unsigned long long)atomic_load(&g_warm_base_par), (unsigned long long)atomic_load(&g_warm_base_yn), atomic_load(&g_warm_base_yns) / 1e6, b->base_first ? "" : "; no base pass (hybrid pipelines off)");
 }
 static int warm_prepare(NSArray<WarmTask *> *tasks, long lines) {
-    int workers = prepare_workers(); long n = (long)tasks.count; uint64_t t0 = bp_now(), lim = (uint64_t)prepare_max_ms() * 1000000ull, stall = (uint64_t)prepare_stall_ms() * 1000000ull;
+    int workers = prepare_workers(); long n = (long)tasks.count;
+#if TARGET_OS_OSX
+    if (g_pc_sweep >= 0 && g_pc_sweep < n) n = g_pc_sweep;
+#endif
+    uint64_t t0 = bp_now(), lim = (uint64_t)prepare_max_ms() * 1000000ull, stall = (uint64_t)prepare_stall_ms() * 1000000ull;
     atomic_store(&g_wp_total, lines); atomic_store(&g_wp_phase, WARM_FRONT); atomic_store(&g_warm_front, 1);
     __block _Atomic long next = 0; __block _Atomic int stop = 0;   // stop：到点放行后满核的准备工人不再领新行（剩下的交后台低优先，见下）
     dispatch_group_t g = dispatch_group_create();
@@ -1049,6 +1129,12 @@ static void warm_announce(void) {
     MLOG("pipeline prepare: announced before the first frame (%ld list lines; front end %s)", n, r < 0 ? "absent" : "told");
 }
 static void mtk_emu_prebuild(void);   // nvn_geometry.inc：宿主自跑任务 / 网格阶段的库按上一局清单开局后台先编
+#if TARGET_OS_OSX
+static NSArray<WarmTask *> *pc_ready_apply(NSArray<WarmTask *> *tasks, long *lines);
+#endif
+#if TARGET_OS_OSX
+static long g_pc_base;
+#endif
 static void warm_start(void) {
     if (g_warm_started++) return;
     uint64_t ws0 = bp_now();   // 预热启动各步计时，下面 prepare_on() 那一支报「预热启动拆账」
@@ -1067,7 +1153,15 @@ static void warm_start(void) {
     if (prepare_on()) {
         long pf_files = 0, pf_ok = 0; uint64_t wsp = bp_now(); warm_fb_prefill(&pf_files, &pf_ok);
         uint64_t ws2 = bp_now(), fbc0 = atomic_load(&g_warm_fb_calls), fbn0 = atomic_load(&g_warm_fb_ns);
-        long lines = 0; NSSet<NSData *> *marks = nil; NSArray<WarmTask *> *pt = warm_parse_marks(paths, &lines, &marks); NSArray<WarmTask *> *tasks = warm_front_apply(pt, marks); warm_fb_seen_drop(); uint64_t ws3 = bp_now(); warm_urgent_index(tasks); uint64_t ws4 = bp_now();
+        long lines = 0; NSSet<NSData *> *marks = nil; NSArray<WarmTask *> *pt = warm_parse_marks(paths, &lines, &marks); NSArray<WarmTask *> *tasks = warm_front_apply(pt, marks); warm_fb_seen_drop(); uint64_t ws3 = bp_now();
+#if TARGET_OS_OSX
+        tasks = pc_ready_apply(tasks, &lines);
+#endif
+        warm_urgent_index(tasks);
+#if TARGET_OS_OSX
+        pc_indexed(tasks);
+#endif
+        uint64_t ws4 = bp_now();
         int fin = 0;
         if (!lines) { MLOG("pipeline prepare: the prewarm lists hold nothing to build"); fin = 1; }
         else fin = warm_prepare(tasks, lines);
@@ -1080,6 +1174,9 @@ static void warm_start(void) {
     // warm_bg: DM_PSO_BG_THREADS workers (default 2) at WARM_BG_QOS while the game plays: first uses (pso_pend, user-initiated) go ahead of them at the compiler service, and two
     //   workers keep the compile load off the cores the game and the system need (six at user-initiated were the heat above)
     dispatch_async(dispatch_get_global_queue(WARM_BG_QOS, 0), ^{ @autoreleasepool { long lines = 0; NSSet<NSData *> *marks = nil; NSArray<WarmTask *> *pt = warm_parse_marks(paths, &lines, &marks); NSArray<WarmTask *> *ts = warm_front_apply(pt, marks); warm_urgent_index(ts);
+#if TARGET_OS_OSX
+        g_pc_base = 0; pc_indexed(ts);
+#endif
         atomic_store(&g_wp_total, lines); atomic_store(&g_wp_why, WARM_WHY_CONFIG); atomic_store(&g_wp_phase, WARM_BG);
         const char *e = getenv("DM_PSO_BG_THREADS"); int workers = e && atoi(e) > 0 ? atoi(e) : 2; long n = (long)ts.count;
         MLOG("pipeline prewarm: %ld lines in the background on %d workers at default QoS, the game does not wait for it", lines, workers);
@@ -1223,10 +1320,12 @@ int nvn_pso_prebuild(long *lines, uint64_t *compiled, uint64_t *written) {
 //   游戏里的「编译 45%」都读它），所以开局是接着编，不是从头来。只有 Mac 有这条：iPhone / Apple TV 一字不变。
 #if TARGET_OS_OSX
 static long g_pc_base; static _Atomic long g_pc_total, g_pc_done; static int g_pc_modes = 1; static _Atomic int g_pc_depth = -1;   // base：上次已编到第几行（同一份清单、同一系统才接）；depth：-1 还不知道
-static NSString *g_pc_seed, *g_pc_seed_id; static unsigned long long g_pc_user_size;
+static NSString *g_pc_seed, *g_pc_seed_id; static unsigned long long g_pc_user_size, g_pc_user_prev; static int g_pc_full; static long g_pc_lines;   // full：上次记的是整张编完；user_prev：那时本机清单多大，后面的是新录的
 // 预先编译停下时编到清单的第几条（之前的都落盘了）：下次直接从这里接着编，不从头核对一遍（几万条要一两分钟，进度看着像卡住）。
 //   只有它自己停下时写；一局的后台预热也写这份进度，写的时候没有这一项（那一局可能改了本机清单和首帧标记，顺序会变），下次就从头核对
 static long g_pc_next;
+#define PC_FN 1   // precompile.json 的 fn：编完的归档里连特化函数也有（pso_archive.h par_fn）；启动器 PrecompileState.swift 同一个数
+static void pc_tiny(void);
 static NSString *pc_state_path(void) { NSString *u = pso_user_path(); return u ? [u.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"precompile.json"] : nil; }
 static NSString *pc_os(void) { char b[64] = ""; size_t n = sizeof b; sysctlbyname("kern.osversion", b, &n, NULL, 0); return @(b); }   // 系统的 build 号：换了系统编好的全要重来；不用 operatingSystemVersionString，它跟着界面语言变，启动器比不了
 static NSString *pc_hold_path(void) { return [pc_state_path().stringByDeletingLastPathComponent stringByAppendingPathComponent:@"precompile.hold"]; }   // 启动器放着 = 这一局先别编
@@ -1244,14 +1343,36 @@ static void pc_state_begin(void) {
     NSDictionary *o = pc_state_read(); g_pc_base = 0;
     NSString *ident = [user.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"pipelines/identity.json"];
     if (!o || ![NSFileManager.defaultManager fileExistsAtPath:ident] || ![o[@"seed"] isEqual:g_pc_seed_id] || ![o[@"os"] isEqual:pc_os()] || ![o[@"chain"] isEqual:@DMSH_CHAIN]) return;
+    if ([o[@"fn"] intValue] != PC_FN) o = @{@"depth": o[@"depth"] ?: @""};   // 特化函数还没存过的旧归档：再过一遍清单（管线都在，只补函数）
     NSString *dm = o[@"depth"]; if ([dm isEqual:@"zero"]) g_pc_depth = 1; else if ([dm isEqual:@"gl"]) g_pc_depth = 0;
     g_pc_modes = [o[@"modes"] intValue] == 2 ? 2 : 1; g_pc_base = MAX(0L, [o[@"done"] longValue]);
     if (g_pc_modes == 1 && [o[@"phase"] isEqual:@"paused"] && [o[@"user"] unsignedLongLongValue] == g_pc_user_size) g_pc_next = MAX(0L, [o[@"next"] longValue]);
+    g_pc_user_prev = [o[@"user"] unsignedLongLongValue];
+    g_pc_full = g_pc_modes == 1 && g_pc_depth >= 0 && [o[@"phase"] isEqual:@"done"] && g_pc_base > 0 && g_pc_base >= [o[@"total"] longValue] && g_pc_user_prev <= g_pc_user_size;
+}
+// 本机清单里上次编完之后才录的行（从 user_prev 起），规整后的种子键 / 计算键
+static NSSet *pc_new_rows(void) {
+    NSMutableSet *s = [NSMutableSet set]; NSData *d = g_pc_user_size > g_pc_user_prev ? [NSData dataWithContentsOfFile:pso_user_path()] : nil;
+    NSString *t = d.length > g_pc_user_prev ? [[NSString alloc] initWithData:[d subdataWithRange:NSMakeRange((NSUInteger)g_pc_user_prev, d.length - (NSUInteger)g_pc_user_prev)] encoding:NSUTF8StringEncoding] : nil;
+    for (NSString *l in [t componentsSeparatedByString:@"\n"]) { NSArray<NSString *> *c = [l componentsSeparatedByString:@"\t"]; pso_skey sk;
+        if (c.count >= 2 && [c[0] isEqualToString:@"C"]) [s addObject:lib_name_canon(c[1])];
+        else if (c.count >= 2 && ([c[0] isEqualToString:@"R"] || [c[0] isEqualToString:@"M"]) && !pso_skey_parse(c[1].UTF8String, &sk)) { skey_canon(&sk); sk.k.fc &= (uint8_t)fc_mask(); [s addObject:[NSData dataWithBytes:&sk length:sizeof sk]]; } }
+    return s;
+}
+// 上次整张编完：把要先取的行（带首帧标记的、这台机器以前用过的、编完之后新录的）排到最前，别的留给 warm_bump。*lines 改成先取的行数
+static NSArray<WarmTask *> *pc_ready_apply(NSArray<WarmTask *> *tasks, long *lines) {
+    g_pc_lines = *lines;
+    if (!g_pc_full) return tasks;   // 深度模式此刻可能还没定（游戏第一次提交之前才设），对不对在 pc_watch_tick 里判
+    NSSet *fresh = pc_new_rows(); NSMutableArray<WarmTask *> *a = [NSMutableArray array], *b = [NSMutableArray arrayWithCapacity:tasks.count]; long i = 0, nf = 0;
+    for (WarmTask *t in tasks) { int f = fresh.count && t->kind && [fresh containsObject:t->kind == 2 ? (id)t->key : (id)t->rs[0]]; nf += f; [(i++ < g_warm_mk || t->mine || f ? a : b) addObject:t]; }
+    g_pc_sweep = (long)a.count; [a addObjectsFromArray:b]; *lines = g_pc_sweep;
+    MLOG("pipeline prewarm: the whole list (%ld lines) was compiled before: %ld lines used on this Mac are loaded first (%ld new since), the others when the game registers their programs", g_pc_lines, g_pc_sweep, nf);
+    return a;
 }
 static void pc_state_write(const char *phase) {
     NSString *path = pc_state_path(); long total = atomic_load(&g_pc_total); if (!path || (total <= 0 && strcmp(phase, "done"))) return;
     int d = atomic_load(&g_pc_depth);
-    NSMutableDictionary *o = [@{@"v": @1, @"phase": @(phase), @"done": @(atomic_load(&g_pc_done)), @"total": @(total), @"modes": @(g_pc_modes), @"depth": d < 0 ? @"" : d ? @"zero" : @"gl",
+    NSMutableDictionary *o = [@{@"v": @1, @"fn": @PC_FN, @"phase": @(phase), @"done": @(atomic_load(&g_pc_done)), @"total": @(total), @"modes": @(g_pc_modes), @"depth": d < 0 ? @"" : d ? @"zero" : @"gl",
                         @"seed": g_pc_seed_id ?: @"", @"seedPath": g_pc_seed ?: @"", @"user": @(g_pc_user_size), @"os": pc_os(), @"chain": @DMSH_CHAIN, @"pid": @(getpid())} mutableCopy];
     if (g_pc_next > 0 && g_pb_only && g_pc_modes == 1 && !strcmp(phase, "paused")) o[@"next"] = @(g_pc_next);
     [[NSJSONSerialization dataWithJSONObject:o options:NSJSONWritingSortedKeys error:nil] writeToFile:path atomically:YES];
@@ -1265,6 +1386,14 @@ __attribute__((visibility("default"))) int s2a_precompile_progress(long *done, l
 }
 static void pc_watch_tick(dispatch_source_t src) {
     long lines = atomic_load(&g_wp_total); int fin = !atomic_load(&g_warm_running);
+    if (atomic_load(&g_pc_ready)) {   // 整张早就编完：没有进度要报。新录的那几行取完才把清单大小往后记，没取完就退出的下一局再来
+        int over = atomic_load(&g_par_ending), d = atomic_load(&g_depth_zero) ? 1 : 0;
+        if (!over && (!fin || atomic_load(&g_cur_frame) <= 0)) return;
+        if (!over && d != atomic_load(&g_pc_depth)) {   // 游戏换了深度模式（更新过）：编好的是另一套，这一局按登记边玩边编，记成没编，下次预先编译按新的来
+            MLOG("pipeline prewarm: the list was compiled for the other depth mode: to be compiled again"); atomic_store(&g_pc_depth, d); atomic_store(&g_pc_total, g_pc_lines); atomic_store(&g_pc_done, 0); pc_state_write("paused");
+        } else if (!over) { atomic_store(&g_pc_total, g_pc_lines); atomic_store(&g_pc_done, g_pc_lines); pc_state_write("done"); }
+        dispatch_source_cancel(src); return;
+    }
     atomic_store(&g_pc_hold, !fin && !access(pc_hold_path().fileSystemRepresentation, F_OK));
     if (lines <= 0) { if (fin) dispatch_source_cancel(src); return; }
     if (!atomic_load(&g_pc_total)) { if (g_pc_modes == 2) { g_pc_base = 0; g_pc_modes = 1; } atomic_store(&g_pc_total, lines); }   // 上次两种都编、只编了一部分：不知道这局用的那一种编了多少，从头数
@@ -1279,6 +1408,7 @@ static void pc_watch_tick(dispatch_source_t src) {
 }
 static void pc_watch_start(void) {
     if (!pc_state_path()) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ @autoreleasepool { pc_tiny(); } });   // 一局里新特化的函数也要存
     pc_state_begin(); unlink(pc_hold_path().fileSystemRepresentation);   // 上一局留下的暂停不算这一局的
     dispatch_source_t src = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
     dispatch_source_set_timer(src, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 4);
@@ -1297,7 +1427,7 @@ static int pc_build(NSArray<WarmTask *> *tasks, long from, long to, void (^tick)
     __block _Atomic long next = from; dispatch_group_t g = dispatch_group_create();
     for (int w = pc_workers(); w > 0; w--) dispatch_group_async(g, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         for (;;) { long i = atomic_fetch_add(&next, 1); if (i >= to || atomic_load(&g_pc_stop)) break; warm_task(tasks[(NSUInteger)i]); } });
-    while (dispatch_group_wait(g, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC))) if (tick) tick();
+    while (dispatch_group_wait(g, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC))) if (tick) tick();   // hl:raw 预先编译是单独一个进程，不装游戏，没有游戏线程、不持核
     if (tick) { tick(); g_pc_next = MAX(from, atomic_load(&next) - 2L * pc_workers()); }   // 停的时候手上那几条可能只编了一半：往回退
     return !atomic_load(&g_pc_stop);
 }
@@ -1307,6 +1437,9 @@ static void pc_speed_up(void) {
 #if TARGET_OS_OSX
     if (@available(macOS 13.3, *)) if ([g_dev respondsToSelector:@selector(setShouldMaximizeConcurrentCompilation:)]) g_dev.shouldMaximizeConcurrentCompilation = YES;
 #endif
+    pc_tiny();
+}
+static void pc_tiny(void) {
     NSError *e = nil; id<MTLFunction> f = [s2a_helper_lib(&h_par_tiny, g_dev, &e) newFunctionWithName:@"s2a_par_tiny"];
     if (!f) { MLOG("precompile: the empty pipeline failed to build: %s", e.localizedDescription.UTF8String); return; }
     MTLComputePipelineDescriptor *d = [MTLComputePipelineDescriptor new]; d.computeFunction = f; g_par_tiny = d;
@@ -1352,6 +1485,8 @@ int nvn_pso_precompile(void) {
     pc_report(); pc_state_write(done ? "done" : "paused");
     MLOG("precompile %s: %ld of %ld, %llu compiled, %llu taken from the archive, %llu written, %llu failed to write, %.1f s", done ? "done" : "stopped", atomic_load(&g_pc_done), lines * modes,
          (unsigned long long)atomic_load(&g_par_compiled), (unsigned long long)atomic_load(&g_par_hits), (unsigned long long)atomic_load(&g_par_written), (unsigned long long)atomic_load(&g_par_write_failed), (bp_now() - t0) / 1e9);
+    MLOG("precompile: specialized functions %llu from the archive, %llu specialized (%.1f s of worker time); source libraries %llu loaded, %llu kept", (unsigned long long)atomic_load(&g_parf_hit), (unsigned long long)atomic_load(&g_parf_made),
+         atomic_load(&g_parf_made_ns) / 1e9, (unsigned long long)atomic_load(&g_parl_hit), (unsigned long long)atomic_load(&g_parl_made));
     return done ? 0 : 2;
 }
 #else

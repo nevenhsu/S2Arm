@@ -8,7 +8,7 @@ import S2ArmAppleAdapter
 
 /// 引擎记的进度（graphics/nvn nvn_mtl.m pc_state_write）：手动编和游戏中后台编写同一份
 struct PrecompileRecord: Equatable {
-    let phase: String, done: Int, total: Int, seed: String, seedPath: String, os: String, pid: Int32
+    let phase: String, done: Int, total: Int, seed: String, seedPath: String, os: String, pid: Int32, functions: Int
     /// 归档还在（清过缓存就没了，要重新编）
     let archived: Bool
 
@@ -16,7 +16,7 @@ struct PrecompileRecord: Equatable {
         guard let data = try? Data(contentsOf: folder.appendingPathComponent("precompile.json")),
               let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let phase = o["phase"] as? String else { return nil }
         func int(_ key: String) -> Int { (o[key] as? NSNumber)?.intValue ?? 0 }
-        self.phase = phase; done = int("done"); total = int("total"); pid = Int32(truncatingIfNeeded: int("pid"))
+        self.phase = phase; done = int("done"); total = int("total"); pid = Int32(truncatingIfNeeded: int("pid")); functions = int("fn")
         seed = o["seed"] as? String ?? ""; seedPath = o["seedPath"] as? String ?? ""; os = o["os"] as? String ?? ""
         archived = FileManager.default.fileExists(atPath: folder.appendingPathComponent("pipelines/identity.json").path)
     }
@@ -24,8 +24,10 @@ struct PrecompileRecord: Equatable {
     var fraction: Double? { total > 0 ? min(1, Double(done) / Double(total)) : nil }
     /// 写它的进程还在、正在编
     var running: Bool { phase == "running" && pid > 0 && (kill(pid, 0) == 0 || errno == EPERM) }
+    /// 同引擎 PC_FN：编好的归档里连特化函数也有。旧版编的没有，再编一次（管线都在，只补这些）
+    static let currentFunctions = 1
     /// 都编好了，而且清单和系统都没换过
-    var complete: Bool { phase == "done" && os == Self.system && seed == Self.fileID(seedPath) && (total == 0 || archived) }
+    var complete: Bool { phase == "done" && functions == Self.currentFunctions && os == Self.system && seed == Self.fileID(seedPath) && (total == 0 || archived) }
 
     /// 系统的 build 号：换了系统，编好的全要重来
     static let system: String = {

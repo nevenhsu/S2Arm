@@ -136,13 +136,17 @@ static int u64_push(uint64_t **v, int *n, int *cap, uint64_t x, const char *what
 static void warm_start(void), warm_announce(void);
 static void warm_claim(void);
 static void warm_bump(const char *vk, const char *fk);   // 游戏登记着色器程序时把预热清单里这对着色器的管线提到队头（warm_pick）
+#if TARGET_OS_OSX
+#define WARM_CS "(compute)"   // warm_bump 的片元键位置：这是一支计算着色器
+static void warm_bump_stage(const char *k);
+#endif
 static void cloud_od_bump(const char *vk, const char *fk);   // 同一时刻：云端种子按需表里这一对的管线行交后台建（nvn_warm.h warm_od）
 static void cloud_od_stage(const char *k);   // 只有顶点或只有片元的程序（分阶段登记）：这一阶段记账，两阶段齐了的行交后台建（warm_od_stage）
 
 static id<MTLDevice> g_dev;
 // 特化出的函数记下它的（库, 入口名, 常量值）：颜色目标超像素存储上限拆开的第二遍要在同一组常量上再加屏蔽写开关重新特化（nvn_px_split.inc px_nowr_fn）。
 //   本文件所有 newFunctionWithName:constantValues: 都经 fn_spec；从二进制归档取的特化（MTLFunctionDescriptor）另由 fn_spec_note 记
-@interface NvFnSpec : NSObject { @public id<MTLLibrary> lib; NSString *name; MTLFunctionConstantValues *cv; } @end
+@interface NvFnSpec : NSObject { @public id<MTLLibrary> lib; NSString *name; MTLFunctionConstantValues *cv; NSString *key; } @end   // key：着色器键|入口|常量（fn_spec_k），nil = 不进归档
 @implementation NvFnSpec @end
 static char k_fn_spec;
 static void fn_spec_note(id<MTLFunction> f, id<MTLLibrary> lib, NSString *name, MTLFunctionConstantValues *cv) {
@@ -153,6 +157,28 @@ static void fn_spec_note(id<MTLFunction> f, id<MTLLibrary> lib, NSString *name, 
 static id<MTLFunction> fn_spec(id<MTLLibrary> lib, NSString *name, MTLFunctionConstantValues *cv, NSError **e) {
     id<MTLFunction> f = [lib newFunctionWithName:name constantValues:cv error:e]; fn_spec_note(f, lib, name, cv); return f;
 }
+// 特化好的函数也进本机归档（只有 Mac）：特化就是把 main0 整支再编一遍（M1 Pro 一支约 20 ms，全在系统编译服务里），而管线归档只存管线——归档里明明有这条管线，
+//   取它之前照样要先把函数特化出来才拼得出描述，预先编译过的清单在一局里照样吃掉两个多核、首遇照样要等。存下来之后同一支 0.01 ms 取到。
+//   键 = 着色器键|入口|常量；内容对不对由 Metal 判（FailOnBinaryArchiveMiss 连库的内容一起比，库换了就是不命中），键认错不会用错函数。iPhone / Apple TV 照旧现特化
+static id<MTLFunction> par_fn(NvFnSpec *r, NSError **e);
+#if TARGET_OS_OSX
+static NSString *par_lib_path(NSString *src, MTLCompileOptions *o);   // 现编的库也留一份（pso_archive.h）
+static id<MTLLibrary> par_lib_get(NSString *path);
+static void par_lib_keep(NSString *path, id<MTLLibrary> l);
+static __thread int par_write_in_place;
+#endif
+static id<MTLFunction> fn_spec_k(id<MTLLibrary> lib, NSString *name, MTLFunctionConstantValues *cv, NSString *key, NSError **e) {
+#if TARGET_OS_OSX
+    if (lib && name && key) {
+        NvFnSpec *r = [NvFnSpec new]; r->lib = lib; r->name = name; r->cv = cv ? [cv copy] : [MTLFunctionConstantValues new]; r->key = key;
+        id<MTLFunction> f = par_fn(r, e);
+        if (f) objc_setAssociatedObject(f, &k_fn_spec, r, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return f;
+    }
+#endif
+    return fn_spec(lib, name, cv, e);
+}
+static NSString *fn_key(const char *shader, NSString *name, NSString *consts) { return [NSString stringWithFormat:@"%s|%@|%@", shader, name, consts]; }
 static const char *g_lib_xfp;   // 本款直连库印章里的翻译器指纹（inputs.tsv 的 xfp 行）；旧印章没有 = NULL
 static const char *fb_xfp(void);
 // 零拷贝缓冲一律从这里建（#1827）：Metal 的 currentAllocatedSize 把每个零拷贝缓冲按全长记一遍，同一段内存包几次记几次（11-20 本机：包 64 MB +64 MB、
@@ -5577,9 +5603,9 @@ static int sh_fn_constants(NvShader *o, id<MTLLibrary> lib, NSString *main, NSSt
         }
     }
     NSError *fe = nil;
-    if (!f) f = fn_spec(lib, main, cv, &fe);
+    if (!f) f = fn_spec_k(lib, main, cv, fn_key(pc.UTF8String, main, o->native_lb ? @"lb" : @""), &fe);
     if (f) o->fn = f; else { MLOG("【红】 shader %s: specializing its function constants failed: %s", pc.UTF8String, fe.localizedDescription.UTF8String); return 0; }
-    if (o->fn_u) { f = fn_spec(lib, main_u, [MTLFunctionConstantValues new], &fe); o->fn_u = f; }
+    if (o->fn_u) { f = fn_spec_k(lib, main_u, [MTLFunctionConstantValues new], fn_key(pc.UTF8String, main_u, @""), &fe); o->fn_u = f; }
     return 1;
 }
 // S2Arm: a fallback-directory json (DM_MSL_FALLBACK, the on-device translation) is current only when its chain and its translator fingerprint "xfp" (S2A.Dsh s2a_dsh_xfp) are this build's:
@@ -6360,6 +6386,11 @@ static void *prog_get_ptr(const prog_t *cp) {   // Called only on the submit thr
         if (!sh && st == 2) strlcpy(o->gs_miss, k.UTF8String, sizeof o->gs_miss);
     }
     prog_fold_gs(o);   // a slice-writing geometry shader: the vertex shader's layer entry points instead
+#if TARGET_OS_OSX
+    if (o->sh[4] && o->sh[4]->mesh_kind) warm_bump(o->sh[4]->key, o->sh[1] ? o->sh[1]->key : NULL);   // 网格程序：清单行把网格着色器记在顶点的位置
+    if (o->sh[5]) warm_bump(o->sh[5]->key, WARM_CS);
+    if (!o->sh[0] != !o->sh[1]) warm_bump_stage(o->sh[0] ? o->sh[0]->key : o->sh[1]->key);
+#endif
     if (o->sh[0]) { warm_bump(o->sh[0]->key, o->sh[1] ? o->sh[1]->key : NULL); cloud_od_bump(o->sh[0]->key, o->sh[1] ? o->sh[1]->key : NULL); }
     if (!o->sh[0] != !o->sh[1]) cloud_od_stage(o->sh[0] ? o->sh[0]->key : o->sh[1]->key);   // 分阶段登记（只有顶点或只有片元）：按对查不中，按阶段记账、齐了再交（warm_od_stage）   // 预热还在跑：这对着色器的管线插到队头（warm_pick）；云端种子按需表里这一对的行交后台建
     if (o->sh[4] && !o->sh[4]->mesh_kind) {   // S2Arm tessellation: 从domain shader解析曲面细分参数（NVN2 网格着色器也在 4 号位，不是域着色器）（prog_get时，首次使用该程序绘制前）
@@ -7908,7 +7939,7 @@ static NSString *warm_key(const char *s, size_t n) {
 // The prewarm runs the lines of its lists as tasks: a shader (S), a compute pipeline (C), or every render pipeline (R) of one shader pair (the pipelines of a pair share their
 // shaders, so one worker builds them one after the other). The tasks keep the lists' order (a pair at its first line). shader_load shares successful objects and in-flight loads
 // with prefetch and runtime, without negatively caching failures. After the upstream reference implementation (MIT) warm_parse / warm_task
-@interface WarmTask : NSObject { @public int kind, stage, fc; uint32_t pad; NSString *key, *vkey, *fkey, *tkey; NSMutableArray<NSData *> *rs; } @end   // fc: a C line's sampler-emulation bits this GPU runs (#800, warm_parse)
+@interface WarmTask : NSObject { @public int kind, stage, fc; uint32_t pad; NSString *key, *vkey, *fkey, *tkey; NSMutableArray<NSData *> *rs; int mine; } @end   // mine：这台机器上用过的（pc_ready）：以前开局那段用到的、本机清单里自己录的；fc: a C line's sampler-emulation bits this GPU runs (#800, warm_parse)
 @implementation WarmTask @end
 static _Atomic long g_warm_done;   // lines done (the prepare step's progress)
 static _Atomic int g_wp_phase, g_wp_why, g_wp_play;
