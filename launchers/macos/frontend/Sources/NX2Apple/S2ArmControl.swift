@@ -238,7 +238,7 @@ import S2ArmAppleAdapter
             guard let g = game() else { return .bad("没有这个 gameId") }
             // 开局判据同界面（canPlay）：出别的款时照样能开；在玩 / 出这款 / 全库动作在跑 / 在同步 iCloud 存档时回 409
             if !model.canPlay(g.id) { return busy() ?? .bad("正在同步 iCloud 存档：等它结束再来", code: 409) }
-            model.play(g, uiLanguage: nil)
+            model.play(g, uiLanguage: nil, asks: false)
             if let e = model.actionError(for: g.id) { return .bad(e) }
             return .ok()
         case ("POST", "/cancel"):

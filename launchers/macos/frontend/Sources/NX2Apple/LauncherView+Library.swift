@@ -93,6 +93,7 @@ extension LauncherView {
         if model.menuMustWait(id, game) { return }   // 先说在等谁，不让玩家选完位置 / 确认完才知道做不了
         switch id {
         case "relink": relinkGame(game)
+        case "android": model.deviceExport = DeviceExportRequest(kind: .android, gameID: game.id)
         case "play": model.play(game, uiLanguage: uiLanguage)
         case "export": model.exportFor = game.id
         case "launchSettings": displayFor = game.id
@@ -105,7 +106,6 @@ extension LauncherView {
         case "remove": removeFor = game
         case "reveal": model.reveal(game)
         case "move": moveGame(game)
-        case "clearCache": clearFor = game
         case "delete": model.openDelete(game)
         default: break
         }
@@ -129,7 +129,7 @@ extension LauncherView {
     func statusLine(_ game: GameSummary) -> (text: String, color: Color) {
         if model.playHolds(game.id) { return (loc.t("s2arm.library.running"), LauncherTheme.Colors.text) }   // 「运行中」按游戏槽判
         if model.queuedDeletes[game.id] != nil { return (loc.t("s2arm.notice.delete.queued"), LauncherTheme.Colors.text) }   // 出包时点了删：等出完就删
-        if model.mainJobs.contains(where: { $0.gameID == game.id }) { return (loc.t("s2arm.job.running"), LauncherTheme.Colors.text) }   // 主槽或按款作业槽在动它
+        if model.mainJobs.contains(where: { $0.gameID == game.id && $0.kind != .precompile }) { return (loc.t("s2arm.job.running"), LauncherTheme.Colors.text) }   // 主槽或按款作业槽在动它
         if model.exportQueued(game.id) {   // 写清楚在等哪一款；说不出名字时只写「排队中」
             guard let ahead = model.exportQueueAhead(game.id) else { return (txt("export.status.queued"), LauncherTheme.Colors.text) }
             return (loc.t("home.queue.after").replacingOccurrences(of: "{0}", with: ahead), LauncherTheme.Colors.text)
@@ -178,7 +178,7 @@ extension LauncherView {
 
     /// 状态前面的线条图标；nil = 正在进行，画转圈
     private func statusSymbol(_ game: GameSummary) -> String? {
-        if model.playHolds(game.id) || model.mainJobs.contains(where: { $0.gameID == game.id }) { return nil }
+        if model.playHolds(game.id) || model.mainJobs.contains(where: { $0.gameID == game.id && $0.kind != .precompile }) { return nil }
         if model.queuedDeletes[game.id] != nil || model.exportQueue.contains(where: { $0.game.id == game.id }) { return "clock" }
         switch game.location.state {
         case "offline": return "externaldrive"
@@ -352,15 +352,6 @@ struct MoreMenu: View {
         // 出包、启动设置、移动等和右键菜单同一处定（cardMenuRows）：用不了的两边都不放
         let card = Dictionary(uniqueKeysWithValues: model.cardMenuRows(game).map { ($0.id, $0) })
         VStack(alignment: .leading, spacing: 2) {
-            if game.sizes.measured {   // 没统计过就整块不放：全是「-」没有用。只写总计，明细在释放空间里
-                HStack(spacing: LauncherTheme.Space.small) {
-                    Text(txt("library.sizes.title")).foregroundStyle(LauncherTheme.Colors.secondary)
-                    Spacer(minLength: LauncherTheme.Space.small)
-                    Text(FreeSpaceView.size(GameSizesList.total(game.sizes))).monospacedDigit()
-                }
-                .font(LauncherTheme.TypeStyle.captionStrong).padding(.horizontal, 12).padding(.vertical, 6).accessibilityElement(children: .combine)
-                menuLine
-            }
             let results = model.tasks.contains { $0.kind == .export && $0.gameID == game.id }
             cardRow(card["relink"])
             if results {   // 这款上次出包 / 装机 / 导出的结果页（原首页圆钮）
@@ -372,22 +363,33 @@ struct MoreMenu: View {
                 row("appleTV", loc.t("home.menu.appleTV"), "appletv")
             }
             if results || card["relink"] != nil || card["export"] != nil { menuLine }
+            androidRow
             cardRow(card["launchSettings"])
             cardRow(card["saves"])
             cardRow(card["input"])
             menuLine
-            cardRow(card["reveal"])
+            if let storage = card["freeSpace"] {   // 没统计过就不写大小；明细在储存空间里
+                row(storage.id, storage.title.text(loc), storage.symbol, trailing: game.sizes.measured ? FreeSpaceView.size(GameSizesList.total(game.sizes)) : "")
+            }
             cardRow(card["move"])
-            if reachable { row("freeSpace", loc.t("s2arm.action.freeSpace"), "externaldrive") }
-            cardRow(card["clearCache"])
-            row("diag", txt("game.diag"), "exclamationmark.bubble")
-            menuLine
+            cardRow(card["reveal"])
+            if S2ArmLauncherModel.reports { row("diag", txt("game.diag"), "exclamationmark.bubble") }
+            if card["freeSpace"] != nil || card["reveal"] != nil { menuLine }
             if game.iphoneInstalledAt != nil {
                 row("remove", txt("install.remove"), "trash", danger: true).disabled(model.phoneQueued(game.id))
             }
             cardRow(card["delete"])
         }
         .padding(8)
+    }
+
+    /// 出过安卓包的款才有；有更新时图标带点、右边写明
+    @ViewBuilder private var androidRow: some View {
+        switch model.androidEntry(game) {
+        case .update: row("android", loc.t("home.menu.android"), "android", trailing: loc.t("update.menu.available"), alert: true); menuLine
+        case .upToDate: row("android", loc.t("home.menu.android"), "android"); menuLine
+        case .firstPack, .hidden: EmptyView()
+        }
     }
 
     @ViewBuilder private func cardRow(_ r: CardMenuRow?) -> some View {
@@ -398,8 +400,8 @@ struct MoreMenu: View {
         Rectangle().fill(LauncherTheme.Colors.divider).frame(height: 1).padding(.vertical, LauncherTheme.Space.xSmall).accessibilityHidden(true)
     }
 
-    private func row(_ id: String, _ title: String, _ symbol: String, danger: Bool = false) -> some View {
-        Button { act(id) } label: { MoreMenuRowLabel(title: title, symbol: symbol, danger: danger) }
+    private func row(_ id: String, _ title: String, _ symbol: String, danger: Bool = false, trailing: String = "", alert: Bool = false) -> some View {
+        Button { act(id) } label: { MoreMenuRowLabel(title: title, symbol: symbol, danger: danger, trailing: trailing, alert: alert) }
             .controllerButtonStyle(.launcherMenuRow(tint: danger ? LauncherPalette.danger : nil)).controllerID("more." + id)
     }
 }
@@ -408,29 +410,40 @@ struct MoreMenuRowLabel: View {
     let title: String
     let symbol: String
     var danger = false
+    /// 右边的小字：大小、有更新；`alert` = 有更新，图标带点、小字同色
+    var trailing = ""
+    var alert = false
 
     var body: some View {
         // 图标放固定宽度的框里、和文字按中线对齐：Label 的图标宽度跟着符号走，各行文字起点会错开（11-09 维护者截图）
         HStack(alignment: .center, spacing: 8) {
             Group {
-                if symbol == "appletv" { AppleTVGlyph(width: 20) } else { Image(systemName: symbol).font(.system(size: LauncherTheme.IconSize.button, weight: .medium)) }
+                if symbol == "appletv" { AppleTVGlyph(width: 20) } else if symbol == "android" { AndroidGlyph().scaleEffect(0.8) } else { Image(systemName: symbol).font(.system(size: LauncherTheme.IconSize.button, weight: .medium)) }
             }
-            .frame(width: 20, height: 20, alignment: .center)
+            .frame(width: 20, height: 20, alignment: .center).modifier(StatusDot(on: alert))
             Text(title).lineLimit(1)
+            if !trailing.isEmpty {
+                Spacer(minLength: LauncherTheme.Space.small)
+                Text(trailing).font(LauncherTheme.TypeStyle.caption).monospacedDigit().lineLimit(1).foregroundStyle(alert ? LauncherPalette.warning : LauncherTheme.Colors.secondary)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 8)
         .foregroundStyle(danger ? LauncherPalette.danger : Color.primary)
     }
 }
 
-/// 写着百分比的按钮文字：数字等宽，按两位数留好位置，百分比怎么跳按钮都不伸缩
-struct HeroPercentLabel: View {
-    let title: String, widest: String, symbol: String
+/// 会换字的按钮：按它可能写的最长一句留好宽度，换字、跳百分比时按钮不伸缩，旁边的也不动
+struct HeroSteadyLabel<Icon: View>: View {
+    let title: String, all: [String]
+    @ViewBuilder let icon: Icon
     var body: some View {
-        Label {
-            Text(widest).hidden().accessibilityHidden(true).overlay(alignment: .leading) { Text(title).fixedSize() }.monospacedDigit()
-        } icon: { Image(systemName: symbol) }
+        ZStack {
+            ForEach(all, id: \.self) { label($0).hidden() }
+            label(title)
+        }
+        .monospacedDigit().fixedSize()
     }
+    private func label(_ text: String) -> some View { Label { Text(text) } icon: { icon }.lineLimit(1).fixedSize() }
 }
 
 /// 详情区「更新遊戲」按鈕：點擊開啟按平台拆分的更新選單；無待更新平台時隱藏；更新中按鈕顯示圓形進度且仍可點擊檢視選單
@@ -845,39 +858,5 @@ struct AndroidGlyph: View {
         }
         .offset(x: -1.5, y: -1.4)   // 图形画在 x 1…21、y 0.8…14，挪回外框正中
         .frame(width: 19, height: 12)
-    }
-}
-
-/// 详情区安卓那一格（0.7.3，androidEntry）：和「导出…」同一排、固定一个位置，出过包前后只换文字和状态、不跳行；放不下只留安卓图标——
-///   没出过 → 「出安卓包」；出过、catalog android.update 有项 → 「Android」带橙点；空 → 「Android」；Beta 和整句状态在悬停和读屏里；
-///   安卓出包关着 → 不出。点了都走 exportAndroid（点下时现读手机列表，连着唯一一台就接着推）；同款被占着时置灰，悬停说原因（entryBlockKey）
-struct HeroAndroidButton: View {
-    @ObservedObject var model: S2ArmLauncherModel
-    @EnvironmentObject var loc: Localizer
-    let game: GameSummary
-    private func txt(_ id: String) -> String { BackendText.launcherText(id, language: loc.lang.sharedCode) }
-
-    /// 三种状态都能点、都开导出弹窗：「已是最新」只说这台 Mac 上的包，手机可以再换一台传
-    @ViewBuilder var body: some View {
-        let android = "Android"
-        switch model.androidEntry(game) {
-        case .firstPack:
-            entry(txt("exportgame.android.start"), tip: loc.t("home.android.tip.new"), id: "hero.androidFirstPack")
-        case .update(let codes):
-            entry(android, tip: S2ArmLauncherModel.androidStaleCode(codes).map { loc.t("home.android.tip." + $0) } ?? txt("update.hint.button"), dot: true, id: "hero.androidUpdate")
-        case .upToDate:
-            entry(android, tip: loc.t("home.android.tip.latest"), id: "hero.androidUpdate.upToDate")
-        case .hidden:
-            EmptyView()
-        }
-    }
-
-    private func entry(_ title: String, tip state: String, dot: Bool = false, id: String) -> some View {
-        let tip = "Beta · " + state   // Beta 只写在提示里，按钮留短
-        let block = model.entryBlockKey(game, queue: true, androidCheck: true)
-        return Button { model.deviceExport = DeviceExportRequest(kind: .android, gameID: game.id) } label: { HeroFitLabel(title: title, dot: dot) }
-            .controllerButtonStyle(ConsolePillButtonStyle())
-            .disabled(block != nil).blockHint(block.map(txt)).modifier(LauncherFocusTooltip(text: block == nil ? tip : "", id: "hero.android")).accessibilityLabel(title + " · " + tip)
-            .controllerID("hero.android").accessibilityIdentifier(id)
     }
 }

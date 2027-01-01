@@ -750,7 +750,7 @@ JOURNAL_PROGRESS_S = 5.0   # 进度事件最多隔这么久重写一次任务记
 LOCK_WAIT_S = 30   # 短作业排队等游戏库锁的上限（秒）：出包这类长任务占着时，过了上限就如实报「在等谁」，不无限挂着
 OPERATION_NAMES = {"build": "出包", "ipa": "打 iPhone 包", "import": "导入游戏", "relink": "找回游戏原件", "install": "推到 iPhone", "updateGame": "更新这款", "installUpdate": "更新 iPhone 上的 S2Arm", "installUpdatePrepare": "准备更新 iPhone 上的 S2Arm",
                    "installRemove": "从 iPhone 删除", "installRestore": "恢复 iPhone 上的上一版", "catalog": "刷新游戏库", "customize": "改游戏名或封面",
-                   "remove": "移出游戏库", "delete": "删除游戏", "clean": "清理空间", "spaceFree": "释放空间", "launch": "开始游戏",
+                   "remove": "移出游戏库", "delete": "删除游戏", "clean": "清理空间", "spaceFree": "释放空间", "launch": "开始游戏", "precompile": "预先编译",
                    "moveGame": "移动游戏", "relinkGame": "重新关联原件", "forgetGame": "忘掉游戏", "setup": "设置游戏库", "keys": "导入密钥",
                    "saveBackup": "备份存档", "saveRestore": "恢复存档", "saveInspect": "查看存档", "saveStatus": "读存档状态", "savePrevious": "查上一份存档", "saveRestorePrevious": "回到上一份存档", "saveDiscardSeed": "删掉待放入的存档",
                    "communitySave": "保存补丁设置", "diagnostics": "导出诊断", "sgradeScan": "查找可升级 S 级优化的游戏", "sgradeMac": "给 Mac 游戏补上 S 级优化", "sgradeReenable": "重新打开 S 级优化"}
@@ -1460,10 +1460,11 @@ class Context:
         except Exception:
             return None
 
-    def run(self, args, log=None, env=None, cwd=None, on_line=None, timeout=None, ok_codes=(0,), until=None):
+    def run(self, args, log=None, env=None, cwd=None, on_line=None, timeout=None, ok_codes=(0,), until=None, term_wait=4):
         # ok_codes：哪些退出码算这一步成功（如 refresh.sh 3 = 直连没出成、只出通用）；实际退出码留在 self.last_rc
         # until：可选，返回真表示「产物已经就绪」。这类工具（xcodebuild -downloadPlatform）把活干完后常在收尾步挂住，
         #   等它自己退出会让作业一直挂着；就绪即收（TERM 进程组），退出码不算数，判据是 until 的读数。最多每 2 秒问一次。
+        # term_wait：停的时候给它几秒收尾（预先编译要把编好的写进归档）
         self.check()
         args = list(map(str, args))
         self.last_log = Path(log or self.logs / (self.task + ".log"))
@@ -1600,7 +1601,7 @@ class Context:
                     raise Failure(message, code="tool_exit")
             finally:
                 if p.poll() is None:
-                    self.stop_child(p, out, term_wait=4)
+                    self.stop_child(p, out, term_wait=term_wait)
                 self.reap(p, out)   # 异常 / 取消 / 超时路径（正常路径上面已收过，这里收不到东西）
                 p.stdout.close()
                 self.children.discard(p)

@@ -15,7 +15,8 @@ final class LauncherIconTests: XCTestCase {
         ("library", LauncherIcon.library), ("close", LauncherIcon.close), ("back", LauncherIcon.back),
         ("forward", LauncherIcon.forward), ("expand", LauncherIcon.expand), ("picker", LauncherIcon.picker),
         ("more", LauncherIcon.more), ("search", LauncherIcon.search), ("clearSearch", LauncherIcon.clearSearch),
-        ("play", LauncherIcon.play), ("readyToPlay", LauncherIcon.readyToPlay), ("stop", LauncherIcon.stop), ("pack", LauncherIcon.pack),
+        ("play", LauncherIcon.play), ("readyToPlay", LauncherIcon.readyToPlay), ("stop", LauncherIcon.stop), ("pack", LauncherIcon.pack), ("packMenu", LauncherIcon.packMenu),
+        ("precompile", LauncherIcon.precompile), ("launchSettings", LauncherIcon.launchSettings),
         ("importFile", LauncherIcon.importFile), ("exportFile", LauncherIcon.exportFile),
         ("sendToDevice", LauncherIcon.sendToDevice), ("download", LauncherIcon.download),
         ("upgrade", LauncherIcon.upgrade), ("update", LauncherIcon.update), ("retry", LauncherIcon.retry),
@@ -57,10 +58,13 @@ final class LauncherIconTests: XCTestCase {
         ("sparkle", LauncherIcon.sparkle),
     ]
 
+    /// 定案时就和别处同一个图（N89 更多菜单：启动设置 = 调节、移动 = 往外的箭头），不在同一处出现
+    private static let shared: Set<String> = ["launchSettings", "displayAdjust", "moveFile", "externalLink"]
+
     func testEverySymbolInTableExistsAndIsUnique() {
         var seen: [String: String] = [:]
         for (name, symbol) in Self.allNamed {
-            if let prev = seen[symbol] {
+            if let prev = seen[symbol], !Self.shared.contains(name) {
                 XCTFail("LauncherIcon.\(name) 与 LauncherIcon.\(prev) 共用了同一个符号「\(symbol)」")
             }
             seen[symbol] = name

@@ -35,6 +35,8 @@ void s2a_snap_on_done(void (*cb)(int, const char *)) { (void)cb; }
 int s2a_host_restart(void (*done)(int, const char *, void *), void *ctx) { (void)done; (void)ctx; return -1; }   // 进程内重启（runtime/src/session.c）在这里不测
 uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }   // 宿主单调时钟（runtime/src/os.c）：前台焦点计时用（#965 起 front_mac.m 引用），给真时钟
 // 生命周期桩（接口 v2.15，缺口扫描族 1）：记下前端报的焦点 / 睡眠、客机冻结与时钟原因 3 的开关次数
+int s2a_precompile_progress(long *done, long *total) { (void)done; (void)total; return 0; }
+int s2a_warm_progress(void *out) { (void)out; return 0; }
 static int stub_focus = 1, stub_suspend, stub_sleep, stub_freeze_on, stub_freeze_off, stub_clock3_on, stub_clock3_off;
 void s2a_host_focus_set(int focused) { stub_focus = focused; }
 int s2a_focus_suspend(void) { return stub_suspend; }
@@ -56,8 +58,7 @@ const char *s2a_main_build_id(void) { return ""; }
 uint64_t s2a_program_id(void) { return 0; }
 int s2a_hud_on(void) { return 0; }   // 开发浮层（runtime/src/hud.c）在这里不测，关着
 int s2a_hud_text(char *out, size_t n, const s2a_hud_host *h) { (void)h; return snprintf(out, n, "%s", ""); }
-int s2a_hud_brief(char *out, size_t n) { return snprintf(out, n, "%s", ""); }   // 帧率浮层（macos/perf_brief.m，#2207）在这里不测
-int s2a_hud_brief_fps(char *out, size_t n) { return snprintf(out, n, "%s", ""); }
+void s2a_hud_numbers(s2a_hud_nums *o) { *o = (s2a_hud_nums){0}; }   // 右上角的数字（macos/perf_brief.m）在这里不测
 void s2a_hud_brief_set(int on) { (void)on; }
 // 存档原子提交判定（runtime/src/direct_prompt.c s2a_save_atomic_poll，判定本身由 runtime/tests/t_direct_prompt.c 测）：这里只给读数，测 Mac 横幅接线
 static int fake_atomic;

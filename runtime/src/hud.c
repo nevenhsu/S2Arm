@@ -283,6 +283,11 @@ static uint64_t frames_last_second(uint64_t now) {
     }
     return f1;
 }
+void s2a_hud_numbers(s2a_hud_nums *o) {
+    uint64_t now = mono_ns(); task_vm_info_data_t vi; mach_msg_type_number_t c = TASK_VM_INFO_COUNT;
+    o->game = frames_last_second(now); o->mid = mids_last_second(now);
+    o->gb = task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vi, &c) == KERN_SUCCESS ? vi.phys_footprint / 1073741824.0 : -1;
+}
 int s2a_hud_brief(char *out, size_t n) {
     uint64_t now = mono_ns(), f1 = frames_last_second(now);
     task_vm_info_data_t vi; mach_msg_type_number_t c = TASK_VM_INFO_COUNT;

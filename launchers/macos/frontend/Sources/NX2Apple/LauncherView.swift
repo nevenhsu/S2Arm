@@ -41,7 +41,6 @@ struct LauncherView: View {
     @State var dropCard: String?
     @State var displayFor: String?
     @State var inputFor: String?
-    @State var clearFor: GameSummary?   // 清除缓存：先说清会连带清掉什么
     @State var removeFor: GameSummary?   // 从 iPhone 删除：先问
     /// 「找不到游戏文件」的那款（点了卡片）：重新指定文件夹 / 从游戏库移除
     @State var missingFor: GameSummary?
@@ -247,17 +246,13 @@ struct LauncherView: View {
             UploadDiagnosticsSheet(model: model, gameID: target.id.isEmpty ? nil : target.id, operations: nil, fallback: "") { model.diagUploadFor = nil }.environmentObject(loc)
         }
         .background(DownstreamPromptHost(model: model))   // 下游深度方案确认页（DownstreamConfirmSheet.swift）
-        .background(CrashPromptHost(model: model))
+        .background(CrashPromptHost(model: model).background(PlayAskHost(model: model, covers: covers)))
         .background(PhoneRestoreHost(model: model, ask: $restoreAsk).background(Color.clear.signingSheet(model, host: "main")))   // 手机上的 S2Arm 装回上一版：确认框和进度弹窗
         .background(CloudConflictHost(model: model))   // iCloud 和这台 Mac 的存档都改过：选一份
         .background(PreviousSavePromptHost(model: model))   // 上一局读存档出事：开始前问要不要回到上一份存档；回过去后提示可以换回来       // 上次开着金手指 / 补丁时异常退出：已当场关掉，开局时通知关了哪几条
         .sheet(item: $model.deleteFor) { game in
             DeleteGameSheet(model: model, game: game).environmentObject(loc)
         }
-        .alert(loc.t("home.clear.title").replacingOccurrences(of: "{0}", with: clearFor?.name ?? ""), isPresented: Binding(get: { clearFor != nil }, set: { if !$0 { clearFor = nil } }), presenting: clearFor) { game in
-            Button(txt("game.cancel"), role: .cancel) {}
-            Button(loc.t("home.clear.confirm"), role: .destructive) { model.clearCache(game) }
-        } message: { _ in Text(loc.t("home.clear.body")) }
         .alert(txt("install.remove_title"), isPresented: Binding(get: { removeFor != nil }, set: { if !$0 { removeFor = nil } }), presenting: removeFor) { game in
             Button(txt("game.cancel"), role: .cancel) {}
             Button(txt("install.remove_confirm"), role: .destructive) { model.removeFromPhone(game); model.openTasks(kind: .installRemove, gameID: game.id) }
@@ -512,15 +507,16 @@ struct LauncherView: View {
     private var topBarRow: some View {
         HStack(spacing: 12) {
             // 点品牌字标回欢迎页（社区贡献者补丁 #2）
-            HStack(alignment: .center, spacing: LauncherTheme.Space.medium) {
-                Button { installFor = nil; model.goToLibrary(); model.welcomeHome = true } label: {
+            HStack(alignment: .center, spacing: LauncherTheme.Space.large) {
+                // 游戏中只回游戏库，不换到欢迎页
+                Button { installFor = nil; model.goToLibrary(); if !model.playBusy { model.welcomeHome = true } } label: {
                     // 字标 957×247，左边 247×247 是 S 图标：右侧按钮太宽（法语窄窗口）时只留图标，不被挤到红绿灯上
                     ViewThatFits(in: .horizontal) {
                         wordmark
                         wordmark.frame(width: 28, alignment: .leading).clipped()
                     }
                 }
-                .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Radius.small, outset: LauncherTheme.Focus.plainPaddingY).controllerID("top.brand").accessibilityLabel(brand).layoutPriority(1)
+                .controllerButtonStyle(.plain).controllerRingRadius(LauncherTheme.Radius.small, outset: LauncherTheme.Focus.plainPaddingY).launcherHandCursor().launcherTooltip(model.playBusy ? loc.t("home.backToLibrary") : "", placement: .below).controllerID("top.brand").accessibilityLabel(brand).layoutPriority(1)
                 // 窄窗口先收版本号、再收致谢名单，不压右侧按钮
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: LauncherTheme.Space.small) { version; credits }
@@ -571,11 +567,13 @@ struct LauncherView: View {
                     .accessibilityValue(environmentNeedsAction ? loc.t("s2arm.env.missing") : "")
                     .controllerID("top.settings")
                     // 报错页的 ReportHint 指向这里：所有页面保持同一个全局入口。
-                    Button { model.diagUploadFor = "" } label: {
-                        Label(txt("report.button"), systemImage: "exclamationmark.bubble")
+                    if S2ArmLauncherModel.reports {
+                        Button { model.diagUploadFor = "" } label: {
+                            Label(txt("report.button"), systemImage: "exclamationmark.bubble")
+                        }
+                        .controllerButtonStyle(ConsoleIconButtonStyle(backgroundless: true)).launcherTooltip(txt("report.button"), placement: .below)
+                        .controllerID("top.report").accessibilityIdentifier("top.report")
                     }
-                    .controllerButtonStyle(ConsoleIconButtonStyle(backgroundless: true)).launcherTooltip(txt("report.button"), placement: .below)
-                    .controllerID("top.report").accessibilityIdentifier("top.report")
                 }
         }
         .padding(.trailing, 6)

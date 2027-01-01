@@ -376,8 +376,47 @@ def addr_short_watch(c):
     return watch
 
 
+def precompile(c):
+    """作业 precompile {gameId}：不开游戏，把这款的管线清单编进这台 Mac 的归档（graphics/nvn nvn_pso_precompile），玩的时候少现编、少卡顿。
+    宿主和环境同开这一款的局，编出来的起局就用得上；随时能停（停 = 暂停，启动器记着），下次从归档接着编。→ {gameId}"""
+    import sgrade
+    with c.lock("execution", shared=True), c.idle(sgrade.game_lock(c.r.get("gameId") or "")) as free:
+        if not free:
+            raise Failure("这款游戏正在使用，结束后再预先编译。", code="library_busy")
+        game = c.game()
+        runtime = layout.image_mac(c, game["id"], create=False)
+        host, _ = host_update.choose(c, game["id"], runtime, runtime_manifest(runtime))
+        executable = host_update.host_exe(c, host)
+        if b"S2A_PSO_PRECOMPILE" not in Path(executable).read_bytes():   # 旧宿主不认这个开关，会直接把游戏开起来
+            raise Failure("这款游戏的运行版本较旧，重新出包后就能预先编译。", code="runtime_invalid")
+        env = runtime_env(c, game, runtime, input_ok=False)
+        env.update(community.launch_env(c, game["id"], existing=env))
+        env["S2A_PSO_PRECOMPILE"] = "1"
+        c.begin("预先编译", key="precompile")
+        try:
+            c.run([executable, runtime], c.logs / (c.task + "-precompile.log"), env, cwd=c.library / "temp" / game["id"], term_wait=20)   # 停：等它把编好的写进归档
+        finally:
+            host_update.forget_registrations(app=Path(executable).parents[2])
+    return {"gameId": game["id"]}
+
+
+def wait_precompile(c, gid, seconds=30):
+    """点开始时这款的预先编译还在收尾（启动器刚叫停，正把编好的写进归档）：等它放开按款锁"""
+    import filelock
+    import sgrade
+    lock = c.library / ("." + sgrade.game_lock(gid) + ".lock")
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        with c.idle(sgrade.game_lock(gid)) as free:
+            if free or filelock.read_holder(lock).get("operation") != "precompile":
+                return
+        c.check()
+        time.sleep(.1)
+
+
 def launch(c):
     import sgrade
+    wait_precompile(c, c.r.get("gameId") or "")
     # 执行锁读写化（11-19）：起局整局只拿执行锁的共享模式——别的游戏照样能起、能出包；清理 / 删除 / 搬家等全库动作（独占）照旧等这局结束。
     #   这一款由按款锁挡：同一款的出包（produce_locks）、S 级升级、再起一局都要等这局结束
     with c.lock("execution", shared=True), c.idle(sgrade.game_lock(c.r.get("gameId") or "")) as free:

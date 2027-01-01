@@ -448,8 +448,8 @@ struct CopyErrorsButton: View {
 struct ReportHint: View {
     @EnvironmentObject var loc: Localizer
     var body: some View {
-        Text(loc.reportHint).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
-            .accessibilityIdentifier("report.hint")
+        if S2ArmLauncherModel.reports { Text(loc.reportHint).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
+            .accessibilityIdentifier("report.hint") }
     }
 }
 
@@ -464,12 +464,12 @@ struct CopyReportButton: View {
     @State private var showing = false
 
     var body: some View {
-        Button { showing = true } label: { Label(loc.t("s2arm.diagUpload.button"), systemImage: "exclamationmark.bubble") }
+        if S2ArmLauncherModel.reports { Button { showing = true } label: { Label(loc.t("s2arm.diagUpload.button"), systemImage: "exclamationmark.bubble") }
             .controllerButtonStyle(LauncherSecondaryButtonStyle(capsule: capsule, size: size)).accessibilityIdentifier("diag.upload")
             .sheet(isPresented: $showing) {
                 UploadDiagnosticsSheet(model: model, gameID: gameID, operations: operations, fallback: fallback) { showing = false }
                     .environmentObject(loc)
-            }
+            } }
     }
 }
 

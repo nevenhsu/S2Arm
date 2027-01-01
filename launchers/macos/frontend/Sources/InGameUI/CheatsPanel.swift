@@ -152,31 +152,13 @@ extension CheatsPanel {
 private struct CheatRow: View {
     @ObservedObject var model: CheatsModel
     let line: CheatLine
-    @State private var hovered = false
-    @State private var cut = false
     var body: some View {
         if line.header {
             PanelGroupTitle(title: line.title, count: line.count, note: line.note, noteColor: LauncherPalette.danger) { EmptyView() }
                 .frame(height: line.height - PanelMetrics.gap, alignment: .bottom).padding(.bottom, PanelMetrics.gap)
-        } else { row }
-    }
-    private var row: some View {
-        let nav = model.focused(line.id), over = hovered && !model.navigating, lit = over || nav, usable = line.enabled
-        return HStack(spacing: LauncherTheme.Space.medium) {
-            VStack(alignment: .leading, spacing: 2) {
-                PanelLineText(text: line.title, font: LauncherTheme.TypeStyle.body, color: usable ? LauncherTheme.Colors.text : LauncherTheme.Colors.disabled, measure: lit, cut: $cut)
-                if !line.hint.isEmpty { Text(line.hint).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary).lineLimit(1) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if !line.state.isEmpty { Text(line.state).font(LauncherTheme.TypeStyle.caption).foregroundStyle(line.tone.color).lineLimit(1).fixedSize() }
-            Toggle(line.title, isOn: Binding(get: { line.on }, set: { _ in model.toggle(line) }))
-                .labelsHidden().toggleStyle(LauncherSwitchStyle()).disabled(!usable)
-                .launcherFocusRing(nav, radius: LauncherTheme.Metrics.switchHeight / 2, outset: LauncherTheme.Focus.creamOutset)
-                .accessibilityIdentifier("ingame.cheat." + line.id)
+        } else {
+            PanelSwitchRow(model: model, id: line.id, title: line.title, hint: line.hint, state: line.state, tone: line.tone, on: line.on, enabled: line.enabled,
+                           height: line.height - PanelMetrics.gap, name: "ingame.cheat." + line.id) { model.toggle(line) }
         }
-        .padding(.horizontal, LauncherTheme.Metrics.rowInset).frame(height: line.height - PanelMetrics.gap)
-        .launcherHighlight(hovered: over, focused: false)   // 框只画在开关上：只有开关能按
-        .contentShape(Rectangle()).onHover { hovered = $0 }
-        .panelTip(lit && cut, LauncherTipContent(name: line.title, points: line.hint.isEmpty ? [] : [[line.state, line.hint].filter { !$0.isEmpty }.joined(separator: model.text("ingame.comma", ", "))]))
     }
 }

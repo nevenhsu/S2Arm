@@ -151,6 +151,10 @@ struct SavedTask: Codable, Equatable, Identifiable {
     var stage: String
     let addedAt: Date
     var pausedAt: Date
+    /// 预先编译：编到第几项、一共几项；为什么停（文案键，玩家自己按的不写）
+    var done: Int?
+    var total: Int?
+    var note: String?
 
     var kind: JobSession.Kind { JobSession.Kind(rawValue: kindRaw) ?? .updateGame }
     var device: TaskDevice? {
@@ -201,7 +205,7 @@ struct LauncherTask: Identifiable, Equatable {
         }
     }
     /// 在哪里：暂停、继续、取消时找它
-    enum Place: Equatable { case slot(S2ArmLauncherModel.Slot), export, batch, phone(UUID), afterPack, tv, flow, delete, update(String, String), paused(String), history }
+    enum Place: Equatable { case slot(S2ArmLauncherModel.Slot), export, batch, phone(UUID), afterPack, tv, flow, delete, update(String, String), paused(String), precompile, playCompile, history }
 
     var id: String
     let kind: JobSession.Kind
@@ -315,6 +319,7 @@ extension S2ArmLauncherModel {
         if mainBusy, let session { out += rows(session, .slot(.main)) }
         for side in sideJobs { if case .finished = side.session.phase { continue }; out += rows(side.session, .slot(.side(side.id))) }
         if phoneBusy, let phoneSession { out += rows(phoneSession, .slot(.phone)) }
+        if let playCompile { out += rows(playCompile, .playCompile) }
         for (gid, byPlatform) in gamePlatformUpdates.sorted(by: { $0.key < $1.key }) {
             for platform in S2ArmLauncherModel.updatePlatformOrder {
                 guard let run = byPlatform[platform], run.isRunning else { continue }
@@ -342,6 +347,7 @@ extension S2ArmLauncherModel {
         }
         let name = { (id: String) in self.games.first { $0.id.uppercased() == id.uppercased() }?.name ?? id }
         var out = exportQueue.map { row(.export, $0.game.id, $0.game.name, $0.device, .export, platforms: $0.platforms) }
+        out += precompileQueue.map { row(.precompile, $0.id, $0.name, nil, .precompile) }
         if batchState != nil {
             let current = batchRunning ? session?.gameID : nil
             for item in batchItems {
@@ -531,6 +537,11 @@ extension S2ArmLauncherModel {
             if task.state == .queued, let push = task.push { skipPush(push.id) } else { stopPhone() }
         case .slot(.side(let side)): stopSide(side)
         case .slot(.game), .history: return
+        case .playCompile: holdPlayCompile()
+        case .precompile:
+            precompileQueue.removeAll { $0.id == task.gameID }
+            recordCancelled(task)
+            savePersistedTasks()
         case .export:
             if let gid = task.gameID { cancelQueuedExport(gid); dropFollowing(gid) }
             recordCancelled(task)
@@ -622,7 +633,11 @@ extension S2ArmLauncherModel {
             } else {
                 stopPlatformUpdate(gameID: gid, platform: platform)
             }
-        case .slot:
+        case .precompile:
+            if taskSelection == id { taskSelection = taskAfter(id) }
+            precompileQueue.removeAll { $0.id == task.gameID }
+            savePersistedTasks()
+        case .slot, .playCompile:
             endTask(id)
         }
     }
@@ -710,7 +725,7 @@ extension S2ArmLauncherModel {
         }
     }
 
-    private func snapshot(_ t: LauncherTask, now: Date) -> SavedTask {
+    func snapshot(_ t: LauncherTask, now: Date) -> SavedTask {
         let platform: String? = t.kind == .updateGame
             ? (t.id.hasSuffix("|mac") ? "mac" : t.id.hasSuffix("|ios") ? "ios" : nil)
             : nil
@@ -735,7 +750,9 @@ extension S2ArmLauncherModel {
             elapsed: elapsed,
             stage: stageText,
             addedAt: t.time == .distantPast ? now : t.time,
-            pausedAt: now
+            pausedAt: now,
+            done: t.kind == .precompile ? t.session?.progress.done.map { Int($0) } ?? t.paused?.done : nil,
+            total: t.kind == .precompile ? t.session?.progress.total.map { Int($0) } ?? t.paused?.total : nil
         )
     }
 
@@ -745,6 +762,7 @@ extension S2ArmLauncherModel {
         let snap = snapshot(task, now: Date())
         pausedTasks.removeAll { $0.id == snap.id }
         pausedTasks.append(snap)
+        if task.place == .playCompile { holdPlayCompile(); savePersistedTasks(); return }
         pausingTaskIDs.insert(snap.id)
         savePersistedTasks()
         switch task.place {
@@ -765,6 +783,10 @@ extension S2ArmLauncherModel {
     /// 繼續已暫停的任務：移出 pausedTasks 並依任務種類重新啟動（沿用已編好的磁碟快取）
     func resumePausedTask(_ id: String) {
         guard let idx = pausedTasks.firstIndex(where: { $0.id == id }) else { return }
+        if pausedTasks[idx].kind == .precompile {
+            if let game = games.first(where: { $0.id == pausedTasks[idx].gameID }) { startPrecompile(game) }
+            return
+        }
         let saved = pausedTasks.remove(at: idx)
         savePersistedTasks()
         let game = games.first { $0.id.uppercased() == saved.gameID?.uppercased() }
@@ -818,8 +840,9 @@ extension S2ArmLauncherModel {
     /// 这款有没有进行中或排着的（删除前问一句用；排着的删除不算）
     ///   停住的批次不会自己往下出，不算
     func gameTasks(_ gameID: String) -> [LauncherTask] { tasks.filter { $0.state.live && $0.kind != .delete && $0.note != "task.batch.paused" && $0.gameID?.uppercased() == gameID.uppercased() } }
-    /// 开始删了：停住的批次里这款不再出
+    /// 开始删了：停住的批次里这款不再出，暂停着的也不留
     func dropLeftovers(_ gameID: String) {
+        for task in gameTasks(gameID) where task.state == .paused { removeTask(task.id) }
         for task in queuedTasks where task.note == "task.batch.paused" && task.gameID?.uppercased() == gameID.uppercased() {
             dropBatchGame(task.gameID ?? gameID); recordCancelled(task, note: "task.cancelled.deleted")
         }
@@ -858,6 +881,7 @@ extension S2ArmLauncherModel {
             if let id = t.gameID, deleteRuns[id]?.failed.isEmpty == false { return { [weak self] in self?.openDelete(id) } }   // 有没移成的：回那个窗口看原因、重试
             return game.map { g in { [weak self] in self?.deleteGame(g, options: self?.deleteRuns[g.id]?.options ?? .init()) } }
         case .clearCache: return game.map { g in { [weak self] in self?.clearCache(g) } }
+        case .precompile: return game.map { g in { [weak self] in self?.startPrecompile(g) } }
         case .updateGame:
             guard let game else { return nil }
             let platform: String? = t.id.hasSuffix("|mac") ? "mac" : t.id.hasSuffix("|ios") ? "ios" : nil

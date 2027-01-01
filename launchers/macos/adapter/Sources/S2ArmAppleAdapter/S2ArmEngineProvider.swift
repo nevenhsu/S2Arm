@@ -213,6 +213,11 @@ public final class S2ArmEngineProvider: EngineProvider {
         _ = try await client.perform("forgetGame", extra: ["gameId": gameId], events: .discard)
     }
 
+    /// 预先编译：不开游戏，把这款的管线清单编进这台 Mac 的归档；取消 = 停在编到的地方，下次接着编。
+    public func precompile(_ gameId: String, events: EventSink = .discard) async throws {
+        _ = try await client.perform("precompile", extra: ["gameId": gameId], events: events)
+    }
+
     /// 清这款的缓存（出包缓存 + 运行时着色器缓存）。
     public func clearCache(_ gameId: String, events: EventSink = .discard) async throws {
         _ = try await client.perform("clean", extra: ["gameId": gameId, "kind": "cache"], events: events)

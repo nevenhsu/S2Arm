@@ -361,6 +361,16 @@ static int host_run(int argc, char **argv) {
     { const char *hv = getenv("S2A_PSO_HARVEST"); if (hv && *hv) { int nvn_pso_harvest(const char *) __attribute__((weak));
         if (!nvn_pso_harvest) die("【红】S2A_PSO_HARVEST：这个宿主没链直连后端（nvn_pso_harvest）");
         exit(nvn_pso_harvest(hv)); } }
+    // 预先编译（S2A_PSO_PRECOMPILE=1，启动器「预先编译」）：不装游戏，把这款的管线清单编进本机归档就退出；环境和路径同开这一款的局（graphics/nvn nvn_pso_precompile）
+    { const char *pc = getenv("S2A_PSO_PRECOMPILE"); if (pc && *pc == '1') {
+        int nvn_pso_precompile(void) __attribute__((weak)); void s2a_direct_paths_ahead(uint64_t) __attribute__((weak));
+        void s2a_caps_apply(const char *), s2a_game_defaults_apply(const char *, const char *), s2a_module_dir_set(const char *), s2a_npdm_program_id_reload(void);
+        const char *gid = getenv("S2A_GAME_ID");
+        if (!nvn_pso_precompile || !s2a_direct_paths_ahead) die("【红】预先编译：这个宿主没链直连后端");
+        if (argc < 2 || !gid || !*gid) die("【红】预先编译：要给模块目录和 S2A_GAME_ID");
+        s2a_caps_apply(argv[1]); s2a_game_defaults_apply(argv[1], argv[1]); s2a_module_dir_set(argv[1]); s2a_npdm_program_id_reload();
+        s2a_direct_paths_ahead(strtoull(gid, NULL, 16));
+        exit(nvn_pso_precompile()); } }
 #endif
 #if !TARGET_OS_IPHONE
     { int s2a_window_replay_retake(void); s2a_window_replay_retake(); }   // 帧回放：窗口按录像的基址 / 大小原样重占（vawin.c），换一台机或学到的跨度变了也放得回

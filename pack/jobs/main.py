@@ -173,7 +173,7 @@ def _run_request(request_path, *, context_class=Context, operation_overrides=Non
                   "locations": library.list_locations, "moveGame": library.move_game, "relinkGame": library.relink_game, "forgetGame": library.forget_game,
                   "phoneIdentity": install.phone_identity, "phoneChooseApp": install.phone_choose_app,
                   "appleLogin": apple_login.login, "appleAccount": apple_login.account,
-                  "build": build.prepare, "launch": build.launch, "pullDiagnostics": diag.pull, "ipa": ipa.build, "adoptProduct": ipa.adopt_product, "adoptMac": ipa.adopt_mac_product, "downstreamChoice": downstream.set_choice, "install": install.install, "updateGame": install.update_game, "installRemove": install.remove_from_phone, "installRestore": install.restore_previous, "installUpdate": install.update_phone, "installUpdatePrepare": install.update_prepare, "phoneKeptPull": install.phone_kept_pull, "pushSelected": install.push_selected, "installMode": install.install_mode_job, "installCheck": install.readiness, "signingProject": install.signing_project, "installDotnet": toolchain.install_dotnet, "targetDevice": target.probe,
+                  "build": build.prepare, "launch": build.launch, "precompile": build.precompile, "pullDiagnostics": diag.pull, "ipa": ipa.build, "adoptProduct": ipa.adopt_product, "adoptMac": ipa.adopt_mac_product, "downstreamChoice": downstream.set_choice, "install": install.install, "updateGame": install.update_game, "installRemove": install.remove_from_phone, "installRestore": install.restore_previous, "installUpdate": install.update_phone, "installUpdatePrepare": install.update_prepare, "phoneKeptPull": install.phone_kept_pull, "pushSelected": install.push_selected, "installMode": install.install_mode_job, "installCheck": install.readiness, "signingProject": install.signing_project, "installDotnet": toolchain.install_dotnet, "targetDevice": target.probe,
                   "tvInstall": tvos.install_tv, "tvExport": tvos.export_tv, "tvDevices": tvos.devices_job, "tvSaveBackup": tvos.autobackup,   # Apple TV（tvOS 版，pack/jobs/tvos.py）
                   "pushSelected": install.push_selected,
                   "signModeSet": install.sign_mode_set,
@@ -341,7 +341,7 @@ def background_priority():
         print(f"[s2a] 自动任务降优先级没做成，照常跑：{error}", file=sys.stderr, flush=True)
 
 
-KEEP_AWAKE = ("build", "ipa", "android", "install", "installUpdate", "installRestore", "exportPush", "tvInstall", "tvExport", "updateGame", "phoneRemoveApp", "deviceForget")   # 出包 / 推送 / 更新这款（重编着色器库可能几小时，11-21）期间电脑不空闲休眠（awake.py；v0.3.1 玩家推大包被休眠打断成「传输中断」）
+KEEP_AWAKE = ("build", "precompile", "ipa", "android", "install", "installUpdate", "installRestore", "exportPush", "tvInstall", "tvExport", "updateGame", "phoneRemoveApp", "deviceForget")   # 出包 / 推送 / 更新这款（重编着色器库可能几小时，11-21）期间电脑不空闲休眠（awake.py；v0.3.1 玩家推大包被休眠打断成「传输中断」）
 HEAL_AFTER = ("import", "build", "ipa")   # 结束时顺手把还叫游戏号的文件夹改英文名（layout.heal_folder_names）
 ORCHESTRATION = ("export",)   # 只起子作业的编排：引擎副本、游戏库结构由每一步的子作业自己核（剃刀 H13）
 DEVICE_ONLY = ("androidDevices",)   # 只问已连接设备（adb），不碰引擎副本与游戏库
