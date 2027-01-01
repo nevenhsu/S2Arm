@@ -1400,16 +1400,19 @@ class _CloneInfo:
         if sys.platform != "darwin":
             return None
         if cls._fn is None:
-            import ctypes, ctypes.util, struct
+            import ctypes, ctypes.util, struct, threading
             libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
 
             class attrlist(ctypes.Structure):
                 _fields_ = [("bitmapcount", ctypes.c_ushort), ("reserved", ctypes.c_ushort), ("commonattr", ctypes.c_uint32),
                             ("volattr", ctypes.c_uint32), ("dirattr", ctypes.c_uint32), ("fileattr", ctypes.c_uint32), ("forkattr", ctypes.c_uint32)]
             # sys/attr.h：ATTR_CMN_RETURNED_ATTRS；扩展通用属性走 forkattr 位并要 FSOPT_ATTR_CMN_EXTENDED
-            buf = ctypes.create_string_buffer(64)
+            mine = threading.local()   # 每个线程一块缓冲（sizes.StoreSizes 几个线程一起量）
 
             def ask(p, want, form):
+                buf = getattr(mine, "buf", None)
+                if buf is None:
+                    buf = mine.buf = ctypes.create_string_buffer(64)
                 req = attrlist(5, 0, 0x80000000, 0, 0, 0, want)
                 if libc.getattrlist(os.fsencode(p), ctypes.byref(req), buf, 64, 0x20 | 0x1):   # FSOPT_ATTR_CMN_EXTENDED | FSOPT_NOFOLLOW
                     return None
@@ -1522,8 +1525,8 @@ def _children(folder, memo=None):
 
 
 class Summed(tuple):
-    """量过的一整棵目录的合计，放进 memo 顶替这个目录的各项，disk_bytes 见到就不往下走：(字节, {克隆族号: 共享块字节})。
-    只给 disk_bytes 用（freeable 要逐个文件的份数）；由 sizes.StoreSizes 记和核对"""
+    """量过的一整棵目录的合计，放进 memo 顶替这个目录的各项，disk_bytes 见到就不往下走：(字节, {克隆族号: 共享块字节}, {克隆族号: (族里份数, 这棵目录里的份数)})。
+    disk_bytes 用前两项，freeable 三项都用；由 sizes.StoreSizes 记和核对"""
 
 
 def disk_bytes(roots, device, skip_names=(), skip_under=(), state=None, memo=None, gone=()):
@@ -3598,10 +3601,10 @@ def freeable(parts, memo=None):
       · 每个 inode 的独占字节（克隆文件取 ATTR_CMNEXT_PRIVATESIZE，否则 st_blocks）——它的硬链接（st_nlink 份）全在勾选里才腾出；
       · 每个克隆族的共享块（各份 已分配 − 独占 取最大）——族里的份数（CLONE_REFCNT）全在勾选里才腾出。
     族里还有份在别处（别的部件没勾、解包目录、别款）就不算腾出。同卷才算（不跟软链、不跨卷，同 disk_bytes）；Windows 没有克隆，只剩硬链接这条"""
-    units, seen_inodes = {}, {}   # 单位键 → [字节, 要几份, {部件: 已见份数}]
-    def hold(key, size, need, part):
+    units, seen_inodes, summed = {}, {}, []   # 单位键 → [字节, 要几份, {部件: 已见份数}]
+    def hold(key, size, need, part, n=1):
         u = units.setdefault(key, [0, need, {}])
-        u[0] = max(u[0], size); u[2][part] = u[2].get(part, 0) + 1
+        u[0] = max(u[0], size); u[2][part] = u[2].get(part, 0) + n
     for part, roots in parts.items():
         visited = set()   # 本部件走过的目录（按 inode）和文件（按路径）：根互相包含只记一次；同一 inode 的两条硬链接各算一份
         for root in roots:
@@ -3618,7 +3621,11 @@ def freeable(parts, memo=None):
                 visited.add(mark)
                 if kind == "d":
                     hold(key, alloc, 1, part)
-                    stack.extend(_children(path, memo))
+                    kids = _children(path, memo)
+                    if isinstance(kids, Summed):
+                        summed.append((part, key, dev, kids))
+                    else:
+                        stack.extend(kids)
                 elif clone and clone[2] >= 2 and 0 <= clone[0] <= alloc:
                     hold(key, clone[0], max(1, links), part)
                     if key not in seen_inodes.setdefault(clone[1], set()):   # 族里的份数按 inode 数（硬链接不算多一份）
@@ -3626,6 +3633,10 @@ def freeable(parts, memo=None):
                         hold(("clone", dev, clone[1]), alloc - clone[0], clone[2], part)
                 else:
                     hold(key, alloc, max(1, links), part)
+    for part, key, dev, (own, shared, copies) in summed:   # 放在最后：同一族现读到的份数优先于记着的
+        hold(("sum", *key), own, 1, part)
+        for cid, (need, n) in copies.items():
+            hold(("clone", dev, cid), shared[cid], need, part, n)
     ids = sorted(parts)
     out = {}
     for mask in range(1, 1 << len(ids)):
@@ -3654,8 +3665,12 @@ def _space_row(c, g, parts, combos, kept, done=()):
 
 
 def _space_scan(c, g, memo=None):
-    """扫一遍这款 → (部件路径, 组合账, 不给删的几项)"""
+    """扫一遍这款 → (部件路径, 组合账, 不给删的几项)。直连缓存仓没变的用记着的合计（sizes.StoreSizes，和存储总览同一份），不逐个文件量"""
+    memo = {} if memo is None else memo
     parts = space_parts(c, g["id"])
+    stores = sizes.StoreSizes(c)
+    stores.fill(g["id"].upper(), memo)
+    stores.save(only=g["id"].upper())
     combos = freeable({k: parts[k] for k, _, _ in SPACE_PARTS}, memo)
     return parts, combos, [dict(id=k, bytes=_part_bytes(parts[k], memo)) for k in SPACE_KEPT]
 
