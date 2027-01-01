@@ -7,7 +7,7 @@
 
 | 項目 | 值 | 備註 |
 | --- | --- | --- |
-| 個人 `S2Arm` 倉庫（`origin`） | `git@github.com:nevenhsu/S2Arm.git` | 唯一的開發倉庫；新工作從 `origin/main` 開分支 |
+| 個人 `S2Arm` 倉庫（`origin`） | `https://github.com/nevenhsu/S2Arm` | 唯一的開發倉庫；新工作從 `origin/main` 開分支 |
 | 來源 `nxnative` 倉庫 | `https://github.com/seedds/nxnative` | 另一台電腦可自行 clone 到 `<NXNATIVE_DIR>` |
 | 本次掃描起點（同源分叉點） | `86d9ba123967cfe520e556e882dcd4e0ef7ba272`（2026-10-23） | 記載於 `graphics/nvn/SOURCE.sha256` |
 | 本次掃描終點（Watermark） | **`b70d5eefa`**（2027-01-01） | 已掃 10/23→11/27（2,166 筆）＋ 11/27→12/31（2,264 筆）＋ `28ae8bfb8`→`a6d34a0d8` 增量（4 筆相關，見 C 區末）＋至 `7e2b0d48e`（3 筆：崩潰紀錄、測試、OpenGL 混合，皆非效能項，未移）＋ `7e2b0d48e`→`155bc624b`（僅遊戲設定，無通用 Mac 優化）＋ `155bc624b`→`b70d5eefa`（11 筆，見第 5 節末列） |
