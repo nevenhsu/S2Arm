@@ -78,7 +78,7 @@ class T(unittest.TestCase):
         grep = lambda pat: [x for x in subprocess.run(['git', '-C', str(ROOT), 'grep', '-hoE', pat, '--', *[f':(glob){p}/**/*.{e}' for p in ('runtime/src', 'graphics', 'macos', 'ios', 'compat/tree/src/Ryujinx.Graphics.Shader') for e in ('c', 'm', 'h', 'inc', 'cs')],
                                                        ':(exclude,glob)**/tests/**'], capture_output=True, text=True, encoding='utf-8').stdout.split('\n') if x]
         direct = grep(r'(getenv|GetEnvironmentVariable)\("(' + '|'.join(tab) + r')"')
-        used = {re.search(r'S2A_SW_(\w+)', x)[1] for x in grep(r's2a_port_sw\(S2A_SW_\w+')}
+        used = {re.search(r'S2A_SW_(\w+)', x)[1] for x in grep(r's2a_port_sw\(S2A_SW_[A-Z0-9_]+')}
         self.assertEqual([re.search(r'"(\w+)"', x)[1] for x in direct], [k for k, v in tab.items() if v['scope'] == 'xlate'], '只有翻譯器的開關可以自己讀環境，而且恰好一處')
         self.assertEqual(used, {v['id'] for v in tab.values() if v['scope'] == 'host'}, '登記的宿主開關要恰好都有人用')
 

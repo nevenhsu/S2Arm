@@ -131,13 +131,13 @@ static void dlss_q_run(const uint64_t *a) {
     dispatch_async(g_dlssq, ^{ @autoreleasepool {
         static id al[4]; static uint64_t used[4];   // 只有這條佇列碰
         if (!gpu_go()) { dlss_q_done(n); return; }
+        if (@available(macOS 26.0, iOS 26.0, *)) {
         int i = (int)(n % 4);
-        if (al[i] && g_dlssq_out.signaledValue >= used[i]) [al[i] reset];
-        else al[i] = m4_alloc_new(@"nvn-mtl MetalFX allocator", NULL);   // 舊的還在飛：由它的完成回呼持有到做完
+        if (!al[i] || g_dlssq_out.signaledValue < used[i]) al[i] = m4_alloc_new(@"nvn-mtl MetalFX allocator", NULL);   // 舊的還在飛：由它的完成回呼持有到做完
         id alloc = al[i], cb = [g_dev newCommandBuffer];
         if (!alloc || !cb) MDIE("DLSS: no command buffer for the MetalFX queue");
         used[i] = n;
-        [cb beginCommandBufferWithAllocator:alloc];
+        m4_begin_on(cb, alloc);
         dlss_fx_run(cb, p.a);
         [cb endCommandBuffer];
         double sub = gpu_tag_begin(f);
@@ -153,6 +153,7 @@ static void dlss_q_run(const uint64_t *a) {
         [g_dlssq4 waitForEvent:g_dlssq_in value:n];
         m4_commit_to(g_dlssq4, cb, o);
         [g_dlssq4 signalEvent:g_dlssq_out value:n];
+        }
     } });
     [g_q4 waitForEvent:g_dlssq_out value:n];
 }

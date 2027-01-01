@@ -437,8 +437,10 @@ static inline void first_pend_end(int *unused) { (void)unused; atomic_fetch_sub_
 // completed handler and passes it the command buffer, which answers error / GPUStartTime / GPUEndTime as the commit feedback does (the only things the handlers read)
 typedef void (^fb_fn)(id<MTL4CommitFeedback> f);
 // Metal 4 的佇列、命令配置器、提交：新程式碼走這三個，不直接碰型別（tools/mtl4_ratchet.py）
-static id m4_queue_new(NSError **e) { MTL4CommandQueueDescriptor *d = [MTL4CommandQueueDescriptor new]; d.feedbackQueue = g_feedback_q; return [g_dev newMTL4CommandQueueWithDescriptor:d error:e]; }
+// 描述子只建一份、不釋放：系統設 feedbackQueue 時不加引用，描述子釋放時卻多放一次（macOS 27.3 實測），每建一條佇列釋放一份會把 g_feedback_q 放光
+static id m4_queue_new(NSError **e) { static MTL4CommandQueueDescriptor *d; if (!d) d = [MTL4CommandQueueDescriptor new]; d.feedbackQueue = g_feedback_q; return [g_dev newMTL4CommandQueueWithDescriptor:d error:e]; }
 static id m4_alloc_new(NSString *label, NSError **e) { MTL4CommandAllocatorDescriptor *d = [MTL4CommandAllocatorDescriptor new]; d.label = label; return [g_dev newCommandAllocatorWithDescriptor:d error:e]; }
+API_AVAILABLE(macos(26.0), ios(26.0)) static inline void m4_begin_on(id cb, id alloc) { [(id<MTL4CommandAllocator>)alloc reset]; [cb beginCommandBufferWithAllocator:alloc]; }   // 槽的上一次提交已做完（slot_free）才重置
 API_AVAILABLE(macos(26.0), ios(26.0)) static inline void m4_commit_to(id q, id cb, id o) { id<MTL4CommandBuffer> b[] = {cb}; [q commit:b count:1 options:o]; }
 static inline id fb_new(void) { return g_m3 ? [NSMutableArray array] : [MTL4CommitOptions new]; }
 static inline void fb_add(id o, fb_fn h) { if (g_m3) [(NSMutableArray *)o addObject:h]; else [(MTL4CommitOptions *)o addFeedbackHandler:h]; }
@@ -13469,7 +13471,6 @@ static void rl_row(const uint8_t *q, NSUInteger w, NSUInteger h, unsigned long l
 }
 // 出图补帧（nvn_present_fi.inc）用的三个 Metal 4 包装：补帧有自己一套命令槽，在补帧队列上与出图线程的 g_present_cb 并行编码提交，
 //   重置分配器并开始 / 在指定命令缓冲上开渲染编码器 / 提交一条命令缓冲这三处原先没有包装（enc_r_begin 只开在 g_cb 上）；补帧代码里一律用 id（MTL4 棘轮，11-14）
-API_AVAILABLE(macos(26.0), ios(26.0)) static inline void m4_begin_on(id cb, id alloc) { [(id<MTL4CommandAllocator>)alloc reset]; [cb beginCommandBufferWithAllocator:alloc]; }   // 槽的上一次提交已做完（slot_free）才重置
 API_AVAILABLE(macos(26.0), ios(26.0)) static inline id m4_render_on(id cb, id d) { return [(id<MTL4CommandBuffer>)cb renderCommandEncoderWithDescriptor:d]; }
 API_AVAILABLE(macos(26.0), ios(26.0)) static inline void m4_commit_one(id cb, id o) { m4_commit_to(g_q4, cb, o); }
 #include "nvn_present_fi.inc"   // 出图补帧（没有社区帧率补丁的 30 帧款缺省补到 60，开关按游戏）

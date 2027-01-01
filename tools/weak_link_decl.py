@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DECL_GLOBS = ("runtime/src/*.c", "ios/*.m", "graphics/nvn/gfx/*/*.m", "graphics/nvn/gfx/*/*.c", "tests/autoplay/*.c")   # 同 runtime/build.mk S2A_DECL_SRCS
+DECL_GLOBS = ("runtime/src/*.c", "ios/*.m", "graphics/nvn/gfx/*/*.m", "graphics/nvn/gfx/*/*.c", "graphics/nvn/gfx/*/*.inc", "tests/autoplay/*.c")   # 同 runtime/build.mk S2A_DECL_SRCS
 # 苹果 / 共用侧的场合只扫上面这些源码（11-05 架构方案 2-1 / H6：原先通配含 android/native/nvn/*.c，iOS 出壳 make ios 求 $(call S2A_WEAK_U,ios)
 #   时把安卓源码也读进来，壳输入表 shell.tsv 就得登记 48 个安卓文件，安卓每加一个 .c 出壳就红，如 92517a319）。
 #   安卓在 Mac 上跑的宿主单测（androiddraw、poolahb_test …）登记在安卓源码里：场合不是苹果侧的那几个时，再加扫安卓目录
@@ -24,7 +24,6 @@ APPLE_PLACES = ("host", "ios", "nvntest", "autoplay", "lab", "touchtest")   # �
 ANDROID_DECL_GLOBS = ("android/native/*.c", "android/native/nvn/*.c", "android/native/direct/*.c", "graphics/nvn/replay/*.c", "graphics/nvn/replay/*.inc")   # direct/：W2 导出门 / 诊断的弱引用（11-06）；replay/：Vulkan 回放核心对后端可选件的弱引用（安卓 / 鸿蒙，iOS 不编，所以不进苹果侧场合）
 REG = re.compile(r"弱链接\[([^\]]*)\]：([A-Za-z0-9_]+)")
 SYSLIB = re.compile(r"系统库\[([^\]]*)\]：(-l[A-Za-z0-9_+.-]+|-framework [A-Za-z0-9_]+)")
-SYSLIB_EXTRA_GLOBS = ("graphics/nvn/gfx/*/*.inc",)   # 系统库登记另扫直连层的 .inc（被 .m / .c 收进来编的那几份，如贴图快照压缩 nvn_frame_rec.inc）；弱链接登记范围不变
 WEAK = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*__attribute__\(\(weak_import\)\)")
 
 
@@ -121,7 +120,7 @@ def registered(place, root=ROOT):
 def syslibs(place, root=ROOT):
     """这个场合登记的系统库参数（按登记文本去重排序；-framework 拆成两个参数）"""
     found = set()
-    for p in decl_files(root, place) + sorted(q for g in SYSLIB_EXTRA_GLOBS for q in Path(root).glob(g)):
+    for p in decl_files(root, place):
         for m in SYSLIB.finditer(p.read_text(errors="replace")):
             if place in [s.strip() for s in m.group(1).split(",")]:
                 found.add(m.group(2))
