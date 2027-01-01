@@ -14,7 +14,7 @@
     [self publish];
     return self;
 }
-- (CGFloat)fixedHeight { return 352; }
+- (CGFloat)fixedHeight { return 286; }
 - (void)viewDidMoveToSuperview {
     [super viewDidMoveToSuperview];
     [_timer invalidate]; _timer = nil;
@@ -23,7 +23,7 @@
     _timer = [NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) { (void)t; [weakSelf publish]; }];   // ⌃⌘P 也会改开关
     [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
 }
-- (void)publish { [self show:@{@"items": @(s2a_perf_items()), @"compile": s2a_perf_compile_info() ?: @{}}]; }
+- (void)publish { [self show:@{@"items": @(s2a_perf_items()), @"compile": s2a_perf_compile_info() ?: @""}]; }
 - (void)event:(NSDictionary *)event {
     if (![event[@"type"] isEqual:@"toggle"]) return;
     s2a_perf_set([event[@"item"] unsignedIntegerValue], [event[@"on"] boolValue]);

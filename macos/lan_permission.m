@@ -5,10 +5,10 @@
 //      不另弹说明框，也不替系统说「已授权」。
 //   ② s2a_lan_permission_failed：发布本机中继或浏览失败 → 日志报红；每次启动最多提示一次（无人值守局只写日志），说清去哪里查本地网络权限和防火墙。
 #import <AppKit/AppKit.h>
+#import "ingame_dialog.h"
+#import "ingame_panel.h"
 #include "../runtime/src/native.h"
 #include "../runtime/include/s2a_unattended.h"
-
-int s2a_ui_zh(void);   // front_mac.m：界面跟系统首选语言，中文出中文，其余英文
 
 void s2a_lan_permission_then(int dev_mode, void (^go)(void)) {
     (void)dev_mode;
@@ -24,12 +24,12 @@ void s2a_lan_permission_failed(const char *what, NSDictionary *error) {
     NSWindow *window = NSApp.keyWindow;
     if (!window || window.attachedSheet) return;
     shown = YES;
-    BOOL zh = s2a_ui_zh();
-    NSAlert *alert = [NSAlert new];
-    alert.messageText = zh ? @"本地联机找不到其他设备" : @"Local multiplayer can't find other devices";
-    alert.informativeText = zh
-        ? [NSString stringWithFormat:@"发布或查找同一 Wi-Fi 上的房间没有成功（错误 %ld / %ld）。请确认两台设备连着同一个 Wi-Fi，在「系统设置 › 隐私与安全性 › 本地网络」里允许 S2Arm Game，并确认防火墙允许它接受传入连接。改好后重新打开游戏，再进本地联机。", (long)domain, (long)code]
-        : [NSString stringWithFormat:@"Publishing or finding rooms on the same Wi-Fi did not work (error %ld / %ld). Make sure both devices are on the same Wi-Fi, allow S2Arm Game under System Settings › Privacy & Security › Local Network, and make sure the firewall allows its incoming connections. Then reopen the game and enter local multiplayer again.", (long)domain, (long)code];
-    [alert addButtonWithTitle:zh ? @"知道了" : @"OK"];
-    [alert beginSheetModalForWindow:window completionHandler:nil];
+    // 错误码只进上面那行日志，玩家看的是要做的事
+    [[[S2ADialog alloc] initWithTitle:s2a_mac_cheat_text(@"ingame.lan.title", @"Local play can’t find other devices")
+                                lines:@[s2a_mac_cheat_text(@"ingame.lan.step1", @"1. Connect both devices to the same Wi-Fi"),
+                                        s2a_mac_cheat_text(@"ingame.lan.step2", @"2. Allow S2Arm Game under Local Network in System Settings"),
+                                        s2a_mac_cheat_text(@"ingame.lan.step3", @"3. Let the firewall accept connections for S2Arm Game"),
+                                        s2a_mac_cheat_text(@"ingame.lan.then", @"Then open the game again")]
+                              buttons:@[@{@"id": @"close", @"title": s2a_mac_cheat_text(@"ingame.close", @"Close"), @"icon": @"xmark", @"pad": @"b"}]
+                                field:nil answer:nil] showOn:window];
 }

@@ -313,16 +313,24 @@ static void test_key_repeat(void) {
 //   点「取消」→ 按这次的代号取消；服务层不等了（接回）→ 横幅收起
 static void test_pad_wait_banner(void) {
     S2AMacDelegate *delegate = [S2AMacDelegate new]; S2APromptBanner *banner = [S2APromptBanner new]; delegate.banner = banner; banner.hidden = YES;
-    NSString *(^body)(void) = ^{ return [(NSTextField *)[banner valueForKey:@"_body"] stringValue]; };
+    NSString *(^body)(void) = ^{ return banner.shown[@"detail"]; };
     fake_wait_gen = 7; fake_wait_need = 2; fake_wait_have = 1; fake_wait_cancelled = 0;
     [delegate pollPrompt];
     expect(!banner.hidden, "pad wait shows banner");
-    expect(((NSButton *)[banner valueForKey:@"_decline"]).hidden, "pad wait banner has one button");
+    expect([banner.shown[@"buttons"] count] == 1 && !banner.shown[@"dismiss"], "pad wait banner has one button");
     expect([body() containsString:@"2"] && [body() containsString:@"1"], "pad wait banner names need and have");
     fake_wait_have = 0; [delegate pollPrompt];
     expect(!banner.hidden && [body() containsString:@"0"], "pad wait banner updates count in place");
     [banner acceptTapped];
     expect(fake_wait_cancelled == 7, "cancel cancels this wait");
+    // 还连着的手柄按 B 也取消；刚弹出 0.4 秒内、按别的键都不算，这一下不送进游戏
+    BOOL was_focused = focused; focused = YES; g_delegate = delegate; fake_wait_cancelled = 0;
+    fake_wait_gen = 8; [delegate pollPrompt];
+    expect(!pad_wait_press(2) && !fake_wait_cancelled, "B right after the banner appears is ignored");
+    g_pad_wait_since -= 1;
+    expect(!pad_wait_press(1) && !fake_wait_cancelled, "A does not cancel the wait");
+    expect(pad_wait_press(2) && fake_wait_cancelled == 8 && panel_wait_release, "B cancels the wait and stays out of the game");
+    panel_wait_release = NO; input_mute_refresh(); focused = was_focused; g_delegate = nil;
     fake_wait_gen = 9; fake_wait_have = 1; [delegate pollPrompt]; expect(!banner.hidden, "next wait shows banner again");
     fake_wait_gen = 0; [delegate pollPrompt]; expect(banner.hidden, "reconnect hides banner");
     puts("Mac pad wait: banner shows, cancels by generation, hides on reconnect passed");
@@ -371,13 +379,13 @@ static int fake_lan_state(void) { return fake_lan; }
 static void test_lan_warning(void) {
     lan_state = fake_lan_state; lan_warned = NO;
     fake_lan = 0; expect(lan_warning() == nil, "LAN available does not warn");
-    fake_lan = 1; NSString *missing = lan_warning();
-    expect([missing containsString:@"这台 Mac"] && [missing containsString:@"本地联机"], "missing discovery explains this Mac cannot find other devices");
+    fake_lan = 1; NSDictionary *missing = lan_warning();
+    expect([missing[@"detail"] containsString:@"This Mac"] && [missing[@"title"] containsString:@"Local play"], "missing discovery explains this Mac cannot find other devices");
     expect(lan_warning() == nil, "LAN warning is shown only once");
-    lan_warned = NO; fake_lan = 2; NSString *failed = lan_warning();
-    expect([failed containsString:@"没能启动"], "start failure says discovery failed to start");
+    lan_warned = NO; fake_lan = 2; NSDictionary *failed = lan_warning();
+    expect([failed[@"title"] containsString:@"didn’t start"], "start failure says discovery failed to start");
     lan_warned = NO; fake_lan = 3;
-    expect([lan_warning() isEqualToString:missing], "missing discovery wins over a later start failure");
+    expect([lan_warning() isEqual:missing], "missing discovery wins over a later start failure");
     puts("Mac LAN: unavailable discovery warns the player once passed");
 }
 // 缺口扫描族 1 / 审计 P2-64：Mac 失焦按游戏的失焦暂停开关冻结客机、回焦点放开；收尾路径只报失焦不冻结。期望手算（计数）

@@ -5,8 +5,9 @@ import NXLauncher
 
 struct CheatLine: PanelLine, Equatable {
     var id = "", height: CGFloat = 0
-    /// 组名（文件、文件里的分组）
-    var header = false
+    /// 组名（文件、文件里的分组）；open：展开着 / 收起，nil = 没有条目，不能收
+    var header = false, open: Bool? = nil
+    var stop: Bool { !header || open != nil }
     var title = "", count: Int? = nil, note = ""
     /// 条目
     var on = false, busy = false, enabled = true
@@ -22,17 +23,19 @@ struct CheatLine: PanelLine, Equatable {
     private var all: [CheatLine] = []
     /// 换到「已开启」那一刻开着的：在这一页关掉也先留在原位，换分页才拿掉，免得清单一跳按到别的
     private var kept: Set<String> = []
+    /// 收起的组，只在这次打开面板时记着
+    private var folded: Set<String> = []
     private var rows: [CheatLine] { all.filter { !$0.header } }
     func count(_ tab: Tab) -> Int { tab == .all ? rows.count : rows.filter(\.on).count }
     @Published private(set) var status = PanelStatus()
     @Published private(set) var failed = false
     /// 没有条目可开关：停在关闭
-    override var initial: String? { usable ? lines.first { !$0.header }?.id ?? "tab " + tab.rawValue : "close" }
+    override var initial: String? { usable ? (lines.first { !$0.header } ?? lines.first(where: \.stop))?.id ?? "tab " + tab.rawValue : "close" }
     /// 一直是这两个，不跟着停在哪里变；换手柄只换图标
     var hints: [(String, String)] { [("a", text("ingame.cheats.toggle", "Toggle")), ("b", text("ingame.close", "Close"))] }
     var usable: Bool { !failed && !rows.isEmpty }
     override var stops: [[String]] {
-        (usable ? [Tab.allCases.map { "tab " + $0.rawValue }] + lines.filter { !$0.header }.map { [$0.id] } : []) + [["info"], ["close"]]
+        (usable ? [Tab.allCases.map { "tab " + $0.rawValue }] + lines.filter(\.stop).map { [$0.id] } : []) + [["info"], ["close"]]
     }
     /// 从清单往上走，停在现在这个分页
     override func entry(_ row: [String]) -> String? { row.first?.hasPrefix("tab ") == true ? "tab " + tab.rawValue : row.first }
@@ -48,21 +51,33 @@ struct CheatLine: PanelLine, Equatable {
                 if line.header { head = line; continue }
                 guard line.on || kept.contains(line.id) else { continue }
                 if var group = head {
-                    group.height = 22 + PanelMetrics.gap + (made.isEmpty ? 0 : PanelMetrics.group); group.count = 0
+                    group.height = PanelFileRow.height + PanelMetrics.gap + (made.isEmpty ? 0 : PanelMetrics.group); group.count = 0
                     made.append(group); head = nil
                 }
                 if let at = made.lastIndex(where: \.header) { made[at].count = (made[at].count ?? 0) + 1 }
                 made.append(line)
             }
         }
-        if made != lines { lines = made }
+        var shown: [CheatLine] = [], group = ""
+        for var line in made {
+            if line.header { group = line.id; if line.open != nil { line.open = !folded.contains(group) } } else if folded.contains(group) { continue }
+            shown.append(line)
+        }
+        if shown != lines { lines = shown }
+    }
+    func fold(_ group: String) {
+        if folded.remove(group) == nil { folded.insert(group) }
+        // 用鼠标收起了导航停着的那一条：停到文件名上，再按方向键从这里接着走
+        let gone = focus.map { id in lines.contains { $0.id == id } } ?? false
+        show()
+        if gone, let focus, !lines.contains(where: { $0.id == focus }) { self.focus = group }
     }
 
     override func apply(_ state: [String: Any]) {
         guard let groups = state["groups"] as? [[String: Any]] else { return }   // 只换按键图示的那种更新
         var made: [CheatLine] = []
         for group in groups {
-            var head = CheatLine(id: "group \(made.count)", height: 22 + PanelMetrics.gap, header: true)
+            var head = CheatLine(id: "group \(made.count)", height: PanelFileRow.height + PanelMetrics.gap, header: true)
             head.title = group["title"] as? String ?? ""; head.count = group["count"] as? Int; head.note = group["error"] as? String ?? ""
             if !made.isEmpty { head.height += PanelMetrics.group }
             made.append(head)
@@ -74,6 +89,7 @@ struct CheatLine: PanelLine, Equatable {
                 line.height = (line.hint.isEmpty ? PanelMetrics.row : PanelMetrics.tallRow) + PanelMetrics.gap
                 made.append(line)
             }
+            if made.last?.header == false, let at = made.lastIndex(where: \.header) { made[at].open = true }
         }
         if made != all { all = made; objectWillChange.send() }
         show()
@@ -86,7 +102,8 @@ struct CheatLine: PanelLine, Equatable {
     override func press(_ id: String) {
         if id == "close" { close(); return }
         if let next = Tab.allCases.first(where: { "tab " + $0.rawValue == id }) { choose(next); return }
-        if let line = lines.first(where: { $0.id == id && !$0.header }) { toggle(line) }
+        guard let line = lines.first(where: { $0.id == id }), line.stop else { return }
+        line.header ? fold(id) : toggle(line)
     }
     func toggle(_ line: CheatLine) {
         guard line.enabled, !line.busy else { return }
@@ -154,7 +171,7 @@ private struct CheatRow: View {
     let line: CheatLine
     var body: some View {
         if line.header {
-            PanelGroupTitle(title: line.title, count: line.count, note: line.note, noteColor: LauncherPalette.danger) { EmptyView() }
+            PanelFileRow(model: model, id: line.id, title: line.title, count: line.count, note: line.note, open: line.open) { model.fold(line.id) }
                 .frame(height: line.height - PanelMetrics.gap, alignment: .bottom).padding(.bottom, PanelMetrics.gap)
         } else {
             PanelSwitchRow(model: model, id: line.id, title: line.title, hint: line.hint, state: line.state, tone: line.tone, on: line.on, enabled: line.enabled,

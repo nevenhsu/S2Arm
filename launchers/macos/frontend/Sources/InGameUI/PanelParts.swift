@@ -126,11 +126,7 @@ private struct PanelTipView: View {
     let tip: PanelTip, anchor: CGRect, top: CGFloat, area: CGSize
     var body: some View {
         let width = min(320, area.width - PanelMetrics.inset * 2) - 28
-        ViewThatFits(in: .horizontal) {
-            LauncherTipView(content: tip.content).fixedSize()
-            LauncherTipView(content: tip.content).frame(width: width, alignment: .leading)
-        }
-        .frame(maxWidth: width, alignment: .leading).fixedSize()
+        PanelTextFit(limit: width) { LauncherTipView(content: tip.content) }
         .padding(.horizontal, LauncherTheme.Space.medium).padding(.vertical, 12)
         .background { RoundedRectangle(cornerRadius: LauncherTheme.Radius.control, style: .continuous).fill(LauncherPalette.floating.opacity(0.55)) }
         .launcherFloatingSurface(radius: LauncherTheme.Radius.control)
@@ -144,6 +140,14 @@ private struct PanelTipView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .accessibilityHidden(true)
     }
+}
+
+/// 短的贴着字宽，长的在上限内折行；高度按折行后的算
+struct PanelTextFit: Layout {
+    let limit: CGFloat
+    private func fit(_ view: LayoutSubview) -> ProposedViewSize { ProposedViewSize(width: min(limit, ceil(view.sizeThatFits(.unspecified).width)), height: nil) }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { subviews.first.map { $0.sizeThatFits(fit($0)) } ?? .zero }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) { subviews.first.map { $0.place(at: bounds.origin, proposal: fit($0)) } }
 }
 
 /// 只有图标的小按钮（清除、删除）
@@ -210,18 +214,50 @@ struct PanelGroupTitle<Side: View>: View {
     let title: String
     var count: Int? = nil
     var note = ""
-    var noteColor = LauncherTheme.Colors.tertiary
     @ViewBuilder let side: Side
     var body: some View {
         HStack(spacing: LauncherTheme.Space.small) {
             Text(title).font(LauncherTheme.TypeStyle.captionStrong).foregroundStyle(LauncherTheme.Colors.secondary).lineLimit(1).truncationMode(.middle)
                 .accessibilityAddTraits(.isHeader)
             if let count { Text(String(count)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.tertiary) }
-            if !note.isEmpty { Text(note).font(LauncherTheme.TypeStyle.caption).foregroundStyle(noteColor).lineLimit(1).layoutPriority(1) }
+            if !note.isEmpty { Text(note).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.tertiary).lineLimit(1).layoutPriority(1) }
             Spacer(minLength: 0)
             side
         }
-        .padding(.horizontal, LauncherTheme.Metrics.rowInset)
+    }
+}
+
+/// 文件名那一行：整行能按，收起 / 展开下面的条目。没有条目（读不了的文件）就只是一行字
+struct PanelFileRow: View {
+    @ObservedObject var model: PanelModel
+    let id: String, title: String, count: Int?, note: String
+    /// nil = 不能收
+    let open: Bool?
+    let toggle: () -> Void
+    static let height: CGFloat = 28
+    @State private var hovered = false
+    var body: some View {
+        if let open {
+            Button(action: toggle) { row(open) }
+                .controllerButtonStyle(.launcherSteady).onHover { hovered = $0 }.padding(.horizontal, -LauncherTheme.Space.small)
+                .accessibilityLabel(title).accessibilityValue(open ? model.text("ingame.group.open", "Expanded") : model.text("ingame.group.closed", "Collapsed"))
+                .accessibilityIdentifier("ingame." + id)
+        } else { row(nil).padding(.horizontal, -LauncherTheme.Space.small) }
+    }
+    private func row(_ open: Bool?) -> some View {
+        HStack(spacing: LauncherTheme.Space.small) {
+            Image(systemName: LauncherIcon.document).font(.system(size: LauncherTheme.IconSize.small)).foregroundStyle(LauncherTheme.Colors.tertiary).frame(width: 14)
+            Text(title).font(LauncherTheme.TypeStyle.captionStrong).foregroundStyle(LauncherTheme.Colors.secondary).lineLimit(1).truncationMode(.middle)
+            if let count { Text(String(count)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.tertiary).fixedSize() }
+            if !note.isEmpty { Text(note).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.danger).lineLimit(1).fixedSize() }
+            Rectangle().fill(LauncherTheme.Colors.divider).frame(minWidth: 10, maxWidth: .infinity).frame(height: 1).layoutPriority(-1)
+            if let open {
+                Image(systemName: open ? LauncherIcon.expand : LauncherIcon.forward).font(.system(size: LauncherTheme.IconSize.small, weight: .semibold))
+                    .foregroundStyle(LauncherTheme.Colors.secondary).frame(width: 14)
+            }
+        }
+        .padding(.horizontal, LauncherTheme.Space.small).frame(height: Self.height)
+        .launcherHighlight(hovered: hovered && !model.navigating && open != nil, focused: model.focused(id)).contentShape(Rectangle())
     }
 }
 
@@ -237,12 +273,13 @@ struct PanelSwitchRow: View {
     let toggle: () -> Void
     @State private var hovered = false
     @State private var cut = false
+    @State private var cutHint = false
     var body: some View {
         let nav = model.focused(id), over = hovered && !model.navigating, lit = over || nav
         HStack(spacing: LauncherTheme.Space.medium) {
             VStack(alignment: .leading, spacing: 2) {
                 PanelLineText(text: title, font: LauncherTheme.TypeStyle.body, color: enabled ? LauncherTheme.Colors.text : LauncherTheme.Colors.disabled, measure: lit, cut: $cut)
-                if !hint.isEmpty { Text(hint).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary).lineLimit(1) }
+                if !hint.isEmpty { PanelLineText(text: hint, font: LauncherTheme.TypeStyle.caption, color: LauncherTheme.Colors.secondary, measure: lit, cut: $cutHint) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if !state.isEmpty { Text(state).font(LauncherTheme.TypeStyle.caption).foregroundStyle(tone.color).lineLimit(1).fixedSize() }
@@ -251,10 +288,10 @@ struct PanelSwitchRow: View {
                 .launcherFocusRing(nav, radius: LauncherTheme.Metrics.switchHeight / 2, outset: LauncherTheme.Focus.creamOutset)
                 .accessibilityIdentifier(name)
         }
-        .padding(.horizontal, LauncherTheme.Metrics.rowInset).frame(height: height)
+        .padding(.horizontal, LauncherTheme.Space.small).frame(height: height)
         .launcherHighlight(hovered: over, focused: false)   // 框只画在开关上：只有开关能按
-        .contentShape(Rectangle()).onHover { hovered = $0 }
-        .panelTip(lit && cut, LauncherTipContent(name: title, points: hint.isEmpty ? [] : [[state, hint].filter { !$0.isEmpty }.joined(separator: model.text("ingame.comma", ", "))]))
+        .contentShape(Rectangle()).onHover { hovered = $0 }.padding(.horizontal, -LauncherTheme.Space.small)
+        .panelTip(lit && (cut || cutHint), LauncherTipContent(name: title, points: hint.isEmpty ? [] : [[state, hint].filter { !$0.isEmpty }.joined(separator: model.text("ingame.comma", ", "))]))
     }
 }
 
@@ -278,7 +315,7 @@ struct PanelList<L: PanelLine, Row: View>: View {
     let scroller: PanelScroller
     @ViewBuilder let row: (L) -> Row
     var body: some View {
-        LauncherScroll(bar: true) {
+        LauncherScroll(bar: true, barInset: 3) {   // 行的底色和导航框离边 12，和滚动条之间留 5
             LazyVStack(spacing: 0) { ForEach(lines) { line in row(line).frame(height: line.height, alignment: .top) } }
                 .padding(.horizontal, PanelMetrics.inset).padding(.bottom, LauncherTheme.Space.medium)
                 .background { PanelScrollProbe(scroller: scroller) }

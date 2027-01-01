@@ -387,11 +387,11 @@ private struct AmiiboRow: View {
                 PanelGlyphButton(symbol: LauncherIcon.delete, label: t("common.delete", "Delete"), focused: onDelete, tint: LauncherPalette.danger) { model.ask(line) }
             }
         }
-        .padding(.horizontal, LauncherTheme.Metrics.rowInset).frame(height: line.height - PanelMetrics.gap)
+        .padding(.horizontal, LauncherTheme.Space.small).frame(height: line.height - PanelMetrics.gap)
         .launcherHighlight(hovered: over, focused: nav)
         .contentShape(Rectangle())
         .onTapGesture { model.choose(tag) }
-        .launcherControlCursor(usable).onHover { hovered = $0 }
+        .launcherControlCursor(usable).onHover { hovered = $0 }.padding(.horizontal, -LauncherTheme.Space.small)
         .panelTip(lit && (cutName || cutEffects), LauncherTipContent(name: tag.name, points: tag.effects))
         .accessibilityElement(children: .contain).accessibilityIdentifier("ingame.amiibo." + line.id)
     }

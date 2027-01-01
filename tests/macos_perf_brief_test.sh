@@ -8,9 +8,9 @@ H=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 clang -fobjc-arc -O1 -Wall -Werror "$H/macos/tests/t_perf_brief.m" "$H/macos/perf_brief.m" -framework AppKit -o "$T/t" || { echo "🔴 t_perf_brief 编不过"; exit 1; }
 "$T/t" || exit 1
-# 菜单接线（front_mac.m）：「显示」菜单的帧率项、⌃⌘P、开局按偏好接着显示
+# 菜单接线（front_mac.m）：⌃⌘P（菜单不列，开关在数据显示面板里）、开局按偏好接着显示
 F="$H/macos/front_mac.m"; fails=0
-for want in '@"显示帧率"' 'action:@selector(togglePerfItem:) keyEquivalent:@"p"' '[delegate perfApply];'; do
+for want in 'perf.hidden = YES; perf.allowsKeyEquivalentWhenHidden = YES;' 'action:@selector(togglePerfItem:) keyEquivalent:@"p"' '[delegate perfApply];'; do
   grep -qF -- "$want" "$F" && echo "✓ front_mac.m 含 $want" || { echo "✗ front_mac.m 缺 $want"; fails=$((fails + 1)); }
 done
 grep -q 'macos/perf_brief.m' "$H/launchers/macos/build.mk" && echo "✓ launchers/macos/build.mk 编进 perf_brief.m" || { echo "✗ build.mk 没编进 perf_brief.m"; fails=$((fails + 1)); }
