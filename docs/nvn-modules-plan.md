@@ -145,3 +145,7 @@ python3 tools/port_ab.py judge DM_NVN_PRIM_LATE --off off1 off2 off3 off4 --on o
 這份工作在沒有 Mac 的 Windows 上做。純 C 的部分用 clang 22 編譯並執行過單測；碰到 Metal 的部分沒有真正編譯過，表上「還要 Mac 驗」就是指這個。
 
 「語法比對」指：用 clang 22 加自製的 Metal 替身標頭，對 `655df3298` 和目前的 `nvn_mtl.m` 各做一次 `-fsyntax-only`，比較兩邊的診斷訊息。替身不完整，兩邊都有同一批假錯誤；能抓到打錯的名字、少掉的宣告、型別不符，抓不到 Metal API 用錯和執行期行為。
+
+在 Windows 上跑、而且在 `655df3298` 上同樣是紅的（不是這個分支造成，Mac 上要再看一次）：`caps_apple_compat_test`、`nvn_cover_table.py --check`、`stage_keys_test.sh` 的五項、`graphics_hook_only_test.sh` 的 `inputs track_net` 一項；`nvn_mtl_view_test.sh` 要編譯的三項在 Windows 做不了。
+
+拆出去的 `.inc` 已加進 `graphics/gate.sh` 的 `NVN_MTL_SRC`，改到它們和改 `nvn_mtl.m` 選中同一批檢查；之後再拆要補進去，`tests/nvn_src_test.py` 會擋漏列。

@@ -46,7 +46,7 @@ inp=$(GATE_HOOK_LIST=inputs bash "$G"); line() { awk -F'\t' -v k="$1" '$1 == k {
 ok "inputs dsh" "$(line dsh)" "graphics/nvn/gfx/nvn/dmsh_chain.h graphics/tools/direct/ translator/"
 ok "inputs nvn" "$(line nvn)" "graphics/nvn/"
 ok "inputs nvn_tex" "$(line nvn_tex)" "graphics/nvn/gfx/nvn/nvn_tex. graphics/nvn/gfx/tex/"
-ok "inputs repair_loader" "$(line repair_loader)" "graphics/nvn/gfx/nvn/nvn_mtl.m graphics/nvn/lib_pack graphics/tools/direct/repair_compute.py graphics/tools/direct/tests/t_repair_loader"
+ok "inputs repair_loader" "$(line repair_loader)" "graphics/nvn/gfx/nvn/nvn_clear.inc graphics/nvn/gfx/nvn/nvn_desc_pool.inc graphics/nvn/gfx/nvn/nvn_indirect.inc graphics/nvn/gfx/nvn/nvn_lookahead.inc graphics/nvn/gfx/nvn/nvn_mtl. graphics/nvn/gfx/nvn/nvn_occlusion.inc graphics/nvn/gfx/nvn/nvn_pool_tex.inc graphics/nvn/gfx/nvn/nvn_texdump.inc graphics/nvn/gfx/nvn/nvn_texture.inc graphics/nvn/gfx/nvn/nvn_tile_merge.inc graphics/nvn/gfx/nvn/nvn_variant.inc graphics/nvn/gfx/nvn/nvn_warm.inc graphics/nvn/lib_pack graphics/tools/direct/repair_compute.py graphics/tools/direct/tests/t_repair_loader"
 ok "inputs rest" "$(line rest)" "*"
 ok "inputs 键数（每个键一行）" "$(awk -F'\t' '{ print $1 }' <<< "$inp" | tr '\n' ' ' | sed 's/ $//')" "$KEYS"
 pr=" $(line present_residency) "; miss=; for p in runtime/src/hud.c graphics/nvn/gfx/nvn/nvn_fps. graphics/metal/shaders/aa_ graphics/nvn/gfx/nvn/nvn_present_aa.inc graphics/nvn/host/ tools/toolchain.env; do case "$pr" in *" $p "*) ;; *) miss="$miss $p";; esac; done

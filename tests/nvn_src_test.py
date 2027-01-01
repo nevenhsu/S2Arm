@@ -32,6 +32,10 @@ class T(unittest.TestCase):
         for p in sorted(NVN.glob('*.inc')):
             self.assertIsNone(re.search(r'(?m)^\s*#\s*(if|elif).*__INCLUDE_LEVEL__', p.read_text(encoding='utf-8')), p.name)
 
+    def test_gate_lists_every_part(self):
+        listed = re.search(r'(?m)^NVN_MTL_SRC="([^"]*)"', (ROOT / 'graphics/gate.sh').read_text(encoding='utf-8'))[1].split()
+        self.assertEqual(sorted(x for x in listed if x.endswith('.inc')), [f'graphics/nvn/gfx/nvn/{p.name}' for p in PARTS])
+
     def test_capability_hash_covers_parts(self):
         read = caps_policy.repo_reader(str(ROOT))
         base = caps_policy.signal_hashes(read)

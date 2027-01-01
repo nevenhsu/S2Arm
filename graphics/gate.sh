@@ -70,8 +70,10 @@ need_dsh_vklib() { need_dsh_vk || touched graphics/tools/direct/vklib/ graphics/
 need_gl() { touched graphics/nvn/gfx/gl/ graphics/nvn/tests/gl/ translator/gl_shaders.py translator/mbundle.py graphics/third_party/glslang/ graphics/third_party/spirv_cross/; }
 need_vk() { touched graphics/nvn/gfx/vk/ translator/vk_shaders.py graphics/metal/gal_vkx.m tests/vk_indirect_count/ tests/vk_core/ tests/vk_xlate/ graphics/nvn/tools/host_stubs.h graphics/nvn/Makefile graphics/gate.sh; }
 need_present_residency() { touched graphics/nvn/gfx/nvn/ graphics/nvn/gfx/gl/egl.m graphics/nvn/gfx/vk/hle_vk.m graphics/nvn/host/ graphics/nvn/Makefile graphics/nvn/tests/t_present_residency. graphics/nvn/tests/t_fps_limit. graphics/nvn/tests/t_present_settings. graphics/nvn/tests/test_window_top.h graphics/metal/ macos/ platform/apple/plat_apple.c platform/plat.h platform/plat_asm.h runtime/src/ runtime/include/ graphics/track/ graphics/widen/ runtime/build.mk tools/toolchain.sh tools/toolchain.env Directory.Build. Makefile graphics/gate.sh; }
-need_fps_limit() { touched graphics/nvn/gfx/nvn/nvn_fps. graphics/nvn/gfx/nvn/hle_nvn.c graphics/nvn/gfx/nvn/nvn_mtl. graphics/nvn/gfx/nvn/nvn_obj.h graphics/nvn/gfx/gl/egl.m graphics/nvn/gfx/vk/hle_vk.m graphics/nvn/tests/t_fps_limit. runtime/src/hud.c graphics/gate.sh; }
-need_present_settings() { touched graphics/nvn/gfx/nvn/nvn_mtl.m graphics/nvn/gfx/nvn/nvn_present_aa.inc graphics/nvn/Makefile graphics/nvn/tests/t_present_settings. graphics/nvn/tests/test_window_top.h graphics/metal/shaders/aa_ graphics/metal/tools/embed_ graphics/gate.sh; }
+# nvn_mtl.m 連同從它拆出去的 .inc（同一個編譯單元，tests/nvn_src_test.py 核對沒有漏列）
+NVN_MTL_SRC="graphics/nvn/gfx/nvn/nvn_mtl. graphics/nvn/gfx/nvn/nvn_clear.inc graphics/nvn/gfx/nvn/nvn_desc_pool.inc graphics/nvn/gfx/nvn/nvn_indirect.inc graphics/nvn/gfx/nvn/nvn_lookahead.inc graphics/nvn/gfx/nvn/nvn_occlusion.inc graphics/nvn/gfx/nvn/nvn_pool_tex.inc graphics/nvn/gfx/nvn/nvn_texdump.inc graphics/nvn/gfx/nvn/nvn_texture.inc graphics/nvn/gfx/nvn/nvn_tile_merge.inc graphics/nvn/gfx/nvn/nvn_variant.inc graphics/nvn/gfx/nvn/nvn_warm.inc"
+need_fps_limit() { touched graphics/nvn/gfx/nvn/nvn_fps. graphics/nvn/gfx/nvn/hle_nvn.c $NVN_MTL_SRC graphics/nvn/gfx/nvn/nvn_obj.h graphics/nvn/gfx/gl/egl.m graphics/nvn/gfx/vk/hle_vk.m graphics/nvn/tests/t_fps_limit. runtime/src/hud.c graphics/gate.sh; }
+need_present_settings() { touched $NVN_MTL_SRC graphics/nvn/gfx/nvn/nvn_present_aa.inc graphics/nvn/Makefile graphics/nvn/tests/t_present_settings. graphics/nvn/tests/test_window_top.h graphics/metal/shaders/aa_ graphics/metal/tools/embed_ graphics/gate.sh; }
 need_present_build() { touched graphics/nvn/tests/t_present_build.sh || need_present_residency; }   # 上屏类只编只链（12-17）：输入同上屏驻留集成，合入前子键
 # 主流程按依赖分组（10-29 列车提速：本钩子 432 次中位 284 秒、p90 598 秒，只改 runtime/src/crash.c 也整份跑）：每组的触发前缀按该组子测试真实编进 / 链进 / 运行时调用的文件推出，
 #   .NET 组按 .csproj 的 ProjectReference / Compile Include 闭包现算（csproj_pfx，不手抄 Ryujinx 依赖表）；改到本文件或超时垫片 → 全跑；GATE_CHANGED 空 → 全跑（touched）。
@@ -146,7 +148,7 @@ need_dmsh_giant() { touched graphics/tools/direct/dsh/ graphics/tools/direct/tes
 # 下面三项原先在分道 / 汇总处内联写 touched，抽成具名判据（前缀逐字照搬、行为不变），好让 GATE_HOOK_ONLY 统一按判据挑子项、门禁按判据推各子项输入
 need_compute_outline() { touched graphics/tools/direct/dsh/Outline.cs graphics/tools/direct/dsh/Flat.cs graphics/tools/direct/tests/t_compute_outline; }
 need_repair_compute() { touched graphics/tools/direct/repair_compute.py graphics/metal/tests/compute_probe.m graphics/tools/direct/tests/t_repair_compute.py; }
-need_repair_loader() { touched graphics/tools/direct/repair_compute.py graphics/tools/direct/tests/t_repair_loader graphics/nvn/gfx/nvn/nvn_mtl.m graphics/nvn/lib_pack; }
+need_repair_loader() { touched graphics/tools/direct/repair_compute.py graphics/tools/direct/tests/t_repair_loader $NVN_MTL_SRC graphics/nvn/lib_pack; }
 GFX_GROUPS="track_c track_net shared_gpu_contract vulkan_diag vvl texture_dma_read metal cntdead session m3pack direct_link shbake_net frame_pacing nvn red nvn_tex dsh gl vk present_build present_residency fps_limit present_settings shdist dmsh_giant"
 want() { case $1 in fps_limit|present_settings) need_present_residency && "need_$1";; *) "need_$1";; esac; }   # 帧率上限 / 画面设置矩阵只在上屏驻留集成里加跑
 if [ "${GFX_GATE_PLAN:-}" = 1 ]; then for g in $GFX_GROUPS; do if want "$g"; then echo "$g 跑"; else echo "$g 不跑"; fi; done; exit 0; fi
