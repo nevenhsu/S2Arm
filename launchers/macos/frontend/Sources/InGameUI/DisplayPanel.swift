@@ -11,7 +11,8 @@ import NXLauncher
         var id: String { "item \(rawValue)" }
     }
     @Published private(set) var items = 0
-    @Published private(set) var compile = (title: "", detail: "")
+    /// 编译进度那一行的小字；空 = 这款没有要编的
+    @Published private(set) var compile = ""
     override var stops: [[String]] { Item.allCases.map { [$0.id] } + [["close"]] }
     var hints: [(String, String)] { [("a", text("ingame.cheats.toggle", "Toggle")), ("b", text("ingame.close", "Close"))] }
     func on(_ item: Item) -> Bool { items & item.rawValue != 0 }
@@ -23,7 +24,7 @@ import NXLauncher
     override func apply(_ state: [String: Any]) {
         guard let items = state["items"] as? Int else { return }   // 只换按键图示的那种更新
         if items != self.items { self.items = items }
-        let info = state["compile"] as? [String: String] ?? [:], now = (title: info["title"] ?? "", detail: info["detail"] ?? "")
+        let now = state["compile"] as? String ?? ""
         if now != compile { compile = now }
     }
 }
@@ -32,27 +33,15 @@ struct DisplayPanel: View {
     @ObservedObject var model: DisplayModel
     var body: some View {
         let t = model.text
-        PanelFrame(model: model, title: t("ingame.display.title", "Display"), status: PanelStatus(), busy: false, hints: model.hints) {
+        PanelFrame(model: model, title: t("ingame.display.title", "On-Screen Stats"), status: PanelStatus(), busy: false, hints: model.hints) {
             VStack(spacing: PanelMetrics.gap) {
                 row(.fps, t("ingame.display.fps", "Frame rate"), t("ingame.display.fps.detail", "Frames per second, shortcut ⌃⌘P"))
-                row(.memory, t("ingame.display.memory", "Memory"), t("ingame.display.memory.detail", "Used by the game; may slow down when very high"))
-                row(.compile, t("ingame.display.compile", "Compile progress"), t("ingame.display.compile.detail", "Shown while compiling, then hidden"))
+                row(.memory, t("ingame.display.memory", "Memory"), t("ingame.display.memory.detail", "Used by the game, may slow down when too high"))
+                row(.compile, t("ingame.display.compile", "Compile progress"), model.compile.isEmpty ? t("ingame.display.none", "Nothing to precompile") : model.compile)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, PanelMetrics.inset)
-        } extra: {
-            Rectangle().fill(LauncherTheme.Colors.divider).frame(height: 1)
-            VStack(alignment: .leading, spacing: 2) {
-                if model.compile.title.isEmpty {   // 这款还没有清单：空一块会像没读到
-                    Text(t("ingame.display.none", "Nothing to precompile")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary)
-                } else {
-                    Text(model.compile.title).font(LauncherTheme.TypeStyle.section).foregroundStyle(LauncherTheme.Colors.text).monospacedDigit()
-                    Text(model.compile.detail).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary).monospacedDigit()
-                }
-            }
-            .lineLimit(1).padding(.horizontal, PanelMetrics.inset).frame(maxWidth: .infinity, alignment: .leading).frame(height: 65)
-            .accessibilityElement(children: .combine).accessibilityIdentifier("ingame.display.compile.info")
-        }
+        } extra: { EmptyView() }
     }
     private func row(_ item: DisplayModel.Item, _ title: String, _ detail: String) -> some View {
         PanelSwitchRow(model: model, id: item.id, title: title, hint: detail, on: model.on(item), height: PanelMetrics.tallRow, name: "ingame.display.\(item)") { model.toggle(item) }

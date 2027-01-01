@@ -650,9 +650,9 @@ package struct LauncherCount: View {
     let count: Int
     package init(_ count: Int) { self.count = count }
     package var body: some View {
-        Text("\(count)").font(LauncherTheme.TypeStyle.badge).monospacedDigit().foregroundStyle(LauncherTheme.Colors.text)
+        Text("\(count)").font(LauncherTheme.TypeStyle.badge).monospacedDigit().lineLimit(1).fixedSize().foregroundStyle(LauncherTheme.Colors.text)
             .padding(.horizontal, 6).frame(minWidth: 20).frame(height: 18 + LauncherTextSize.current.icon)
-            .background(LauncherTheme.Colors.control, in: Capsule(style: .circular))
+            .background(LauncherTheme.Colors.control, in: Capsule(style: .circular)).fixedSize()
     }
 }
 

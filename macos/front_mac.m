@@ -49,6 +49,7 @@ __attribute__((constructor)) static void cheats_register_host(void) { void (*f)(
 #import "perf_brief.h"
 #import "cheat_panel.h"
 #import "amiibo_panel.h"
+#import "ingame_dialog.h"
 #import "display_panel.h"
 #import "dock_icon.h"   // 游戏封面 → Dock / Cmd+Tab 圆角图标（#2675）
 #include "../runtime/include/s2a_native.h"
@@ -102,8 +103,6 @@ static void display_focus_publish_ex(BOOL active, BOOL may_freeze) {
 }
 static void display_focus_publish(BOOL active) { display_focus_publish_ex(active, YES); }
 // 游戏窗口对游戏算不算前台（#279）：我们自己挂在游戏窗口上的系统输入框是 key window 时照旧算前台，否则游戏收到失焦会把输入当取消
-// Logical pad state before game-focus muting, for navigation in the player sheet.
-void s2a_mac_player_sheet_sample(uint32_t buttons);
 int s2a_text_input_mac_is_input_window(NSWindow *w);   // macos/textinput_mac.m
 static BOOL game_window_focused(NSWindow *game) {
     NSWindow *key = NSApp.keyWindow;
@@ -722,6 +721,11 @@ __attribute__((visibility("default"), used)) int s2a_pad_read_mouse_pair(s2a_pad
     return s2a_mac_ns2_read_mouse_player(ns2_lead_player(), out);   // P1 是哪一位通道玩家就报哪一只（游戏靠它认 Joy-Con 2）
 }
 // 实体手柄退出游戏（#276）：决策在 runtime/include/s2a_home_quit.h，界面（提示条、失焦、退出）在 S2AMacDelegate 后面的 home_quit_ui
+static int g_pad_wait_gen;               // 正在等手柄接回的那一次（pollPadWait）；0 = 没在等
+static NSTimeInterval g_pad_wait_since;  // 提示弹出的时刻
+static uint32_t g_wait_previous;
+static BOOL pad_wait_press(uint32_t pressed);   // 接着的手柄按 B 取消等待
+static NSWindow *game_window(void);
 static s2a_hq_state g_hq;
 // 游戏窗口里的面板（金手指 / amiibo，同时只开一个）：开着时手柄、键盘只操作面板，游戏照常跑
 static S2AInGamePanel *game_panel;
@@ -1934,7 +1938,9 @@ static void sample_input(void) {
     panelButtons |= panel_stick(slot_sticks[0][0], slot_sticks[0][1]);
     uint32_t panelPressed = panelButtons & ~panel_previous;
     panel_previous = panelButtons;
-    if (!panel_owns_input()) s2a_mac_player_sheet_sample(sheet_buttons);
+    const BOOL sheet_up = game_window().attachedSheet != nil;
+    if (sheet_up || !panel_owns_input()) s2a_mac_player_sheet_sample(sheet_buttons);
+    const uint32_t wait_pressed = sheet_buttons & ~g_wait_previous; g_wait_previous = sheet_buttons;
     int ns2_style[NS2_RELAY_PLAYERS] = {0};   // 玩家 2 起的单只 Joy-Con 照它占的那一格的样式整形（下一拍读时用；没占格 = 转横握）
     for (int i = 0; i < S2A_MAX_PADS; i++) for (int p = 0; p < NS2_RELAY_PLAYERS; p++) if (pad_id[i] == &ns2_slot_id[p]) ns2_style[p] = atomic_load(&g_slot_style[i]);
     for (int p = 0; p < NS2_RELAY_PLAYERS; p++) s2a_mac_ns2_set_player_style(p, ns2_style[p]);   // 玩家 0 没占格（0）时照游戏给 P1 的样式
@@ -1989,6 +1995,8 @@ static void sample_input(void) {
     pthread_mutex_unlock(&g_compose_mu);
     face_overlay_update(pad_owner[0], primary_chord, primary_available && !muted);
     g_slot0_unknown = slot0_unknown;
+    if (sheet_up) s2a_mac_sheet_glyphs(panel_glyphs(pad_owner[0], pad_id[0]));
+    if (pad_wait_press(wait_pressed)) return;
     if (tapped) home_tapped();   // 开面板要拿 g_compose_mu：放开锁才做
     // Consume the release frame too. The fast path resumes on the following sample.
     S2APanelInput direction = S2APanelNone;
@@ -2323,45 +2331,63 @@ static void esc_hold_start(NSWindow *window) {
 - (void)rightMouseDragged:(NSEvent *)e { [self mouseMoved:e]; }
 @end
 
-// 游戏内提示条（文案在 s2a_direct_prompt.h；存档不能原子提交、本地联机等）：贴画面顶部居中，不盖住画面中部；
-//   带两个按钮的 30 秒没理会按拒绝收起，确认条按给定秒数自动收起。点完把键盘焦点还给画面，游戏输入不断
-@interface S2APromptBanner : NSVisualEffectView
+// 游戏内提示条：贴画面顶部居中，不盖住画面中部。画面是 InGameUI 的 InGameBanner，同一位置只有一条。
+//   有按钮的到时间没理会按拒绝收起；没有按钮的带一颗收起。点完把键盘焦点还给画面，游戏输入不断
+@interface S2APromptBanner : NSView
 @property(copy) void (^onAnswer)(BOOL accept);
+@property(nonatomic, readonly) NSDictionary *shown;
+// config：icon、tone、title、detail、buttons（同 S2ADialog；id 为 accept / decline，dismiss 是收起那颗）。没给 buttons 自动带收起
+- (void)show:(NSDictionary *)config seconds:(double)seconds;
+- (void)showDetail:(NSString *)detail;   // 只换说明（显示中的条，按钮与超时不动）
+- (void)setGlyphs:(NSDictionary *)glyphs;
 - (void)acceptTapped;
-- (void)showBody:(NSString *)body;   // 只换正文（显示中的条，按钮与超时不动）
 @end
-@implementation S2APromptBanner {
-    NSTextField *_title, *_body; NSButton *_accept, *_decline; NSInteger _gen;
-}
-static NSTextField *banner_label(CGFloat size, NSFontWeight weight) {
-    NSTextField *t = [NSTextField wrappingLabelWithString:@""]; t.font = [NSFont systemFontOfSize:size weight:weight];
-    t.textColor = NSColor.labelColor; t.selectable = NO; t.translatesAutoresizingMaskIntoConstraints = NO; return t;
-}
+@implementation S2APromptBanner { NSView *_view; NSDictionary *_glyphs; NSInteger _gen; }
 - (instancetype)init {
     if (!(self = [super initWithFrame:NSZeroRect])) return nil;
-    self.material = NSVisualEffectMaterialHUDWindow; self.blendingMode = NSVisualEffectBlendingModeWithinWindow; self.state = NSVisualEffectStateActive;
-    self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameVibrantDark];
-    self.wantsLayer = YES; self.layer.cornerRadius = 12; self.layer.masksToBounds = YES; self.translatesAutoresizingMaskIntoConstraints = NO; self.hidden = YES;
-    _title = banner_label(14, NSFontWeightSemibold); _body = banner_label(13, NSFontWeightRegular); _body.textColor = NSColor.secondaryLabelColor;
-    _accept = [NSButton buttonWithTitle:@"" target:self action:@selector(acceptTapped)]; _accept.keyEquivalent = @"";
-    _accept.bezelColor = NSColor.controlAccentColor;
-    _decline = [NSButton buttonWithTitle:@"" target:self action:@selector(declineTapped)];
-    for (NSButton *b in @[_accept, _decline]) { b.controlSize = NSControlSizeRegular; b.refusesFirstResponder = YES; }
-    NSStackView *buttons = [NSStackView stackViewWithViews:@[_decline, _accept]]; buttons.spacing = 8;
-    NSStackView *text = [NSStackView stackViewWithViews:@[_title, _body]]; text.orientation = NSUserInterfaceLayoutOrientationVertical; text.alignment = NSLayoutAttributeLeading; text.spacing = 2;
-    NSStackView *row = [NSStackView stackViewWithViews:@[text, buttons]]; row.spacing = 16; row.alignment = NSLayoutAttributeCenterY;
-    row.translatesAutoresizingMaskIntoConstraints = NO; [self addSubview:row];
-    [NSLayoutConstraint activateConstraints:@[
-        [row.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:16], [row.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-12],
-        [row.topAnchor constraintEqualToAnchor:self.topAnchor constant:12], [row.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-12],
-        [self.widthAnchor constraintLessThanOrEqualToConstant:560], [text.widthAnchor constraintLessThanOrEqualToConstant:340]]];
+    self.translatesAutoresizingMaskIntoConstraints = NO; self.hidden = YES;
     return self;
+}
+- (void)put:(NSDictionary *)config {
+    _shown = config;
+    NSMutableDictionary *state = [config mutableCopy]; if (_glyphs) state[@"glyphs"] = _glyphs;
+    if (_view) { s2a_ingame_update(_view, state); return; }
+    __weak S2APromptBanner *weakSelf = self;
+    _view = s2a_ingame_make(@"banner", state, ^(NSDictionary *event) { [weakSelf answer:[event[@"id"] isEqual:@"accept"]]; });
+    if (!_view) { fprintf(stderr, "[s2a] 提示：%s %s\n", [config[@"title"] UTF8String], [config[@"detail"] UTF8String] ?: ""); return; }   // 面板库装不上：至少留在日志里
+    [self addSubview:_view];
+    [NSLayoutConstraint activateConstraints:@[
+        [_view.leadingAnchor constraintEqualToAnchor:self.leadingAnchor], [_view.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [_view.topAnchor constraintEqualToAnchor:self.topAnchor], [_view.bottomAnchor constraintEqualToAnchor:self.bottomAnchor]]];
+}
+- (void)show:(NSDictionary *)config seconds:(double)seconds {
+    const BOOL asks = [config[@"buttons"] count] > 0;
+    NSMutableDictionary *full = [config mutableCopy];
+    if (!asks) { self.onAnswer = nil; full[@"dismiss"] = s2a_mac_cheat_text(@"ingame.dismiss", @"Dismiss"); }
+    [self put:full];
+    self.hidden = NO; NSInteger gen = ++_gen;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (gen == self->_gen && !self.hidden) { if (asks) [self answer:NO]; else self.hidden = YES; } });
+}
+- (void)showDetail:(NSString *)detail {
+    if ([_shown[@"detail"] isEqual:detail]) return;
+    NSMutableDictionary *next = [_shown mutableCopy]; next[@"detail"] = detail; [self put:next];
+}
+- (void)setGlyphs:(NSDictionary *)glyphs { if (![glyphs isEqual:_glyphs]) { _glyphs = [glyphs copy]; if (_shown && !self.hidden) [self put:_shown]; } }
+- (void)answer:(BOOL)accept { void (^cb)(BOOL) = self.onAnswer; self.onAnswer = nil; self.hidden = YES; if (cb) cb(accept); [self.window makeFirstResponder:self.superview]; }
+- (void)acceptTapped { [self answer:YES]; }
+// 横幅盖在画面上，只有按钮接鼠标：其余点落到下面的画面，免得顶部居中那一块吃掉相机拖动 / 点击
+- (NSView *)hitTest:(NSPoint)point { NSView *v = [super hitTest:point]; return v == self ? nil : v; }
+@end
+static NSDictionary *prompt_note(NSString *icon, NSString *tone, NSString *title, NSString *detail) { return @{@"icon": icon, @"tone": tone, @"title": title, @"detail": detail ?: @""}; }
+static NSString *prompt_fill(NSString *format, NSString *first, NSString *second) {
+    return [[format stringByReplacingOccurrencesOfString:@"%1$@" withString:first] stringByReplacingOccurrencesOfString:@"%2$@" withString:second ?: @""];
 }
 // 本地联机在这台 Mac 上起不来（审计 P1-59）：服务层 S2A_LanState 位或记原因（1 宿主没有局域网发现 / 2 发现启动失败，services/S2A.Services/Host.cs）。
 //   原先只打一行红日志，游戏里搜索一直是空的、玩家不知道为什么。每秒查一次（游戏第一次初始化本地联机后才有值），非 0 提示一次。服务层没链时取不到就不查
 static int (*lan_state)(void);
 static BOOL lan_warned;
-static NSString *lan_warning(void) {
+static NSDictionary *lan_warning(void) {
     static BOOL looked;
     if (!looked) { looked = YES; if (!lan_state) lan_state = (int (*)(void))dlsym(RTLD_DEFAULT, "S2A_LanState"); }
     if (lan_warned || !lan_state) return nil;
@@ -2369,24 +2395,9 @@ static NSString *lan_warning(void) {
     if (!state) return nil;
     lan_warned = YES;
     fprintf(stderr, "[s2a] Mac 本地联机：局域网发现不可用（原因位 %d：1 宿主没有局域网发现 / 2 发现启动失败），已提示玩家\n", state);
-    if (state & 1) return @"这台 Mac 暂时不能在局域网里查找其他设备，游戏里的本地联机搜索不到别人。";
-    return @"本地联机没能启动，搜索不到其他设备。可以重启游戏再试。";
+    if (state & 1) return prompt_note(@"exclamationmark.triangle", @"warning", s2a_mac_cheat_text(@"ingame.lan.title", @"Local play can’t find other devices"), s2a_mac_cheat_text(@"ingame.prompt.lan.detail", @"This Mac can’t search the local network for now"));
+    return prompt_note(@"exclamationmark.triangle", @"warning", s2a_mac_cheat_text(@"ingame.prompt.lanStart", @"Local play didn’t start"), s2a_mac_cheat_text(@"ingame.prompt.lanStart.detail", @"Restart the game, then try again"));
 }
-// accept 为 nil = 只有「知道了」的确认条
-- (void)showTitle:(NSString *)title body:(NSString *)body accept:(NSString *)accept decline:(NSString *)decline seconds:(double)seconds {
-    _title.stringValue = title; _title.hidden = title.length == 0; _body.stringValue = body;
-    _accept.title = accept ?: @(S2A_DPROMPT_OK); _decline.title = decline ?: @""; _decline.hidden = accept == nil || decline == nil;   // 只给 accept：单按钮条（#3180 等手柄接回）
-    self.hidden = NO; NSInteger gen = ++_gen;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (gen == self->_gen && !self.hidden) { if (accept) [self declineTapped]; else self.hidden = YES; } });
-}
-- (void)showBody:(NSString *)body { _body.stringValue = body; }
-- (void)answer:(BOOL)accept { void (^cb)(BOOL) = self.onAnswer; self.onAnswer = nil; self.hidden = YES; if (cb) cb(accept); [self.window makeFirstResponder:self.superview]; }
-- (void)acceptTapped { [self answer:YES]; }
-- (void)declineTapped { [self answer:NO]; }
-// 横幅盖在画面上，命中测试只把按钮放过去：其余点落到下面的画面，免得顶部居中那一块吃掉相机拖动 / 点击
-- (NSView *)hitTest:(NSPoint)point { NSView *v = [super hitTest:point]; return [v isKindOfClass:NSButton.class] ? v : nil; }
-@end
 
 @interface S2AMacDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate>
 @property(strong) NSWindow *window;
@@ -2404,6 +2415,17 @@ static NSString *lan_warning(void) {
 @property NSRect windowedFrame;   // 进全屏前的窗口位置大小，退全屏时放回
 @end
 static __weak S2AMacDelegate *g_delegate;
+static NSWindow *game_window(void) { return g_delegate.window; }
+// 等手柄接回时，还连着的手柄按 B = 点「取消」。刚弹出 0.4 秒内不算：手柄断开那一刻玩家多半还在连按
+static BOOL pad_wait_press(uint32_t pressed) {
+    S2APromptBanner *b = g_delegate.banner;
+    if (b && !b.hidden) [b setGlyphs:panel_glyphs(pad_owner[0], pad_id[0])];
+    if (!g_pad_wait_gen || !(pressed & 2u) || !focused || b.hidden || g_hq.open || game_panel || g_delegate.window.attachedSheet
+        || NSProcessInfo.processInfo.systemUptime - g_pad_wait_since < 0.4) return NO;
+    panel_wait_release = YES; input_mute_refresh();   // 这一下不送进游戏
+    [b acceptTapped];
+    return YES;
+}
 
 static void close_panel(void) {
     panel_wait_release = YES;
@@ -2420,15 +2442,16 @@ void s2a_ios_fps_capped(int reason) {
     dispatch_async(dispatch_get_main_queue(), ^{
         S2APromptBanner *b = g_delegate.banner; if (!b) return;
         if (!b.hidden) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ s2a_ios_fps_capped(reason); }); return; }
-        int zh = s2a_ui_zh();   // 按界面语言取中英文（同本文件菜单的取法）
-        NSString *title = zh ? @S2A_DPROMPT_FPS_CAP_TITLE : @S2A_DPROMPT_FPS_CAP_TITLE_EN;
-        if (reason != 4) { b.onAnswer = nil; [b showTitle:title body:zh ? @S2A_DPROMPT_FPS_CAP_BACK : @S2A_DPROMPT_FPS_CAP_BACK_EN accept:nil decline:nil seconds:6]; return; }
-        // 本构建号同局 A/B 红（开 60 帧游戏会加速，runtime/src/caps.c）：不给「再试 60 帧」，照实说明（11-24 #2201，同 iOS）
-        if (s2a_caps_fps_fast()) { b.onAnswer = nil; fprintf(stderr, "[s2a] 档位梯子：压回原帧率；本构建号同局 A/B 红（开 60 帧会加速），不给再试\n");
-            [b showTitle:title body:zh ? @S2A_DPROMPT_FPS_CAP_FAST : @S2A_DPROMPT_FPS_CAP_FAST_EN accept:nil decline:nil seconds:8]; return; }
+        NSString *icon = @"gauge.with.dots.needle.67percent";
+        if (reason != 4) { [b show:prompt_note(icon, @"plain", s2a_mac_cheat_text(@"ingame.prompt.fps.back", @"Back to 60 fps"), nil) seconds:6]; return; }
+        // 本构建号同局 A/B 红（开 60 帧游戏会加速，runtime/src/caps.c）：不给改回 60 帧，照实说明（11-24 #2201，同 iOS）
+        if (s2a_caps_fps_fast()) { fprintf(stderr, "[s2a] 档位梯子：压回原帧率；本构建号同局 A/B 红（开 60 帧会加速），不给再试\n");
+            [b show:prompt_note(icon, @"plain", s2a_mac_cheat_text(@"ingame.prompt.fps.keep", @"Staying at 30 fps"), s2a_mac_cheat_text(@"ingame.prompt.fps.keep.detail", @"This game speeds up at 60 fps")) seconds:8]; return; }
+        NSMutableDictionary *note = [prompt_note(icon, @"plain", s2a_mac_cheat_text(@"ingame.prompt.fps.native", @"Back to the native frame rate"), s2a_mac_cheat_text(@"ingame.prompt.fps.native.detail", @"60 fps wasn’t stable, it will try again next time")) mutableCopy];
+        note[@"buttons"] = @[@{@"id": @"accept", @"title": s2a_mac_cheat_text(@"ingame.prompt.fps.retry", @"Use 60 fps"), @"icon": @"arrow.clockwise"}];   // 游戏还在收手柄，不给手柄键
+        note[@"dismiss"] = s2a_mac_cheat_text(@"ingame.dismiss", @"Dismiss");
         b.onAnswer = ^(BOOL accept) { if (accept) { fprintf(stderr, "[s2a] 档位梯子：玩家点了再试 60 帧\n"); s2a_ql_retry60(); } };
-        [b showTitle:title body:zh ? @S2A_DPROMPT_FPS_CAP_BODY : @S2A_DPROMPT_FPS_CAP_BODY_EN accept:zh ? @S2A_DPROMPT_FPS_CAP_RETRY : @S2A_DPROMPT_FPS_CAP_RETRY_EN
-              decline:zh ? @S2A_DPROMPT_OK : @S2A_DPROMPT_OK_EN seconds:15]; });
+        [b show:note seconds:15]; });
 }
 // 麦克风（#2151，C# AppleHardwareDeviceSessionInput 调，任意线程）：录音权限查 / 申请走 AVAudioApplication（macOS 14+）。
 //   运行时载 AVFAudio 不链：链了要改宿主与几份链 front_mac.m 的单测的框架列表；没有该类（载不上）按已授权，交给 AudioQueue 自己报错。
@@ -2464,9 +2487,8 @@ void s2a_mic_notice(int reason) {
     show = ^{
         S2APromptBanner *b = g_delegate.banner; if (!b) return;
         if (!b.hidden) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), show); return; }
-        int zh = s2a_ui_zh();
-        NSString *body = reason == 1 ? (zh ? @S2A_DPROMPT_MIC_DENIED : @S2A_DPROMPT_MIC_DENIED_EN) : (zh ? @S2A_DPROMPT_MIC_FAILED : @S2A_DPROMPT_MIC_FAILED_EN);
-        b.onAnswer = nil; [b showTitle:zh ? @S2A_DPROMPT_MIC_TITLE : @S2A_DPROMPT_MIC_TITLE_EN body:body accept:nil decline:nil seconds:12]; show = nil; };
+        [b show:reason == 1 ? prompt_note(@"exclamationmark.triangle", @"warning", s2a_mac_cheat_text(@"ingame.prompt.mic", @"S2Arm can’t use the microphone"), s2a_mac_cheat_text(@"ingame.prompt.mic.detail", @"Allow S2Arm under Microphone in System Settings, then reopen the game"))
+                            : prompt_note(@"exclamationmark.triangle", @"warning", s2a_mac_cheat_text(@"ingame.prompt.noMic", @"No microphone found"), s2a_mac_cheat_text(@"ingame.prompt.noMic.detail", @"This Mac has no input device, so the game hears silence")) seconds:12]; show = nil; };
     dispatch_async(dispatch_get_main_queue(), show);
 }
 static void mouse_capture_hint(void) {
@@ -2480,10 +2502,7 @@ static void mouse_capture_hint(void) {
         if (![d boolForKey:key]) {
             [d setBool:YES forKey:key];
             fprintf(stderr, "[s2a] Mac 鼠标视角：本款第一次锁定，已提示 Esc 释放与在手柄设置里关掉\n");
-            b.onAnswer = nil;
-            [b showTitle:s2a_mac_cheat_text(@"mouse.capture.hint.title", @"Mouse captured")
-                    body:s2a_mac_cheat_text(@"mouse.capture.hint.body", @"Moving the mouse turns the camera; press Esc to release it. To stop capturing: Controller settings → Mouse → Moving the mouse, choose “Does nothing” (this game only).")
-                  accept:nil decline:nil seconds:12];
+            [b show:prompt_note(@"info.circle", @"plain", s2a_mac_cheat_text(@"mouse.capture.hint.title", @"The mouse turns the camera"), s2a_mac_cheat_text(@"mouse.capture.hint.body", @"Press Esc to release it, turn it off on the Mouse page of controller settings")) seconds:12];
         }
         show = nil; };
     dispatch_async(dispatch_get_main_queue(), show);
@@ -2492,9 +2511,9 @@ static void mouse_capture_hint(void) {
 - (void)connectNS2:(id)sender {
     self.ns2ReconnectPending = YES;
     if (s2a_mac_ns2_connect())
-        [self.banner showTitle:@"Switch 2 Pro" body:@"正在连接 S2Arm 的手柄通道。若未连上，请回到 S2Arm 的手柄菜单重新连接。" accept:nil decline:nil seconds:10];
+        [self.banner show:prompt_note(@"gamecontroller", @"plain", prompt_fill(s2a_mac_cheat_text(@"ingame.prompt.pad.connecting", @"Connecting %1$@"), @"Switch 2 Pro", nil), s2a_mac_cheat_text(@"ingame.prompt.pad.connecting.detail", @"If it doesn’t connect, reconnect it from the controller menu in S2Arm")) seconds:10];
     else
-        [self.banner showTitle:@"Switch 2 Pro" body:@"未能连接 S2Arm 手柄通道。请回到 S2Arm 手动连接后再重试。" accept:nil decline:nil seconds:8];
+        [self.banner show:prompt_note(@"gamecontroller", @"warning", prompt_fill(s2a_mac_cheat_text(@"ingame.prompt.pad.failed", @"Couldn’t connect %1$@"), @"Switch 2 Pro", nil), s2a_mac_cheat_text(@"ingame.prompt.pad.failed.detail", @"Connect the controller in S2Arm first, then try again")) seconds:8];
 }
 - (void)disconnectNS2:(id)sender {
     self.ns2ReconnectPending = NO;
@@ -2511,7 +2530,6 @@ static void mouse_capture_hint(void) {
 // 等手柄接回（#3180；判定 runtime/src/direct_prompt.c s2a_pad_wait_poll，服务层 PadWait.cs；iOS 同款 ios/dprompt.m pad_wait_poll）：
 //   多人局里断开一只手柄、游戏拉起手柄设置小程序时，服务层照真机等接回。在等就出单按钮条「取消」（不超时收起、盖过别的提示），
 //   人数变了改正文；接回够数服务层自己醒、下次问到 0 就收起；点按钮按代号取消这一次等待
-static int g_pad_wait_gen;
 - (void)pollPadWait {
     S2APromptBanner *b = self.banner; if (!b) return;
     int need = 0, have = 0;
@@ -2520,15 +2538,15 @@ static int g_pad_wait_gen;
         if (g_pad_wait_gen && !b.hidden) { b.onAnswer = nil; b.hidden = YES; fprintf(stderr, "[s2a] 等手柄提示：收起（第 %d 次等待结束）\n", g_pad_wait_gen); }
         g_pad_wait_gen = 0; return;
     }
-    int zh = s2a_ui_zh();   // 按界面语言取中英文（同本文件菜单的取法）
-    NSString *body = [NSString stringWithFormat:zh ? @S2A_DPROMPT_PAD_WAIT_BODY : @S2A_DPROMPT_PAD_WAIT_BODY_EN, need, have];
-    if (gen == g_pad_wait_gen && !b.hidden) { [b showBody:body]; return; }
-    g_pad_wait_gen = gen;
+    NSString *detail = prompt_fill(s2a_mac_cheat_text(@"ingame.prompt.padWait.detail", @"The game needs %1$@, %2$@ connected"), @(need).stringValue, @(have).stringValue);
+    if (gen == g_pad_wait_gen && !b.hidden) { [b showDetail:detail]; return; }
+    g_pad_wait_gen = gen; g_pad_wait_since = NSProcessInfo.processInfo.systemUptime;
     // 玩家报「卡住」时诊断包里要能看出提示弹没弹：弹出、收起各记一行（同一次等待只记一次）
     fprintf(stderr, "[s2a] 等手柄提示：弹出（第 %d 次等待，游戏要 %d 只、连着 %d 只）\n", gen, need, have);
+    NSMutableDictionary *note = [prompt_note(@"gamecontroller", @"warning", s2a_mac_cheat_text(@"ingame.prompt.padWait", @"Reconnect the controller"), detail) mutableCopy];
+    note[@"buttons"] = @[@{@"id": @"accept", @"title": s2a_mac_cheat_text(@"ingame.cancel", @"Cancel"), @"icon": @"xmark", @"pad": @"b"}];
     b.onAnswer = ^(BOOL accept) { if (accept) s2a_pad_wait_cancel(gen); };
-    [b showTitle:zh ? @S2A_DPROMPT_PAD_WAIT_TITLE : @S2A_DPROMPT_PAD_WAIT_TITLE_EN body:body
-          accept:zh ? @S2A_DPROMPT_PAD_WAIT_CANCEL : @S2A_DPROMPT_PAD_WAIT_CANCEL_EN decline:nil seconds:365.0 * 86400];
+    [b show:note seconds:365.0 * 86400];
 }
 - (void)pollPrompt {
     const int diag_cancel = diag_pad_poll();
@@ -2553,7 +2571,7 @@ static int g_pad_wait_gen;
             // 只在本局真连上过 Switch 2 手柄、之后断开时提示一次（接回后复位）；
             //   没有 / 没连 Switch 2 手柄（用别的蓝牙手柄）时通道转来的「未连接」不算断开，不提示
             if (self.ns2RelayWasReady) {
-                [self.banner showTitle:@(s2a_mac_ns2_kind_name(self.ns2RelayReadyKind)) body:@"S2Arm 手柄连接已中断；重新连接后游戏会自动接回。" accept:nil decline:nil seconds:12];
+                [self.banner show:prompt_note(@"gamecontroller", @"warning", prompt_fill(s2a_mac_cheat_text(@"ingame.prompt.pad.lost", @"%1$@ disconnected"), @(s2a_mac_ns2_kind_name(self.ns2RelayReadyKind)), nil), s2a_mac_cheat_text(@"ingame.prompt.pad.lost.detail", @"It comes back by itself once reconnected")) seconds:12];
                 self.ns2RelayWasReady = NO;
             }
             // S2Arm may be starting a fresh helper; keep trying the stable relay socket.
@@ -2562,7 +2580,7 @@ static int g_pad_wait_gen;
             // A standalone direct connection gets one manual scan window.
             self.ns2ReconnectPending = NO;
             s2a_mac_ns2_connect();
-            [self.banner showTitle:@"Switch 2 Pro" body:@"正在重新搜寻手柄（一分钟）。请按键唤醒；仍未连上时请长按 SYNC。" accept:nil decline:nil seconds:12];
+            [self.banner show:prompt_note(@"gamecontroller", @"plain", prompt_fill(s2a_mac_cheat_text(@"ingame.prompt.pad.searching", @"Looking for %1$@"), @"Switch 2 Pro", nil), s2a_mac_cheat_text(@"ingame.prompt.pad.searching.detail", @"Press any button to wake it, or hold SYNC if it doesn’t connect")) seconds:12];
         }
     }
     NSString *state = controller == NS2_STATUS_READY ? @"已连接" :
@@ -2573,14 +2591,16 @@ static int g_pad_wait_gen;
     // 菜单这一行照连着的型号写（Joy-Con 2 左 / 右 / 一对，#520）；没连时写 Switch 手柄
     self.controllerStatus.title = [NSString stringWithFormat:@"%s：%@", s2a_mac_ns2_kind_name(s2a_mac_ns2_kind()), state];
     // 存档不能原子提交（审计 P2-13；判定与 iOS 共用 runtime/src/direct_prompt.c s2a_save_atomic_poll）：非 0 提示一次
-    if (s2a_save_atomic_poll()) [self.banner showTitle:@S2A_DPROMPT_SAVE_ATOMIC_TITLE body:@S2A_DPROMPT_SAVE_ATOMIC_MAC accept:nil decline:nil seconds:15];
+    if (s2a_save_atomic_poll()) [self.banner show:prompt_note(@"exclamationmark.triangle", @"warning", s2a_mac_cheat_text(@"ingame.prompt.disk", @"This disk can’t save safely"),
+        s2a_mac_cheat_text(@"ingame.prompt.disk.detail", @"Force quitting during a save may damage it, move the game library to this Mac")) seconds:15];
     if (g_input_bad[0] && self.banner.hidden) {
-        [self.banner showTitle:@S2A_DPROMPT_INPUT_BAD_TITLE body:[NSString stringWithFormat:@S2A_DPROMPT_INPUT_BAD_MAC, g_input_bad] accept:nil decline:nil seconds:15];
+        [self.banner show:prompt_note(@"exclamationmark.triangle", @"warning", s2a_mac_cheat_text(@"ingame.prompt.keys", @"Couldn’t read the button settings, using the defaults"),
+            s2a_mac_cheat_text(@"ingame.prompt.keys.detail", @"Save them again in the controller settings of S2Arm")) seconds:15];
         g_input_bad[0] = 0;
     }
     // 横幅正显示别的提醒时先不查，等它收起再提示，免得互相盖掉
-    NSString *lan = self.banner.hidden ? lan_warning() : nil;
-    if (lan) [self.banner showTitle:@"本地联机" body:lan accept:nil decline:nil seconds:15];
+    NSDictionary *lan = self.banner.hidden ? lan_warning() : nil;
+    if (lan) [self.banner show:lan seconds:15];
 }
 - (void)shutdown {
     atomic_store(&g_front_shutting_down, 1);
@@ -2639,11 +2659,12 @@ static void snap_mac_restart(int result, const char *detail, void *ctx) {
     NSString *dir = @(d);
     if (s2a_snap_save_changed(d) != 1) { [self snapRestoreNow:dir rollback:NO]; return; }
     // 存快照之后游戏又存过档：回去会把游戏存档退回那一刻——先问（当前存档会先整棵备份）
-    NSAlert *a = [NSAlert new]; a.messageText = s2a_ui_zh() ? @"回到存下的那一刻？" : @"Go back to the saved moment?";
-    a.informativeText = s2a_ui_zh() ? @"存下那一刻之后游戏又存过档。回去会把游戏存档也退回那一刻；现在的存档会先备份。" : @"The game saved after that moment. Going back also takes the game’s save back to that moment; your current save is backed up first.";
-    [a addButtonWithTitle:s2a_ui_zh() ? @"回去" : @"Go back"]; [a addButtonWithTitle:s2a_ui_zh() ? @"取消" : @"Cancel"];
     __weak S2AMacDelegate *ws = self;
-    [a beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) { if (r == NSAlertFirstButtonReturn) [ws snapRestoreNow:dir rollback:YES]; }];
+    [[[S2ADialog alloc] initWithTitle:s2a_mac_cheat_text(@"ingame.snap.title", @"Go back to the saved moment?")
+                                lines:@[s2a_mac_cheat_text(@"ingame.snap.save", @"The game’s save goes back to that moment too"), s2a_mac_cheat_text(@"ingame.snap.backup", @"Your current save is backed up first")]
+                              buttons:@[@{@"id": @"cancel", @"title": s2a_mac_cheat_text(@"ingame.cancel", @"Cancel"), @"icon": @"xmark", @"pad": @"b"},
+                                        @{@"id": @"go", @"title": s2a_mac_cheat_text(@"ingame.snap.go", @"Go Back"), @"icon": @"clock.arrow.circlepath", @"pad": @"a", @"primary": @YES}]
+                                field:nil answer:^(NSString *button) { if ([button isEqual:@"go"]) [ws snapRestoreNow:dir rollback:YES]; }] showOn:self.window];
 }
 - (void)toggleFullScreenItem:(id)sender { (void)sender; fullscreen_toggle(self.window); }
 - (void)toggleCheats:(id)sender {
@@ -2772,7 +2793,7 @@ static void snap_mac_restart(int result, const char *detail, void *ctx) {
         return self.panelAllowed;
     }
     if (item.action == @selector(toggleFullScreenItem:))
-        item.title = window_fullscreen(self.window) ? (s2a_ui_zh() ? @"退出全屏幕" : @"Exit Full Screen") : (s2a_ui_zh() ? @"进入全屏幕" : @"Enter Full Screen");
+        item.title = window_fullscreen(self.window) ? s2a_mac_cheat_text(@"ingame.menu.fullscreen.exit", @"Exit Full Screen") : s2a_mac_cheat_text(@"ingame.menu.fullscreen.enter", @"Enter Full Screen");
     return YES;
 }
 - (void)windowWillEnterFullScreen:(NSNotification *)note { (void)note; self.windowedFrame = self.window.frame; }
@@ -2802,7 +2823,9 @@ static void home_quit_ui(s2a_hq_action action) {
             fprintf(stderr, "[s2a] 手柄按住 Home：弹出退出确认\n");
             display_focus_publish(NO);
             d.banner.onAnswer = ^(BOOL accept) { s2a_hq_close(&g_hq); input_mute_refresh(); if (accept) [g_delegate shutdown]; else display_focus_publish(game_window_focused(g_delegate.window)); };
-            [d.banner showTitle:@S2A_DPROMPT_HOME_QUIT_TITLE body:@S2A_DPROMPT_HOME_QUIT_BODY accept:@S2A_DPROMPT_HOME_QUIT_ACCEPT decline:@S2A_DPROMPT_HOME_QUIT_DECLINE seconds:30];
+            [d.banner show:@{@"title": s2a_mac_cheat_text(@"ingame.quit.title", @"Quit the game?"), @"detail": s2a_mac_cheat_text(@"ingame.quit.detail", @"Progress you haven’t saved will be lost"),
+                @"buttons": @[@{@"id": @"decline", @"title": s2a_mac_cheat_text(@"ingame.quit.back", @"Back to Game"), @"icon": @"arrow.uturn.backward", @"pad": @"b"},
+                              @{@"id": @"accept", @"title": s2a_mac_cheat_text(@"ingame.quit.go", @"Quit"), @"icon": @"rectangle.portrait.and.arrow.right", @"pad": @"a", @"primary": @YES}]} seconds:30];
             break;
         case S2A_HQ_QUIT: [g_delegate shutdown]; d.banner.onAnswer = nil; d.banner.hidden = YES; fprintf(stderr, "[s2a] 手柄按 A：退出游戏\n"); break;
         case S2A_HQ_CANCEL: d.banner.onAnswer = nil; d.banner.hidden = YES; display_focus_publish(game_window_focused(d.window)); break;
@@ -2916,14 +2939,19 @@ void s2a_front_run(void (*guest_main)(void)) {
         inputRoot.submenu = inputMenu; [menu addItem:inputRoot];
         // 「显示」菜单的全屏项（原先没有：⌃⌘F 和菜单都退不出全屏）；系统不再自动插一份重复的
         [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"NSFullScreenMenuItemEverywhere"];
-        NSMenuItem *viewRoot = [NSMenuItem new]; NSMenu *viewMenu = [[NSMenu alloc] initWithTitle:s2a_ui_zh() ? @"显示" : @"View"];
-        NSMenuItem *fullScreen = [viewMenu addItemWithTitle:s2a_ui_zh() ? @"进入全屏幕" : @"Enter Full Screen" action:@selector(toggleFullScreenItem:) keyEquivalent:@"f"];
+        NSMenuItem *viewRoot = [NSMenuItem new]; NSMenu *viewMenu = [[NSMenu alloc] initWithTitle:s2a_mac_cheat_text(@"ingame.menu.view", @"View")];
+        NSMenuItem *fullScreen = [viewMenu addItemWithTitle:s2a_mac_cheat_text(@"ingame.menu.fullscreen.enter", @"Enter Full Screen") action:@selector(toggleFullScreenItem:) keyEquivalent:@"f"];
         fullScreen.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagCommand; fullScreen.target = delegate;
-        NSMenuItem *escHint = [viewMenu addItemWithTitle:s2a_ui_zh() ? @"全屏时 Esc 退出（Esc 映射了游戏按键时按住 1 秒）" : @"In full screen, Esc exits (hold 1 s if Esc is mapped to a game button)" action:NULL keyEquivalent:@""];
-        escHint.enabled = NO;
+        NSWindow.allowsAutomaticWindowTabbing = NO;   // 游戏只有一个窗口：系统不再往这个菜单插标签页的两项
         [viewMenu addItem:NSMenuItem.separatorItem];
-        NSMenuItem *perf = [viewMenu addItemWithTitle:s2a_ui_zh() ? @"显示帧率" : @"Show Frame Rate" action:@selector(togglePerfItem:) keyEquivalent:@"p"];
+        NSMenuItem *display = [viewMenu addItemWithTitle:[s2a_mac_cheat_text(@"ingame.display.title", @"On-Screen Stats") stringByAppendingString:@"…"]
+                                                  action:@selector(toggleDisplay:) keyEquivalent:@"d"];
+        display.keyEquivalentModifierMask = NSEventModifierFlagOption;
+        display.target = delegate;
+        // 帧率的开关在数据显示面板里；菜单不列，⌃⌘P 照样能用
+        NSMenuItem *perf = [viewMenu addItemWithTitle:s2a_mac_cheat_text(@"ingame.display.fps", @"Frame rate") action:@selector(togglePerfItem:) keyEquivalent:@"p"];
         perf.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagCommand; perf.target = delegate;
+        perf.hidden = YES; perf.allowsKeyEquivalentWhenHidden = YES;
         viewRoot.submenu = viewMenu; [menu addItem:viewRoot];
         NSMenuItem *settingsRoot = [NSMenuItem new];
         NSMenu *gameSettings = [[NSMenu alloc] initWithTitle:s2a_mac_cheat_text(@"cheats.mac.settings", @"Game Settings")];
@@ -2935,10 +2963,6 @@ void s2a_front_run(void (*guest_main)(void)) {
                                                     action:@selector(toggleAmiibo:) keyEquivalent:@"a"];
         amiibo.keyEquivalentModifierMask = NSEventModifierFlagOption;
         amiibo.target = delegate;
-        NSMenuItem *display = [gameSettings addItemWithTitle:[s2a_mac_cheat_text(@"ingame.display.title", @"Display") stringByAppendingString:@"…"]
-                                                     action:@selector(toggleDisplay:) keyEquivalent:@"d"];
-        display.keyEquivalentModifierMask = NSEventModifierFlagOption;
-        display.target = delegate;
         settingsRoot.submenu = gameSettings; [menu addItem:settingsRoot];
         app.mainMenu = menu;
         NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1280, 720)
@@ -3046,14 +3070,12 @@ void s2a_mac_gpu_stuck(const char *why) {
     (void)why;   // 原文已打进 host.log
     s2a_guest_freeze(1);
     dispatch_async(dispatch_get_main_queue(), ^{
-        int zh = s2a_ui_zh();
-        NSAlert *a = [NSAlert new];
-        a.messageText = zh ? @S2A_GPU_STUCK_TITLE : @S2A_GPU_STUCK_TITLE_EN;
-        a.informativeText = zh ? @S2A_GPU_STUCK_BODY : @S2A_GPU_STUCK_BODY_EN;
-        [a addButtonWithTitle:zh ? @S2A_GPU_STUCK_GO : @S2A_GPU_STUCK_GO_EN];
-        [a addButtonWithTitle:zh ? @S2A_GPU_STUCK_QUIT : @S2A_GPU_STUCK_QUIT_EN];
         fprintf(stderr, "[s2a] 【红】Mac 壳：GPU 卡住 → 冻结游戏线程、弹「继续玩 / 退出」\n");
-        if ([a runModal] == NSAlertFirstButtonReturn) {
+        [[[S2ADialog alloc] initWithTitle:s2a_mac_cheat_text(@"ingame.stuck.title", @"The picture is stuck") lines:@[s2a_mac_cheat_text(@"ingame.stuck.detail", @"The game is paused, it may get stuck again if you keep playing")]
+            buttons:@[@{@"id": @"quit", @"title": s2a_mac_cheat_text(@"ingame.quit.go", @"Quit"), @"icon": @"rectangle.portrait.and.arrow.right", @"pad": @"x"},
+                      @{@"id": @"go", @"title": s2a_mac_cheat_text(@"ingame.stuck.go", @"Keep Playing"), @"icon": @"play.fill", @"pad": @"a", @"primary": @YES}]
+            field:nil answer:^(NSString *button) {
+        if ([button isEqual:@"go"]) {
             void (*resume)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "s2a_gpu_stuck_resume"); if (resume) resume();   // 直连层 host_adapt.m：按名取（不链直连层的构建 / 输入单测里没有它）
             s2a_guest_freeze(0);
             fprintf(stderr, "[s2a] GPU 卡住暂停：玩家选继续玩，游戏线程解冻\n");
@@ -3063,7 +3085,7 @@ void s2a_mac_gpu_stuck(const char *why) {
             //   按名取（同 host_adapt.m）：输入单测只链本文件、不链 lifecycle.c，取不到就照旧
             void (*code)(int) = (void (*)(int))dlsym(RTLD_DEFAULT, "s2a_host_exit_code"); if (code) code(86);
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ s2a_host_shutdown("GPU 卡住，玩家选退出"); });
-        }
+        } }] showOn:g_delegate.window];
     });
 }
 

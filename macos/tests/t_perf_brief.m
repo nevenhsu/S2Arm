@@ -46,13 +46,13 @@ int main(void) {
         s2a_perf_brief_apply(view, S2APerfCompile);
         for (g_state = 0; g_state <= 2; g_state += 2) ck(g_state ? "暂停着：没有编译那一行" : "编完：没有编译那一行", [s2a_perf_brief_refresh()[@"rows"] count] == 0, nil);
         g_state = 2;
-        NSDictionary *info = s2a_perf_compile_info();
-        ck("面板：暂停着写明", [info[@"detail"] isEqual:@"27,280 / 52,470 items · paused"], info);
+        NSString *info = s2a_perf_compile_info();
+        ck("面板：暂停着写明", [info isEqual:@"Paused · 51% · 27,280 / 52,470 items"], info);
         g_state = 1; info = s2a_perf_compile_info();
-        ck("面板：编译中写百分比、几项、约几分", [info[@"title"] isEqual:@"Precompile 51%"] && [info[@"detail"] isEqual:@"27,280 / 52,470 items · about 21 min left"], info);
+        ck("面板：编译中写百分比、几项、约几分", [info isEqual:@"51% · 27,280 / 52,470 items · about 21 min left"], info);
         g_state = 0; ck("面板：没有进度也没编完，不出", s2a_perf_compile_info() == nil, nil);
         g_warm.phase = WARM_DONE; info = s2a_perf_compile_info();
-        ck("面板：编完写总数", [info isEqual:(@{@"title": @"Precompiled", @"detail": @"52,470 items in all"})], info);
+        ck("面板：编完写总数", [info isEqual:@"Precompiled · 52,470 items in all"], info);
         s2a_perf_brief_apply(view, 0); ck("全关：浮层去掉、计时关", briefs(view).count == 0 && s2a_perf_brief_refresh() == nil && g_set == 0, nil);
         s2a_perf_brief_apply(nil, S2APerfFPS); ck("没有游戏画面时开：不建浮层、计时不开", s2a_perf_brief_refresh() == nil && g_set == 0, nil);
     }

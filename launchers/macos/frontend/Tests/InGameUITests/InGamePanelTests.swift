@@ -163,12 +163,25 @@ import XCTest
         let model = cheats(); model.apply(state(false, true))
         XCTAssertEqual(model.count(.all), 2); XCTAssertEqual(model.count(.on), 1)
         model.input(.down); XCTAssertEqual(model.focus, "one", "第一下停在清单，不停在分页")
-        model.input(.up); XCTAssertEqual(model.focus, "tab all"); model.input(.right); model.input(.accept)
+        model.input(.up); XCTAssertEqual(model.focus, "group 0"); model.input(.up); XCTAssertEqual(model.focus, "tab all"); model.input(.right); model.input(.accept)
         XCTAssertEqual(model.tab, .on); XCTAssertEqual(model.lines.map(\.id), ["group 2", "two"])
         model.apply(state(false, false)); XCTAssertEqual(model.lines.map(\.id), ["group 2", "two"], "关掉先留着"); XCTAssertEqual(model.count(.on), 0)
         model.choose(.all); XCTAssertEqual(model.lines.count, 4)
         model.choose(.on); XCTAssertTrue(model.lines.isEmpty)
         model.navigating = false; model.focus = nil; model.input(.down); XCTAssertEqual(model.focus, "tab on", "没有开启的，停在分页")
+    }
+
+    // 文件名那一行：停得上去，确认收起 / 展开；收起后条目不在导航里；读不了的文件不能收也停不上去
+    func testFoldFile() {
+        let model = cheats()
+        model.apply(["groups": [["title": "a.txt", "rows": [["key": "one", "name": "One"], ["key": "two", "name": "Two"]]], ["title": "bad.txt", "error": "Invalid", "rows": []]]])
+        XCTAssertEqual(model.lines.map(\.open), [true, nil, nil, nil])
+        model.input(.down); XCTAssertEqual(model.focus, "one"); model.input(.up); XCTAssertEqual(model.focus, "group 0")
+        model.input(.accept); XCTAssertEqual(model.lines.map(\.id), ["group 0", "group 3"]); XCTAssertEqual(model.lines[0].open, false); XCTAssertTrue(sent.isEmpty)
+        XCTAssertEqual(model.count(.all), 2, "收起不改总数")
+        model.input(.down); XCTAssertEqual(model.focus, "info", "读不了的文件停不上去"); model.input(.up)
+        model.input(.accept); XCTAssertEqual(model.lines.count, 4)
+        go(model, to: "two"); model.fold("group 0"); XCTAssertEqual(model.focus, "group 0", "停着的那一条收起来了")
     }
 
     // 导入文件夹：连子文件夹；大小不对的略过；一样的内容不放两份；同名不同内容加编号
