@@ -225,6 +225,39 @@ struct PanelGroupTitle<Side: View>: View {
     }
 }
 
+/// 一行一个开关。只有开关本身能按，整行只是衬底
+struct PanelSwitchRow: View {
+    @ObservedObject var model: PanelModel
+    let id: String, title: String, hint: String
+    var state = "", tone = PanelTone.plain
+    let on: Bool
+    var enabled = true
+    let height: CGFloat
+    let name: String
+    let toggle: () -> Void
+    @State private var hovered = false
+    @State private var cut = false
+    var body: some View {
+        let nav = model.focused(id), over = hovered && !model.navigating, lit = over || nav
+        HStack(spacing: LauncherTheme.Space.medium) {
+            VStack(alignment: .leading, spacing: 2) {
+                PanelLineText(text: title, font: LauncherTheme.TypeStyle.body, color: enabled ? LauncherTheme.Colors.text : LauncherTheme.Colors.disabled, measure: lit, cut: $cut)
+                if !hint.isEmpty { Text(hint).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary).lineLimit(1) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !state.isEmpty { Text(state).font(LauncherTheme.TypeStyle.caption).foregroundStyle(tone.color).lineLimit(1).fixedSize() }
+            Toggle(title, isOn: Binding(get: { on }, set: { _ in toggle() }))
+                .labelsHidden().toggleStyle(LauncherSwitchStyle()).disabled(!enabled)
+                .launcherFocusRing(nav, radius: LauncherTheme.Metrics.switchHeight / 2, outset: LauncherTheme.Focus.creamOutset)
+                .accessibilityIdentifier(name)
+        }
+        .padding(.horizontal, LauncherTheme.Metrics.rowInset).frame(height: height)
+        .launcherHighlight(hovered: over, focused: false)   // 框只画在开关上：只有开关能按
+        .contentShape(Rectangle()).onHover { hovered = $0 }
+        .panelTip(lit && cut, LauncherTipContent(name: title, points: hint.isEmpty ? [] : [[state, hint].filter { !$0.isEmpty }.joined(separator: model.text("ingame.comma", ", "))]))
+    }
+}
+
 /// 列表空着时中间的两行字
 struct PanelEmpty: View {
     let symbol: String, title: String, detail: String

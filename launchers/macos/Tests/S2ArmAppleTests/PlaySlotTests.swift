@@ -22,6 +22,7 @@ import S2ArmAppleAdapter
         let jobs = root.appendingPathComponent("Engine/pack/jobs")
         try FileManager.default.createDirectory(at: jobs, withIntermediateDirectories: true)
         try Data().write(to: jobs.appendingPathComponent("main.py"))
+        for key in ["S2APersistedTasksV1", "S2APersistedTaskHistoryV1"] { UserDefaults.standard.removeObject(forKey: key) }   // 上一个用例留下的任务不带进来
         runner = PlaySlotRunner()
         model = S2ArmLauncherModel(client: JobClient(environment: JobEnvironment(
             privateRoot: root, resources: root, library: root.appendingPathComponent("lib").path, libraryId: "fixture"), runner: runner))
@@ -216,10 +217,10 @@ import S2ArmAppleAdapter
         fillTasks()
         XCTAssertEqual(model.tasks.count, 5); XCTAssertEqual(Set(model.tasks.map(\.id)).count, 5)
         XCTAssertEqual(model.liveTaskCount, 4, "已经推完的那款不算")
-        XCTAssertEqual(row(.export, a.id)?.action, .stop); XCTAssertEqual(row(.export, b.id)?.action, .cancel)
-        XCTAssertEqual(row(.pushSelected, b.id)?.action, .cancel, "还没写进手机：取消"); XCTAssertEqual(row(.pushSelected, "0100C")?.action, .cancel)
+        XCTAssertEqual(row(.export, a.id)?.action, .pause); XCTAssertEqual(row(.export, b.id)?.action, .cancel)
+        XCTAssertEqual(row(.pushSelected, b.id)?.action, .pause, "还没写进手机：可暂停"); XCTAssertEqual(row(.pushSelected, "0100C")?.action, .cancel)
         model.phoneSession?.wrote = true
-        XCTAssertEqual(row(.pushSelected, b.id)?.action, .stop, "写进去了一部分：停止")
+        XCTAssertEqual(row(.pushSelected, b.id)?.action, .pause, "写进去了一部分：可暂停")
         model.phoneSession?.installing = true
         XCTAssertEqual(row(.pushSelected, b.id)?.action, LauncherTask.Action.none, "正在装进手机：停不了")
     }
@@ -263,6 +264,18 @@ import S2ArmAppleAdapter
         XCTAssertEqual(model.exportQueue.map(\.game.id), [b.id], "别款照旧排着")
         model.finish(.cancelled, message: "", slot: .main)
         try await waitOp("delete:" + a.id)
+    }
+
+    /// 有暂停着的任务（例如预先编译到一半）：直接删，不排队等它，那一行也收走
+    func testPausedTaskDoesNotHoldDelete() async throws {
+        model.session = JobSession(kind: .precompile, gameID: a.id, name: a.name)
+        model.pauseTask(try XCTUnwrap(row(.precompile, a.id)).id)
+        model.finish(.cancelled, message: "", slot: .main)
+        XCTAssertEqual(row(.precompile, a.id)?.state, .paused)
+        model.deleteGame(a)
+        XCTAssertTrue(model.queuedDeletes.isEmpty)
+        try await waitOp("delete:" + a.id)
+        XCTAssertNil(row(.precompile, a.id))
     }
 
     func testConcurrentJobsFinishOnTheirOwn() async throws {   // ⑤
@@ -352,7 +365,9 @@ import S2ArmAppleAdapter
 
     func testPlayEventsGoToGameSlotAndLeaveExportAlone() async throws {
         model.session = JobSession(kind: .export, gameID: b.id, name: b.name)   // 主槽在出 B
-        model.play(a, uiLanguage: nil)
+        model.play(a, uiLanguage: nil)   // 别的任务在跑：先问，玩家选「直接开始」才开
+        XCTAssertEqual(model.playAsk?.game.id, a.id); XCTAssertNil(model.playSession)
+        model.answerPlay(try XCTUnwrap(model.playAsk), pausing: false)
         for _ in 0..<300 where model.playSession?.stage != "游戏运行中" { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(model.playSession?.kind, .play); XCTAssertEqual(model.playSession?.gameID, a.id)
         XCTAssertEqual(model.playSession?.stage, "游戏运行中", "一局的阶段进游戏槽")

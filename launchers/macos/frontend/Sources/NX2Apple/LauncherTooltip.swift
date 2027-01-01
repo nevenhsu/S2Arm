@@ -49,10 +49,11 @@ struct TooltipFocusWatch: View {
 struct LauncherFocusTooltip: ViewModifier {
     let text: String
     let id: String
+    var placement: LauncherTooltipPlacement = .above
     @Environment(\.padControls) private var padControls
     @State private var focused = false
     func body(content: Content) -> some View {
-        content.launcherTooltip(text, placement: .above, shown: focused && !text.isEmpty, delay: 0.5)
+        content.launcherTooltip(text, placement: placement, shown: focused && !text.isEmpty, delay: 0.5)
             .background { if let navigation = padControls as? LauncherPadNavigation { TooltipFocusWatch(navigation: navigation, id: id, focused: $focused) } }
     }
 }

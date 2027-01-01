@@ -26,6 +26,7 @@ import S2ArmAppleAdapter
         case .moveGame: return "move"
         case .clearCache: return "clear"
         case .updateGame: return "update"
+        case .precompile: return "precompile"
         case .importGames: return "import"
         case .setupLibrary: return "library"
         default: return "tool"
@@ -49,15 +50,21 @@ import S2ArmAppleAdapter
     /// 清单那一行小字
     func status(_ t: LauncherTask) -> String {
         switch t.state {
-        case .running: return items(t) ?? t.fraction.map { noun(t) + " \(Int($0 * 100))%" } ?? about("task.doing", t)
+        case .running: return (items(t) ?? t.fraction.map { noun(t) + " \(Int($0 * 100))%" } ?? about("task.doing", t)) + (t.place == .playCompile ? " · " + loc.t("task.precompile.inGame") : "")
         case .stopping: return loc.t("task.stopping")
         case .waiting(let w): return loc.t("task.wait." + w.reason.rawValue)
+        case .paused where t.kind == .precompile: return noun(t) + " · " + loc.t("task.paused") + (t.fraction.map { " \(Int($0 * 100))%" } ?? "")
         case .paused: return t.fraction.map { loc.t("task.paused") + " · \(Int($0 * 100))%" } ?? loc.t("task.paused")
         case .queued: return loc.t(!t.note.isEmpty ? t.note : Self.verb(t) == "pack" ? "task.queued." + Self.word(t) : "task.queued")
         case .completed: return about("task.done.verb", t)
         case .failed: return t.session?.wrong(in: t) == .reconnect ? loc.t("task.wait.lost") : about("task.failed", t)
         case .cancelled: return loc.t(t.note.isEmpty ? "task.cancelled" : t.note)
         }
+    }
+    /// 预先编译：「已编译 27,280 / 52,470 项」
+    func compiled(_ key: String, _ done: Int, _ total: Int) -> String {
+        let style = IntegerFormatStyle<Int>.number.locale(LauncherClock.locale(loc.lang.code))
+        return loc.t(key).replacingOccurrences(of: "{0}", with: done.formatted(style)).replacingOccurrences(of: "{1}", with: total.formatted(style))
     }
     /// 「正在删除… 2 / 3 项」
     func items(_ t: LauncherTask) -> String? {
@@ -345,6 +352,8 @@ private struct TaskRow: View {
         case .running, .waiting:
             guard task.action == .pause else { return nil }
             return ("pause.fill", loc.t("task.pause"), { model.pauseTask(task.id) })
+        case .paused where task.kind == .precompile:
+            return ("play.fill", loc.t("task.resume"), { model.resumePausedTask(task.id) })
         case .paused, .queued, .failed, .cancelled, .completed:
             return ("xmark", loc.t("task.remove"), { model.taskConfirm = task.id })
         case .stopping:
@@ -353,7 +362,7 @@ private struct TaskRow: View {
     }
 
     var body: some View {
-        let end = end, alwaysShow = task.action == .pause, time = LauncherClock.short(task.time, now: max(day, Date()), locale: LauncherClock.locale(loc.lang.code))
+        let end = end, alwaysShow = task.action == .pause || (task.kind == .precompile && task.state == .paused), time = LauncherClock.short(task.time, now: max(day, Date()), locale: LauncherClock.locale(loc.lang.code))
         Button(action: open) {
             HStack(spacing: LauncherTheme.Space.medium) {
                 artwork
@@ -398,6 +407,7 @@ private struct TaskRow: View {
                     Text("·").foregroundStyle(LauncherTheme.Colors.secondary)
                 }
             } else { ForEach(task.platforms, id: \.self) { PlatformPill(platform: $0, state: task.state(of: $0)) } }
+            if task.kind == .precompile { PlatformMark(symbol: LauncherIcon.precompile, size: LauncherTheme.IconSize.tiny) }
             if task.state == .running, task.fraction == nil { LauncherSpinner(size: 10) }
             Text(text.status(task)).monospacedDigit().lineLimit(1).launcherProcessing(task.moving, idle: text.color(task)).layoutPriority(1)
         }
@@ -514,7 +524,7 @@ struct TaskConfirmSheet: View {
                     Text(loc.t("task.remove.historyTitle")).font(LauncherTheme.TypeStyle.section).foregroundStyle(LauncherTheme.Colors.text).launcherWrap()
                     Text(loc.t("task.remove.historyNote")).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).launcherWrap()
                 } else if task.state == .paused || task.state == .queued {
-                    Text(loc.t("task.paused.cancelTitle")).font(LauncherTheme.TypeStyle.section).foregroundStyle(LauncherPalette.warning).launcherWrap()
+                    Text(loc.t(task.kind == .precompile ? "task.end.part" : "task.paused.cancelTitle")).font(LauncherTheme.TypeStyle.section).foregroundStyle(LauncherPalette.warning).launcherWrap()
                     Text(loc.t("task.paused.cancelNote")).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).launcherWrap()
                 } else {
                     Text(loc.t(l.first)).font(LauncherTheme.TypeStyle.section).foregroundStyle(l.warn ? LauncherPalette.warning : LauncherTheme.Colors.text).launcherWrap()

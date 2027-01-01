@@ -7912,6 +7912,10 @@ static NSString *warm_key(const char *s, size_t n) {
 @implementation WarmTask @end
 static _Atomic long g_warm_done;   // lines done (the prepare step's progress)
 static _Atomic int g_wp_phase, g_wp_why, g_wp_play;
+static _Atomic long g_warm_budget_skip;   // 管线额度用完、没编就算过的行（g_warm_done 也计了它们）：预先编译的进度要扣掉，不能报成编完
+static _Atomic int g_pc_hold;             // 一局里后台预热先停着（任务卡「暂停」，pc_watch_tick 每秒看一次）；只有 Mac 会设
+static _Atomic int g_pc_stop;             // 预先编译收到停（暂停）：编完手上这一条就停（nvn_pso_precompile）
+static void pc_watch_start(void);         // 一局的后台预热把进度记进 precompile.json（见 nvn_pso_precompile）
 // 首帧前（warm_prepare 放行之前）预热工人不查随包拉取基础（hybrid_prefetch）：12-10 真机出包预建后首帧前 0 条真编译，等待仍撞满 12 秒门槛，
 //   从归档取精确管线本是几千行一秒，首帧前的时间耗在每行顺手的拉取基础查询上（每次 43 ms，经编译服务特化函数）。放行后后台按行补查（warm_task_prefetch）
 static _Atomic int g_warm_front; static _Atomic long g_wp_total; static _Atomic uint64_t g_wp_t0;

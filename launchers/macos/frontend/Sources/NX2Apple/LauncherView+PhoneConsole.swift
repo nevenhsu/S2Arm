@@ -632,7 +632,7 @@ extension LauncherView {
         CardGroup(sx("console.section.help")) {
             LauncherFlowRow(spacing: 12, rowSpacing: 8) {
                 Button(sx("console.help.guide"), icon: "book") { model.welcomeHome = true }.controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact)).accessibilityIdentifier("console.help.guide")
-                Button(sx("console.help.report"), icon: "exclamationmark.bubble") { model.diagUploadFor = "" }.controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact)).accessibilityIdentifier("console.help.report")
+                if S2ArmLauncherModel.reports { Button(sx("console.help.report"), icon: "exclamationmark.bubble") { model.diagUploadFor = "" }.controllerButtonStyle(LauncherSecondaryButtonStyle(size: .compact)).accessibilityIdentifier("console.help.report") }
             }.launcherGroupLine().launcherRow(interactive: false, vertical: 0)
         }
     }

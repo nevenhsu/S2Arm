@@ -217,12 +217,10 @@ import S2ArmAppleAdapter
         try await library(fixture, four)
         try await show("R01-01-home", fixture, size: wide, page)
         try await show("R01-07-home-narrow", fixture, size: narrow, page)
-        // 安卓包已是最新（这一款出过包、没有要更新的）：按钮照样能按，按下开导出弹窗
-        try await show("R01-X03-home-android", fixture, size: wide, act: { _ in
-            m.gamepad.focus("hero.android"); try await waitForUI { m.gamepad.focusedID == "hero.android" }; m.gamepad.handle(.confirm)
-            try await waitForUI { m.deviceExport == DeviceExportRequest(kind: .android, gameID: "fixture") }
-            m.deviceExport = nil
-        }, page)
+        // 出过安卓包的款：「…」里有 Android 那一项（按下开导出弹窗在示例 App 里点：demo Scenarios panel-game-more-android）
+        let packed = try XCTUnwrap(m.games.first)
+        XCTAssertEqual(m.androidEntry(packed), .upToDate)
+        try await show("R01-X03-menu-android", fixture) { AnyView(MoreMenu(model: m, game: packed) { _ in }.background(Color(red: 0.1, green: 0.11, blue: 0.14))) }
         m.updateHints = ["FIXTURE": ["hostAbi", "rewriter"]]
         try await show("R01-03-home-rebuild", fixture, size: wide, page)
         try await show("R01-03-home-rebuild-narrow", fixture, size: narrow, page)
@@ -265,10 +263,10 @@ import S2ArmAppleAdapter
         try await menu("R01-X33-more-offline", ["location": at("offline")])
         try await menu("R01-X34-more-missing", ["location": at("missing")])
         try await menu("R01-X30-more", ["location": at("ok"), "iphoneInstall": ["at": 1_766_000_000]])
-        m.session = JobSession(kind: .export, gameID: "other", name: "示例赛车")
+        m.session = JobSession(kind: .export, gameID: m.games.first?.id, name: "示例赛车")
         let game = try XCTUnwrap(m.games.first)
         try await show("R01-X35-wait-notice", fixture, size: CGSize(width: 1440, height: 848), act: { _ in
-            m.libraryNotice = nil; XCTAssertTrue(m.menuMustWait("clearCache", game))   // 提示几秒后自动收起，每种语言存图前重新点一次
+            m.libraryNotice = nil; XCTAssertTrue(m.menuMustWait("move", game))   // 提示几秒后自动收起，每种语言存图前重新点一次
         }) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
     }
 
@@ -485,7 +483,7 @@ import S2ArmAppleAdapter
         var run = JobSession(kind: .export, gameID: "fixture", name: "示例赛车", progress: Self.progress(["出包"], count: 2, overall: 0.5)); run.export = ExportRun(platforms: [.ios])
         m.session = run
         var old = JobSession(kind: .clearCache, gameID: "b", name: "示例冒险", phase: .finished(.completed)); old.ended = Date().addingTimeInterval(-60); m.recordTask(old)
-        let live = try XCTUnwrap(m.tasks.first { $0.action == .stop }).id, done = try XCTUnwrap(m.tasks.first { !$0.state.live }).id
+        let live = try XCTUnwrap(m.tasks.first { $0.action == .pause }).id, done = try XCTUnwrap(m.tasks.first { !$0.state.live }).id
         for (name, id) in [("1-rest", nil), ("2-row-stop", "task." + live), ("3-stop", "task.end." + live), ("4-row-x", "task." + done), ("5-x", "task.end." + done)] as [(String, String?)] {
             m.openTasks(kind: .export, gameID: "fixture"); m.taskSelection = name.hasSuffix("x") ? live : done; m.taskConfirm = nil
             try await show("R40-" + name, fixture, size: CGSize(width: 1440, height: 500), act: { window in
@@ -884,7 +882,7 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         let game = try XCTUnwrap(m.games.first)
         var run = JobSession(kind: .export, gameID: "fixture", name: "示例冒险", progress: Self.progress(["出包"], count: 2, overall: 0.5)); run.export = ExportRun(platforms: [.ios])
         m.session = run
-        let task = try XCTUnwrap(m.tasks.first { $0.action == .stop })
+        let task = try XCTUnwrap(m.tasks.first { $0.action == .pause })
         for stops in [true, false] {   // 停止正在做的、取消排着的
             var t = task; if !stops { t.state = .queued }
             try await check("task-\(stops)", "task.end", lands: "task.goOn") { AnyView(TaskConfirmSheet(model: m, task: t)) }
@@ -956,7 +954,7 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         m.gamepad.source.controllers = { [] }; m.gamepad.attach(window)
         func on(_ id: String) -> Bool { m.gamepad.controlTargets(in: window).contains { $0.id == id } }
         func walk(_ state: String) {   // 右端往左、左端往右、从「＋」往上再往左，都要走得到
-            for (start, keys) in [("top.report", [LauncherPadAction.left]), ("top.brand", [.right]), ("top.import", [.up, .left])] {
+            for (start, keys) in [("top.settings", [LauncherPadAction.left]), ("top.brand", [.right]), ("top.import", [.up, .left])] {
                 m.gamepad.focus(start); var path = [start]
                 for key in [keys[0]] + Array(repeating: keys.last!, count: 12) where m.gamepad.focusedID != "top.tasks" { m.gamepad.handle(key); path.append(m.gamepad.focusedID ?? "-") }
                 XCTAssertEqual(m.gamepad.focusedID, "top.tasks", "\(state)：走过 \(path)")
@@ -964,7 +962,7 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         }
         var job = JobSession(kind: .pushSelected, gameID: nil, name: "S2Arm")
         m.phoneSession = job
-        try await waitForUI { on("top.tasks") && on("top.report") }
+        try await waitForUI { on("top.tasks") && on("top.settings") }
         walk("进行中")
         job.phase = .finished(.failed); job.failureCode = "device_locked"; m.phoneSession = nil; m.recordTask(job)
         for _ in 0..<4 { try await settledUI(window, m.gamepad); try await Task.sleep(for: .milliseconds(50)) }

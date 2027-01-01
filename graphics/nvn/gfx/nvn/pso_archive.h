@@ -282,7 +282,11 @@ static void par_open_dir(void) {
         NSString *user = g_par_harvest ? nil : pso_user_path(); if (!user && !g_par_harvest) return;   // no save directory (unit tests): nowhere to keep it
         g_par_dir = g_par_harvest ? @(g_par_harvest) : [user.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"pipelines"];
         NSFileManager *fm = NSFileManager.defaultManager;
-        NSSet<NSString *> *stale = par_ga_list(1);   // 当场列（本局还没建归档）、后台删：后台再列会把本局刚建的批的工作目录也删掉（12-17 拒收定因同类）
+        NSMutableSet<NSString *> *stale = [par_ga_list(1) mutableCopy];
+#if !TARGET_OS_IPHONE
+        // Mac 上可以有两个宿主同时在写（预先编译一款时玩另一款，同一个包名）：十分钟内动过的可能正被另一个用着，留给以后清
+        for (NSString *path in [stale allObjects]) { struct stat st; if (!stat(path.fileSystemRepresentation, &st) && time(NULL) - st.st_mtimespec.tv_sec < 600) [stale removeObject:path]; }
+#endif   // 当场列（本局还没建归档）、后台删：后台再列会把本局刚建的批的工作目录也删掉（12-17 拒收定因同类）
         dispatch_async(s2a_qos_global(S2A_QOS_IO_BG), ^{   // the app's own build folders left by earlier runs (a crash in a write)
             hl_mutex_lock(&g_par_wmu); NSUInteger n = 0;
             for (NSString *path in stale) if ([NSFileManager.defaultManager removeItemAtPath:path error:nil]) n++;
@@ -659,6 +663,9 @@ static void par_kept_line(const char *why) {
     for (NSString *k in [w keysSortedByValueUsingComparator:^NSComparisonResult(NSNumber *x, NSNumber *y) { return [y compare:x]; }])
         MLOG("pipeline archive refused at the %s: %llu × %s", why, w[k].unsignedLongLongValue, k.UTF8String);
 }
+// 预先编译的进程（nvn_pso_precompile）给的一支空计算管线，别处是 nil。每批的第一条要在 g_par_gamu 里加（登记 Metal 建的工作目录），网格管线一条要编好几秒，
+//   别的线程的第一条和写盘全等在这把锁上（01-01 取样：8 条线程有 2~3 条停在这）。先加这支空的把目录登记好，真正的那一条就在锁外编
+static MTLComputePipelineDescriptor *g_par_tiny;
 // 没命中的一条：编进一批、从批里取，归档关着 / 不写 / 收局中照旧直接编
 static id par_compile_kept(NSString *key, id d, NSError **e) {
     if (!key || !g_par_on || g_par_harvest || g_par_nowrite || atomic_load(&g_par_ending) || atomic_load(&g_par_closing)) return PAR_INFLIGHT(par_build_with(d, nil, e));
@@ -671,7 +678,7 @@ static id par_compile_kept(NSString *key, id d, NSError **e) {
         //   被同时写盘的另一批当成「新出现、没人要」删了，这一批之后 53 条全拒
         int glk; NSSet *gb = par_ga_hold(&glk);
         if (!b->a) b->a = [g_dev newBinaryArchiveWithDescriptor:[MTLBinaryArchiveDescriptor new] error:nil];
-        if (b->a) { added = PAR_INFLIGHT(par_add_to_e(b->a, d, rw ? &why : NULL)); tried = YES; }
+        if (b->a && !(g_par_tiny && par_add_to_e(b->a, g_par_tiny, NULL))) { added = PAR_INFLIGHT(par_add_to_e(b->a, d, rw ? &why : NULL)); tried = YES; }
         if (par_ga_own_end(b->a, gb, glk)) b->ga_ok = 1;
     }
     if (b->a && !tried) added = PAR_INFLIGHT(par_add_to_e(b->a, d, rw ? &why : NULL));   // 这一条唯一的一次编译

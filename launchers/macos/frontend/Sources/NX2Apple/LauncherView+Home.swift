@@ -129,6 +129,7 @@ extension LauncherView {
             HStack(spacing: 12) {
                 homePrimaryButton(game)
                 // 0.6.4 维护者：iPhone 这一侧只有「更新」「导出」两件事。更新只在电脑上做（没做过 iPhone 版不出这颗）；导出 = 导出确认页（签名 → 出法 → 设备多选）
+                HeroPrecompileButton(model: model, game: game)
                 HeroUpdateButton(model: model, game: game)
                 if Self.homePrimaryID(game) != "hero.exportSheet" {   // 主按钮已经是「导出…」/「续签」的款不重复出
                     Button { model.openExportSheet(game.id) } label: {
@@ -137,8 +138,7 @@ extension LauncherView {
                     .controllerButtonStyle(ConsolePillButtonStyle()).controllerID("hero.exportSheet")   // 只开确认页：别的作业在跑也能点，开始后排队
                     .launcherTooltip(txt("exportsheet.open.help"), placement: .above).accessibilityLabel(txt("exportsheet.open"))
                 }
-                // 安卓那一格（0.7.3）：「出安卓包」/ 安卓「更新这款」/「无需更新」同一个位置；放不下时最先收成安卓图标，这一排始终一行、不叠
-                HeroAndroidButton(model: model, game: game).layoutPriority(-1)
+                // 安卓收进「…」菜单（01-01）：出过安卓包的款才有
                 // 出包页（Mac / Apple TV / 安卓等其它平台）不再并排放在这里：游戏页只有「更新」「导出」两件事（维护者 11-21 定），
                 //   出包从「…」菜单和右键菜单进；还没准备的款主按钮「出包」照旧去出包页
                 // 只留两个人人认得的圆钮（…、♡）；「查看出包结果」「启动设置」收进「…」菜单（11-16 维护者：三条横杠看不出是启动设置，一行三种形状不统一）
@@ -404,7 +404,7 @@ extension LauncherView {
         if game.playable, !model.playBusy, model.jobsAllowPlay(game.id) { return nil }   // 在同步 iCloud 存档也算：按钮不换字，见 homeCloudBlocked
         if model.playBusy, game.playable || model.playHolds(game.id) { return .game }
         // 主槽在出 / 删 / 搬别的款：还没有 Mac 版的这款照样能准备 / 导出（出包页会排队），不把主按钮换成「查看任务」；这款自己、批次里还没轮到的款照旧回任务页
-        if model.mainBusy, game.playable || !model.mainQueueable || model.mainHolds(game.id) || model.batchHolds(game.id) { return .main }
+        if model.mainBusy, model.session?.kind != .precompile, game.playable || !model.mainQueueable || model.mainHolds(game.id) || model.batchHolds(game.id) { return .main }
         return nil
     }
     /// 主按钮是「回去」时写什么：正在玩的这款「回到游戏」，别的款「查看游戏」，出包 / 导入这类作业「查看任务」；`short` = 手柄底栏，作业只写「查看」
@@ -434,15 +434,14 @@ extension LauncherView {
     /// 主按钮：排着队的款是次要样式的「取消排队」，其余是奶油色主动作
     @ViewBuilder private func homePrimaryButton(_ game: GameSummary) -> some View {
         if model.exportQueued(game.id) {
-            Button { model.cancelQueuedExport(game.id) } label: { Label(loc.t("home.queue.cancel"), systemImage: "xmark") }
+            Button { model.cancelQueuedExport(game.id) } label: { HeroSteadyLabel(title: loc.t("home.queue.cancel"), all: homePrimaryTitles) { Image(systemName: "xmark") } }
                 .controllerButtonStyle(ConsolePillButtonStyle()).layoutPriority(2)
                 .controllerID("hero.unqueue").controllerShortcut(.rightTrigger).controllerShortcutHintHidden()
         } else {
             let syncing = homeCloudBlocked(game)
             let working = model.sgradeUpgrading(game.id) && !model.sgradeQueued(game.id)
             Button { homePrimary(game) } label: {
-                if working { HeroPercentLabel(title: homePrimaryTitle(game), widest: Self.sgradeUpgradingTitle(0.88, txt), symbol: homePrimarySymbol(game)) }
-                else { Label(homePrimaryTitle(game), systemImage: homePrimarySymbol(game)) }
+                HeroSteadyLabel(title: homePrimaryTitle(game), all: homePrimaryTitles) { Image(systemName: homePrimarySymbol(game)) }
             }
                 .controllerButtonStyle(ConsolePlayButtonStyle(working: working || syncing)).layoutPriority(2)   // 0.7.3：窄窗先保主按钮整句，「更新这款」（1）其次，放不下的收成图标
                 .disabled(homePrimaryBlocked(game))
@@ -457,6 +456,11 @@ extension LauncherView {
         if game.playable { return "play.fill" }
         if game.iphoneReady { return "square.and.arrow.up" }
         return LauncherIcon.pack
+    }
+    /// 主按钮会写的每一句（homePrimaryTitle 和取消排队）：宽度按最长的留，换字、换一款游戏都不伸缩
+    private var homePrimaryTitles: [String] {
+        ["library.play", "home.returnToGame", "home.viewGame", "home.currentTask", "home.prepare", "home.queue.cancel"].map { loc.t($0) }
+            + ["sgrade.upgrade.queued", "library.hero.renew", "exportsheet.open"].map(txt) + [Self.sgradeUpgradingTitle(1, txt), Self.sgradeUpgradingTitle(nil, txt)]
     }
     func homePrimaryTitle(_ game: GameSummary) -> String {
         if model.sgradeQueued(game.id) { return txt("sgrade.upgrade.queued") }   // 排在队里还没轮到：写「排队中」，不冒充在升

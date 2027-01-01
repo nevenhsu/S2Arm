@@ -21,6 +21,8 @@ package enum LauncherIcon {
     package static let readyToPlay = "play.circle"
     package static let stop = "stop.fill"
     package static let pack = "shippingbox.fill"
+    package static let packMenu = "shippingbox"
+    package static let precompile = "cube.transparent"   // 和出包是同一类的活，图标也用方块
     package static let importFile = "square.and.arrow.down"
     package static let exportFile = "square.and.arrow.up"
     package static let sendToDevice = "iphone.and.arrow.forward"
@@ -32,10 +34,10 @@ package enum LauncherIcon {
 
     // 3. 文件、存档与空间
     package static let folder = "folder"
-    package static let moveFile = "arrow.right.doc.on.clipboard"
+    package static let moveFile = "arrow.up.right.square"
     package static let backupSave = "archivebox"
     package static let restoreSave = "clock.arrow.circlepath"
-    package static let saves = "externaldrive"
+    package static let saves = "tray.full"
     package static let storage = "internaldrive"
     package static let cloud = "icloud"
     package static let copy = "doc.on.doc"
@@ -48,6 +50,7 @@ package enum LauncherIcon {
 
     // 4. 编辑、设置与危险操作
     package static let settings = "gearshape"
+    package static let launchSettings = "slider.horizontal.3"
     package static let environmentCheck = "checkmark.shield"
     package static let edit = "pencil"
     package static let switchAccount = "arrow.left.arrow.right"

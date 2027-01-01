@@ -13,7 +13,7 @@ import TestPixels
 ///   ② 游戏页这款的按钮为什么灰（entry.blocked.*），原因码 → 中文原句
 /// 期望值都手写，不跑被测实现推导。出图全部离屏（NSHostingView 不进窗口），S2A_ANDROID_SHOT=<目录> 时存 PNG。
 /// 负对照：androidFirstPack 恒 false → testFirstPackThenThreeStates 红；entryBlockKey 去掉 playHolds 那行 → testBlockReasons 红；
-///   androidEntry 不认 firstPack → testAndroidEntrySlot 红；安卓那一格放回单独一行 → testAndroidSlotSharesTheActionRow 红；
+///   androidEntry 不认 firstPack → testAndroidEntrySlot 红；
 ///   cardMenuRows 的「移动」不看有没有游戏文件夹 → testCardMenuRows 红
 @MainActor final class AndroidFirstPackEntryTests: XCTestCase {
     private var root: URL!
@@ -137,49 +137,6 @@ import TestPixels
         for id in [Self.a, Self.b, Self.c] { XCTAssertEqual(model.androidEntry(g(id)), .hidden) }
     }
 
-    /// 出过包前后按钮不跳行：同一款只差安卓状态（没出过 ↔ 出过无需更新）离屏各画一张，详情区（画面下半）不同的像素行只能连成一段（安卓那一格那一行）；
-    func testAndroidSlotDoesNotMove() async throws {
-        for width: CGFloat in [1280, 800] {
-            let never = try await launch([AndroidLibraryStatusTests.neverPacked(Self.a, "Alpha Probe Game").merging(["ready": true, "iphoneReady": true]) { $1 }])
-            never.selectedID = Self.a
-            let packed = try await launch([AndroidLibraryStatusTests.packed(Self.a, "Alpha Probe Game", update: []).merging(["ready": true, "iphoneReady": true]) { $1 }])
-            packed.selectedID = Self.a
-            let a = try XCTUnwrap(TestPixels(try render(never, width: width))), b = try XCTUnwrap(TestPixels(try render(packed, width: width)))
-            XCTAssertEqual(a.height, b.height)
-            var rows: [Int] = []
-            for y in (a.height * 55 / 100)..<a.height {
-                for x in stride(from: 0, to: a.width, by: 2) {
-                    if let p = a[x, y], let q = b[x, y], abs(p.red - q.red) + abs(p.green - q.green) + abs(p.blue - q.blue) > 0.12 { rows.append(y); break }
-                }
-            }
-            var bands = 0, last = -100
-            for y in rows { if y - last > 6 { bands += 1 }; last = y }
-            XCTAssertFalse(rows.isEmpty, "\(width)：两种状态画出来一样（安卓那一格没变？）")
-            XCTAssertEqual(bands, 1, "\(width)：详情区有 \(bands) 段不同（应只有安卓那一格一段）：\(rows.first ?? -1)…\(rows.last ?? -1)")
-        }
-    }
-
-    /// 安卓那一格不另占一行：安卓出包开 / 关各画一张，标题那些行（详情区靠下对齐，多一行就会整体上移）一个像素都不变，不同处只在按钮那一排
-    func testAndroidSlotSharesTheActionRow() async throws {
-        for width: CGFloat in [1280, 800] {
-            func shot(android: Bool) async throws -> TestPixels {
-                let model = try await launch([AndroidLibraryStatusTests.neverPacked(Self.a, "Alpha Probe Game").merging(["ready": true, "iphoneReady": true]) { $1 }])
-                model.selectedID = Self.a; model.androidEnabled = android
-                return try XCTUnwrap(TestPixels(try render(model, width: width)))
-            }
-            let on = try await shot(android: true), off = try await shot(android: false)
-            let rows = ((on.height * 55 / 100)..<on.height).filter { y in
-                stride(from: 0, to: on.width, by: 2).contains { x in
-                    guard let p = on[x, y], let q = off[x, y] else { return false }
-                    return abs(p.red - q.red) + abs(p.green - q.green) + abs(p.blue - q.blue) > 0.12
-                }
-            }
-            XCTAssertFalse(rows.isEmpty, "\(width)：安卓那一格没画出来")
-            let span = CGFloat((rows.last ?? 0) - (rows.first ?? 0)) * 800 / CGFloat(on.height)
-            XCTAssertLessThan(span, 60, "\(width)：开着安卓时详情区多出一行（不同处高 \(span) 点）")
-        }
-    }
-
     /// 右键菜单（离屏核对图 CardMenuPreview 用同一份 cardMenuRows）：用不了的项直接不放，不写说明、不留灰项。期望手写
     func testCardMenuRows() async throws {
         let ok: [String: Any] = ["state": "ok", "path": "/lib/Games/Alpha", "folder": "/lib/Games/Alpha"]
@@ -189,19 +146,17 @@ import TestPixels
         let g = { (id: String) in model.games.first { $0.id == id }! }
         let missing = GameSummary(id: Self.a, name: "Alpha", location: GameLocation(catalog: ["state": "missing", "path": "/lib/Gone"]))
         func shape(_ game: GameSummary) -> [String] { model.cardMenuRows(game).map { $0.kind == .divider ? "—" : $0.id } }
-        let full = ["export", "—", "launchSettings", "saves", "input", "—", "reveal", "move", "clearCache", "—", "delete"]
-        XCTAssertEqual(shape(g(Self.a)), ["export", "—", "launchSettings", "saves", "input", "—", "clearCache", "—", "delete"], "没出过包：没有文件夹可显示、可移动")
+        let full = ["export", "—", "launchSettings", "saves", "input", "—", "freeSpace", "move", "reveal", "—", "delete"]
+        XCTAssertEqual(shape(g(Self.a)), ["export", "—", "launchSettings", "saves", "input", "—", "freeSpace", "—", "delete"], "没出过包：没有文件夹可显示、可移动")
         XCTAssertEqual(shape(g(Self.b)), ["saves", "input", "—", "delete"], "没连上：要读文件的项都不放")
         XCTAssertEqual(shape(missing), ["relink", "—", "saves", "input", "—", "delete"], "找不到文件：给一个能点的动作")
         XCTAssertEqual(shape(g(Self.c)), full)
-        XCTAssertFalse(model.menuMustWait("clearCache", g(Self.c)) || model.menuMustWait("move", g(Self.c)))
+        XCTAssertFalse(model.menuMustWait("move", g(Self.c)))
         XCTAssertNil(model.libraryNotice)
 
         model.session = JobSession(kind: .export, gameID: Self.b, name: "Beta")
         XCTAssertEqual(shape(g(Self.c)), full, "别款在出包：项目不变")
         XCTAssertFalse(model.menuMustWait("move", g(Self.c)), "出别的款照常搬")
-        XCTAssertTrue(model.menuMustWait("clearCache", g(Self.c)))
-        XCTAssertEqual(model.libraryNotice, .init(kind: .waiting, key: "s2arm.notice.waitBusy", name: "Beta", detail: "export", action: "clearCache"))
         XCTAssertTrue(model.menuMustWait("move", g(Self.b)), "这款自己在出包：搬不了，说在等谁")
         XCTAssertEqual(model.libraryNotice?.action, "move")
         model.session = nil; model.libraryNotice = nil
@@ -210,7 +165,7 @@ import TestPixels
         }
     }
 
-    /// 六语 × 两种宽度（1280 / 800 = 窗口最小宽）：最挤一排 = 开始游戏 + iPhone「更新这款」+「导出…」+ 安卓那一格（出安卓包 / 更新这款 · 安卓）+ … + ♡，始终一行
+    /// 六语 × 两种宽度（1280 / 800 = 窗口最小宽）：最挤一排 = 开始游戏 + iPhone「更新这款」+「预先编译」+「导出…」+ … + ♡，始终一行
     func testShots() async throws {
         for lang in ["zh", "zh-Hant", "en", "ja", "es", "fr"] {
             setLanguage(lang)

@@ -2322,6 +2322,39 @@ class JobsTests(unittest.TestCase):
             build.launch(self.c)
         self.assertEqual(len(ran), 1); self.assertNotIn("S2A_INPUT_CONFIG", ran[0])
         self.assertTrue(any(sev == "warning" and "默认键位" in m for m, sev in notes), notes)
+    def test_precompile_runs_this_games_host_without_starting_the_game(self):
+        # 同开这一款的局：同一个宿主、同一个文档根；只多一个开关。旧宿主不认开关（会把游戏开起来）→ 不跑
+        game = self.game(); self.catalogue([game]); self.c.r["gameId"] = game["id"]; self.c.operation = "precompile"
+        self.fake_host(game["id"]); exe = Path(build.host_update.host_exe(self.c, build.layout.game_info(self.c, game["id"])["hostMac"]))
+        ran = []
+        with patch.object(build, "runtime_manifest", return_value={"gameId": game["id"], "memoryRequirementsVersion": 2}), \
+             patch.object(build.host_update, "choose", return_value=(build.layout.game_info(self.c, game["id"])["hostMac"], False)), \
+             patch.object(self.c, "run", side_effect=lambda command, log, env, **k: ran.append((command, env, k))):
+            with self.assertRaises(Failure):
+                build.precompile(self.c)
+            self.assertEqual(ran, [])
+            exe.write_bytes(exe.read_bytes() + b"S2A_PSO_PRECOMPILE")
+            self.assertEqual(build.precompile(self.c), {"gameId": game["id"]})
+        command, env, k = ran[0]
+        self.assertEqual(Path(command[0]), exe)
+        self.assertEqual(env["S2A_PSO_PRECOMPILE"], "1")
+        self.assertEqual(env["S2A_DOCS"], str(self.c.library / "temp" / game["id"]))
+        self.assertGreaterEqual(k["term_wait"], 10)
+
+    def test_launch_waits_for_this_games_precompile_to_let_go(self):
+        import filelock, sgrade, threading
+        lock = self.c.library / ("." + sgrade.game_lock("0100000000000001") + ".lock")
+        held, go = threading.Event(), threading.Event()
+        def hold():
+            with filelock.held(lock, holder=dict(operation="precompile", taskId="p")):
+                held.set(); go.wait(5)
+        t = threading.Thread(target=hold); t.start(); held.wait(5)
+        threading.Timer(.4, go.set).start()
+        began = time.monotonic(); build.wait_precompile(self.c, "0100000000000001"); waited = time.monotonic() - began
+        t.join()
+        self.assertTrue(.2 < waited < 5, waited)
+        build.wait_precompile(self.c, "0100000000000001", seconds=5)   # 没人占：不等
+
     def test_launch_collects_mac_pipeline_records_for_the_next_package(self):
         # GUI 起局与 runtime/run_mac.sh 同口径：宿主写到本款 S2A_DOCS/wire/，收局后并进出包只读的
         # S2A_RUN_ROOT/s2arm/pso_seed/。按整行保留首见顺序、去重；下一局只追加新行。
