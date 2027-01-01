@@ -11,7 +11,7 @@
 | 2 | 貼圖池標記視窗抽成純 C 模組 `nvn_pool_mark.h`，附單測 | 完成 | 單測 267 項通過；把「例行登記不保溫」拿掉後單測變紅；語法比對一致 | `make native-test-nvn_pool_mark`；開局約 60 幀後日誌要出現 `pool mark skip active` |
 | 3 | 移植項開關集中登記 `runtime/include/s2a_port_sw.h`，7 個；起局日誌印全部取值 | 完成 | 單測 43 項、繞過登記表直接讀環境會變紅；語法比對一致 | `make native-test-port_sw`；日誌要有 `移植開關：` 行 |
 | 4 | 著色器變體選擇集中：片元函式的優先序只在 `fs_variant`，關標記只在 `fc_pm_fn` / `fc_pm_now` | 完成 | 語法比對只剩替身標頭的假差異 | 單測 `nvn_color_round`、`nvn_pblend`、`nvn_udc`、`nvn_shader_flight`、`nvn_warm_fb`；遊戲裡看有取樣模擬、整數目標、可編程混合的畫面 |
-| 5 | 拆開 `nvn_mtl.m` | 未開始 | | |
+| 5 | 拆開 `nvn_mtl.m`：29.3k → 14.4k 行，11 個 `.inc` | 完成 | `.inc` 展回原位與拆檔前逐位元組相同；`nvn_mtl_view.py` 產出的共用物件原始碼相同、`nvn_mtl_view.h` 只差空行；語法比對 0 差異；能力雜湊相同 | 兩個平台編譯、全部單測 |
 | 6 | MetalFX 提交移出編碼執行緒 | 未開始 | | |
 | 7 | 效能 A/B 腳本 `tools/port_ab.py` | 完成 | 單測 8 項 | 逐項跑，見「效能 A/B」 |
 | 8 | 第一性原理拆解、剃刀審計 | 未開始 | | |
@@ -37,6 +37,25 @@ make host
 ```
 
 有新紅時按段往回找：每段是獨立提交，`git bisect start HEAD 655df3298` 配 `bash tools/nvn_mac_tests.sh <單測名>`。
+
+## `nvn_mtl.m` 的分塊
+
+仍是同一個編譯單元，檔案級狀態共用；拆檔只解決「找得到、改得準」，不是獨立模組。每個檔案開頭寫了自己負責什麼。
+
+| 檔案 | 內容 |
+| --- | --- |
+| `nvn_mtl.m` | 裝置與記憶體池、提交、屏障、繪製遍、著色器載入、參數區塊、繪製與派發、命令執行、上屏 |
+| `nvn_texture.inc` | 客體貼圖 → Metal 貼圖：儲存、上傳、回寫 |
+| `nvn_desc_pool.inc` | 貼圖 / 取樣器編號 → 物件 |
+| `nvn_pool_tex.inc`、`nvn_pool_mark.h` | GPU 自己索引的貼圖池；什麼時候可以關讀取標記 |
+| `nvn_variant.inc` | 著色器變體、`pso_desc` |
+| `nvn_warm.inc` | 管線預熱 |
+| `nvn_lookahead.inc`、`nvn_tile_merge.inc` | 提交內前視；兩遍合併 |
+| `nvn_indirect.inc`、`nvn_clear.inc`、`nvn_occlusion.inc`、`nvn_texdump.inc` | 間接繪製；遍內清除；條件繪製與遮擋查詢；診斷輸出 |
+
+- `.inc` 裡只給單測用的程式碼用 `#if NVN_MTL_IN_TEST`，不要寫 `__INCLUDE_LEVEL__`（`tests/nvn_src_test.py` 會擋）。
+- 要按文字讀後端原始碼的工具用 `tools/nvn_src.py`，它把 `.inc` 展回原位。
+- 下一步要把某塊變成獨立 `.m` 時，先從 `nvn_occlusion.inc`、`nvn_indirect.inc` 這種對外函式少的開始，而且要在能編譯的 Mac 上做。
 
 ## 效能 A/B
 

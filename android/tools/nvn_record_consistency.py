@@ -22,7 +22,8 @@ ROOT = Path(__file__).resolve().parents[2]
 NVN = ROOT / "graphics" / "nvn" / "gfx" / "nvn"
 OBJ = NVN / "nvn_obj.h"
 HLE = NVN / "hle_nvn.c"
-MTL = NVN / "nvn_mtl.m"
+sys.path.insert(0, str(ROOT / "tools"))
+import nvn_src  # noqa: E402  nvn_mtl.m with the parts split out of it joined back
 
 
 def line_of(text, pattern):
@@ -35,7 +36,7 @@ def main():
     parser.add_argument("--check")
     parser.add_argument("--output")
     args = parser.parse_args()
-    obj, hle, mtl = OBJ.read_text(encoding="utf-8"), HLE.read_text(encoding="utf-8"), MTL.read_text(encoding="utf-8")
+    obj, hle, mtl = OBJ.read_text(encoding="utf-8"), HLE.read_text(encoding="utf-8"), nvn_src.load(ROOT)
 
     checks = []
     def add(name, ok, file, line, evidence):

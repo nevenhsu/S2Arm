@@ -182,7 +182,7 @@ VER = '// s2a:samp-emu 4 (S2A.Dsh FsRd)\n'   # 期望手写：与 C# Dsh.cs RED_
 DSH = open(os.path.join(ROOT, 'graphics/tools/direct/dsh/Dsh.cs'), encoding='utf-8').read()
 ck('RED_BEGIN = "// s2a:samp-emu 4 (S2A.Dsh FsRd)\\n";' in DSH and 'const string LB = "s2a_lb";' in DSH and 'const long LB_MAXID = 191;' in DSH and 'const int RED_SLOT = 26;' in DSH,
    f'C# Dsh.cs：版本行 = {VER!r}；偏置表成员 s2a_lb；成员 id 上限 191；归约表槽 26')
-hp = open(os.path.join(ROOT, 'graphics/nvn/gfx/nvn/nvn_mtl.m'), encoding='utf-8').read(); rh = open(os.path.join(ROOT, 'graphics/nvn/gfx/nvn/nvn_refl.h'), encoding='utf-8').read()
+sys.path.insert(0, os.path.join(ROOT, 'tools')); import nvn_src; hp = nvn_src.load(ROOT); rh = open(os.path.join(ROOT, 'graphics/nvn/gfx/nvn/nvn_refl.h'), encoding='utf-8').read()
 _ma = re.search(r'#define NVN_REFL_MAXARG (\d+)', rh)
 ck('SE_VERSION = 4' in hp and 'RED_SLOT = 26' in hp and _ma and int(_ma.group(1)) >= 191 + 1, f'宿主 nvn_mtl.m 的变体格式 / 表槽同 C# 改写（3 / 26）；nvn_refl.h 参数块上限 {_ma and _ma.group(1)} ≥ 偏置表成员 id 上限 191 + 1（宿主表装得下改写器放的 s2a_lb）')
 FS = HDR + HEAD0 + KER(BODY(S1, S2, S3, S4))

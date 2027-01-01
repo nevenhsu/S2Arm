@@ -38,7 +38,9 @@ def record_table():
     if not match:
         raise SystemExit("nvn_obj.h: record opcode enum not found")
     opcodes = ["OP_END"] + re.findall(r"\bOP_[A-Z0-9_]+\b", match.group(1))
-    metal = (NVN_DIR / "nvn_mtl.m").read_text(encoding="utf-8")
+    sys.path.insert(0, str(ROOT / "tools"))
+    import nvn_src   # nvn_mtl.m with the parts split out of it joined back
+    metal = nvn_src.load(ROOT)
     handled = sorted(set(re.findall(r"case (OP_[A-Z0-9_]+):", metal)))
     return opcodes, handled
 

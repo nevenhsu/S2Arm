@@ -268,6 +268,16 @@ def impl_text(name, b):
     return b
 
 
+def impl_bytes(name, read):
+    """read(name)；nvn_mtl.m 連同從它拆出去的 .inc（tools/nvn_src.py）：拆檔不改變雜湊，改拆出去的部分照樣算實作變了"""
+    b = read(name)
+    if b and name.endswith('/nvn_mtl.m') and b'#include "nvn_' in b:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import nvn_src
+        inc = lambda x: (read(os.path.dirname(name) + '/' + x) or b'').decode('utf-8', 'surrogateescape')
+        b = nvn_src.join(b.decode('utf-8', 'surrogateescape'), inc).encode('utf-8', 'surrogateescape')
+    return b
+
+
 def signal_hashes(read, target='apple'):
     """→ {'widen': 16 位, 'fps60': 16 位}；read(相对路径) → bytes 或 None（缺文件记「缺」）。强信号表「内容哈希」列登记的就是它。
     target ∈ IMPL 的键（apple / android）：安卓平台盐 + 该平台的实现文件集，苹果保留原算法，登记哈希按平台分（F7）"""
@@ -275,7 +285,7 @@ def signal_hashes(read, target='apple'):
     for cap, names in SIGNAL_IMPL[target].items():
         d = hashlib.sha256()
         if target == 'android': d.update(b'plat:' + target.encode() + b'\0')
-        for n in names: b = impl_text(n, read(n)); d.update(b'impl:' + n.encode() + b'\0' + (b if b is not None else '缺'.encode()) + b'\0')
+        for n in names: b = impl_text(n, impl_bytes(n, read)); d.update(b'impl:' + n.encode() + b'\0' + (b if b is not None else '缺'.encode()) + b'\0')
         out[cap] = d.hexdigest()[:16]
     return out
 
@@ -302,7 +312,7 @@ def cap_hashes(root, repo=None, target='apple'):
         if target == 'android': d.update(b'plat:' + target.encode() + b'\0')
         for n in names: d.update(n.encode() + b'\0' + open(os.path.join(root, n), 'rb').read() + b'\0')
         for n in impl:
-            f = os.path.join(repo, n); b = impl_text(n, open(f, 'rb').read()) if os.path.isfile(f) else None; d.update(b'impl:' + n.encode() + b'\0' + (b if b is not None else '缺'.encode()) + b'\0')
+            b = impl_text(n, impl_bytes(n, repo_reader(repo))); d.update(b'impl:' + n.encode() + b'\0' + (b if b is not None else '缺'.encode()) + b'\0')
         for l in cp:
             if l.startswith(prefix): d.update(l.encode() + b'\n')
         return d.hexdigest()[:16]
