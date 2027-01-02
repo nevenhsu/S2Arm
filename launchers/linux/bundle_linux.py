@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Linux 启动器发版组装（同 launchers/windows/bundle_win.py）：一份目录 / 一个 AppImage，iPhone 包和安卓包都能出，玩家机不装开发工具。
+"""Linux 启动器发版组装（同 launchers/windows/bundle_win.py）：一份目录 / 一个 AppImage，能出 iPhone / iPad / Apple TV 包，玩家机不装开发工具。
 在 x86_64 Linux 出包机上（二进制件先由 build_portable.sh 在低 glibc 容器里编好，运行时由 bundle_runtime_linux.py 出）：
-  S2A_ANDROID_ENGINE_DIR=<安卓预编引擎目录> python3 launchers/linux/bundle_linux.py <目标> \\
+  python3 launchers/linux/bundle_linux.py <目标> \\
       --portable <build_portable.sh 的输出目录> --runtime <Runtime 目录> --shell <iOS 预编壳目录> --darling <Darling standalone 安装前缀> \\
       --tzdata <时区目录> --fonts <字体目录> [--appimage <输出.AppImage> --appimage-runtime <静态 type2 runtime>]
-S2A_ANDROID_ENGINE_DIR（android/tools/engine_template.py 出的目录，同 Windows 发版）必给：不给引擎快照就不收 android/，
-勾安卓出包会停在「取不到安卓改写 ABI」（0.8.3 的 AppImage 就是这样）。
 产物（<目标> 不许已存在）：
   S2Arm + Avalonia 原生库  启动器：与 Windows 同一个工程 launchers/windows/launcher/App/S2Arm.csproj，不另存一份 Linux 工程
-  Engine/                 引擎快照（同 Windows：bundle_engine.snapshot_files 挑仓库文件）+ Binaries/Prepare（预编件 + Tzdata + rcodesign）
-                          + Binaries/Android/engine（安卓通用 App 编译器身份）+ engine.json
+  Engine/                 引擎快照（同 Windows：bundle_engine.snapshot_files 挑仓库文件）+ Binaries/Prepare（预编件 + Tzdata + rcodesign）+ engine.json
   Runtime/                随包运行时（bundle_runtime_linux.py：Python、zstd、s2arm_env.sh、许可）+ ca/（证书兜底）+ tools/（ipsw、7z：设置里一键装 Metal 工具链用）
   Shell/                  iOS 预编壳（与 Mac / Windows 同一份）
   Fonts/                  开源共享字体 7 份 .bfttf
@@ -109,9 +106,9 @@ def version():
 
 
 def check_inputs(portable, runtime, shell, tzdata, fonts, darling):
-    """先核齐再动手：缺一样就有一种包出不来，不出半成品"""
+    """先核齐再动手：缺一样就出不了包，不出半成品"""
     for path, what in ((portable / "launcher/S2Arm", "启动器"), (portable / "Prepare/Binaries/Prepare/prepare.json", "预编件"),
-                       (portable / "Prepare/Binaries/Prepare/dsh_vklib/dsh_vklib", "安卓直连库工具"), (portable / "Prepare/Binaries/Prepare/dsh_batch/dsh_batch", "Metal 出库工具"),
+                       (portable / "Prepare/Binaries/Prepare/dsh_batch/dsh_batch", "Metal 出库工具"),
                        (portable / "impactor" / impactor.PLUMESIGN_LINUX, "plumesign"), (portable / "usbmuxd/bin/usbmuxd", "usbmuxd"),
                        (portable / "ca/cacert.pem", "证书包"), (portable / "tools/ipsw", "ipsw"), (portable / "tools/7z", "7z"),
                        (runtime / "s2arm_env.sh", "随包运行时"), (shell / "manifest.json", "iOS 预编壳"), (darling / "bin/darling-run", "Darling")):
@@ -122,8 +119,6 @@ def check_inputs(portable, runtime, shell, tzdata, fonts, darling):
     n = len(list(fonts.glob("*.bfttf")))
     if n != 7:
         raise SystemExit(f"【红】字体目录 {fonts} 要有 7 份 .bfttf（现 {n} 份；pack/fonts/make_open_fonts.py 出）")
-    if not os.environ.get(bundle_engine.ANDROID_ENGINE_ENV):
-        raise SystemExit(f"【红】没给 {bundle_engine.ANDROID_ENGINE_ENV}：引擎快照不收 android/，勾安卓一款也出不了（android/tools/engine_template.py 出的目录）")
 
 
 def copy_darling(source, target):
@@ -188,7 +183,6 @@ def bundle(target, portable, runtime, shell, tzdata, fonts, darling):
     fingerprint = bundle_engine.source_fingerprint(ROOT)
     say(f"[组装] 引擎快照：{bundle_win.snapshot(engine)} 个文件")
     shutil.copytree(portable / "Prepare/Binaries/Prepare", engine / "Binaries/Prepare", symlinks=True)
-    bundle_engine.bundle_android_engine(engine); say("[组装] 安卓通用 App 编译器身份 → Engine/Binaries/Android/engine/identity.json")
     shutil.copytree(tzdata, engine / "Binaries/Prepare/Tzdata")
     # 开发者证书签名工具（同 Mac / Windows：官方发布件，版本 / SHA-256 钉在 pack/jobs/devcert.py，不符拒打；#3161）
     say(f"[组装] rcodesign ← {devcert.fetch_rcodesign(engine / 'Binaries/Prepare/rcodesign', 'linux')}")

@@ -187,7 +187,7 @@ struct TaskDetail: View {
         let line: (String, Color) = {
             switch o?.state {
             case .completed?:
-                let bytes = o?.packBytes.map { $0 + (p == .android ? 0 : o?.appBytes ?? 0) } ?? o?.appBytes
+                let bytes = o?.packBytes.map { $0 + (o?.appBytes ?? 0) } ?? o?.appBytes
                 return ([loc.t("task.platform.done"), bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }].compactMap { $0 }.joined(separator: " · "), LauncherPalette.ready)
             case .cancelled?: return (loc.t("task.cancelled"), LauncherTheme.Colors.secondary)
             case .some:
@@ -199,7 +199,7 @@ struct TaskDetail: View {
             }
         }()
         return HStack(alignment: .firstTextBaseline, spacing: LauncherTheme.Space.small) {
-            PlatformMark(symbol: p.mark).frame(width: LauncherTheme.IconSize.row).accessibilityHidden(true)
+            PlatformMark(symbol: p.symbol).frame(width: LauncherTheme.IconSize.row).accessibilityHidden(true)
             Text(p.title(loc)).font(LauncherTheme.TypeStyle.detailStrong)
             Text(line.0).font(LauncherTheme.TypeStyle.detail).launcherWrap().launcherProcessing(o == nil && p == run.current && task.moving, idle: line.1)
         }
@@ -242,7 +242,6 @@ struct TaskDetail: View {
         if let s, let ended = s.ended { TaskFigure(loc.t("task.time"), TaskFigure.exact(ended.timeIntervalSince(s.started), loc)) }
         if let run = s?.export, task.device == nil {
             VStack(alignment: .leading, spacing: LauncherTheme.Space.small) { ForEach(run.platforms, id: \.self) { platform($0, run) } }
-            if run.platforms == [.android], let o = run.outcomes[.android] { androidNext(o) }
             if run.outcomes[.ios]?.state == .completed, let s, let key = Self.afterBuildKey(s, afterPack: model.exportAfterPack[s.gameID ?? ""], flow: model.exportFlows[s.gameID ?? ""]) {
                 note(loc.t(key)).accessibilityIdentifier("tasks.afterBuild")
             }
@@ -305,28 +304,13 @@ struct TaskDetail: View {
         afterPack == nil && flow.map({ $0.started >= session.started }) != true ? "task.afterBuild" : nil
     }
 
-    /// 安卓成功后（abd8474860）：写清拿到的两个文件；推到手机了只说打开 S2Arm 自动导入，没推列「怎么装到手机」三步
-    @ViewBuilder private func androidNext(_ o: ExportRun.Outcome) -> some View {
-        if let names = AndroidResult.fileNames(s2arm: o.s2arm, img: o.img) {
-            Text(x("done.android.files").replacingOccurrences(of: "{0}", with: names.s2arm).replacingOccurrences(of: "{1}", with: names.img))
-                .font(LauncherTheme.TypeStyle.section).launcherWrap().textSelection(.enabled).accessibilityIdentifier("result.android.files")
-        }
-        if let serial = o.installedSerial, !serial.isEmpty {
-            note(x("done.android.pushedNext")).accessibilityIdentifier("result.android.pushedNext")
-        } else {
-            androidSteps
-        }
-    }
-
-    /// 出好的东西在哪（f7e0b6fd74）：iPhone 版「显示 IPA」与「打开游戏文件夹」分开（IPA 整个游戏库共用一份，游戏文件夹可能在另选的存放位置）；
-    ///   安卓的两个文件不在游戏文件夹里，单给一个打开它们所在文件夹的。找不到时 model 里说明原因
+    /// 出好的东西在哪（f7e0b6fd74）：iPhone 版「显示 IPA」与「打开游戏文件夹」分开（IPA 整个游戏库共用一份，游戏文件夹可能在另选的存放位置）。找不到时 model 里说明原因
     @ViewBuilder private func exportActions(_ run: ExportRun) -> some View {
         let done = run.platforms.filter { run.outcomes[$0]?.state == .completed }
         let game = task.gameID.flatMap { id in model.games.first { $0.id == id } }
         let ipa = done.contains(.ios) ? run.outcomes[.ios]?.ipa.flatMap { $0.isEmpty ? nil : $0 } : nil
-        let android = done.contains(.android) ? AndroidResult.folder(folder: run.outcomes[.android]?.folder, s2arm: run.outcomes[.android]?.s2arm) : nil
-        let folder = done.contains { $0 != .android } ? game : nil
-        if ipa != nil || android != nil || folder != nil {
+        let folder = done.isEmpty ? nil : game
+        if ipa != nil || folder != nil {
             LauncherFlowRow(spacing: LauncherTheme.Space.small, rowSpacing: LauncherTheme.Space.small) {
                 if let ipa {
                     Button { model.revealIpa(ipa) } label: { Label(loc.t("s2arm.export.revealIpa"), systemImage: "folder") }
@@ -336,21 +320,8 @@ struct TaskDetail: View {
                     Button { model.reveal(folder) } label: { Label(loc.t("s2arm.export.openGameFolder"), systemImage: "folder") }
                         .controllerButtonStyle(LauncherSecondaryButtonStyle(capsule: true)).controllerID("tasks.openGameFolder")
                 }
-                if let android {
-                    Button { model.revealAndroidFiles(android) } label: { Label(x("done.android.reveal"), systemImage: "folder") }
-                        .controllerButtonStyle(LauncherSecondaryButtonStyle(capsule: true)).controllerID("tasks.android.reveal")
-                }
             }
         }
-    }
-
-    private var androidSteps: some View {
-        VStack(alignment: .leading, spacing: LauncherTheme.Space.medium) {
-            Text(loc.t("androidjob.howto")).launcherLabel()
-            LauncherGuideSteps((1...3).map { loc.t("androidjob.howto.\($0)") },
-                               link: (step: 1, title: x("done.android.download"), url: AndroidResult.downloadPage, id: "result.android.download")).textSelection(.enabled)
-        }
-        .accessibilityElement(children: .contain).accessibilityIdentifier("result.android.howto")
     }
 
     @ViewBuilder private var failed: some View {
@@ -358,22 +329,16 @@ struct TaskDetail: View {
         let code = task.push?.code ?? outcome?.code ?? s?.failureCode
         let message = [task.push?.message, outcome?.message, s?.message].compactMap { $0 }.first { !$0.isEmpty } ?? JobOutcome.interruptedMessage
         let copy = FailureCopy(code: code, message: message, suggestion: task.push?.suggestion ?? outcome?.suggestion ?? s?.suggestion ?? "", loc: loc, tv: [.installTV, .exportTV].contains(task.kind))
-        let pushOnly = task.device?.android == true || (outcome?.code == AndroidResult.pushFailedCode && s?.export?.platforms == [.android])
         headline("xmark", LauncherPalette.danger, text.about("task.failed", task))
         if let run = s?.export, run.platforms.count > 1 {
             VStack(alignment: .leading, spacing: LauncherTheme.Space.small) { ForEach(run.platforms, id: \.self) { platform($0, run) } }
         }
         VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
-            if pushOnly {   // 没传到安卓手机：按原因说下一步，包已经出好
-                let why = outcome?.installReason == "app_missing" ? loc.t("androidjob.noApp") : LauncherCopy.note(x(AndroidResult.reasonKey(outcome?.installReason)))
-                let lines = why.replacingOccurrences(of: ". ", with: "\n").split(separator: "\n", maxSplits: 1).map(String.init)
-                Text(lines.first ?? "").font(LauncherTheme.TypeStyle.section).foregroundStyle(LauncherPalette.danger).launcherWrap()
-                if lines.count > 1 { note(lines[1]) }
-            } else if s?.export.map({ $0.platforms.count == 1 }) ?? true { Text(copy.reason).font(LauncherTheme.TypeStyle.section).foregroundStyle(LauncherPalette.danger).launcherWrap() }
+            if s?.export.map({ $0.platforms.count == 1 }) ?? true { Text(copy.reason).font(LauncherTheme.TypeStyle.section).foregroundStyle(LauncherPalette.danger).launcherWrap() }
             if s?.wrote == true, [.install, .pushSelected].contains(task.kind) { note(loc.t("task.failed.half")) }
             if task.kind == .installTV, !tvStale(code) { note(loc.t("tvjob.failed.keep")).accessibilityIdentifier("tasks.tv.keep") }   // 电视上已有的不重传、App 和存档都在
             if let v = s?.phoneVersion { note(v.isEmpty ? loc.t("task.failed.version.unknown") : loc.t("task.failed.version").replacingOccurrences(of: "{0}", with: restoreLabel(v, loc))) }
-            if !pushOnly, !copy.next.isEmpty { note(copy.next) }
+            if !copy.next.isEmpty { note(copy.next) }
         }
         .textSelection(.enabled).accessibilityIdentifier("tasks.reason")
         // 这台装着不止一个 S2Arm、还没选（#1966 / ca28d9e214）：就在这里列候选，选好自动接着推这一台；没选之前重试必然再失败，不给重试
@@ -392,7 +357,7 @@ struct TaskDetail: View {
                     .controllerButtonStyle(LauncherPrimaryButtonStyle(capsule: true)).controllerShortcut(.rightTrigger).controllerID("tasks.repack")
             } else if choice == nil, let retry = model.taskRetry(task) {
                 let accept = code.flatMap { S2ArmLauncherModel.confirmCodes[$0] } != nil   // 认得出、能接着做的停法：按下去就是仍然继续
-                let title = accept ? BackendText.launcherText(S2ArmLauncherModel.confirmAcceptLabel(code), language: uiLanguage) : x(pushOnly && task.device == nil ? "fail.android.repush" : "fail.retry")
+                let title = accept ? BackendText.launcherText(S2ArmLauncherModel.confirmAcceptLabel(code), language: uiLanguage) : x("fail.retry")
                 let button = Button { retry(); model.taskSelection = task.id } label: { Label(title, systemImage: accept ? LauncherIcon.done : LauncherIcon.retry) }.controllerID("tasks.retry")
                 if code == "disk_full" || login != nil { button.controllerButtonStyle(LauncherSecondaryButtonStyle(capsule: true)) }
                 else { button.controllerButtonStyle(LauncherPrimaryButtonStyle(capsule: true)).controllerShortcut(.rightTrigger) }
@@ -401,18 +366,14 @@ struct TaskDetail: View {
                 Button { model.consoleDevice = device.id; model.closeTasks(); model.openConsoleFromTopBar() } label: { Label(BackendText.launcherText(key, language: uiLanguage), systemImage: LauncherIcon.iphone) }
                     .controllerButtonStyle(LauncherSecondaryButtonStyle(capsule: true)).controllerID("tasks.shell")
             }
-            if pushOnly, let folder = AndroidResult.folder(folder: outcome?.folder, s2arm: outcome?.s2arm) {
-                Button { model.revealAndroidFiles(folder) } label: { Label(loc.t("task.reveal"), systemImage: LauncherIcon.folder) }.controllerButtonStyle(LauncherSecondaryButtonStyle(capsule: true))
-            }
             if let code, S2ArmLauncherModel.environmentCodes.contains(code) {
                 Button { model.showEnvironment = true } label: { Label(loc.t("s2arm.env.title"), systemImage: LauncherIcon.environmentCheck) }.controllerButtonStyle(LauncherSecondaryButtonStyle(capsule: true))
             }
-            let operation = s?.export?.failed.first.map(ExportSessionText.reportOperation) ?? task.kind.rawValue
+            let operation = s?.export?.failed.first.map { $0 == .mac ? "build" : "ipa" } ?? task.kind.rawValue
             CopyErrorButton(model: model, platform: s?.export?.failed.first?.title(loc) ?? task.device?.kind, gameID: task.gameID, operation: operation,
                             fallback: S2ArmLauncherModel.reportUnavailable(loc.backend(message), code: code))
             CopyReportButton(model: model, gameID: task.gameID, operations: [operation], fallback: loc.backend(message), capsule: true).launcherTooltip(loc.reportHint)
         }
-        if pushOnly, task.device == nil { androidSteps }
     }
 }
 

@@ -139,8 +139,7 @@ extension LauncherView {
                     .controllerButtonStyle(ConsolePillButtonStyle()).controllerID("hero.exportSheet")   // 只开确认页：别的作业在跑也能点，开始后排队
                     .launcherTooltip(txt("exportsheet.open.help"), placement: .above).accessibilityLabel(txt("exportsheet.open"))
                 }
-                // 安卓收进「…」菜单（01-01）：出过安卓包的款才有
-                // 出包页（Mac / Apple TV / 安卓等其它平台）不再并排放在这里：游戏页只有「更新」「导出」两件事（维护者 11-21 定），
+                // 出包页（Mac / Apple TV 等其它平台）不再并排放在这里：游戏页只有「更新」「导出」两件事（维护者 11-21 定），
                 //   出包从「…」菜单和右键菜单进；还没准备的款主按钮「出包」照旧去出包页
                 // 只留两个人人认得的圆钮（…、♡）；「查看出包结果」「启动设置」收进「…」菜单（11-16 维护者：三条横杠看不出是启动设置，一行三种形状不统一）
                 Button { moreFor = game.id } label: { Image(systemName: "ellipsis") }
@@ -324,14 +323,6 @@ extension LauncherView {
                         }
                         .frame(maxWidth: max(0, artworkSide - LauncherTheme.Space.small * 2 - (game.sgrade ? max(24, artworkSide / 9) + LauncherTheme.Space.small : 0)), alignment: .trailing)
                         .padding(8)
-                    }
-                    .overlay(alignment: .bottomLeading) {   // 0.7.2：出过安卓两件套的款（catalog androidReady）左下角一个圆的安卓小图标，规格同收藏心、用就绪绿
-                        if game.androidReady {
-                            AndroidGlyph().scaleEffect(14.0 / 19).frame(width: 24, height: 24).foregroundStyle(LauncherPalette.ready)
-                                .launcherCoverBadge(LauncherPalette.ready, in: Circle())
-                                .launcherTooltip(loc.t("home.android.done")).accessibilityElement().accessibilityLabel(loc.t("home.android.done"))
-                                .padding(LauncherTheme.Space.small).accessibilityIdentifier("card.android." + game.id)
-                        }
                     }
                     .overlay(alignment: .bottomTrailing) {   // 导入时数据校验不过、照常导入的款（11-17）：黄色提示角标，悬停 / 读屏说明见卡片 help
                         if game.integritySkipped {

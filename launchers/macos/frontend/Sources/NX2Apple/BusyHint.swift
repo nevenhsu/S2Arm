@@ -20,8 +20,8 @@ extension S2ArmLauncherModel {
 extension S2ArmLauncherModel {
     /// 游戏页这款的按钮为什么灰（0.7.3）：共享文案键 entry.blocked.*，nil = 不灰。按钮的置灰判据就是它（不另写一份），说的一定是真原因。
     ///   基础项（iPhone「更新这款」原判据 mainHolds || phoneHolds）：这款在玩 / 主槽在出这款或做别的事 / 手机槽在推这款；
-    ///   queue：排在出包队列里也算；androidCheck：点了安卓按钮、正在现读手机列表也算（安卓两颗按钮原判据）
-    func entryBlockKey(_ game: GameSummary, queue: Bool = false, androidCheck: Bool = false) -> String? {
+    ///   queue：排在出包队列里也算
+    func entryBlockKey(_ game: GameSummary, queue: Bool = false) -> String? {
         let id = game.id
         if playHolds(id) { return "entry.blocked.playing" }
         if let job = mainJobs.first(where: { $0.gameID == id }) {
@@ -30,7 +30,6 @@ extension S2ArmLauncherModel {
         if deleting(id) { return "entry.blocked.busy" }
         if phoneHolds(id) { return "entry.blocked.phone" }
         if queue, exportQueue.contains(where: { $0.game.id == id }) { return "entry.blocked.queued" }
-        if androidCheck, androidUpdating.contains(id) { return "entry.blocked.androidCheck" }
         return nil
     }
 }

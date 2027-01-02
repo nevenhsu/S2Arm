@@ -248,12 +248,6 @@ def main():
                        "--metal-install-probe", str(Path(temporary) / "out"), "--data-root=" + str(Path(temporary) / "data")], env)
             if "✓ 缺 Metal 提示安装、装好接着出" not in out.stdout:
                 raise RuntimeError("metal install probe did not report success")
-        # 安卓入口：游戏库「导出…」/ 欢迎页「下一步」进出包页、批量出包安卓一栏与结果行（UI.Snapshots/AndroidEntryProbe.cs）
-        with tempfile.TemporaryDirectory(prefix="s2arm-android-entry-probe-") as temporary:
-            out = run([dotnet, "run", "--project", str(probe), "--no-build", "--configuration", "Release", "--",
-                       "--android-entry-probe", str(Path(temporary) / "out"), "--data-root=" + str(Path(temporary) / "data")], env)
-            if "✓ 安卓入口" not in out.stdout:
-                raise RuntimeError("android entry probe did not report success")
         if args.negative_controls:
             run_negative_controls(dotnet, cache, env, NEGATIVE_CONTROLS)
 

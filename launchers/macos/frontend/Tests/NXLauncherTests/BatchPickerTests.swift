@@ -65,18 +65,18 @@ final class BatchPickerTests: XCTestCase {
     }
 
     func testSwitchOffOnlyRedoesTheSuggested() {
-        let cells: Cells = [.ios: staleOnDevice, .android: BatchCell(packed: true, old: true, device: true)]
+        let cells: Cells = [.ios: staleOnDevice, .tvos: BatchCell(packed: true, old: true, device: true)]
         var r = row(cells)
-        XCTAssertEqual(r.picked, [.ios, .android])
-        XCTAssertEqual(r.work(cells), BatchWork(pack: [.ios], install: [.ios, .android], kind: .rebuild), "只重做建议重做的")
-        XCTAssertEqual(r.work(cells, all: true), BatchWork(pack: [.ios, .android], install: [.ios, .android], kind: .rebuild))
+        XCTAssertEqual(r.picked, [.ios, .tvos])
+        XCTAssertEqual(r.work(cells), BatchWork(pack: [.ios], install: [.ios, .tvos], kind: .rebuild), "只重做建议重做的")
+        XCTAssertEqual(r.work(cells, all: true), BatchWork(pack: [.ios, .tvos], install: [.ios, .tvos], kind: .rebuild))
         r.set(.ios, false, cells)
-        XCTAssertEqual(r.work(cells), BatchWork(pack: [], install: [.android], kind: .update))
+        XCTAssertEqual(r.work(cells), BatchWork(pack: [], install: [.tvos], kind: .update))
     }
 
     /// 没勾的不动：建议重做的、出过的，开着全部重新出包也一样
     func testUntickedIsLeftAlone() {
-        let cells: Cells = [.ios: BatchCell(packed: true, stale: true, device: true), .android: latest, .mac: macReady]
+        let cells: Cells = [.ios: BatchCell(packed: true, stale: true, device: true), .tvos: latest, .mac: macReady]
         var r = row(cells)
         XCTAssertTrue(r.picked.isEmpty); XCTAssertTrue(r.work(cells).isEmpty); XCTAssertTrue(r.work(cells, all: true).isEmpty)
         r.set(.ios, true, cells); XCTAssertEqual(r.work(cells), BatchWork(pack: [.ios], install: [.ios], kind: .rebuild), "勾了才重做")
@@ -84,9 +84,10 @@ final class BatchPickerTests: XCTestCase {
 
     /// 一款只算一种：出包、重新出包、安装、更新，排前面的优先
     func testEachGameCountsOnce() {
-        let cells: Cells = [.ios: outdated, .tvos: BatchCell(packed: true, device: true), .android: staleOnDevice, .mac: BatchCell(mac: true)]
-        var r = row(cells); XCTAssertEqual(r.work(cells).kind, .rebuild)
-        r.set(.android, false, cells); XCTAssertEqual(r.work(cells).kind, .update)
+        let rebuild: Cells = [.ios: outdated, .tvos: staleOnDevice]
+        XCTAssertEqual(row(rebuild).work(rebuild).kind, .rebuild)
+        let cells: Cells = [.ios: outdated, .tvos: BatchCell(packed: true, device: true), .mac: BatchCell(mac: true)]
+        var r = row(cells); XCTAssertEqual(r.work(cells).kind, .update)
         r.set(.tvos, true, cells); XCTAssertEqual(r.work(cells).kind, .install)
         r.set(.mac, true, cells); XCTAssertEqual(r.work(cells).kind, .pack)
         XCTAssertEqual(r.work(cells, all: true).kind, .pack)
@@ -100,16 +101,15 @@ final class BatchPickerTests: XCTestCase {
         }
         XCTAssertEqual(noun(["rebuild": ["iphone", "mac"]], ["iphone", "mac"]), "等待重新出包")
         XCTAssertEqual(noun(["rebuild": ["iphone"]], ["iphone", "mac"]), "等待出包")
-        XCTAssertEqual(noun(["rebuild": ["iphone"], "androidPackage": "keep"], ["iphone", "android"]), "等待重新出包", "只装现有 Android 包的不算")
         XCTAssertEqual(noun([:], ["iphone"]), "等待出包")
     }
 
     func testBusyPlatformsStayOut() {
-        let cells: Cells = [.ios: BatchCell(packed: true, old: true, device: true, busy: true), .android: BatchCell(device: true)]
+        let cells: Cells = [.ios: BatchCell(packed: true, old: true, device: true, busy: true), .tvos: BatchCell(device: true)]
         var r = row(cells)
         XCTAssertTrue(r.picked.isEmpty)
         r.set(.ios, true, cells); XCTAssertTrue(r.picked.isEmpty)
-        r.set(.android, true, cells); XCTAssertEqual(r.work(cells).pack, [.android])
+        r.set(.tvos, true, cells); XCTAssertEqual(r.work(cells).pack, [.tvos])
     }
 
     func testTouchedRowsKeepTheirTicks() {

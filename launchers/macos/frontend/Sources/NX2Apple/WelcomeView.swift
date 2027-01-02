@@ -1,6 +1,6 @@
 // S2Arm（不是上游文件）：游戏库还是空的时候的欢迎页，同时就是环境检查（11-08 维护者：不做卡片引导，玩家照着做就行）。
 // 准备这台 Mac → 添加游戏 → 放入密钥（只有 NSP / XCI 要）；三步都做完后可一键出包，随时能进游戏库。
-// 右边一块面板，标题旁选 Apple 或 Android：第 1 步按它显示（Android 版不用另外装工具），一键出包也按它勾平台。
+// 右边一块面板：三步做完就能一键出包。
 // 每步左边是编号（做完换成勾）、标题、一句现在的状态，按钮靠右。第 1 步展开是苹果工具（AppleToolRow），第 2 步展开是这次选的游戏。
 // 工具来自 preflight 作业（model.checks），文案在共享规格 launcher.items（welcome.*）。
 // 回到 App 自动重查；还没装 Xcode 时每 5 秒看一眼，装好了 Metal / iOS 组件那两行自动亮起。
@@ -26,9 +26,8 @@ struct WelcomeView: View {
     private func w(_ id: String) -> String { BackendText.launcherText("welcome." + id, language: language) }
 
     /// 长介绍句里的设备名窄窗时不拆到两行（同 Windows WelcomePage.KeepTogether，两端同一张词表）：词里的空格换成不断行空格，
-    ///   相邻两个非 ASCII 字之间插 U+2060（WORD JOINER，零宽、不画）——中日文本来逐字可断，「安卓手机」会断成「安卓 / 手机」
-    static let deviceTerms = ["iPhone / iPad", "安卓手机", "安卓手機", "安卓", "Android スマホ", "Android phones", "Android phone",
-                              "téléphones Android", "téléphone Android", "teléfonos Android", "teléfono Android"]
+    ///   相邻两个非 ASCII 字之间插 U+2060（WORD JOINER，零宽、不画）——中日文本来逐字可断
+    static let deviceTerms = ["iPhone / iPad", "Apple TV"]
     static func keepTogether(_ text: String) -> String {
         deviceTerms.reduce(text) { out, term in
             var glued = ""
@@ -42,11 +41,10 @@ struct WelcomeView: View {
     }
     private func check(_ id: String) -> ToolCheck? { model.checks.first { $0.id == id } }
 
-    private var android: Bool { model.welcomeAndroid && model.androidEnabled }
-    private var macDone: Bool { Self.macDone(model.checks, android: android) }
+    private var macDone: Bool { Self.macDone(model.checks) }
     /// 第 1 步打勾：这一页要的都齐了。只管显示，不挡后面的步骤
-    static func macDone(_ checks: [ToolCheck], android: Bool) -> Bool {
-        otherFailing(checks).isEmpty && (android || (!checks.isEmpty && !lacksBuildTools(checks)))
+    static func macDone(_ checks: [ToolCheck]) -> Bool {
+        otherFailing(checks).isEmpty && !checks.isEmpty && !lacksBuildTools(checks)
     }
     /// 还缺 Xcode 或 Metal
     private static func lacksBuildTools(_ checks: [ToolCheck]) -> Bool {
@@ -130,24 +128,13 @@ struct WelcomeView: View {
         model.libraryError == LibraryProvider.noLibraryMessage ? nil : model.libraryError
     }
 
-    /// Apple / Android 两页；没开放 Android 时不出现。Beta 不写在分页上（太长），切过去后标在内容里
-    @ViewBuilder private var platforms: some View {
-        if model.androidEnabled {
-            LauncherSegmented(options: [("apple", "Apple"), ("android", "Android")], selection: android ? "android" : "apple",
-                              idPrefix: "welcome.platform.", capsule: true) { model.welcomeAndroid = $0 == "android" }
-                .fixedSize()
-        }
-    }
-
     /// 面板标题：开始使用 + 平台，下面一格一步的进度条和做完几步
     private var checklistHeader: some View {
         let all: [Step] = [.mac, .games, .keys], done = all.filter(isDone).count
         return VStack(alignment: .leading, spacing: LauncherTheme.Space.large) {
             HStack(spacing: LauncherTheme.Space.large) {
                 Text(loc.t("s2arm.welcome.steps")).font(LauncherTheme.TypeStyle.title).lineLimit(1).accessibilityAddTraits(.isHeader)
-                if android { LauncherBadge.beta() }
                 Spacer(minLength: 0)
-                platforms
             }
             HStack(spacing: LauncherTheme.Space.large) {
                 HStack(spacing: LauncherTheme.Space.small) {
@@ -161,13 +148,13 @@ struct WelcomeView: View {
         .padding(.bottom, LauncherTheme.Space.xSmall)
     }
 
-    /// `low`：又窄又矮，不放标题和进度，只留平台，先让步骤露出来
+    /// `low`：又窄又矮，不放标题和进度，先让步骤露出来
     private func checklist(low: Bool) -> some View {
         VStack(alignment: .leading, spacing: low ? LauncherTheme.Space.large : LauncherTheme.Space.section) {
-            if low { HStack(spacing: LauncherTheme.Space.large) { platforms; if android { LauncherBadge.beta() } } } else { checklistHeader }
+            if !low { checklistHeader }
             VStack(alignment: .leading, spacing: 0) {
                 step(.mac, title: macTitle, detail: macDetail, open: tools.isEmpty ? nil : showsTools, toggle: { toolsOpen = !showsTools }) {
-                    if model.checks.isEmpty, !android { LauncherSpinner() }
+                    if model.checks.isEmpty { LauncherSpinner() }
                 } below: {
                     if !otherFailing.isEmpty { rows(otherFailing) { otherRow($0) } }
                     if showsTools { toolList }
@@ -309,18 +296,17 @@ struct WelcomeView: View {
 
     private var macDetail: String {
         if !otherFailing.isEmpty { return loc.t("s2arm.welcome.mac.fix").replacingOccurrences(of: "{0}", with: "\(otherFailing.count)") }
-        if android { return loc.t("s2arm.welcome.mac.android") }
         if model.checks.isEmpty { return w("step.mac.checking") }
         if lacksBuildTools { return loc.t(missingTools.contains { $0.id == "xcode" } ? "s2arm.welcome.mac.tools" : "s2arm.welcome.mac.metal") }
         if missingTools.isEmpty { return w("step.mac.doneDetail") }
         return loc.t(missingTools.count == 1 ? "s2arm.welcome.mac.phone.one" : "s2arm.welcome.mac.phone.many").replacingOccurrences(of: "{0}", with: "\(missingTools.count)")
     }
 
-    /// Android 页不用装；还在检查时也没有可列的
-    private var tools: [AppleTool] { android || model.checks.isEmpty ? [] : AppleTool.all(model.checks, language: language) }
+    /// 还在检查时没有可列的
+    private var tools: [AppleTool] { model.checks.isEmpty ? [] : AppleTool.all(model.checks, language: language) }
     private var missingTools: [AppleTool] { tools.filter { !$0.isOK } }
     /// 缺 Xcode / Metal：Mac 版也出不了；只缺后两项时只差 iPhone
-    private var lacksBuildTools: Bool { !android && !model.checks.isEmpty && Self.lacksBuildTools(model.checks) }
+    private var lacksBuildTools: Bool { !model.checks.isEmpty && Self.lacksBuildTools(model.checks) }
     private var showsTools: Bool { !tools.isEmpty && (toolsOpen ?? lacksBuildTools) }
 
     private var toolList: some View {

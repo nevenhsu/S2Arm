@@ -15,7 +15,7 @@ import NXModel
         ["name": name, "folder": volume.isEmpty ? "/Users/example/示例" : "/Volumes/\(volume)/示例", "volume": volume, "mounted": mounted]
     }
     private static func lost(_ id: String, _ files: [[String: Any]], _ extra: [String: Any] = [:]) -> [String: Any] {
-        LauncherGalleryTests.game(id, "示例 " + id, ["missing": files.map { "找不到游戏文件「\($0["name"]!)」" }, "missingFiles": files, "androidReady": false].merging(extra) { $1 })
+        LauncherGalleryTests.game(id, "示例 " + id, ["missing": files.map { "找不到游戏文件「\($0["name"]!)」" }, "missingFiles": files].merging(extra) { $1 })
     }
     private func load(_ fixture: SettingsFixture, _ games: [[String: Any]]) async throws {
         fixture.runner.overrides["catalog"] = ["keys": ["ready": true], "games": games]
@@ -45,10 +45,10 @@ import NXModel
     func testInstallListMatchesTheBoxes() {
         let every = [false, true].flatMap { p in [false, true].flatMap { s in [false, true].flatMap { c in [false, true].map { BatchCell(packed: p, stale: s, current: c, old: $0, device: true) } } } }
         for one in every {
-            let cells: Cells = [.ios: one, .tvos: BatchCell(), .android: BatchCell(packed: true, device: true), .mac: BatchCell(packed: true, mac: true)]
+            let cells: Cells = [.ios: one, .tvos: BatchCell(packed: true, device: true), .mac: BatchCell(packed: true, mac: true)]
             var r = BatchRow(id: "a", name: "示例"); r.setOriginals([away], cells)
             XCTAssertEqual(BatchRow.installs(cells).contains(.ios), !r.stopped(one) && one.look != .installed, "\(one)")
-            XCTAssertTrue(BatchRow.installs(cells).contains(.android)); XCTAssertFalse(BatchRow.installs(cells).contains(.mac)); XCTAssertFalse(BatchRow.installs(cells).contains(.tvos))
+            XCTAssertTrue(BatchRow.installs(cells).contains(.tvos)); XCTAssertFalse(BatchRow.installs(cells).contains(.mac))
         }
     }
 
@@ -65,7 +65,7 @@ import NXModel
     /// 每块盘一条、各写几款；接上后换成绿的那条，几秒后自己收；文件被挪走的不算进盘
     func testDrivesComeBackOnTheBatchPage() async throws {
         let fixture = try SettingsFixture(); defer { fixture.remove() }
-        let m = fixture.model, fine: [String: Any] = ["iphoneReady": false, "androidReady": false]
+        let m = fixture.model, fine: [String: Any] = ["iphoneReady": false]
         try await load(fixture, ["a", "b", "c", "d"].map { LauncherGalleryTests.game($0, "示例 " + $0, fine) })
         m.openBatch()
         try await waitForUI { !m.batchReading && !m.loading }
@@ -82,16 +82,14 @@ import NXModel
         XCTAssertEqual(m.batchDraft.map(\.picked), [[.mac], [.mac], [], []])
     }
 
-    /// 出包页：刚核对过不在才停用；核对途中、核对不出来都不挡；只把现有安卓包推过去不需要原件
+    /// 出包页：刚核对过不在才停用；核对途中、核对不出来都不挡
     func testExportStopsOnlyWhenSurelyMissing() async throws {
         let fixture = try SettingsFixture(); defer { fixture.remove() }
         let m = fixture.model
-        try await load(fixture, [Self.lost("a", [Self.file("1.nsp")], ["androidReady": true])])
+        try await load(fixture, [Self.lost("a", [Self.file("1.nsp")])])
         let g = try XCTUnwrap(m.games.first)
-        func stops(_ p: [ExportPlatform], keep: Bool? = nil) -> Bool { m.exportBlocker(g, platforms: p, androidKeep: keep)?.stopsStart ?? false }
-        XCTAssertTrue(stops([.mac])); XCTAssertTrue(stops([.ios, .android]))
-        XCTAssertNil(m.exportBlocker(g, platforms: [.android], androidKeep: true))
-        XCTAssertFalse(stops([.android])); XCTAssertTrue(stops([.android], keep: false))
+        func stops(_ p: [ExportPlatform]) -> Bool { m.exportBlocker(g, platforms: p)?.stopsStart ?? false }
+        XCTAssertTrue(stops([.mac])); XCTAssertTrue(stops([.ios, .tvos]))
         m.checkOriginals()
         XCTAssertFalse(stops([.mac]), "还在核对")
         try await waitForUI { !m.loading }
@@ -121,7 +119,7 @@ import NXModel
     /// 选择新位置：找到的当场恢复勾选、顺序不变，不说成盘接回来了；停止后已找到的保留
     func testChoosingANewPlaceKeepsTheListAndPicks() async throws {
         let fixture = try SettingsFixture(); defer { fixture.remove() }
-        let m = fixture.model, fine: [String: Any] = ["iphoneReady": false, "androidReady": false], ids = ["a", "b", "c"]
+        let m = fixture.model, fine: [String: Any] = ["iphoneReady": false], ids = ["a", "b", "c"]
         let whole = ids.map { LauncherGalleryTests.game($0, "示例 " + $0, fine) }, lost = ids.map { Self.lost($0, [Self.file($0 + ".nsp")], fine) }
         try await load(fixture, whole); m.openBatch(); try await waitForUI { !m.batchReading && !m.loading }
         let cells = m.batchCells()

@@ -76,7 +76,7 @@ extension Stage {
         },
         Flow(id: "pack", title: "出包：选平台、开始、看进度、完成、清掉记录", data: ready) { s in
             try await s.select("fixture-3"); try await s.press("hero.more"); try await s.press("more.export"); try await s.pause(400)
-            for p in [ExportPlatform.ios, .android] where !s.model.exportTargets.contains(p) { try await s.press("export.platform." + p.rawValue) }
+            for p in [ExportPlatform.ios, .mac] where !s.model.exportTargets.contains(p) { try await s.press("export.platform." + p.rawValue) }
             try await s.press("export.start"); try await s.until("任务出现") { !s.model.tasks.isEmpty }; try await s.press("top.tasks"); try await s.idle()
             try s.expect("都完成", s.model.tasks.allSatisfy { $0.state == .completed })
             try await s.press("tasks.clear"); try s.expect("清单空了", s.model.tasks.isEmpty)
@@ -172,7 +172,7 @@ extension Stage {
         },
         Flow(id: "batch", title: "批量：勾选没出过的和要装的，开始，全部做完", data: { Scenarios.batchGames(&$0) }) { s in
             try await s.press("home.more"); try await s.pause(300); try await s.press("home.batch"); try await s.until("读设备") { !s.model.batchReading }; try await s.pause(500)
-            for id in ["batch.rebuild.b6", "batch.android.b7", "batch.tvos.b1", "batch.android.b1", "batch.android.b2"] { try await s.press(id) }
+            for id in ["batch.rebuild.b6", "batch.tvos.b7", "batch.tvos.b1", "batch.tvos.b2"] { try await s.press(id) }
             try await s.press("batch.start"); try await s.until("任务出现") { s.model.tasks.count > 3 }; try await s.idle()
             try s.expect("没有失败", !s.model.tasks.contains { $0.state == .failed }); try await s.press("tasks.tab.device"); try await s.press("tasks.tab.pack")
         },

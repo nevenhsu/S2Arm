@@ -103,13 +103,8 @@ private extension JobSession {
     }
 }
 
-extension ExportPlatform {
-    /// 任务里的小图标：Android 用机器人，其余同平台卡
-    var mark: String { self == .android ? "android" : symbol }
-}
-
 @MainActor extension TaskDevice {
-    var symbol: String { tv ? "appletv" : android ? "android" : S2ArmLauncherModel.deviceSymbol(kind) }
+    var symbol: String { tv ? "appletv" : S2ArmLauncherModel.deviceSymbol(kind) }
 }
 
 /// 平台、装置的小图标：平常一律白灰；只有任务清单的平台胶囊照状态上色
@@ -120,7 +115,6 @@ struct PlatformMark: View {
     var body: some View {
         Group {
             if symbol == "appletv" { AppleTVGlyph(width: size + 6) }
-            else if symbol == "android" { AndroidGlyph().scaleEffect((size + 2) / 22).frame(width: size + 2, height: size) }
             else { Image(systemName: symbol).font(.system(size: size, weight: .medium)) }
         }
         .foregroundStyle(color)
@@ -286,18 +280,13 @@ struct TaskPage: View {
     @ViewBuilder private func results(_ t: LauncherTask, _ run: ExportRun) -> some View {
         let done = Set(run.platforms.filter { run.outcomes[$0]?.state == .completed })
         let game = model.games.first { $0.id == t.gameID }
-        let main: ExportPlatform? = t.state == .completed ? [.ios, .tvos, .android, .mac].first(where: done.contains) : nil
+        let main: ExportPlatform? = t.state == .completed ? [.ios, .tvos, .mac].first(where: done.contains) : nil
         if done.contains(.mac), let game {
             Button { model.closeTasks(); model.play(game, uiLanguage: uiLanguage) } label: { Label(loc.t("library.play"), systemImage: "play.fill") }
                 .modifier(MainButton(main == .mac)).disabled(!model.canPlay(game.id)).controllerID("result.mac.play")
         }
-        if done.contains(.android), t.device == nil {
-            let o = run.outcomes[.android]
-            Button { model.revealAndroidFiles(AndroidResult.folder(folder: o?.folder, s2arm: o?.s2arm)) } label: { Label(loc.t("task.reveal"), systemImage: "folder") }
-                .modifier(MainButton(main == .android)).controllerID("result.android.reveal")
-        }
         if done.contains(.tvos), let game {
-            Button { model.deviceExport = DeviceExportRequest(kind: .appleTV, gameID: game.id) } label: { Label(loc.t("task.installTV"), systemImage: "appletv") }
+            Button { model.deviceExport = DeviceExportRequest(gameID: game.id) } label: { Label(loc.t("task.installTV"), systemImage: "appletv") }
                 .modifier(MainButton(main == .tvos)).controllerID("result.tvos.install")
         }
         if done.contains(.ios), let id = t.gameID {
@@ -462,7 +451,7 @@ private struct PlatformPill: View {
     var body: some View {
         let color: Color? = [.done: LauncherPalette.ready, .failed: LauncherPalette.danger][state]
         HStack(spacing: 3) {
-            PlatformMark(symbol: platform.mark, size: LauncherTheme.IconSize.tiny, color: color ?? LauncherTheme.Colors.secondary)
+            PlatformMark(symbol: platform.symbol, size: LauncherTheme.IconSize.tiny, color: color ?? LauncherTheme.Colors.secondary)
             if let badge = [LauncherTask.Section.done: "checkmark", .failed: "exclamationmark"][state] {
                 Image(systemName: badge).font(.system(size: LauncherTheme.IconSize.tiny, weight: .bold)).imageScale(.small).foregroundStyle(color ?? LauncherTheme.Colors.secondary)
             }

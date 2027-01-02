@@ -27,7 +27,6 @@ enum UpdateNoteCopy {
         "更正": "Corrections",
         "性能与能耗": "Performance and Energy Use",
         "启动器": "Launcher",
-        "安卓": "Android",
         "入口在哪": "Where to Find It",
         "怎么验证的": "How It Was Tested",
         "各安装包取自哪个提交": "Source Commits for Each Package",

@@ -56,7 +56,7 @@ public struct GamePackage: Equatable {
 /// 游戏库里的一款（catalog 作业 result.games 的一项，只取界面要的字段）。
 /// 下游深度方案（pack/downstream/schemes.json）：方案、能不能选与原因、确认页文案（中英）、玩家上次的选择（nil = 没选过；"" = 仍用原版）
 public struct DownstreamOffer: Equatable {
-    /// 确认页文案：points = 各平台共用，targetPoints = 某个平台专属（ios / android）；界面按玩家这次勾的平台拼
+    /// 确认页文案：points = 各平台共用，targetPoints = 某个平台专属（ios / mac）；界面按玩家这次勾的平台拼
     public struct Copy: Equatable {
         public let title: String; public let body: String; public let points: [String]; public let targetPoints: [String: [String]]
         public let recommend: String; public let original: String
@@ -67,7 +67,7 @@ public struct DownstreamOffer: Equatable {
     }
     public let id: String
     public let name: String
-    /// 方案登记了哪些平台的专属方案（ios / android）：勾了其中任何一个才弹确认页
+    /// 方案登记了哪些平台的专属方案（ios / mac）：勾了其中任何一个才弹确认页
     public let targets: [String]
     public let eligible: Bool
     public let reason: [String: String]
@@ -130,14 +130,6 @@ public struct GameSummary: Identifiable, Equatable {
     public var iphoneExpires: Double? = nil
     /// Apple TV 版已出好（catalog appleTvReady：image/tvos 的容器件 + 资源包都在）：出包页给「装到 Apple TV」
     public var appleTvReady = false
-    /// 出过安卓两件套、还在（catalog androidReady，pack/jobs/android_export.py catalog_status）：游戏库卡片出「安卓（Beta）」角标；旧作业层没这字段 → false
-    public var androidReady = false
-    /// 安卓包和上次出包比变了的输入（catalog android.update：game / launcher / engine；空 = 不用重出）：详情区安卓「更新这款」；没出过 / 旧作业层 → []
-    public var androidUpdate: [String] = []
-    /// 上次出安卓包时 S 级优化开没开（catalog android.sgrade）；没出过 / 旧作业层 → nil
-    public var androidSgrade: Bool? = nil
-    /// 商店横图和上次出安卓包时不同（catalog android.bannerChanged）：下次导出会重新出包
-    public var androidBannerChanged = false
     /// 「导出自签包」能直接导出：iPhone 包就绪且是单一 IMG 资源包（catalog iphoneExportable）；不能就先重出 iPhone 包再导出
     public var iphoneExportable = false
     /// 设备记录里装在某台手机上（catalog onPhone）：删除确认框多写一句「下次往这台手机装游戏时，手机上的这款会打不开」
@@ -194,11 +186,6 @@ public struct GameSummary: Identifiable, Equatable {
         self.iphoneExpires = ((g["iphoneInstall"] as? [String: Any])?["expires"] as? NSNumber)?.doubleValue
         self.iphoneExportable = g["iphoneExportable"] as? Bool ?? false
         self.appleTvReady = g["appleTvReady"] as? Bool ?? false
-        self.androidReady = g["androidReady"] as? Bool ?? false
-        let android = g["android"] as? [String: Any]
-        self.androidUpdate = android?["update"] as? [String] ?? []
-        self.androidSgrade = android?["sgrade"] as? Bool
-        self.androidBannerChanged = android?["bannerChanged"] as? Bool ?? false
         self.onPhone = g["onPhone"] as? Bool ?? false
         self.sgrade = g["sgrade"] as? Bool ?? false
         self.sgradeIncomplete = g["sgradeIncomplete"] as? Bool ?? false

@@ -11,7 +11,7 @@
 #
 #   launchers/linux/build_portable.sh [输出目录]        # 默认 build/linux/portable
 #
-# 产物（bundle_linux.py --portable 整个目录收；iPhone 包和安卓包同一套）：
+# 产物（bundle_linux.py --portable 整个目录收；iPhone / iPad / Apple TV 包同一套）：
 #   <输出>/launcher/            dotnet publish 输出
 #   <输出>/Prepare/             Binaries/Prepare（含 devpush）
 #   <输出>/impactor/plumesign-linux-x86_64
@@ -45,7 +45,7 @@ GID_=$(id -g)
 
 say() { echo "[portable] $*"; }
 
-# 外部下载走内容寻址缓存（tools/fetch_source.sh，与安卓构建同一份）：钉了 sha256 的文件命中且校验对就不联网，
+# 外部下载走内容寻址缓存（tools/fetch_source.sh）：钉了 sha256 的文件命中且校验对就不联网，
 #   没命中才下、校验过才落位，每轮不再现下。工具链（.NET SDK、rustup / cargo、NuGet、dnf 包）放同一缓存根的子目录挂进容器。
 export S2A_BUILD_CACHE=${S2A_BUILD_CACHE:-$HOME/.cache/s2arm-build}
 . "$ROOT/tools/fetch_source.sh"
@@ -139,10 +139,10 @@ dnf -q install -y ninja-build >/dev/null 2>&1 || dnf -q install -y ninja >/dev/n
 dnf -q install -y epel-release >/dev/null 2>&1 || true
 dnf -q install -y --setopt=install_weak_deps=False libplist-devel libusbx-devel >/dev/null || { echo "[portable] 【红】装不上 libplist-devel / libusbx-devel"; exit 1; }
 
-# .NET SDK 与安卓构建同一份钉版（按 SHA-512 引导，留在挂进来的 /cache/dotnet 里）：启动器、预编件、dsh_vklib 的指纹都用它，不各装各的
-S2A_ANDROID_DOTNET=$(bash tools/dotnet_sdk.sh | tail -1)
-[ -x "$S2A_ANDROID_DOTNET" ] || { echo "[portable] 【红】取不到钉版 .NET SDK"; exit 1; }
-export S2A_ANDROID_DOTNET DOTNET="$S2A_ANDROID_DOTNET"
+# .NET SDK 钉版（按 SHA-512 引导，留在挂进来的 /cache/dotnet 里）：启动器、预编件都用它，不各装各的
+S2A_PINNED_DOTNET=$(bash tools/dotnet_sdk.sh | tail -1)
+[ -x "$S2A_PINNED_DOTNET" ] || { echo "[portable] 【红】取不到钉版 .NET SDK"; exit 1; }
+export S2A_PINNED_DOTNET DOTNET="$S2A_PINNED_DOTNET"
 ln -sf "$DOTNET" /usr/local/bin/dotnet
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
 say "dotnet $(dotnet --version) / python $(python3.12 --version | cut -d" " -f2) / $(clang --version | head -1)"
@@ -160,7 +160,7 @@ rustup default "$RUSTC_WANT" >/dev/null
 export RUSTUP_TOOLCHAIN="$RUSTC_WANT"   # 12-23：后面的 cargo（devpush）显式按引擎组件钉的版本走，不靠缺省；plumesign_build.py 自己改设成 plumesign 的钉值
 say "rustc $(rustc --version)"
 
-# 2) 预编工具（Prepare）：iPhone 包和安卓包要的都在一份里，清单见 bundle_prepare_linux.py
+# 2) 预编工具（Prepare）：清单见 bundle_prepare_linux.py
 # 改写器固定依赖：按 prepare_deps.py 的内容指纹判（钉版写在它的 SOURCES 里，它也算进改写器 .source 指纹）；
 #   指纹对上才沿用解好的目录，对不上（钉版换了、上次解到一半）就删了重解。源码包取自缓存（已按 sha256 校验）
 DEPS="$OUT/src/build/rewriter-deps"; DEPS_FP=$(sha256sum runtime/rewriter/prepare_deps.py | cut -d" " -f1)
@@ -278,7 +278,6 @@ targets = {
     "launcher/S2Arm": "启动器（AOT）",
     "Prepare/Binaries/Prepare/nx_unpack/nx_unpack": "nx_unpack",
     "Prepare/Binaries/Prepare/dsh_batch/dsh_batch": "dsh_batch",
-    "Prepare/Binaries/Prepare/dsh_vklib/dsh_vklib": "dsh_vklib",
     "Prepare/Binaries/Prepare/rewriter/s2a-rewrite": "改写器",
     "Prepare/Binaries/Prepare/devpush/s2a-devpush": "s2a-devpush",
     "impactor/plumesign-linux-x86_64": "plumesign",

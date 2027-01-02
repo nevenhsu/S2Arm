@@ -93,14 +93,13 @@ extension LauncherView {
         if model.menuMustWait(id, game) { return }   // 先说在等谁，不让玩家选完位置 / 确认完才知道做不了
         switch id {
         case "relink": relinkGame(game)
-        case "android": model.deviceExport = DeviceExportRequest(kind: .android, gameID: game.id)
         case "play": model.play(game, uiLanguage: uiLanguage)
         case "export": model.exportFor = game.id
         case "launchSettings": displayFor = game.id
         case "saves": openSaves(game.id)
         case "input": inputFor = game.id
         case "results": model.openTasks(kind: .export, gameID: game.id)
-        case "appleTV": model.deviceExport = DeviceExportRequest(kind: .appleTV, gameID: game.id)
+        case "appleTV": model.deviceExport = DeviceExportRequest(gameID: game.id)
         case "freeSpace": spaceTab = .game; spaceFor = game.id
         case "diag": model.diagUploadFor = game.id   // 上传给开发者；上传没成在弹窗里退回导出
         case "remove": removeFor = game
@@ -170,9 +169,9 @@ extension LauncherView {
         return (parts.joined(separator: " · "), LauncherPalette.ready)
     }
 
-    /// Mac、iPhone 版都没有、只出过 Apple TV / 安卓版：「Android 已出包」，写法同批量页；都没出过为 nil
+    /// Mac、iPhone 版都没有、只出过 Apple TV 版：「Apple TV 已出包」，写法同批量页；都没出过为 nil
     static func otherBuilds(_ game: GameSummary, _ loc: Localizer) -> String? {
-        let built: [ExportPlatform] = (game.appleTvReady ? [.tvos] : []) + (game.androidReady ? [.android] : [])
+        let built: [ExportPlatform] = game.appleTvReady ? [.tvos] : []
         return built.isEmpty ? nil : loc.t("batch.packed").replacingOccurrences(of: "{0}", with: BatchExportView.names(built, loc))
     }
 
@@ -363,7 +362,6 @@ struct MoreMenu: View {
                 row("appleTV", loc.t("home.menu.appleTV"), "appletv")
             }
             if results || card["relink"] != nil || card["export"] != nil { menuLine }
-            androidRow
             cardRow(card["launchSettings"])
             cardRow(card["saves"])
             cardRow(card["input"])
@@ -381,15 +379,6 @@ struct MoreMenu: View {
             cardRow(card["delete"])
         }
         .padding(8)
-    }
-
-    /// 出过安卓包的款才有；有更新时图标带点、右边写明
-    @ViewBuilder private var androidRow: some View {
-        switch model.androidEntry(game) {
-        case .update: row("android", loc.t("home.menu.android"), "android", trailing: loc.t("update.menu.available"), alert: true); menuLine
-        case .upToDate: row("android", loc.t("home.menu.android"), "android"); menuLine
-        case .firstPack, .hidden: EmptyView()
-        }
     }
 
     @ViewBuilder private func cardRow(_ r: CardMenuRow?) -> some View {
@@ -418,7 +407,7 @@ struct MoreMenuRowLabel: View {
         // 图标放固定宽度的框里、和文字按中线对齐：Label 的图标宽度跟着符号走，各行文字起点会错开（11-09 维护者截图）
         HStack(alignment: .center, spacing: 8) {
             Group {
-                if symbol == "appletv" { AppleTVGlyph(width: 20) } else if symbol == "android" { AndroidGlyph().scaleEffect(0.8) } else { Image(systemName: symbol).font(.system(size: LauncherTheme.IconSize.button, weight: .medium)) }
+                if symbol == "appletv" { AppleTVGlyph(width: 20) } else { Image(systemName: symbol).font(.system(size: LauncherTheme.IconSize.button, weight: .medium)) }
             }
             .frame(width: 20, height: 20, alignment: .center).modifier(StatusDot(on: alert))
             Text(title).lineLimit(1)
@@ -698,7 +687,7 @@ struct HeroUpdateLines: View {
 /// 这一排只有最前面的主按钮用奶油底；要更新的款在按钮右上角点一个橙点（updateDot），不再多一颗奶油色按钮抢主次
 struct HeroFitLabel: View {
     let title: String
-    var symbol: String?   // nil = 安卓机器人（系统图标里没有）
+    var symbol: String
     var dot = false
     var dotColor = LauncherPalette.warning
     var body: some View {
@@ -710,7 +699,7 @@ struct HeroFitLabel: View {
 
     private var icon: some View {
         Group {
-            if let symbol { Image(systemName: symbol) } else { AndroidGlyph() }
+            Image(systemName: symbol)
         }
         .modifier(StatusDot(on: dot, color: dotColor))
     }
@@ -777,26 +766,5 @@ extension View {
     func heroIconOnly() -> some View {
         let spec = LauncherTheme.buttonSpec(.hero)
         return frame(width: spec.height - spec.horizontalPadding * 2)
-    }
-}
-
-/// 安卓机器人的头：半圆 + 两根天线，眼睛镂空；颜色跟着按钮文字
-struct AndroidGlyph: View {
-    var body: some View {
-        ZStack {
-            Path { p in
-                p.move(to: CGPoint(x: 1, y: 14))
-                p.addArc(center: CGPoint(x: 11, y: 14), radius: 10, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
-                p.closeSubpath()
-                for x in [6.6, 15.4] { p.addEllipse(in: CGRect(x: x - 1.15, y: 8.6, width: 2.3, height: 2.3)) }
-            }.fill(style: FillStyle(eoFill: true))
-            Path { p in
-                for side in [-1.0, 1.0] {
-                    p.move(to: CGPoint(x: 11 + side * 5, y: 5.6)); p.addLine(to: CGPoint(x: 11 + side * 7.2, y: 1.6))
-                }
-            }.stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-        }
-        .offset(x: -1.5, y: -1.4)   // 图形画在 x 1…21、y 0.8…14，挪回外框正中
-        .frame(width: 19, height: 12)
     }
 }

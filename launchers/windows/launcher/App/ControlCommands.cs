@@ -124,7 +124,7 @@ public sealed partial class EnvironmentWindow
         return connectedFolder is not null && libraryId is not null;
     }
 
-    /// <summary>控制口出苹果包、Metal 工具没就绪：同界面开工前就拦（12-15 #3235，只这一种方案），409 写缺什么、去哪装；装好重查后再发。只出安卓不问</summary>
+    /// <summary>控制口出苹果包、Metal 工具没就绪：同界面开工前就拦（12-15 #3235，只这一种方案），409 写缺什么、去哪装；装好重查后再发</summary>
     private ControlReply? ControlMetalGate(bool apple) =>
         apple && MetalMissing ? ControlReply.Bad(OperatingSystem.IsLinux() ? NoShadersWhy : NoMetalWhy, 409) : null;
 
@@ -221,17 +221,6 @@ public sealed partial class EnvironmentWindow
                 var reply = new Dictionary<string, object?> { ["ok"] = started.Count > 0, ["started"] = started, ["skipped"] = skipped };
                 return started.Count > 0 ? ControlReply.Json(reply) : ControlReply.Bad("一款都没起：" + string.Join("；", skipped.Select(kv => kv.Key + " " + kv.Value)), 409);
             }
-            case ("POST", "/android-update"):   // 同详情区安卓「更新这款」按钮（0.7.2，同 Mac 控制口）：同一个 StartAndroidExport，按钮不出 / 置灰时同样不做
-            {
-                if (ControlGame(r) is not { } androidGame) return NoGame;
-                var androidState = ExportChoice.AndroidUpdateState(androidEnabled, androidGame.AndroidReady, androidGame.AndroidUpdate);
-                if (androidState != ExportChoice.Update.Suggested)
-                    return ControlReply.Bad(androidState == ExportChoice.Update.UpToDate ? "这款的安卓包无需更新" : "这款没出过安卓包（或安卓出包关着）", 409);
-                if (PhoneBlockedFor(androidGame) || BusyFor(androidGame) || androidGame.LocationState is "missing" or "offline" || SGradeUpgrading(androidGame) || androidUpdating.Contains(androidGame.Id))
-                    return ControlReply.Bad("这款有作业在跑、存放位置没连上或在做 S 级优化升级：等它好了再来", 409);
-                var pushedTo = await ExportAndroidAsync(androidGame);   // 同按钮：现读手机列表后定推不推
-                return ControlReply.Json(new Dictionary<string, object?> { ["ok"] = true, ["serial"] = pushedTo ?? "" });
-            }
             case ("POST", "/selfsign"):   // 同游戏库「导出自签包」（同 Mac 控制口）
                 if (ControlBusy) return Busy();
                 if (ControlGame(r) is not { } selfSignGame) return NoGame;
@@ -264,17 +253,10 @@ public sealed partial class EnvironmentWindow
                 switch (r.Text("target") ?? "ios")
                 {
                     case "ios" or "iphone" or "ipad":
-                        exportIos = true; exportTv = false; exportAndroid = false;   // 明说了目标：不沿用上一条命令（android）或界面上勾的平台
+                        exportIos = true; exportTv = false;   // 明说了目标：不沿用界面上勾的平台
                         return ControlGame(r) is { } buildGame ? await ControlExport(buildGame, r.Flag("spaceOverride")) : NoGame;
                     case "mac" or "macos": return MacOnly("Mac 版导出");
-                    case "android":   // 开关缺省开；只有作业层 androidDevices 明说关（S2A_ANDROID_EXPORT=0）才 409，探测失败不算关：serial = 出好装到哪台（s2armctl build <gid> android --serial）
-                        if (!androidEnabled) await LoadAndroidPhonesAsync();
-                        if (!androidEnabled) return ControlReply.Json(new Dictionary<string, object?> { ["error"] = "即将上线，敬请期待", ["comingSoon"] = true }, 409);
-                        if (ControlGame(r) is not { } androidGame) return NoGame;
-                        exportIos = false; exportTv = false; exportAndroid = true; androidPhoneChoice = r.Text("serial") ?? "";
-                        return await ControlExport(androidGame, r.Flag("spaceOverride"));
-                    case "harmony" or "ohos": return ControlReply.Json(new Dictionary<string, object?> { ["error"] = "即将上线，敬请期待", ["comingSoon"] = true }, 409);
-                    default: return ControlReply.Bad("target 只认 ios / android / harmony");
+                    default: return ControlReply.Bad("target 只认 ios");
                 }
             case ("POST", "/prepare"): return MacOnly("Mac 编译");
             case ("POST", "/launch"): return MacOnly("在电脑上启动游戏");
@@ -457,9 +439,8 @@ public sealed partial class EnvironmentWindow
         ("POST /mods {gameId, import?:[路径], enable?:{名字: 真/假}, remove?:[名字]}", "资源替换 mod（同游戏库「Mod…」页）：导入 zip / 文件夹、开关、删除；都不给只列；下次装到 iPhone 时推过去"),
         ("POST /keys {path}", "导入 prod.keys"),
         ("POST /games {paths:[…]}", "放入游戏（NSP / XCI 文件、游戏文件夹或解包好的游戏文件夹）"),
-        ("POST /build {gameId, target, spaceOverride?, serial?}", "出包：spaceOverride = true 同界面「仍然继续」；target = ios（iPhone / iPad，缺省）；android 在开关后（缺省开，S2A_ANDROID_EXPORT=0 关、关着回 409），serial = 出好装到那台手机；harmony 回 409「即将上线」"),
+        ("POST /build {gameId, target, spaceOverride?}", "出包：spaceOverride = true 同界面「仍然继续」；target = ios（iPhone / iPad，缺省）"),
         ("POST /update-game {gameIds:[…]}", "同详情区「更新游戏」，可一次给几款：只在电脑上重编 / 刷新、不要设备；同库一单一单做（后起的排队），没出过 iPhone 包 / 无需更新 / 已在更新的跳过并写原因；进度看 GET /state"),
-        ("POST /android-update {gameId}", "同详情区安卓「更新游戏」：重出这款的安卓包，连着唯一一台安卓手机就接着推；没出过 / 无需更新 / 这款在忙回 409"),
         ("POST /customize {gameId, name?, coverPath?}", "改游戏显示名 / 封面（JPG、PNG）；不传的不动，传空字符串恢复默认；下次装到 iPhone 时带上"),
         ("POST /ipa {gameId, spaceOverride?}", "打 iPhone 包（出 IPA + 资源包）；spaceOverride = true 同界面「仍然继续」"),
         ("POST /batch {games:[{gameId, platforms:[mac|iphone]}], location?}", "批量出包：一批几款、每款出哪些平台（Windows 只出 iPhone，要了 Mac 记失败「这台电脑出不了这个平台的包」），location = 一批共用的存放位置；一款接一款地出，失败不挡后面、磁盘满暂停；进度看 GET /state 的 batch（summary / items）"),
@@ -483,7 +464,7 @@ public sealed partial class EnvironmentWindow
     {
         ["running"] = batchRunning,
         ["summary"] = new Dictionary<string, object?> { ["total"] = s.Summary.Total, ["completed"] = s.Summary.Completed, ["failed"] = s.Summary.Failed,
-            ["cancelled"] = s.Summary.Cancelled, ["pending"] = s.Summary.Pending, ["done"] = s.Summary.Done, ["unsent"] = s.Summary.Unsent },
+            ["cancelled"] = s.Summary.Cancelled, ["pending"] = s.Summary.Pending, ["done"] = s.Summary.Done },
         ["next"] = s.Next is { } n ? new Dictionary<string, object?> { ["gameId"] = n.GameId, ["platform"] = n.Platform } : null,
         ["items"] = s.Items.Select(i => new Dictionary<string, object?>
         {
@@ -500,7 +481,6 @@ public sealed partial class EnvironmentWindow
         var games = (catalog?.Games ?? []).Where(g => !g.Hidden).Select(g => new Dictionary<string, object?>
         {
             ["id"] = g.Id, ["name"] = g.Name, ["customName"] = g.CustomName, ["customCover"] = g.CustomCover, ["display"] = g.Version, ["compatibility"] = "", ["ready"] = g.IphoneReady, ["iphoneReady"] = g.IphoneReady,
-            ["androidReady"] = g.AndroidReady, ["androidUpdate"] = g.AndroidUpdate ?? [],   // 0.7.2：同详情区安卓角标 / 「更新这款」读的 catalog 字段
             ["needsPreparation"] = false, ["needsKeys"] = g.NeedsKeys, ["buildable"] = g.Missing.Count == 0, ["missing"] = g.Missing,
             ["baseBytes"] = (g.Packages ?? []).Where(p => p.Type == "base").Sum(g.OwnBytes), ["bytes"] = g.TotalBytes
         }).ToList();

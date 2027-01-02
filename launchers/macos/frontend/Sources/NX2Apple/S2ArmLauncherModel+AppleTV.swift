@@ -139,7 +139,7 @@ extension S2ArmLauncherModel {
     /// 这一页给不给电视：玩家切过来的，或只有电视、没有手机
     var consoleShowsTV: Bool {
         guard !appleTVs.isEmpty else { return false }
-        return consolePlatform.map { $0 == .appleTV } ?? (phoneOverview?.phones.isEmpty != false && consoleAndroidPhones.isEmpty)
+        return consolePlatform.map { $0 == .appleTV } ?? (phoneOverview?.phones.isEmpty != false)
     }
     var consoleTV: [String: Any]? { appleTVs.first { $0["id"] as? String == consoleTVChoice } ?? appleTVs.first { $0["id"] as? String == preferredAppleTV } }
 

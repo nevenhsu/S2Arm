@@ -95,7 +95,7 @@ import LauncherPadBridge
         w.makeKeyAndOrderFront(nil)
         func check() throws { if mine != round { throw Superseded() } }
         try await until("读游戏库") { m.libraryLoaded && !m.loading }; try check()
-        await m.loadPhoneOverview(probe: true, android: true); m.refreshUpdateHints(); try check()
+        await m.loadPhoneOverview(probe: true); m.refreshUpdateHints(); try check()
         try await until("检查环境") { !m.checking && !m.checks.isEmpty }; try check()
         m.selectedID = data.games.first?["id"] as? String
         try await pause(250); try check()
@@ -221,7 +221,7 @@ import LauncherPadBridge
     func change(_ edit: (inout DemoScene) -> Void) {
         guard let runner, let model else { return }
         edit(&runner.scene)
-        Task { model.refresh(); model.refreshAppleAccount(); model.refreshInstallMode(silent: true); await model.loadPhoneOverview(probe: true, android: true); if model.exportSheet != nil { model.loadExportPhones() } }
+        Task { model.refresh(); model.refreshAppleAccount(); model.refreshInstallMode(silent: true); await model.loadPhoneOverview(probe: true); if model.exportSheet != nil { model.loadExportPhones() } }
         objectWillChange.send()
     }
 

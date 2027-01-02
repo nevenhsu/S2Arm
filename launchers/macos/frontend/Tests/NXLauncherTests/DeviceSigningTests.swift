@@ -219,7 +219,7 @@ import S2ArmAppleAdapter
         m.phoneOverview = PhoneOverview(phones: [LauncherGalleryTests.device("P1", "一号")])
         XCTAssertFalse(m.consoleShowsTV, "有手机时先给手机")
         m.switchConsole(to: .appleTV("T1"))
-        XCTAssertTrue(m.consoleShowsTV); XCTAssertFalse(m.consoleShowsAndroid)
+        XCTAssertTrue(m.consoleShowsTV)
     }
 
     func testTVGameStatesAndTeamMove() async throws {

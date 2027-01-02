@@ -1,6 +1,6 @@
-// S2Arm（不是上游文件）：出包页（11-07 维护者：启动器围绕「出包」设计，iPhone / iPad、macOS 同为出包平台，安卓、鸿蒙留位置）。
+// S2Arm（不是上游文件）：出包页（11-07 维护者：启动器围绕「出包」设计，iPhone / iPad、Apple TV、macOS 同为出包平台）。
 // 自上而下：这款游戏（封面、名称、版本、本体 / 更新 / DLC，同旧启动器 ExportGameCard 的读法）→ 出包到哪些平台（带图多选卡，同上游
-// TargetCard 的样子；安卓、鸿蒙置灰「计划中」；勾选记住）→ 底栏（不能出包的原因，或「开始出包 · N 个平台」）。
+// TargetCard 的样子；这份 App 没带的平台不列；勾选记住）→ 底栏（不能出包的原因，或「开始出包 · N 个平台」）。
 // 出包页没有「游戏选项」：游戏语言（11-14 维护者确认玩家可选）、主机模式、帧率、满屏等逐款选项都在启动设置，出包时不用选。
 import SwiftUI
 import UniformTypeIdentifiers
@@ -71,18 +71,11 @@ struct ExportView: View {
                 Text(loc.t("s2arm.export.platforms")).launcherLabel()
                 Spacer()
                 if game.appleTvReady {   // 已出过 Apple TV 包：装到电视 / 导出 .ipa 都在弹窗里选
-                    Button(loc.t("export.tv.open"), icon: "appletv") { model.deviceExport = DeviceExportRequest(kind: .appleTV, gameID: game.id) }
+                    Button(loc.t("export.tv.open"), icon: "appletv") { model.deviceExport = DeviceExportRequest(gameID: game.id) }
                         .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("export.installAppleTV")
                 }
             }
-            ViewThatFits(in: .horizontal) {   // 窄窗口排两行，说明不挤成一长条
-                tiles(ExportPlatform.allCases)
-                VStack(spacing: 12) {
-                    tiles(Array(ExportPlatform.allCases.prefix(3)))
-                    tiles(Array(ExportPlatform.allCases.dropFirst(3)), columns: 3)
-                }
-            }
-            .onAppear { model.loadAndroidPhones() }   // 安卓卡开不开由作业层回报（开关缺省开，S2A_ANDROID_EXPORT=0 关：关着照旧「即将推出」）
+            tiles(ExportPlatform.allCases.filter(\.released))
         }
     }
 
@@ -93,7 +86,6 @@ struct ExportView: View {
                 appleTVRow
                 AppleTVXcodeTeam(model: model)   // Apple TV 装机仍用 Xcode 团队（tvos.install_tv）：引导项目 / 手填团队号只在这里
             }
-            if model.exportTargets.contains(.android) { androidRow }   // 出好推到哪台安卓手机（可选，adb 列出的）；不选 / 没连 = 只出两个文件
             if let error = model.choiceError {
                 Text(loc.backend(error)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.danger).launcherWrap()
             }
@@ -103,17 +95,9 @@ struct ExportView: View {
     private func x(_ id: String) -> String { BackendText.launcherText("export." + id, language: loc.lang.sharedCode) }
 
     /// Apple TV 设备行和 Xcode 团队行出不出：勾了 Apple TV 要选装到哪台；没勾但这款出过 Apple TV 包（appleTvReady）时，
-    /// 右上角「装到 Apple TV」按钮也用这两行选的电视和团队号，所以照出。只勾了安卓时不出（这页是出安卓包，团队号存在设置里、
-    /// 设备没选时作业层只连着一台就用它，多台报出名字让玩家选，右上角按钮照样能用）
+    /// 右上角「装到 Apple TV」按钮也用这两行选的电视和团队号，所以照出
     static func showsAppleTVRows(targets: [ExportPlatform], appleTvReady: Bool) -> Bool {
-        targets.contains(.tvos) || (appleTvReady && targets != [.android])
-    }
-
-    /// 推到哪台安卓手机（可选）：和批量出包、导出确认页同一行
-    private var androidRow: some View {
-        AndroidPhoneRow(model: model, language: loc.lang.sharedCode, id: "export.android")
-            .launcherRow().launcherList()
-            .onAppear { model.loadAndroidPhones() }
+        targets.contains(.tvos) || appleTvReady
     }
 
     /// 装到哪台 Apple TV：配对过的电视列成下拉（tvDevices 作业）；一台都没有时说怎么配对，装的那一步再报真原因
@@ -169,15 +153,12 @@ struct ExportView: View {
         case .ios: return loc.t("s2arm.export.note.ios")
         case .tvos: return loc.t("export.tile.tvos")
         case .mac: return loc.t(game.playable ? "s2arm.export.note.macReady" : "s2arm.export.note.mac")
-        case .android: return platform.released ? x("note.android") : loc.t("s2arm.export.soon")   // 开关后（作业层 androidDevices 回报）
-        case .ohos: return loc.t("s2arm.export.soon")
         }
     }
 
-    private func tiles(_ platforms: [ExportPlatform], columns: Int = 0) -> some View {
+    private func tiles(_ platforms: [ExportPlatform]) -> some View {
         HStack(alignment: .top, spacing: 12) {
             ForEach(platforms) { tile($0).frame(minWidth: 160, idealWidth: 160, maxWidth: .infinity) }
-            ForEach(platforms.count..<max(columns, platforms.count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -192,18 +173,13 @@ struct ExportView: View {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .center) {
                     Group {
-                        if platform == .android { AndroidGlyph() } else if platform == .tvos { AppleTVGlyph(width: LauncherTheme.IconSize.large) } else { Image(systemName: platform.symbol).font(.system(size: LauncherTheme.Metrics.statusIcon, weight: .light)) }
+                        if platform == .tvos { AppleTVGlyph(width: LauncherTheme.IconSize.large) } else { Image(systemName: platform.symbol).font(.system(size: LauncherTheme.Metrics.statusIcon, weight: .light)) }
                     }
                         .foregroundStyle(on ? LauncherTheme.Colors.text : lit ? .secondary : LauncherTheme.Colors.tertiary)
                         .frame(height: 24)
                     Spacer()
-                    if platform == .android && open {   // 安卓开放后标 Beta（12-04 维护者：还在完善、建议开发者测试用）；各语言都写「Beta」；放在勾选框旁边，平台名不被挤断行
-                        LauncherBadge.beta(LauncherTheme.Colors.secondary)
-                    }
                     if open {
                         LauncherCheckmark(on, size: 18)
-                    } else if lacking == nil {
-                        Image(systemName: "lock").font(.system(size: LauncherTheme.IconSize.small, weight: .semibold)).foregroundStyle(LauncherTheme.Colors.tertiary)
                     }
                 }
                 VStack(alignment: .leading, spacing: 4) {
@@ -324,8 +300,6 @@ extension ExportPlatform {
         case .ios: return "ipad.and.iphone"
         case .tvos: return "appletv"
         case .mac: return "laptopcomputer"
-        case .android: return "apps.iphone"
-        case .ohos: return "circle.circle"
         }
     }
 }

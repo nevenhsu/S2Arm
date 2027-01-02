@@ -55,8 +55,8 @@ class RcodesignBundled(unittest.TestCase):
 
 
 class CheckInputs(unittest.TestCase):
-    """一个成品里两种包都要能出：缺哪样就在动手前红（0.8.3 的 AppImage 漏了 android/ 与 dsh_vklib，勾安卓必定失败，发出去才知道）"""
-    FILES = ("p/launcher/S2Arm", "p/Prepare/Binaries/Prepare/prepare.json", "p/Prepare/Binaries/Prepare/dsh_vklib/dsh_vklib",
+    """缺哪样就在动手前红，不出半成品"""
+    FILES = ("p/launcher/S2Arm", "p/Prepare/Binaries/Prepare/prepare.json",
              "p/Prepare/Binaries/Prepare/dsh_batch/dsh_batch", "p/impactor/plumesign-linux-x86_64", "p/usbmuxd/bin/usbmuxd", "p/ca/cacert.pem",
              "p/tools/ipsw", "p/tools/7z", "rt/s2arm_env.sh", "shell/manifest.json", "darling/bin/darling-run", "tz/output/version.txt",
              *(f"fonts/{i}.bfttf" for i in range(7)))
@@ -69,12 +69,9 @@ class CheckInputs(unittest.TestCase):
             (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
             (self.root / rel).write_bytes(b"x")
 
-    def check(self, engine="/engine"):
+    def check(self):
         r = self.root
-        with patch.dict(os.environ, {"S2A_ANDROID_ENGINE_DIR": engine} if engine else {}, clear=False):
-            if not engine:
-                os.environ.pop("S2A_ANDROID_ENGINE_DIR", None)
-            bundle_linux.check_inputs(r / "p", r / "rt", r / "shell", r / "tz", r / "fonts", r / "darling")
+        bundle_linux.check_inputs(r / "p", r / "rt", r / "shell", r / "tz", r / "fonts", r / "darling")
 
     def test_complete_passes(self):
         self.check()
@@ -87,10 +84,6 @@ class CheckInputs(unittest.TestCase):
                     self.check()
                 (self.root / rel).write_bytes(b"x")
 
-    def test_no_android_engine_refused(self):
-        with self.assertRaisesRegex(SystemExit, "S2A_ANDROID_ENGINE_DIR"):
-            self.check(engine=None)
-
 
 class CheckBundle(unittest.TestCase):
     """成品核对：期望手写——0.8.3 两个附件各缺的那一套要点名报出来"""
@@ -98,7 +91,7 @@ class CheckBundle(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        for rel, _, runs in check_bundle.COMMON + check_bundle.IPHONE + check_bundle.ANDROID:
+        for rel, _, runs in check_bundle.COMMON + check_bundle.IPHONE:
             path = self.root / rel
             if runs is None:
                 path.mkdir(parents=True); path = path / "x"
@@ -109,23 +102,15 @@ class CheckBundle(unittest.TestCase):
         self.assertEqual(check_bundle.missing(self.root), [])
         self.assertEqual(check_bundle.main([str(self.root)]), 0)
 
-    def test_android_set_missing_like_083_appimage(self):
-        for rel in ("Engine/android/tools/make_pack.py", "Engine/Binaries/Prepare/dsh_vklib/dsh_vklib", "Engine/Binaries/Android/engine/identity.json"):
-            (self.root / rel).unlink()
-        lost = check_bundle.missing(self.root)
-        self.assertEqual(len(lost), 3)
-        self.assertTrue(all(line.startswith("安卓包：") for line in lost), lost)
-        self.assertEqual(check_bundle.main([str(self.root)]), 1)
-
     def test_iphone_shell_and_version_missing_like_083_tar(self):
         (self.root / "Shell/manifest.json").unlink(); (self.root / "version.txt").unlink()
-        self.assertEqual([line.split("：")[0] for line in check_bundle.missing(self.root)], ["两种包都要", "iPhone 包"])
+        self.assertEqual([line.split("：")[0] for line in check_bundle.missing(self.root)], ["启动器", "iPhone 包"])
 
     def test_empty_file_and_no_exec_bit(self):
-        (self.root / "Engine/android/tools/make_pack.py").write_bytes(b"")
+        (self.root / "ThirdParty/usbmuxd/bin/usbmuxd").write_bytes(b"")
         (self.root / "darling/proot").chmod(0o644)
         lost = "\n".join(check_bundle.missing(self.root))
-        self.assertIn("make_pack.py）没有或是空的", lost); self.assertIn("proot）没有执行权限", lost)
+        self.assertIn("usbmuxd）没有或是空的", lost); self.assertIn("proot）没有执行权限", lost)
 
 
 class AppRun(unittest.TestCase):

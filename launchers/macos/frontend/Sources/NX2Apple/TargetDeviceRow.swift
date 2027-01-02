@@ -34,7 +34,7 @@ struct PhonePickerRow: View {
                     .accessibilityIdentifier("device.status")
             }
             Spacer(minLength: LauncherTheme.Space.medium)
-            ExportRefreshButton(title: BackendText.launcherText("export.android.refresh", language: loc.lang.sharedCode), id: "device.refresh", busy: refreshing, action: refresh)
+            ExportRefreshButton(title: BackendText.launcherText("export.devices.refresh", language: loc.lang.sharedCode), id: "device.refresh", busy: refreshing, action: refresh)
                 .disabled(locked)
         }
         .launcherRow(interactive: false).launcherList()

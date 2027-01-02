@@ -185,51 +185,6 @@ public sealed partial class EnvironmentWindow
         return button;
     }
 
-    /// <summary>详情区安卓那一格（0.7.3，同 Mac HeroAndroidButton）：iPhone 那排下面单独一行、固定一个位置，出过包前后只换文字和状态、不跳行——
-    /// 没出过 → 次按钮「出安卓包」；出过、catalog android.update 有项 → 主色「更新这款 · 安卓（Beta）」+ 每项一行橙色原因；空 → 灰「无需更新 · 安卓（Beta）」；
-    /// 安卓出包关着 → 没有这一格。点了都走 ExportAndroidAsync（点下时现读手机列表，连着唯一一台就接着推）；置灰时悬停说原因（AndroidBlock）</summary>
-    private Control? AndroidUpdateBlock(LibraryGame game)
-    {
-        var first = ExportChoice.AndroidFirstPack(androidEnabled, game.AndroidReady);
-        var state = ExportChoice.AndroidUpdateState(androidEnabled, game.AndroidReady, game.AndroidUpdate);
-        if (!first && state == ExportChoice.Update.Hidden) return null;
-        var android = T("batch.android");
-        var box = new StackPanel { Spacing = 4, MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
-        Button button;
-        if (first)
-        {
-            var block = AndroidBlock(game);
-            button = Action("exportgame.android.start", () => _ = ExportAndroidAsync(game), block is null);
-            AutomationId(button, "library.hero.androidFirstPack");
-            BlockHint(button, block);
-        }
-        else if (state == ExportChoice.Update.Suggested)
-        {
-            var block = AndroidBlock(game);
-            button = Primary(T("update.hint.button") + " · " + android, () => _ = ExportAndroidAsync(game), block is null);
-            AutomationId(button, "library.hero.androidUpdate");
-            BlockHint(button, block);
-        }
-        else
-        {
-            button = Action("update.button.upToDate", () => { }, enabled: false);   // 灰色同 iPhone「无需更新」
-            button.Content = T("update.button.upToDate") + " · " + android;
-            AutomationId(button, "library.hero.androidUpdate");
-        }
-        button.HorizontalAlignment = HorizontalAlignment.Left;
-        box.Children.Add(button);
-        if (!first && state == ExportChoice.Update.Suggested)
-            foreach (var key in (game.AndroidUpdate ?? []).Select(ExportChoice.AndroidReasonKey).OfType<string>())
-                box.Children.Add(new TextBlock { Text = "↻ " + T(key), Foreground = Brush.Parse("#FF9F0A"), FontSize = 13, TextWrapping = TextWrapping.Wrap });
-        AutomationId(box, "android.update");
-        return box;
-    }
-
-    /// <summary>安卓那一格的按钮为什么灰（0.7.3）：原判据 !PhoneBlockedFor && !BusyFor && 位置在 && !SGradeUpgrading && 没在现读手机；
-    /// BusyFor 的作业包含 PhoneBlockedFor 的作业，所以 job 看全部挡着这款的作业。null = 可点</summary>
-    private string? AndroidBlock(LibraryGame game) =>
-        ExportChoice.BlockReasonKey(game.LocationState, SGradeUpgrading(game), BlockingJob(game), PhoneQueued(game.Id), androidUpdating.Contains(game.Id));
-
     /// <summary>更新中这一段的计数：「3214 / 8191 MB · 1.2 MB/s · 还剩约 68 分钟」；没有计数 → 空</summary>
     private string UpdateCountText(string gameId)
     {
@@ -505,14 +460,13 @@ public sealed partial class EnvironmentWindow
 
     private void RenderExportForm(StackPanel body, LibraryGame game)
     {
-        // 最上面先选出到哪个平台（12-14）：iPhone / iPad 是签名、出法、装到哪台那一套；安卓只有安卓那一组；Apple TV 没有这一页的选项，去出包页
+        // 最上面先选出到哪个平台（12-14）：iPhone / iPad 是签名、出法、装到哪台那一套；Apple TV 没有这一页的选项，去出包页
         body.Children.Add(Label(T("export.platforms"), 16));
         body.Children.Add(PlatformTiles(p => p == exportPlatform, p =>
         {
-            if (p == PlatformTv) { exportIos = exportAndroid = false; exportTv = true; OpenBuildPage(showLastResult: false); return; }
+            if (p == PlatformTv) { exportIos = false; exportTv = true; OpenBuildPage(showLastResult: false); return; }
             exportPlatform = p; Render();
         }, true, single: true));
-        if (exportPlatform == "android" && androidEnabled) { body.Children.Add(ExportStep("exportgame.android.title", AndroidExportForm(game), "exportgame.android")); return; }
 
         var sign = ExportSign; var lay = ExportLayout(game);
 
@@ -620,21 +574,6 @@ public sealed partial class EnvironmentWindow
         AutomationId(start, "exportgame.start");
         Grid.SetColumn(start, 2); bar.Children.Add(start);
         body.Children.Add(Card(bar, 18));
-    }
-
-    /// <summary>导出确认页选了安卓（Beta）时的那一组（签名、出法只管 iPhone，这里不出）：推到哪台安卓手机（可选，不选只出两个文件）+「出安卓包」，
-    /// 起一单只出安卓（StartAndroidExport → export inline platforms=['android'] + androidSerial；作业层判两件套没变就只推不重出）</summary>
-    private Control AndroidExportForm(LibraryGame game)
-    {
-        if (!androidProbed) { androidProbed = true; _ = LoadAndroidPhonesAsync(); }
-        var box = new StackPanel { Spacing = 10 };
-        box.Children.Add(Muted(T("exportgame.android.only_note"), 13));
-        box.Children.Add(AndroidPhoneRow(game));
-        var go = Primary(T("exportgame.android.start"), () => _ = ExportAndroidAsync(game),   // 同详情区「更新这款」：点下时现读手机列表再定推不推
-            !PhoneBlockedFor(game) && game.LocationState is not ("missing" or "offline") && !SGradeUpgrading(game) && !androidUpdating.Contains(game.Id));
-        AutomationId(go, "exportgame.android.start");
-        box.Children.Add(go);
-        return box;
     }
 
     private void RenderExportRun(StackPanel body, LibraryGame game, ExportRun run)

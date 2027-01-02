@@ -16,7 +16,7 @@ public static class BatchCases
         check(ctlError is null && ctl.Count == 2 && ctl[0].Platforms.SequenceEqual(["mac", "iphone"]) && ctl[1].Platforms.SequenceEqual(["iphone"]),
             "batch control: ios = iphone, platforms default iphone, same game twice keeps the first");
         foreach (var (body, why) in new[] { ("{}", "games"), ("""{"games":[]}""", "games"), ("""{"games":[{"platforms":["iphone"]}]}""", "gameId"),
-                                            ("""{"games":[{"gameId":"X","platforms":["android"]}]}""", "platforms"), ("""{"games":[{"gameId":"X","platforms":[]}]}""", "platforms") })
+                                            ("""{"games":[{"gameId":"X","platforms":["other"]}]}""", "platforms"), ("""{"games":[{"gameId":"X","platforms":[]}]}""", "platforms") })
             check(BatchClient.ControlGames(Json(body)).Error?.Contains(why) == true, "batch control: rejects " + body);
 
         // ---- 读批次 ----
@@ -65,9 +65,7 @@ public static class BatchCases
 
         // 形状不对：报错，不当成没有批次
         check(BatchClient.Read(Json(both.Replace("\"state\":\"pending\"", "\"state\":\"queued\""))).Error is { Length: > 0 }, "batch: unknown state rejected");
-        check(BatchClient.Read(Json(both.Replace("\"iphone\",\"mac\"", "\"iphone\",\"harmony\""))).Error is { Length: > 0 }, "batch: unknown platform rejected");
-        check(BatchClient.Read(Json(both.Replace("\"iphone\",\"mac\"", "\"iphone\",\"android\"").Replace("\"mac\":{", "\"android\":{"))).State?.Items[0].Platforms.Contains("android") == true,
-            "batch: android items (batch.py PLATFORMS) are read");
+        check(BatchClient.Read(Json(both.Replace("\"iphone\",\"mac\"", "\"iphone\",\"other\""))).Error is { Length: > 0 }, "batch: unknown platform rejected");
         check(BatchClient.Read(Json("""{"batch":{"items":[]}}""")).Error is { Length: > 0 }, "batch: missing summary rejected");
         check(BatchClient.Read(Json("[]")).Error is { Length: > 0 }, "batch: non-object rejected");
 

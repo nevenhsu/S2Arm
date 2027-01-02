@@ -9,14 +9,13 @@ import S2ArmAppleAdapter
 struct TaskDevice: Hashable {
     let id: String
     let name: String
-    /// iPhone / iPad / Android / Apple TV；读不到为空
+    /// iPhone / iPad / Apple TV；读不到为空
     var kind = ""
     var tv: Bool { kind == "Apple TV" }
-    var android: Bool { kind == "Android" }
-    /// 会自己上锁、装的时候要保持解锁的：安卓和 Apple TV 还没验证过，不写
-    var locks: Bool { !tv && !android }
+    /// 会自己上锁、装的时候要保持解锁的：Apple TV 还没验证过，不写
+    var locks: Bool { !tv }
     /// 清单里各段的先后
-    var order: Int { tv ? 3 : android ? 2 : kind == "iPad" ? 1 : 0 }
+    var order: Int { tv ? 2 : kind == "iPad" ? 1 : 0 }
 }
 
 /// 作业停下来等玩家：等解锁、等重新连线。`until` 之前等到就从这一步接着做，过了才失败
@@ -276,9 +275,6 @@ extension S2ArmLauncherModel {
         }
         guard let d = connectedDevices.first(where: { $0["udid"] as? String == id || $0["id"] as? String == id }) else { return id.map { TaskDevice(id: $0, name: "") } }
         return TaskDevice(id: id ?? "", name: d["name"] as? String ?? "", kind: Self.padLike(d["productType"] as? String) ? "iPad" : "iPhone")
-    }
-    func androidTaskDevice(_ serial: String) -> TaskDevice {
-        TaskDevice(id: serial, name: androidPhones.first { $0["serial"] as? String == serial }.map(Self.androidPhoneName) ?? serial, kind: "Android")
     }
     func pushItems(_ ids: [String]) -> [PushItem] { ids.map { id in PushItem(id: id, name: games.first { $0.id.uppercased() == id.uppercased() }?.name ?? id) } }
 
@@ -864,9 +860,6 @@ extension S2ArmLauncherModel {
         switch t.kind {
         case .export:
             guard let game, let run = t.session?.export else { return nil }
-            if run.failed == [.android], let o = run.outcomes[.android], o.code == AndroidResult.pushFailedCode {   // 包已经出好：沿用那份再传到同一台
-                return { [weak self] in self?.export(game, platforms: [.android], androidSerial: o.installSerial, androidKeep: true) }
-            }
             return { [weak self] in self?.export(game, platforms: run.failed.isEmpty ? run.platforms : run.failed) }
         case .install:
             if let id = t.gameID, let row = exportFlows[id]?.rows.first(where: { $0.device == t.device?.id && $0.state == .failed }) {

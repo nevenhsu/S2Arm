@@ -16,7 +16,7 @@ import XCTest
     }
 
     func testAdoptedJobsKeepTheExecutionSlot() {   // 审计 P1-75：接管仍活着的作业，正常起时占执行位的照样占
-        for op in ["build", "ipa", "install", "launch", "saveRestore", "saveBackup", "platformBuild", "prepareEngine"] { XCTAssertTrue(Store.occupiesExecution(op), op) }
+        for op in ["build", "ipa", "install", "launch", "saveRestore", "saveBackup", "prepareEngine"] { XCTAssertTrue(Store.occupiesExecution(op), op) }
         for op in ["import", "keys", "catalog", "clean", "remove", "diagnostics"] { XCTAssertFalse(Store.occupiesExecution(op), op) }
     }
 

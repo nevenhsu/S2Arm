@@ -31,22 +31,6 @@ internal static class ExportChoiceCases
         check(ExportChoice.UpdateState(false, ["shader"]) == ExportChoice.Update.Hidden, "update: no iPhone version, even with a stray reason → no button");
         check(ExportChoice.UpdateState(true, []) == ExportChoice.Update.UpToDate, "update: prepared and all fingerprints match → grey up to date");
         check(ExportChoice.UpdateState(true, ["rewriter", "hostAbi"]) == ExportChoice.Update.Suggested, "update: a reason → primary update button");
-        // 安卓「更新这款」三态（0.7.2，同 iPhone）：没出过 / 安卓出包关着不出；出过且 update 空灰色；有一项就主色；原因码各对一句
-        check(ExportChoice.AndroidUpdateState(true, false, null) == ExportChoice.Update.Hidden, "android update: never packed → no button");
-        check(ExportChoice.AndroidUpdateState(false, true, ["game"]) == ExportChoice.Update.Hidden, "android update: Android export off → no button");
-        check(ExportChoice.AndroidUpdateState(true, true, []) == ExportChoice.Update.UpToDate, "android update: packed, nothing changed → grey up to date");
-        check(ExportChoice.AndroidUpdateState(true, true, null) == ExportChoice.Update.UpToDate, "android update: packed, update missing → grey up to date");
-        foreach (var code in new[] { "game", "launcher", "engine" })
-        {
-            check(ExportChoice.AndroidUpdateState(true, true, [code]) == ExportChoice.Update.Suggested, "android update: " + code + " → primary update button");
-            check(ExportChoice.AndroidReasonKey(code) == "android.update.reason." + code, "android update: " + code + " reason line");
-        }
-        check(ExportChoice.AndroidReasonKey("banner") is null, "android update: unknown code → no sentence");
-        // 游戏页「出安卓包」（0.7.3）：没出过 → 出这颗（三态不出）；出过 → 不出这颗（三态接手）；安卓出包关着 → 都不出
-        check(ExportChoice.AndroidFirstPack(true, false) && ExportChoice.AndroidUpdateState(true, false, null) == ExportChoice.Update.Hidden, "android first pack: never packed → Build for Android, no update button");
-        check(!ExportChoice.AndroidFirstPack(true, true) && ExportChoice.AndroidUpdateState(true, true, ["game"]) == ExportChoice.Update.Suggested, "android first pack: packed → no first-pack button, update states take over");
-        check(!ExportChoice.AndroidFirstPack(true, true) && ExportChoice.AndroidUpdateState(true, true, []) == ExportChoice.Update.UpToDate, "android first pack: packed, up to date → grey up to date");
-        check(!ExportChoice.AndroidFirstPack(false, false) && !ExportChoice.AndroidFirstPack(false, true), "android first pack: Android export off → nothing");
         // 置灰原因（0.7.3）：每个入口只传自己判据里的项；什么都没有 → null（可点）
         check(ExportChoice.BlockReasonKey("ok") is null && ExportChoice.BlockReasonKey(null) is null && ExportChoice.BlockReasonKey("none") is null, "block reason: nothing in the way → enabled");
         check(ExportChoice.BlockReasonKey("offline") == "entry.blocked.offline", "block reason: storage offline");
@@ -59,7 +43,6 @@ internal static class ExportChoiceCases
         check(ExportChoice.BlockReasonKey("ok", job: "space") == "entry.blocked.space", "block reason: freeing space");
         check(ExportChoice.BlockReasonKey("ok", job: "library") == "entry.blocked.busy", "block reason: library job → generic busy");
         check(ExportChoice.BlockReasonKey("ok", phoneQueued: true) == "entry.blocked.phone", "block reason: phone job queued for this game");
-        check(ExportChoice.BlockReasonKey("ok", androidChecking: true) == "entry.blocked.androidCheck", "block reason: reading Android phones");
         check(ExportChoice.BlockReasonKey("offline", job: "update") == "entry.blocked.offline", "block reason: storage comes first");
         // 右键「移动」没有游戏文件夹、「清除缓存」在出别的款（0.7.3 第二支）
         check(ExportChoice.BlockReasonKey("none", noFolder: true) == "entry.blocked.noFolder", "block reason: move with no game folder yet");

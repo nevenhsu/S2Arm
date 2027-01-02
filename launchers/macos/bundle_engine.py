@@ -26,7 +26,6 @@ INPUTS = ["runtime", "ios", "graphics", "translator", "services", "compat", "pac
           "platform/build.mk", "launchers/macos/build.mk", "macos", "tests/visual/galrec",
           # 打 iPhone 包（make ios）要编 platform/apple/plat_apple.c（10-23 Spare-host 前端打 iPhone 包撞「no such file」）
           "platform/apple", "shell", "launchers/shared/SaveSync", "launchers/macos/frontend", "launchers/macos/adapter", "platform/plat.h", "platform/plat_asm.h",
-          # 不收 android/（11-16 安装包瘦身，约 11 MB）：安卓导出未对玩家开放（启动器回「即将上线」），开放时再加回
           "LICENSE", "README.md",
           # 随包 Python 的钉版依赖清单：Windows 环境检查（pack/jobs/winenv.py）按它核随包 Python 的库版本（11-07 发版产物端到端：快照缺它、整份清单报错误码合同无法核实）
           "launchers/macos/requirements-runtime.txt",
@@ -54,10 +53,6 @@ INPUTS = ["runtime", "ios", "graphics", "translator", "services", "compat", "pac
           "docs/site/feature.json", "docs/site/feature"]
 
 
-ANDROID_ENGINE_ENV = "S2A_ANDROID_ENGINE_DIR"
-
-
-
 def find_cargo():
     """cargo：PATH → $HOME/.cargo/bin → 真实用户家目录（pwd 库，不受 HOME 影响）下的 .cargo/bin；用的是真实家目录下的 rustup 代理且
     $HOME 下没有 .rustup → 补 RUSTUP_HOME / CARGO_HOME 进 os.environ（代理按它们找工具链）。都没有 → None（12-12：门禁步 HOME 是沙箱家目录）"""
@@ -74,24 +69,8 @@ def find_cargo():
     return None
 
 def inputs():
-    """快照收哪些仓库路径：INPUTS；发版给了安卓预编引擎（S2A_ANDROID_ENGINE_DIR，android/tools/engine_template.py 产出）时再收 android/
-    （安卓出包要 android/tools 的 make_pack 等）。不给就和以前一样不收。"""
-    return INPUTS + (["android"] if os.environ.get(ANDROID_ENGINE_ENV) else [])
-
-
-def bundle_android_engine(destination):
-    """通用 App 编译器身份随引擎发：<引擎>/Binaries/Android/engine/identity.json（android_export.engine_dir 认这个位置，出包时直连描述符绑它）。
-    通用 App 本身（universal-unsigned.apk）不随启动器发：发版签好另作 Release 资产。→ 拷进去的 identity.json 路径 | None"""
-    source = os.environ.get(ANDROID_ENGINE_ENV)
-    if not source:
-        return None
-    identity = Path(source) / "identity.json"
-    if not identity.is_file():
-        raise SystemExit(f"【红】安卓预编引擎 {source} 缺 identity.json")
-    target = Path(destination) / "Binaries/Android/engine"
-    target.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(identity, target / "identity.json")
-    return target / "identity.json"
+    """快照收哪些仓库路径。"""
+    return list(INPUTS)
 
 
 def include_source(relative):
@@ -99,7 +78,7 @@ def include_source(relative):
     例外：根目录 tests/visual/galrec 是出包要读的（INPUTS 单独列进来），按顶层 tests 之后的目录判。"""
     parts = Path(relative).parts
     directories = parts[1:-1] if parts[:1] == ("tests",) else parts[:-1]
-    return not any(p in ("test", "tests", "androidTest", "testFixtures") or p.endswith("-tests")
+    return not any(p in ("test", "tests", "testFixtures") or p.endswith("-tests")
                    for p in directories)
 
 
@@ -370,26 +349,6 @@ def bundle(destination, developer_dir):
         c.logs / "dsh_batch.log",
         env=dotnet_env,
     )
-    # 安卓直连库的 Vulkan 库工具（graphics/tools/direct/vklib/dsh_vklib.py）同 dsh_batch 随发版编成 NativeAOT 单文件（12-04 起；原先玩家机出安卓包时
-    #   要现编，靠 tools/dotnet_sdk.sh 当场下 .NET SDK + NuGet 还原，没网 / 被拦就没有直连库）
-    c.run(
-        [
-            "dotnet",
-            "publish",
-            ROOT / "graphics/tools/direct/vklib/S2A.DshVkLib.csproj",
-            "-c",
-            "Release",
-            "-r",
-            host_rid(),
-            "-p:PublishAot=true",
-            "-p:UseSharedCompilation=false",
-            "--nologo",
-            "-o",
-            prepare / "dsh_vklib",
-        ],
-        c.logs / "dsh_vklib.log",
-        env=dotnet_env,
-    )
     # 推资源包流式写手机（pack/devpush，Rust，只依赖 idevice MIT；11-06 维护者：玩家 Mac / Windows 两端都要）：tools/push_pack.py 见 S2A_PREBUILT_TOOLS/devpush/s2a-devpush 就用，
     #   不在就退回 devicectl copy。--locked：按仓库里的 Cargo.lock 取依赖，发版间不漂
     cargo = find_cargo() or str(Path.home() / ".cargo/bin/cargo")   # PATH → $HOME → 真实用户家目录（门禁步 HOME 是沙箱家目录；12-12）
@@ -431,7 +390,6 @@ def bundle(destination, developer_dir):
     # 读取器：NativeAOT 单文件（同 toolchain.prepare 的配方），整个 Reader 目录只有这一个可执行文件
     (destination / "Binaries/Reader").mkdir(parents=True)
     shutil.copy2(toolchain.reader(c), destination / "Binaries/Reader/nx_unpack")
-    bundle_android_engine(destination)   # 给了 S2A_ANDROID_ENGINE_DIR 才带（安卓出包在开关后）
     tools = destination / "Binaries/Prepare"
     # 预编工具各收自己的单文件（AOT publish 会另出符号文件 / 中间件，不随包）：shbake 的 gpu_arch（clang 编的原生件）同目录
     (tools / "shbake").mkdir(parents=True)
@@ -466,20 +424,6 @@ def bundle(destination, developer_dir):
     if xfp_out != xfp_bin:
         raise RuntimeError(f"Bundled dsh_batch reports translator fingerprint {xfp_bin}, the bundled sources give {xfp_out}")
     (tools / "dsh_batch/.xfp").write_text(xfp_out + "\n", encoding="utf-8")
-    (tools / "dsh_vklib").mkdir(parents=True)
-    shutil.copy2(prepare / "dsh_vklib/dsh_vklib", tools / "dsh_vklib/dsh_vklib")
-    # 摘要与 VkFp.V（.vkfpv，pack/stage_direct.sh 安卓键用，玩家机没有 SDK 算不出）按 App 内这份源码写（dsh_vklib.py 同一函数）；
-    #   内置件自报全指纹（dsh_vklib --fp）= SHA-256("vkfp 1\0" + VkFp.V + "\0" + Xfp) 前 16 位（VkLib.cs），与源码合算的对不上当场停（Windows bundle_prepare_win.vklib_stamp 同口径）
-    vk_digest = subprocess.run([sys.executable, "-I", str(destination / "graphics/tools/direct/vklib/dsh_vklib.py"), "--src-digest"],
-                               env=c.env(), check=True, capture_output=True, text=True).stdout.strip()
-    vk_v = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import dsh_vklib; print(dsh_vklib.fp_source())",
-                           str(ROOT / "graphics/tools/direct/vklib")], env=dotnet_env, check=True, capture_output=True, text=True).stdout.strip()
-    vk_want = hashlib.sha256(("vkfp 1\0" + vk_v + "\0" + xfp_out).encode()).hexdigest()[:16]
-    vk_got = subprocess.run([str(tools / "dsh_vklib/dsh_vklib"), "--fp"], env=c.env(), check=True, capture_output=True, text=True).stdout.strip()
-    if vk_got != vk_want:
-        raise RuntimeError(f"Bundled dsh_vklib reports Vulkan fingerprint {vk_got}, the bundled sources give {vk_want}")
-    (tools / "dsh_vklib/.src_digest").write_text(vk_digest + "\n", encoding="utf-8")
-    (tools / "dsh_vklib/.vkfpv").write_text(vk_v + "\n", encoding="utf-8")
     (tools / "devpush").mkdir()
     shutil.copy2(ROOT / "build/devpush/release/s2a-devpush", tools / "devpush/s2a-devpush")
     (tools / "selfsign").mkdir()
@@ -643,16 +587,14 @@ def precompile(root, python):
 
 
 def seal_runtime(resources):
-    """内置 Python 放 sitecustomize（关写字节码）并预编标准库与第三方包；GUIJobs 随包的 Python 源码一并预编（作业层在引擎快照里，bundle 自己预编）"""
+    """内置 Python 放 sitecustomize（关写字节码）并预编标准库与第三方包（作业层在引擎快照里，bundle 自己预编）"""
     resources = Path(resources)
     lib = next((resources / "Runtime/python/lib").glob("python3.*"))
     (lib / "site-packages/sitecustomize.py").write_text(SITECUSTOMIZE)
-    dirs = (lib, *(resources / name for name in ("GUIJobs",) if (resources / name).is_dir()))
-    for d in dirs:
-        precompile(d, resources / RUNTIME_PYTHON)
+    precompile(lib, resources / RUNTIME_PYTHON)
     # 自检：签名封存的包里 .pyc 必须全是 checked-hash（标志 3）——按时间戳失效的那种，装机改了源码时间后第一次起包里的 Python 就会改写它、
     #   签名封存坏（v0.4.4 候选验收⑦：4 份启动模块）。发现就停、不出包，出包时当场红，不等到候选验收
-    stale = [str(p.relative_to(resources)) for d in dirs for p in d.rglob("*.pyc")
+    stale = [str(p.relative_to(resources)) for p in lib.rglob("*.pyc")
              if int.from_bytes(p.read_bytes()[4:8], "little") != 3]
     if stale:
         raise RuntimeError(f"内置 Python 有 {len(stale)} 份 .pyc 不是 checked-hash（装机后会被改写、签名封存坏）：{stale[:5]}")

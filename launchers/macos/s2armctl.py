@@ -37,9 +37,8 @@ USAGE = """s2armctl —— 让 AI 助手操作 S2Arm（每条命令 = 玩家点�
   prepare <游戏号>                   Mac 编译（排队）
   ipa <游戏号> [--space-override]    打 iPhone 包（出 IPA + 资源包）；--space-override 同界面「仍然继续」，磁盘预检不够也照出（先征得玩家同意）
   selfsign <游戏号>                  导出自签包（同游戏库按钮）：能直接导出的直接导出；没出过 / 旧格式的先打 iPhone 包再导出
-  build <游戏号> [ios|mac|android|harmony] [--space-override] [--serial <安卓序列号>]   出包，按目标：ios = iPhone / iPad（缺省）、mac = Mac；
-      android 在开关后（缺省开，S2A_ANDROID_EXPORT=0 关、关着回「即将上线」），--serial 出好接着装到那台手机，不给就只出 APK 不装；鸿蒙即将上线
-  batch <游戏号>[:mac,iphone,android] … [--location 文件夹]
+  build <游戏号> [ios|mac] [--space-override]   出包，按目标：ios = iPhone / iPad（缺省）、mac = Mac；
+  batch <游戏号>[:mac,iphone] … [--location 文件夹]
                                     批量出包：几款一起，每款可指定平台（缺省 iphone；同一款先 Mac 后 iPhone，解包只做一次）、一批共用一个存放位置；
                                     一款接一款地出，失败不挡后面、磁盘满暂停；等到出完，打印每款结果和汇总，有失败退出码 1
   install-check <游戏号> [--device UDID或设备名] [--json]    装到 iPhone 前的清单（--device：查哪一台，同 install --device；s2armctl targets 列设备号）：iPhone 版做好没有、在 S2Arm 里登录 Apple ID、连上、信任、开发者模式；没好的写谁做什么
@@ -599,7 +598,7 @@ def wait(game, op, limit, before=None):   # before：发命令前已有的任务
 
 # build → wait 是两条命令（两个进程）：build 发出前把这款已有的同类任务号记到数据目录，wait 读走后只等之后新起的那个。
 #   原先 wait 不知道发命令前有哪些任务，升级后库里留着老版已完成的出包任务，build 后 wait 立刻拿到它退 0、等于没等（11-16 合入运维 0.5.0 候选升级验收被骗出假绿）
-def build_op(target): return 'build' if target == 'mac' else 'android' if target == 'android' else 'ipa'
+def build_op(target): return 'build' if target == 'mac' else 'ipa'
 def pending_path(game, op): return os.path.join(ROOT, 'ctl-pending', f'{game}.{op}.json')
 def remember_before(game, op):
     before = [t['id'] for t in call('GET', '/state')['tasks'] if t.get('gameId') == game and t['operation'] == op]
@@ -633,7 +632,7 @@ def show_task(t, t0, last):
     return last
 
 def batch(rest, limit=7200):
-    """批量出包（POST /batch）：<游戏号>[:mac,iphone,android] …；发起后每 5 秒看一次 GET /state 的 batch，出完 / 暂停就打印每款结果与汇总"""
+    """批量出包（POST /batch）：<游戏号>[:mac,iphone] …；发起后每 5 秒看一次 GET /state 的 batch，出完 / 暂停就打印每款结果与汇总"""
     games, location, i = [], None, 0
     while i < len(rest):
         if rest[i] == '--location' and i + 1 < len(rest):
@@ -641,7 +640,7 @@ def batch(rest, limit=7200):
         gid, _, ps = rest[i].partition(':')
         games.append({'gameId': gid.upper(), 'platforms': [p.strip() for p in ps.split(',') if p.strip()] or ['iphone']}); i += 1
     if not games:
-        sys.exit('用法：s2armctl batch <游戏号>[:mac,iphone,android] … [--location 文件夹]')
+        sys.exit('用法：s2armctl batch <游戏号>[:mac,iphone] … [--location 文件夹]')
     body = {'games': games}
     if location: body['location'] = location
     r = call('POST', '/batch', body) or {}   # 409（一款都不能出 / 建批次失败 / 上一批没出完，审计 P1-166）在 call 里带原因退出非 0
@@ -853,11 +852,10 @@ def main():
         r = call('POST', '/install-action', {'gameId': rest[0], 'id': rest[1]})
         print(json.dumps(r, ensure_ascii=False)); return
     if cmd == 'build':
-        serial = rest[rest.index('--serial') + 1] if '--serial' in rest else None   # 安卓：出好装到这台手机（adb 序列号）
-        args = [a for i, a in enumerate(rest) if a not in ('--space-override', '--serial') and (i == 0 or rest[i - 1] != '--serial')]
+        args = [a for a in rest if a != '--space-override']
         target = args[1] if len(args) > 1 else 'ios'
         remember_before(args[0], build_op(target))
-        print(json.dumps(call('POST', '/build', {'gameId': args[0], 'target': target, **space_flag(rest), **({'serial': serial} if serial else {})}), ensure_ascii=False)); return
+        print(json.dumps(call('POST', '/build', {'gameId': args[0], 'target': target, **space_flag(rest)}), ensure_ascii=False)); return
     if cmd == 'diag':
         body = diag_body(rest)
         if body is None: print('用法：s2armctl diag [export [输出.zip]] | diag pull', file=sys.stderr); sys.exit(2)

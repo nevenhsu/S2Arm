@@ -34,7 +34,7 @@ class DotnetPinned(unittest.TestCase):
         self.assertEqual(env["S2A_PREBUILT_TOOLS"], str(engine / "Binaries/Prepare"))
 
     def test_source_tree_without_prebuilt_tools_stays_unset(self):
-        """目录不在就不设这条：给了变量却缺件，dsh_batch / dsh_vklib / stages 会判「App 装坏了」直接报红、不现编——
+        """目录不在就不设这条：给了变量却缺件，dsh_batch / stages 会判「App 装坏了」直接报红、不现编——
         Mac / Windows 源码树本来就没有 Binaries/Prepare，必须保持不设（审查 12-07 的回归点）。"""
         engine = self.root / "engine"; engine.mkdir()
         with um.patch.object(self.c, "engine", engine):

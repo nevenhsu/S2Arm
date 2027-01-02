@@ -21,7 +21,7 @@ struct ExportRun: Equatable {
         var output: String?
         /// iPhone：IPA 文件。
         var ipa: String?
-        /// 成品大小（字节）：iPhone = IPA，Mac = 运行版本，安卓 = .s2arm 加 .img 两个文件（作业层 outputBytes）。作业层量的，量不出为 nil。
+        /// 成品大小（字节）：iPhone = IPA，Mac = 运行版本（作业层 outputBytes）。作业层量的，量不出为 nil。
         var appBytes: Int64?
         /// iPhone 资源包大小（字节）。
         var packBytes: Int64?
@@ -37,15 +37,6 @@ struct ExportRun: Equatable {
         var boost: [String: Int] = [:]
         /// 补丁打入结果（boost 里的 applied / failed / error，pack/jobs/patches.py record；完成页列打上 / 没打上，11-14）
         var sgrade = SGradeOutcome()
-        /// 安卓：两个文件 <名字>.s2arm / <名字>.img 与所在文件夹（成功结果的 s2arm / img / folder；推到手机失败时取失败 facts 的同名字段）
-        var s2arm: String? = nil
-        var img: String? = nil
-        var folder: String? = nil
-        /// 安卓：推到的手机序列号（作业层 installedSerial；nil = 只出两个文件没推）
-        var installedSerial: String? = nil
-        /// 安卓推到手机失败（android_install_failed）的机读事实 facts.reason / facts.serial（作业层失败诊断里带的）；别的失败为 nil
-        var installReason: String? = nil
-        var installSerial: String? = nil
     }
     /// 这几个平台以前都出过，这次是重做
     var rebuild = false
@@ -191,12 +182,6 @@ struct QueuedExport {
     var location: String? = nil
     /// "export" = 这次出包是为了导出自签包（作业层步骤名照自签路写）
     var mode: String? = nil
-    /// 安卓出好装到哪台（adb 序列号）：控制口显式给的；"" = 不装（控制口没给 serial）；nil = 界面上选的那台（androidPhone）
-    var androidSerial: String? = nil
-    /// 安卓用哪个包：true = 沿用游戏库里现有的，false = 重新出，nil = 没变就沿用（作业层判）
-    var androidKeep: Bool? = nil
-    /// 出好装到哪台安卓手机（任务清单按它归到那台）；只出包为 nil
-    var device: TaskDevice? = nil
 }
 
 /// 这次出包要占多少、盘上还有多少（只取游戏库所在的卷）。
@@ -221,9 +206,9 @@ public final class S2ArmLauncherModel: ObservableObject {
     var playSessionActive: Bool { playBusy }
     @Published private(set) var games: [GameSummary] = []
     @Published private(set) var loading = false
-    /// 已发出、还没处理完结果的附带只读刷新（建议更新 / 总控台 / 安卓手机）。这几个是另起的 Task，经非主线程的 provider 才到执行器：
+    /// 已发出、还没处理完结果的附带只读刷新（建议更新 / 总控台）。这几个是另起的 Task，经非主线程的 provider 才到执行器：
     ///   从发起到执行器收到请求之间，执行器的在途数看不见它们。发起时（主线程同步）加一，结果处理完减一，
-    ///   「模型这边还有没有没落地的作业」就以它为准（12-23 PlaySlotTests 收尾偶发红：启动读的 updateHints / androidDevices 正在路上）
+    ///   「模型这边还有没有没落地的作业」就以它为准（12-23 PlaySlotTests 收尾偶发红：启动读的 updateHints 正在路上）
     var backgroundReads = 0
     /// 游戏库读回来过（成功或失败）：之前库是空的只说明还没读完，不能显示「还没有游戏」。
     @Published private(set) var libraryLoaded = false
@@ -299,7 +284,7 @@ public final class S2ArmLauncherModel: ObservableObject {
     @Published var previousSavePrompt: PreviousSavePrompt?
     /// 刚回到上一份存档的那一款：提示一次「可以随时换回来」
     @Published var previousSaveSwitched: String?
-    var downstreamPending: (platforms: [ExportPlatform]?, deviceTarget: [String: Any]?, spaceOverride: Bool, location: String?, androidSerial: String?, androidKeep: Bool?)?
+    var downstreamPending: (platforms: [ExportPlatform]?, deviceTarget: [String: Any]?, spaceOverride: Bool, location: String?)?
     /// 存放位置（游戏库结构 v3）：出包页下拉框的各项、上次用的位置号
     @Published var locations: [StorageLocation] = []
     @Published var lastLocation = ""
@@ -361,11 +346,9 @@ public final class S2ArmLauncherModel: ObservableObject {
     var queueHeldUntil: Date?
     /// 导出确认页开着哪一款（S2ArmLauncherModel+ExportSheet）；preselect = 续签时预勾的那一台
     @Published var exportSheet: ExportSheetRequest?
-    /// 「导出 Android 包」/「安装到 Apple TV」弹窗
+    /// 「安装到 Apple TV」弹窗
     @Published var deviceExport: DeviceExportRequest?
     @Published var appleTVRun: AppleTVRun?
-    /// 安卓出好后再放一份到哪个文件夹（游戏号 → 路径）
-    var androidFolders: [String: String] = [:]
     /// 每款这次导出的进度：逐台导入的每台结果 / 导出到文件夹
     @Published var exportFlows: [String: ExportFlow] = [:]
     /// 导出确认页的设备列表（phoneOverview probe 现查）；nil = 还在查
@@ -376,8 +359,7 @@ public final class S2ArmLauncherModel: ObservableObject {
     @Published var phoneOverview: PhoneOverview?
     @Published var consoleDevice: String?            // 总控台在管哪台（多台时顶部切换）；nil = 跟着默认那台
     @Published var consoleSelection: Set<String> = []   // ② 游戏同步里勾上的款（游戏号大写）
-    @Published var consolePlatform: ConsolePlatform?     // 页顶切到 iPhone 还是安卓；nil = 跟着连着的那台（consoleShowsAndroid）
-    @Published var consoleAndroidSelection: Set<String> = []   // 安卓总控台勾上的款，和 iPhone 那边各管各的
+    @Published var consolePlatform: ConsolePlatform?     // 页顶切到 iPhone 还是 Apple TV；nil = 跟着连着的那台（consoleShowsTV）
     var phoneUSB: PhoneUSBWatch?                         // 看数据线插拔（App 起来后才开，单测不开）
     var consoleArrived: ConsolePlatform?                 // 刚插上、还没读出来的是哪一种；读出来就换到它那一页
     var consoleArrivalTask: Task<Void, Never>?
@@ -491,11 +473,6 @@ public final class S2ArmLauncherModel: ObservableObject {
     func forgetReadyComponents() { if !componentsReady.isEmpty { componentsReady = [] } }
     /// 新手流程这次选的几款：欢迎页留着，可以接着添加、拿掉，或一键出包。
     @Published var welcomeGameIDs: [String] = []
-    /// 欢迎页「Apple / Android」那一页；记住上次选的，一键出包按它勾平台
-    @Published var welcomeAndroid = UserDefaults.standard.bool(forKey: S2ArmLauncherModel.welcomeAndroidKey) {
-        didSet { UserDefaults.standard.set(welcomeAndroid, forKey: Self.welcomeAndroidKey) }
-    }
-    static let welcomeAndroidKey = "S2AWelcomeAndroid"
     /// 这份密钥读不了选的游戏：放密钥弹窗提示换一份。
     @Published var keysRejected = false
     /// 刚装好的那款（装机弹窗显示完成页）。
@@ -947,9 +924,6 @@ public final class S2ArmLauncherModel: ObservableObject {
                     // 0.6.0（开关后面）：启动器打开时快速比对「建议更新」、读一次总控台（都只读，秒回）。之后只在出包 / 手机作业做完时再读（finish），
                     //   不跟着每次重读游戏库起：出包过程中会重读好几次，每次多起两个作业进程是浪费（ExportStreamTests）
                     self.refreshUpdateHints(); self.refreshPhoneOverview()
-                    // adb 认出的安卓手机：总控台有 iPhone 或安卓手机任一就出。只在本机已有 adb 时问——没有 adb 时作业层会去下载，
-                    //   只用 iPhone 的玩家一开启动器就下东西不行；等玩家进出包页 / 批量页的安卓再按原流程拿 adb
-                    if self.adbPresent() { self.loadAndroidPhones(games: true) }
                 }
                 if !self.consoleSelected, self.selectedID == nil || !games.contains(where: { $0.id == self.selectedID }) {   // 停在总控台时重读游戏库（传完、更新完都会）不跳走
                     self.selectedID = games.first?.id
@@ -1419,14 +1393,12 @@ public final class S2ArmLauncherModel: ObservableObject {
 
     /// 现在不能出包的原因（nil = 能出）。顺序同旧启动器导出页：没勾平台 → 游戏缺文件 → 缺 keys → 有任务在跑。
     ///   环境不挡（剃刀 M4）：前端的检查结果可能是旧的（玩家在外面修好 Xcode 回来仍被挡），作业层开头自己校验环境、缺什么回真实原因
-    func exportBlocker(_ game: GameSummary, platforms chosen: [ExportPlatform]? = nil, androidKeep: Bool? = nil) -> ExportBlocker? {
+    func exportBlocker(_ game: GameSummary, platforms chosen: [ExportPlatform]? = nil) -> ExportBlocker? {
         let platforms = chosen ?? exportTargets
         if platforms.isEmpty { return .noPlatform }
         if deleting(game.id) { return .busy }
         if !game.missingFiles.isEmpty {
-            if platforms == [.android], androidKeep == true { return nil }   // 只把现有的包推过去，用不到原件
-            // 安卓出过包、没说重出：作业层判没变就直接推，变了才要原件，所以不先挡
-            return .originals(game.missingFiles, sure: originalsChecked && !(platforms == [.android] && game.androidReady && androidKeep == nil))
+            return .originals(game.missingFiles, sure: originalsChecked)
         }
         if !game.buildable { return .game(Self.requirementsText(game)) }
         if game.needsKeys, provider.library.keysReady == false { return .keys }
@@ -1444,19 +1416,16 @@ public final class S2ArmLauncherModel: ObservableObject {
     /// platforms 不给 = 出包页勾的；本机控制口（AI 操作）按命令给一个平台，deviceTarget 只用于 iPhone 出包（提示地址窗口）。
     @discardableResult
     func export(_ game: GameSummary, platforms chosen: [ExportPlatform]? = nil, deviceTarget: [String: Any]? = nil, spaceOverride: Bool = false, location: String? = nil,
-                mode: String? = nil, androidSerial: String? = nil, androidKeep: Bool? = nil) -> ExportBlocker? {
-        if let blocker = exportBlocker(game, platforms: chosen, androidKeep: androidKeep), blocker.stopsStart { return blocker }
+                mode: String? = nil) -> ExportBlocker? {
+        if let blocker = exportBlocker(game, platforms: chosen), blocker.stopsStart { return blocker }
         // 这款有下游深度方案、玩家还没选过、这次要出 iPhone：先问一次（选完 chooseDownstream 接着导出）。选过就照选的走，作业层按记下的选择分流
-        // 明确沿用现有的包：不出包，不用问
-        if androidKeep != true, game.downstream != nil, game.downstream?.choice == nil,
+        if game.downstream != nil, game.downstream?.choice == nil,
            let d = game.downstream, (chosen ?? exportTargets).contains(where: { d.targets.contains($0.rawValue) }) {
-            downstreamPending = (chosen, deviceTarget, spaceOverride, location, androidSerial, androidKeep)
+            downstreamPending = (chosen, deviceTarget, spaceOverride, location)
             downstreamPromptFor = game.id
             return nil
         }
-        let item = QueuedExport(game: game, platforms: chosen ?? exportTargets, target: deviceTarget ?? currentDeviceTarget, spaceOverride: spaceOverride, location: location, mode: mode,
-                                androidSerial: androidSerial, androidKeep: androidKeep,
-                                device: (chosen ?? exportTargets) == [.android] ? androidSerial.flatMap { $0.isEmpty ? nil : androidTaskDevice($0) } : nil)   // 只为传到这台手机出的
+        let item = QueuedExport(game: game, platforms: chosen ?? exportTargets, target: deviceTarget ?? currentDeviceTarget, spaceOverride: spaceOverride, location: location, mode: mode)
         exportFor = nil
         welcomeGameIDs = []
         if mustQueue(game.id) {   // 正在出别的 / 一批正在出 / 这款正在装到手机（装机读它的程序件）：排队，出完 / 装完接着出（11-08 维护者：出好一个接着出下一个）
@@ -1480,8 +1449,7 @@ public final class S2ArmLauncherModel: ObservableObject {
             catch { self.failAction(error.localizedDescription, game: gameID); return }
             self.refresh { [weak self] in
                 guard let self, let p = pending, let g = self.games.first(where: { $0.id == gameID }) else { return }
-                _ = self.export(g, platforms: p.platforms, deviceTarget: p.deviceTarget, spaceOverride: p.spaceOverride, location: p.location,
-                                androidSerial: p.androidSerial, androidKeep: p.androidKeep)
+                _ = self.export(g, platforms: p.platforms, deviceTarget: p.deviceTarget, spaceOverride: p.spaceOverride, location: p.location)
             }
         }
     }
@@ -1529,15 +1497,12 @@ public final class S2ArmLauncherModel: ObservableObject {
         failAction(nil, game: nil)
         let game = item.game, platforms = item.platforms
         var session = JobSession(kind: .export, gameID: game.id, name: game.name)
-        session.export = ExportRun(platforms: platforms); session.device = item.device
+        session.export = ExportRun(platforms: platforms)
         var plan: [String: Any] = ["source": "inline", "items": [["gameId": game.id, "name": game.name, "platforms": platforms.compactMap(Self.batchPlatform)]]]
         if let location = item.location { plan["location"] = location }
         if let target = item.target { plan["deviceTarget"] = target }
         if item.spaceOverride { plan["spaceOverride"] = true }
         if !sgradeOn(game.id) { plan["sgrade"] = false }   // 出包页取消「S 级优化（Beta）」：这次不带社区补丁与金手指（pack/jobs/patches.py prepare）
-        // 出好接着装到这台安卓手机（export_plan → installSerial）：控制口给的 > 界面选的；"" = 明确不装
-        if platforms.contains(.android), let serial = item.androidSerial ?? androidPhone, !serial.isEmpty { plan["androidSerial"] = serial }
-        if let keep = item.androidKeep { plan["androidPackage"] = keep ? "keep" : "rebuild" }
         start(session) { [weak self] sink in
             guard let self else { return nil }
             do { _ = try await self.provider.export(plan: plan, hasIPhone: platforms.contains(.ios), mode: item.mode, events: self.exportSink(sink)) }
@@ -1566,7 +1531,6 @@ public final class S2ArmLauncherModel: ObservableObject {
             case "stepEnded":
                 guard let platform, let o = event.fields["outcome"] as? [String: Any] else { return }
                 let state = JobOutcome.State(rawValue: o["state"] as? String ?? "") ?? .failed
-                let facts = failure["facts"] as? [String: Any] ?? [:]   // 安卓推到手机失败：{reason, serial, s2arm, img, folder}
                 self.endPlatform(platform, ExportRun.Outcome(state: state, message: o["message"] as? String ?? "", code: o["code"] as? String,
                                                              output: o["outputPath"] as? String ?? o["output"] as? String, ipa: o["ipa"] as? String,
                                                              appBytes: ((o["ipaBytes"] ?? o["outputBytes"]) as? NSNumber)?.int64Value,
@@ -1574,12 +1538,7 @@ public final class S2ArmLauncherModel: ObservableObject {
                                                              suggestion: failure["suggestion"] as? String ?? "", failureSummary: failure["failureSummary"] as? String,
                                                              notes: o["notes"] as? [String] ?? [],
                                                              boost: (o["boost"] as? [String: Any] ?? [:]).compactMapValues { ($0 as? NSNumber)?.intValue },
-                                                             sgrade: SGradeOutcome(o["boost"] as? [String: Any] ?? [:]),
-                                                             s2arm: o["s2arm"] as? String ?? facts["s2arm"] as? String,
-                                                             img: o["img"] as? String ?? facts["img"] as? String,
-                                                             folder: o["folder"] as? String ?? facts["folder"] as? String,
-                                                             installedSerial: o["installedSerial"] as? String,
-                                                             installReason: facts["reason"] as? String, installSerial: facts["serial"] as? String))
+                                                             sgrade: SGradeOutcome(o["boost"] as? [String: Any] ?? [:])))
                 // 导出确认页「开始」点在还没做好 iPhone 版的款上：iPhone 包出好就按那份计划接着导出 / 逐台导入（D-9ZF9：原先出完包停在完成页，要再点一次）。
                 //   排进 installAfterQueue，这次出包会话结束后由 pumpQueue 接着跑（installNextQueued 按 exportAfterPack 走）
                 if platform == .ios, state == .completed, let gid = self.session?.gameID, self.exportAfterPack[gid] != nil || self.batchInstallAfter.contains(gid),
@@ -1718,17 +1677,6 @@ public final class S2ArmLauncherModel: ObservableObject {
         run.outcomes[platform] = outcome
         session.export = run; session.progress.finish(succeeded: outcome.state == .completed)
         self.session = session
-        if platform == .android, let id = session.gameID, let folder = androidFolders.removeValue(forKey: id.uppercased()) {   // 导出 Android 包时选了文件夹：两个文件再放一份过去（推手机没成也照放，包是好的）
-            let files = [outcome.s2arm, outcome.img].compactMap { $0 }
-            Task { [weak self] in
-                let (moved, note) = await ExportFolder.hand(files, to: folder)
-                guard let self, var s = self.session, s.gameID == id, s.export?.started == run.started, var o = s.export?.outcomes[.android] else { return }
-                if moved?.isEmpty == false { o.folder = folder }
-                if let note { o.notes.append(note) }
-                s.export?.outcomes[.android] = o
-                self.session = s
-            }
-        }
     }
 
     /// 后端错误摘要（作业层 report）拿不到时复制的内容（剃刀 M19）：原先前端另拼一份格式不同的完整摘要，反馈时分不清贴的是哪份；
@@ -1844,13 +1792,6 @@ public final class S2ArmLauncherModel: ObservableObject {
     var keptLoopStarted = false, keptAutoTried: Set<String> = []   // keptModulesLoop（#8be819）
     var phoneAutoFails: [String: Int] = [:]   // 自动更新后台作业连续失败次数（notePhoneAuto，+PhoneBanner.swift）
     /// Apple TV（tvOS 版，S2ArmLauncherModel+AppleTV）：配对过的电视、出包页选的那台、存档自动备份循环起没起
-    /// 安卓（开关后，S2ArmLauncherModel+Android.swift）：androidDevices 作业回报的开关与已连接手机、玩家选的那台（nil = 只连一台就用它）
-    @Published var androidEnabled = true   // 同后端缺省开；只有 androidDevices 明说关才关（S2ArmLauncherModel+Android）
-    @Published var androidPhones: [[String: Any]] = []
-    @Published var androidUpdating: Set<String> = []   // 点了安卓「更新这款」、正在现读手机列表的款（按钮置灰，防连点出两单）
-    /// 本机已经有 adb 了没有（不下载，S2ArmLauncherModel.localADB）：启动时、点进总控台现查时只在有 adb 时顺带问安卓手机。单测换成固定值
-    var adbPresent: () -> Bool = { S2ArmLauncherModel.localADB() }
-    @Published var androidPhoneChoice: String?
     @Published var appleTVs: [[String: Any]] = []
     @Published var appleTVsLoaded = false   // 读到过一次：空列表才能说是「没有配对过的电视」
     @Published var appleTVChoice: String?
@@ -2294,17 +2235,6 @@ public final class S2ArmLauncherModel: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
     }
 
-    /// 安卓「在访达中显示」：打开两个文件（.s2arm / .img）所在的文件夹；不在 → 提示框说明
-    func revealAndroidFiles(_ folder: String?) {
-        var isDir: ObjCBool = false
-        guard let folder, !folder.isEmpty, FileManager.default.fileExists(atPath: folder, isDirectory: &isDir), isDir.boolValue else {
-            let alert = NSAlert()
-            alert.messageText = BackendText.launcherText("reveal.android_missing", language: Localizer().lang.sharedCode)
-            _ = runAlert(alert); return
-        }
-        NSWorkspace.shared.open(URL(fileURLWithPath: folder, isDirectory: true))
-    }
-
     /// 失败如实报（剃刀 G9 M12 / M13）：原先 try? 吞掉，读失败当成「没有」、切换失败界面停在旧值像点了没反应。
     ///   弹一行原因（标题按 titleKey，正文是后端 / 系统给的原因句）；值保持原样，不拿失败当结果。
     ///   passive（打开页面时的被动刷新）：同一类连续失败只报头一次，成功一次后复位（readOK）
@@ -2736,12 +2666,11 @@ public final class S2ArmLauncherModel: ObservableObject {
     }
 
     /// 欢迎页的「一键出包」：进和游戏库同一张出包页（维护者 11-11：首次出包缺设置项、选不了 iPhone / Mac），
-    ///   选了几款就进批量出包；平台按欢迎页那一页先勾好，存放位置、目标设备、安装方式都在那页由玩家定；同 Windows 欢迎页（StartOneClick → 出包页）。
+    ///   选了几款就进批量出包；没勾过平台就先勾第一个，存放位置、目标设备、安装方式都在那页由玩家定；同 Windows 欢迎页（StartOneClick → 出包页）。
     func oneClickExport() {
         let ids = welcomeGames.map(\.id)
         guard let first = ids.first else { return }
-        let apple = exportChoice.filter { $0 != ExportPlatform.android.rawValue }
-        exportChoice = welcomeAndroid && androidEnabled ? [ExportPlatform.android.rawValue] : apple.isEmpty ? [ExportPlatform.ios.rawValue] : apple
+        if exportTargets.isEmpty, let first = ExportPlatform.allCases.first(where: \.released) { exportChoice = [first.rawValue] }
         do { try provider.settings.setExportTargets(exportChoice) } catch { choiceError = error.localizedDescription }
         if ids.count > 1 { batchShown = false; openBatch(ids) } else { exportFor = first }
         welcomeHome = false

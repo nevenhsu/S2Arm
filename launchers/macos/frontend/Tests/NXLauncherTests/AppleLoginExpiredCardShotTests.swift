@@ -12,7 +12,7 @@ import S2ArmAppleAdapter
 
 /// #3374（D-AY2J）登录过期（Apple 1100 session expired）失败卡：续签复用的旧登录态失效时，失败卡的「下一步」按平台给两份文案——
 /// Mac 通用壳指向启动器自带的「登录 Apple ID / 换一个 Apple ID」+ 双重认证、不提 Impactor；Windows 走自带 Impactor（移除 / 添加账号）。
-/// 纯离屏：NSHostingView 不进窗口直接画进位图，不开窗口（与 AndroidExportCardsShotTests 同法）。S2A_LOGIN_SHOT=<目录> 存两张 PNG 看样子；
+/// 纯离屏：NSHostingView 不进窗口直接画进位图，不开窗口。S2A_LOGIN_SHOT=<目录> 存两张 PNG 看样子；
 /// 判据：两张都画得出东西；Mac 文案不得出现 Impactor、Windows 文案走 Impactor（和 pack/jobs/errors.py 的 RECOVERY/WINDOWS_RECOVERY 逐字一致，errors 侧单测守一致性）。
 @MainActor final class AppleLoginExpiredCardShotTests: XCTestCase {
     static let macText = "Apple ID 登录已过期：你点的「续签」用的是旧的登录状态，苹果已经不认（会提示 session expired），续签多少次都不会成。请做一次完整的重新登录——点「登录 Apple ID」，已登录的账号那一行写的是「换一个 Apple ID」（导出页、设置 →「签名身份」下面、失败这一行都有），用同一个 Apple ID 重新填邮箱和密码，并完成你苹果设备上弹出的双重认证验证码，再点这台的「重试」。密码只用于这次向 Apple 登录，S2Arm 不保存。"

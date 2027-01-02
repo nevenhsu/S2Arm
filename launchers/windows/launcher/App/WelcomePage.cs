@@ -29,7 +29,7 @@ public sealed partial class EnvironmentWindow
     private bool PcReady => report is { Ready: true } || EnvironmentUnknown;
     private bool PcChecked => report is { Ready: true };
     /// <summary>Metal 编译器没就绪但欢迎页不挡（作业层 winenv IPA_ONLY：只有 iPhone / iPad 包才用，点出这类包时才提示去装，AskInstallMetalAsync）：欢迎页第一步照常打勾往下走，
-    ///   这一项留在第一步下面当提示（只出安卓包可以先跳过）；玩家装好切回窗口照样自动重查（EnvironmentWindow Activated）</summary>
+    ///   这一项留在第一步下面当提示；玩家装好切回窗口照样自动重查（EnvironmentWindow Activated）</summary>
     private EnvironmentCheck? MetalHint => report?.Checks.FirstOrDefault(c => c.Id == "metal" && !c.Blocking && c.Status != "ok");
     private bool GamesChosen => pendingImportPaths.Length > 0 || welcomeGameId != null;
     private bool KeysSettled => welcomeGameId != null ||
@@ -68,9 +68,6 @@ public sealed partial class EnvironmentWindow
         intro.Children.Add(BigTitle(T("welcome.win.title")));
         intro.Children.Add(Spacer(20));
         intro.Children.Add(Lead(KeepTogether(T("welcome.win.lead.export"))));
-        intro.Children.Add(Spacer(14));
-        intro.Children.Add(new TextBlock { Text = T("welcome.soon"), FontSize = 14, FontWeight = FontWeight.SemiBold,
-            Foreground = Accent, Opacity = 0.75, TextWrapping = TextWrapping.Wrap });
         intro.VerticalAlignment = VerticalAlignment.Center;
         intro.Margin = new Thickness(48);
         Grid.SetColumn(intro, 0); outer.Children.Add(intro);
@@ -290,8 +287,7 @@ public sealed partial class EnvironmentWindow
         finally { EndJob(front); Render(); }
     }
 
-    // 欢迎页三步做完后的下一步：进这款的出包页（平台卡：iPhone / iPad、Apple TV、安卓 Beta…），同 Mac oneClickExport。
-    //   0.6.4 起曾进导出确认页，那页只有 iPhone 设备，只出安卓包的玩家走不下去（0.7.0 开放安卓）
+    // 欢迎页三步做完后的下一步：进这款的出包页（平台卡：iPhone / iPad、Apple TV），同 Mac oneClickExport。
     public void StartOneClick(LibraryGame game)
     {
         welcomeGameId = null;
@@ -311,9 +307,8 @@ public sealed partial class EnvironmentWindow
     };
 
     /// <summary>长介绍句里的设备名窄窗时不拆到两行（同 Mac WelcomeView.keepTogether，两端同一张词表）：词里的空格换成不断行空格，
-    /// 相邻两个非 ASCII 字之间插 U+2060（WORD JOINER，零宽、不画）——中日文本来逐字可断，「安卓手机」会断成「安卓 / 手机」</summary>
-    public static readonly string[] DeviceTerms = ["iPhone / iPad", "安卓手机", "安卓手機", "Android スマホ", "Android phones", "Android phone",
-        "téléphones Android", "téléphone Android", "teléfonos Android", "teléfono Android"];
+    /// 相邻两个非 ASCII 字之间插 U+2060（WORD JOINER，零宽、不画）——中日文本来逐字可断</summary>
+    public static readonly string[] DeviceTerms = ["iPhone / iPad", "Apple TV"];
     public static string KeepTogether(string text) => DeviceTerms.Aggregate(text, (output, term) =>
     {
         var glued = new System.Text.StringBuilder();

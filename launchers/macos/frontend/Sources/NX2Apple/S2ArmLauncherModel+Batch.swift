@@ -6,8 +6,8 @@ import Foundation
 import S2ArmAppleAdapter
 
 extension S2ArmLauncherModel {
-    static func batchPlatform(_ p: ExportPlatform) -> String? { p == .ios ? "iphone" : p == .tvos ? "appletv" : p == .mac ? "mac" : p == .android ? "android" : nil }
-    static func exportPlatform(_ p: String) -> ExportPlatform? { p == "iphone" ? .ios : p == "appletv" ? .tvos : p == "mac" ? .mac : p == "android" ? .android : nil }
+    static func batchPlatform(_ p: ExportPlatform) -> String? { p == .ios ? "iphone" : p == .tvos ? "appletv" : p == .mac ? "mac" : nil }
+    static func exportPlatform(_ p: String) -> ExportPlatform? { p == "iphone" ? .ios : p == "appletv" ? .tvos : p == "mac" ? .mac : nil }
 
     /// 后端批次里的各款（show 的 batch.items）
     var batchItems: [[String: Any]] { (batchState?["batch"] as? [String: Any])?["items"] as? [[String: Any]] ?? [] }
@@ -83,13 +83,12 @@ extension S2ArmLauncherModel {
     }
 
     /// 清单上有哪几栏
-    var batchColumns: [ExportPlatform] { BatchRow.platforms.filter { $0 != .android || androidEnabled } }
+    var batchColumns: [ExportPlatform] { BatchRow.platforms.filter(\.released) }
 
     /// 每款每个平台现在什么样。设备状态读不到（没连上、没选）就当没装，不猜
     func batchCells() -> [String: [ExportPlatform: BatchCell]] {
         let phone = batchPhoneTarget.flatMap { t in exportPhones?.first { $0.device == t.key } }
         let onPhone = Dictionary((phone?.games ?? []).map { ($0.gameId, $0.state) }, uniquingKeysWith: { a, _ in a })
-        let android = androidPhone, installed = Self.androidInstalled(androidPhones.first { $0["serial"] as? String == android })
         let tv = batchTVTarget
         let onTV = Dictionary((appleTVs.first { $0["id"] as? String == tv?.id }?["games"] as? [[String: Any]] ?? [])
             .compactMap { g in (g["gameId"] as? String).map { ($0.uppercased(), g["matchesLibrary"] as? Bool ?? false) } }, uniquingKeysWith: { a, _ in a })
@@ -106,11 +105,7 @@ extension S2ArmLauncherModel {
                 case .tvos:
                     c.packed = g.appleTvReady; c.device = tv != nil
                     c.current = onTV[id] == true; c.old = onTV[id] == false
-                case .android:
-                    c.packed = g.androidReady; c.stale = androidStale(g) != nil; c.device = android != nil
-                    let state = Self.androidGameState(id, installed: installed)
-                    c.current = state == .same; c.old = state == .changed
-                default:
+                case .mac:
                     c.packed = g.playable; c.current = g.playable; c.mac = true
                 }
                 cells[p] = c
@@ -148,11 +143,6 @@ extension S2ArmLauncherModel {
             guard !work.isEmpty else { continue }
             var item = BatchItem(id: row.id, name: row.name, platforms: work.pack.compactMap(Self.batchPlatform))
             item.update = !all && work.pack.contains(.ios) && c[.ios]?.stale == true   // 要全部重做就不走只补变了的部分
-            if work.install.contains(.android) {
-                item.androidSerial = androidPhone ?? ""
-                if !work.pack.contains(.android) { item.platforms.append("android"); item.androidPackage = "keep" }
-            }
-            if work.pack.contains(.android), c[.android]?.packed == true { item.androidPackage = "rebuild" }
             if !item.platforms.isEmpty { items.append(item) }
             installs.append((row.id, row.name, work.install.contains(.ios), work.install.contains(.tvos), work))
         }
@@ -219,16 +209,14 @@ extension S2ArmLauncherModel {
     /// 选的那台电视上次是用免费团队装的
     var batchTVFree: Bool { appleTVs.first { $0["id"] as? String == batchTVTarget?.id }?["free"] as? Bool == true }
 
-    /// 重新读三种设备和上面装了什么；读着的时候原来的列表留着
+    /// 重新读两种设备和上面装了什么；读着的时候原来的列表留着
     func refreshBatchPhones() async {
         guard !batchReading else { return }
         batchReading = true; defer { batchReading = false }
-        async let android: Void = refreshAndroidPhones(games: true)
         async let tvs = try? provider.appleTVDevices()
         do { exportPhones = try await provider.phoneOverview(probe: true)?.phones ?? [] }
         catch { exportPhones = exportPhones ?? []; NSLog("S2Arm batch phones: %@", String(describing: error)) }
         if let rows = await tvs { appleTVs = rows; appleTVsLoaded = true }
-        await android
         seedBatch()
     }
 
@@ -238,10 +226,6 @@ extension S2ArmLauncherModel {
         let rows = items.map { i -> [String: Any] in
             var item: [String: Any] = ["gameId": i.id, "name": i.name, "platforms": i.platforms]
             if i.update { item["update"] = ["iphone"] }
-            if i.platforms.contains("android") {
-                item["androidSerial"] = i.androidSerial
-                if let package = i.androidPackage { item["androidPackage"] = package }
-            }
             if !sgradeOn(i.id) { item["sgrade"] = false }
             let again = repacked(i)
             if !again.isEmpty { item["rebuild"] = again }
@@ -255,17 +239,17 @@ extension S2ArmLauncherModel {
         return nil
     }
 
-    /// 这一款里早就出过、这次重做的平台：批次记着，任务清单写「重新出包」。沿用现有 Android 包的不算
+    /// 这一款里早就出过、这次重做的平台：批次记着，任务清单写「重新出包」
     private func repacked(_ item: BatchItem) -> [String] {
         guard let g = games.first(where: { $0.id.uppercased() == item.id.uppercased() }) else { return [] }
-        let packed = ["iphone": g.iphoneReady, "appletv": g.appleTvReady, "mac": g.playable, "android": g.androidReady && item.androidPackage == "rebuild"]
+        let packed = ["iphone": g.iphoneReady, "appletv": g.appleTvReady, "mac": g.playable]
         return item.platforms.filter { packed[$0] == true }
     }
 
     /// 要出的这几个平台是不是全都重做；有第一次出的就写「出包」。旧的批次记录没有这一项
     static func batchRepacks(_ item: [String: Any], _ platforms: [String]) -> Bool {
-        let again = item["rebuild"] as? [String] ?? [], packs = platforms.filter { $0 != "android" || item["androidPackage"] as? String != "keep" }
-        return !packs.isEmpty && packs.allSatisfy(again.contains)
+        let again = item["rebuild"] as? [String] ?? []
+        return !platforms.isEmpty && platforms.allSatisfy(again.contains)
     }
 
     /// 不经过清单页直接出这几款（控制口、「更新并重新出」、整款重新出包）→ nil；没建成 → 原因（控制口 POST /batch 据此回 409，审计 P1-166）
@@ -353,14 +337,7 @@ extension S2ArmLauncherModel {
         var s = JobSession(kind: .export, gameID: gid, name: item["name"] as? String ?? gid)
         s.export = ExportRun(platforms: (item["platforms"] as? [String] ?? []).compactMap(Self.exportPlatform))
         s.export?.rebuild = Self.batchRepacks(item, item["platforms"] as? [String] ?? [])
-        s.device = batchSendDevice(item)
         session = s
-    }
-
-    /// 不出包、只把现有的 Android 包传过去的那一款：归到那台手机
-    func batchSendDevice(_ item: [String: Any]) -> TaskDevice? {
-        guard item["platforms"] as? [String] == ["android"], item["androidPackage"] as? String == "keep", let serial = item["androidSerial"] as? String, !serial.isEmpty else { return nil }
-        return androidTaskDevice(serial)
     }
 
     /// 一个平台出完：重读批次（清单页各款的状态）

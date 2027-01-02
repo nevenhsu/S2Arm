@@ -105,20 +105,6 @@ import S2ArmAppleAdapter
         XCTAssertFalse(noIpa.ids.contains("tasks.revealIpa"), "没有 IPA 路径不给一个打开空窗口的按钮")
     }
 
-    // abd8474860：安卓出好后写出两个文件名；推到手机了只说打开 S2Arm 会自动导入，没推才列三步装法；打开的是两个文件所在的文件夹，不是游戏文件夹
-    func testAndroidResultNamesFilesAndSaysWhatToDoNext() async throws {
-        try await loadGame()
-        let pushed = try await screen(detail(task(exported(.android) { $0.s2arm = "/d/out/demo.s2arm"; $0.img = "/d/out/demo.img"; $0.installedSerial = "SER1" }, .completed)))
-        XCTAssertTrue(has(pushed, "Two files") && has(pushed, "demo.s2arm") && has(pushed, "demo.img"), pushed.text)
-        XCTAssertTrue(has(pushed, "imports the files automatically"), "推到了：说打开 S2Arm 自动导入：\(pushed.text)")
-        XCTAssertFalse(pushed.ids.contains("result.android.download"), "推到了不再列三步装法")
-        XCTAssertTrue(pushed.ids.contains("tasks.android.reveal"), pushed.ids.sorted().joined(separator: ","))
-        XCTAssertFalse(pushed.ids.contains("tasks.openGameFolder"), "安卓的两个文件不在游戏文件夹里")
-        let kept = try await screen(detail(task(exported(.android) { $0.s2arm = "/d/out/demo.s2arm"; $0.img = "/d/out/demo.img" }, .completed)))
-        XCTAssertFalse(has(kept, "imports the files automatically"), "没推：不说已经在导入")
-        XCTAssertTrue(has(kept, "How to install"), "没推：列怎么装到手机：\(kept.text)")
-    }
-
     func testExportReadFailureOnlyRetriesOnePhone() async throws {
         let failed = try XCTUnwrap(PhoneOverview(result: ["phones": [
             ["device": "A", "online": "usb", "kind": "iPad", "liveContainerProbeIssue": "locked",

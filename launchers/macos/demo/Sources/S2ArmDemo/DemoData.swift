@@ -14,9 +14,6 @@ struct DemoScene {
     /// iCloud 同步：nil＝没有开启、fine＝同步过、never＝还没同步、conflict＝两边不同、failed＝没下载完
     var cloud: String?
     var phones = [DemoLibrary.phone(), DemoLibrary.pad()]           // iPhone、iPad 各一台，都接着线
-    var android = true
-    /// Android 手机：序号、型号、装了哪些游戏（值＝和游戏库一不一致）
-    var androids: [(serial: String, model: String, games: [String: Bool])] = [("A1", "Pixel 9 Pro", ["fixture": true, "fixture-2": false])]
     var tvs: [[String: Any]] = [["id": "T1", "name": "客厅的 Apple TV", "online": true, "installed": true, "version": "0.8.4", "current": false, "team": "TEAMPAID", "teamName": "Example Studio",
                                  "expiresAtEstimate": Date().addingTimeInterval(212 * 86400).timeIntervalSince1970, "backupAt": Date().addingTimeInterval(-720).timeIntervalSince1970,
                                  "games": [["gameId": "fixture", "matchesLibrary": true], ["gameId": "fixture-2", "matchesLibrary": false]]], ["id": "T2", "name": "卧室", "online": false]]
@@ -46,7 +43,7 @@ struct DemoScene {
 enum DemoLibrary {
     static func art(_ n: String) -> String { DemoCovers.path(n) }
     static func make(_ id: String, _ name: String, _ extra: [String: Any] = [:]) -> [String: Any] {
-        var g: [String: Any] = ["id": id, "name": name, "display": "1.0.0", "ready": true, "needsPreparation": false, "missing": [String](), "iphoneReady": true, "androidReady": true, "buildable": true, "sgrade": true,
+        var g: [String: Any] = ["id": id, "name": name, "display": "1.0.0", "ready": true, "needsPreparation": false, "missing": [String](), "iphoneReady": true, "buildable": true, "sgrade": true,
                                 "playtime": ["seconds": 64800, "lastPlayed": Date().timeIntervalSince1970 - 86400],
                                 "sizes": ["measured": true, "sources": 0, "categories": ["resources": 6_200_000_000, "programs": 5_800_000_000, "playerData": 12_000_000, "cache": 840_000_000]] as [String: Any]]
         g.merge(extra) { $1 }; g["iphoneExportable"] = g["iphoneReady"] as? Bool ?? false
@@ -55,10 +52,10 @@ enum DemoLibrary {
     /// 六款各代表一种状态
     static var games: [[String: Any]] { MainActor.assumeIsolated { [
         make("fixture", "示例冒险", ["iphoneInstall": ["at": Date().timeIntervalSince1970 - 86400], "iphoneRestorable": true, "appleTvReady": true, "cover": art("adventure"), "banner": art("adventure")]),                          // 全部做好
-        make("fixture-1", "示例赛车", ["androidReady": false, "cover": art("race"), "banner": art("race")]),                            // 没有 Android 版
+        make("fixture-1", "示例赛车", ["cover": art("race"), "banner": art("race")]),                            // 建议更新（改写器）
         make("fixture-2", "示例派对", ["iphoneInstall": ["at": Date().timeIntervalSince1970 - 86400], "cover": art("party"), "banner": art("party")]),                                                  // 建议更新
-        make("fixture-3", "示例农场", ["cover": art("farm"), "banner": art("farm"), "ready": false, "needsPreparation": true, "iphoneReady": false, "androidReady": false, "playtime": [:] as [String: Any]]),   // 刚加入，还没导出过
-        make("fixture-4", "示例海洋：失落群岛的漫长旅程与最后的守护者 完全版＋追加内容合集 数位豪华特典 十周年纪念重制版", ["cover": art("ocean"), "banner": art("ocean"), "sgrade": false, "iphoneReady": false]),           // 只有 Mac 和 Android
+        make("fixture-3", "示例农场", ["cover": art("farm"), "banner": art("farm"), "ready": false, "needsPreparation": true, "iphoneReady": false, "playtime": [:] as [String: Any]]),   // 刚加入，还没导出过
+        make("fixture-4", "示例海洋：失落群岛的漫长旅程与最后的守护者 完全版＋追加内容合集 数位豪华特典 十周年纪念重制版", ["cover": art("ocean"), "banner": art("ocean"), "sgrade": false, "iphoneReady": false]),           // 只有 Mac
         make("fixture-5", "示例乐园"),                                                                           // 封面一直在下载
     ] } }
     static var account: [String: Any] { ["account": "demo@example.com", "team": "TEAMFIXA", "teamName": "示例团队", "enabled": true] }
@@ -218,9 +215,6 @@ final class DemoRunner: JobProcessRunner, @unchecked Sendable {
                 if whole { forget() } else { self.scene.apps.removeAll { self.same($0["bundleId"], r["bundleId"] as? String ?? "") }; if !self.scene.apps.isEmpty { self.scene.apps[0]["using"] = true } }
                 end()
             }
-        case "androidDevices":
-            return work { end("", ["enabled": true, "devices": self.scene.android ? self.scene.androids.map { d in
-                ["serial": d.serial, "state": "device", "model": d.model, "games": d.games.map { ["gameId": $0.key, "matchesLibrary": $0.value] as [String: Any] }] as [String: Any] } : []]) }
         case "tvDevices": return work { end("", ["devices": self.scene.tvs]) }
         case "targetDevice":
             let on = scene.phones.map { ["id": $0["device"]!, "udid": $0["device"]!, "name": $0["name"]!, "productType": $0["kind"] as? String == "iPad" ? "iPad16,3" : "iPhone18,1", "model": $0["kind"] as? String == "iPad" ? "iPad Pro" : "iPhone 17 Pro", "os": 27, "wired": $0["kind"] as? String != "iPad"] as [String: Any] }
@@ -416,7 +410,7 @@ final class DemoRunner: JobProcessRunner, @unchecked Sendable {
     /// 没有任何包的款找不到原始程序；没有 S 级的能升；其余的已经升过
     private func sgradeScan() -> [[String: Any]] {
         scene.games.map { g in
-            let packed = ["ready", "iphoneReady", "androidReady"].contains { g[$0] as? Bool == true }
+            let packed = ["ready", "iphoneReady", "appleTvReady"].contains { g[$0] as? Bool == true }
             return ["id": g["id"]!, "name": g["name"]!, "program": packed ? "kept" : "none", "total": 3, "patches": ["widescreen": 1, "fps": 1, "gfx": 1],
                     "iphone": g["iphoneReady"] as? Bool ?? false, "bfPending": ["mac": g["sgrade"] as? Bool != true]]
         }
@@ -510,7 +504,7 @@ final class DemoRunner: JobProcessRunner, @unchecked Sendable {
     private func apply(_ op: String, _ game: String, _ r: [String: Any]) -> [String: Any] {
         let device: [String: Any] = ["deviceKind": phoneIndex(r).flatMap { scene.phones[$0]["kind"] } ?? "iPhone", "deviceName": phoneIndex(r).flatMap { scene.phones[$0]["name"] } ?? "示例 iPhone", "trustName": "Apple Development: demo", "packBytes": 6_200_000_000, "packFiles": 128, "signing": "appleId"]
         switch op {
-        case "delete": edit(game, ["ready": false, "needsPreparation": true, "iphoneReady": false, "iphoneExportable": false, "androidReady": false, "appleTvReady": false])   // 真后端也只删做好的包，原始文件和存档都留着
+        case "delete": edit(game, ["ready": false, "needsPreparation": true, "iphoneReady": false, "iphoneExportable": false, "appleTvReady": false])   // 真后端也只删做好的包，原始文件和存档都留着
         case "build": edit(game, ["ready": true, "needsPreparation": false])
         case "ipa": edit(game, ["ready": true, "needsPreparation": false, "iphoneReady": true, "iphoneExportable": true])
         case "updateGame":
@@ -636,7 +630,7 @@ final class DemoRunner: JobProcessRunner, @unchecked Sendable {
             if let code { rows[i]["code"] = code; rows[i]["reason"] = Self.errors[code]?["detail"] ?? ""; rows[i]["diagnostic"] = "示例诊断 " + code; continue }
             if let old = scene.games.first(where: { $0["name"] as? String == name }) { added.append(["id": old["id"]!]); continue }   // 已经在游戏库
             let id = "import-\(scene.games.count)-\(i)"
-            scene.games.append(DemoLibrary.make(id, name, ["ready": false, "needsPreparation": true, "iphoneReady": false, "androidReady": false, "sgrade": false, "playtime": [:] as [String: Any]]))
+            scene.games.append(DemoLibrary.make(id, name, ["ready": false, "needsPreparation": true, "iphoneReady": false, "sgrade": false, "playtime": [:] as [String: Any]]))
             added.append(["id": id])
         }
         if h.stop { return cancelled() }
@@ -649,22 +643,21 @@ final class DemoRunner: JobProcessRunner, @unchecked Sendable {
                                         _ run: ([String], Bool, ([String: Any]) -> Void) async -> Bool) async {
         let plan = r["plan"] as? [String: Any] ?? [:]
         /// 一个平台 → 出好、没成（nil＝取消）
-        func step(_ k: Int, _ count: Int, _ id: String, _ platform: String, serial: String?, keep: Bool) async -> [String: Any]? {
+        func step(_ k: Int, _ count: Int, _ id: String, _ platform: String) async -> [String: Any]? {
             let child = "\(task)-\(k + 1)", place: [String: Any] = ["gameId": id, "platform": platform, "task": child, "index": k + 1, "count": count]
             send(["type": "step", "message": "", "step": place])
             let code = scene.fail["export@" + id.lowercased()] ?? scene.fail["export"]
             let inner: ([String: Any]) -> Void = { send(["type": "child", "event": Self.event(child, $0)]) }
-            guard await run(keep ? ["把游戏资源推进 iPhone（只推变了的文件；第一次要几分钟）"] : ["提取并核对着色器", "转换并编译 Metal 着色器"], code != nil, inner) else { return nil }
+            guard await run(["提取并核对着色器", "转换并编译 Metal 着色器"], code != nil, inner) else { return nil }
             var outcome: [String: Any] = ["state": "completed", "message": "", "outputPath": DemoPaths.fakePackage(), "ipaBytes": 96_000_000, "packBytes": 6_200_000_000]
             if let code {
                 let why = Self.errors[code]?["detail"] ?? code
                 inner(["type": "result", "state": "failed", "result": [:], "message": why, "code": code, "diagnostics": [Self.diagnostic(code)]])
                 outcome = ["state": "failed", "message": why, "code": code]
             } else {
-                let made: [String: [String: Any]] = ["android": ["androidReady": true, "android": ["update": [String](), "sgrade": true] as [String: Any]], "iphone": ["iphoneReady": true, "iphoneExportable": true], "appletv": ["appleTvReady": true]]
+                let made: [String: [String: Any]] = ["iphone": ["iphoneReady": true, "iphoneExportable": true], "appletv": ["appleTvReady": true]]
                 edit(id, made[platform] ?? ["ready": true, "needsPreparation": false])
                 if platform == "iphone" { scene.hints = scene.hints.filter { !same($0.key, id) } }
-                if platform == "android", let serial, let i = scene.androids.firstIndex(where: { $0.serial == serial }) { scene.androids[i].games[id] = true }   // 传过去了
             }
             send(["type": "stepEnded", "step": place, "outcome": outcome])
             return outcome
@@ -673,7 +666,7 @@ final class DemoRunner: JobProcessRunner, @unchecked Sendable {
             var k = 0
             while let (i, p) = nextInBatch {
                 markBatch(i, p, ["state": "running"])
-                guard let done = await step(k, batch.count, batch[i]["gameId"] as? String ?? "", p, serial: batch[i]["androidSerial"] as? String, keep: batch[i]["androidPackage"] as? String == "keep") else {
+                guard let done = await step(k, batch.count, batch[i]["gameId"] as? String ?? "", p) else {
                     if batch.indices.contains(i) { markBatch(i, p, ["state": "cancelled"]) }
                     return cancelled()
                 }
@@ -683,7 +676,7 @@ final class DemoRunner: JobProcessRunner, @unchecked Sendable {
         }
         let steps = (plan["items"] as? [[String: Any]] ?? []).flatMap { i in (i["platforms"] as? [String] ?? []).map { (i["gameId"] as? String ?? "", $0) } }
         for (k, (id, platform)) in steps.enumerated() {
-            guard await step(k, steps.count, id, platform, serial: plan["androidSerial"] as? String, keep: false) != nil else { return cancelled() }
+            guard await step(k, steps.count, id, platform) != nil else { return cancelled() }
         }
         end("", [:])
     }

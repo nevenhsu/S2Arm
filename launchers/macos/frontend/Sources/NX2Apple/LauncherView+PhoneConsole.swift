@@ -22,8 +22,6 @@ extension LauncherView {
     func consoleStatusText(_ s: S2ArmLauncherModel.ConsoleStatus) -> String {
         if case .updating = s {} else if model.consoleShowsTV, let tv = model.consoleTV {
             return consoleTVStatus(tv)
-        } else if model.consoleShowsAndroid, let a = model.consoleAndroidPhone {   // 总控台此刻给安卓：写那台安卓手机
-            return sx("console.status.android", S2ArmLauncherModel.androidPhoneName(a))
         }
         switch s {
         case .introduce: return sx("console.status.introduce")
@@ -52,7 +50,7 @@ extension LauncherView {
         let focused = navigation.visible && navigation.focusedID == "card." + S2ArmLauncherModel.consoleID
         let artworkSide = selected ? side * HomeCardGrowth.scale : side
         let status = model.consoleStatus()
-        let name = model.consoleShowsTV ? model.consoleTV.map { S2ArmLauncherModel.tvDevice($0).name } : model.consoleShowsAndroid ? nil : model.consolePhone?.name   // 安卓的状态句里已经有手机名
+        let name = model.consoleShowsTV ? model.consoleTV.map { S2ArmLauncherModel.tvDevice($0).name } : model.consolePhone?.name
         return Button {
             // 鼠标点进总控台也现查一次连着的手机（同键盘 / 手柄把焦点移过来，LauncherView+Home 焦点变化那条；同 Windows library.select）：
             //   原先只改选中，随后的焦点变化因已选中不再查，鼠标玩家的总控台永远按设备记录显示，装着多个 S2Arm 时也出不来选择
@@ -79,20 +77,11 @@ extension LauncherView {
             .accessibilityAddTraits(selected ? .isSelected : []).controllerID("card." + S2ArmLauncherModel.consoleID)
     }
 
-    /// 选中首位卡时下方整页：iPhone 总控台、安卓总控台、还没连过手机的介绍，三种都以「帮助」收尾
+    /// 选中首位卡时下方整页：iPhone 总控台、Apple TV 总控台、还没连过手机的介绍，三种都以「帮助」收尾
     @ViewBuilder func consolePanel(size: CGSize) -> some View {
         let status = model.consoleStatus()
         if model.consoleShowsTV, let tv = model.consoleTV {
             consoleTVPage(tv)
-        } else if model.consoleShowsAndroid, let android = model.consoleAndroidPhone {
-            consolePage(id: "console.android.panel") {
-                consoleHeader(android: android)
-                LauncherGroups(gap: LauncherTheme.Space.section) {
-                    if consoleConnectFailed { consoleConnectFailedSection }
-                    consoleAndroidSection(android)
-                    consoleHelpSection
-                }
-            }
         } else if let phone = model.consolePhone, !(consoleConnectFailed && consoleOffline) {
             consolePage(id: "console.panel") {
                 consoleHeader(phone, status: status)
@@ -126,15 +115,6 @@ extension LauncherView {
         .launcherScrollGutter()
         .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
         .accessibilityIdentifier(id)
-    }
-
-    /// 从安卓总控台点「连接 iPhone」没连上：写怎么办，能再试
-    private var consoleConnectFailedSection: some View {
-        CardGroup("iPhone") {
-            CardRow(loc.t("console.connectFailed.title"), detail: loc.t("console.connectFailed.note"), dot: LauncherPalette.warning, symbol: "exclamationmark.triangle") {
-                consoleButton(id: "console.intro.start") { model.consoleIntroStart(language: loc.lang.sharedCode) } label: { Label(loc.t("console.connectFailed.retry"), systemImage: "iphone") }
-            }
-        }
     }
 
     /// 还没有手机、或刚才没连上：照有手机时的版面，写三步怎么连，下面一颗主按钮
@@ -185,19 +165,10 @@ extension LauncherView {
         }
     }
 
-    /// 页顶（安卓）：名字后面带 BETA，副标题写怎么连着的
-    private func consoleHeader(android phone: [String: Any]) -> some View {
-        let how = !S2ArmLauncherModel.androidUsable(phone) ? "waiting" : S2ArmLauncherModel.androidWireless(phone) ? "wireless" : "usb"
-        return consoleHeader(symbol: "iphone", name: S2ArmLauncherModel.androidPhoneName(phone), beta: true) {
-            Text(loc.t("console.android." + how)).foregroundStyle(how == "waiting" ? LauncherPalette.warning : LauncherTheme.Colors.secondary)
-        }
-    }
-
     /// 页顶共用：手机轮廓 + 手机名（点开切换手机）+ 副标题，最右边「刷新」。只有一台时箭头也在，单子里还有「连接 iPhone」
-    func consoleHeader<Detail: View>(symbol: String, name: String, beta: Bool = false, active: Bool = true, picks: Bool = true, @ViewBuilder detail: () -> Detail) -> some View {
+    func consoleHeader<Detail: View>(symbol: String, name: String, active: Bool = true, picks: Bool = true, @ViewBuilder detail: () -> Detail) -> some View {
         let title = HStack(spacing: LauncherTheme.Space.small) {
             Text(name).font(LauncherTheme.TypeStyle.title).lineLimit(1)
-            if beta { LauncherBadge.beta() }
             if picks { Image(systemName: "chevron.up.chevron.down").font(.system(size: LauncherTheme.IconSize.button, weight: .semibold)).foregroundStyle(LauncherTheme.Colors.secondary).accessibilityHidden(true) }
         }
         return HStack(alignment: .center, spacing: LauncherTheme.Space.medium) {
@@ -217,13 +188,13 @@ extension LauncherView {
                 HStack(spacing: LauncherTheme.Space.small) { detail() }.font(LauncherTheme.TypeStyle.detail)
             }
             Spacer(minLength: LauncherTheme.Space.medium)
-            ExportRefreshButton(title: sx("export.android.refresh"), id: "console.refresh", busy: model.consoleRefreshing) { model.refreshConsoleDevices() }
+            ExportRefreshButton(title: sx("export.devices.refresh"), id: "console.refresh", busy: model.consoleRefreshing) { model.refreshConsoleDevices() }
         }
     }
 
     private struct ConsoleDeviceRow { let value: String, label: String, mark: LauncherDropdownMark }
 
-    /// 切换单：iPhone 和 iPad、Android、Apple TV 各一组，没有的组不出；一台 iPhone 都没有时最后一项是「连接 iPhone」
+    /// 切换单：iPhone 和 iPad、Apple TV 各一组，没有的组不出；一台 iPhone 都没有时最后一项是「连接 iPhone」
     private var consoleDeviceRows: [ConsoleDeviceRow] {
         func group(_ heading: String, _ rows: [(value: String, label: String, icon: AnyView, warning: String)]) -> [ConsoleDeviceRow] {
             rows.enumerated().map { k, row in ConsoleDeviceRow(value: row.value, label: row.label, mark: LauncherDropdownMark(heading: k == 0 ? heading : "", icon: row.icon, warning: row.warning)) }
@@ -234,16 +205,11 @@ extension LauncherView {
             return (S2ArmLauncherModel.ConsoleDevice.iphone(phone.device).key, phone.name.isEmpty ? phone.device : phone.name,
                     AnyView(Image(systemName: phone.kind == "iPad" ? "ipad" : "iphone").font(.system(size: LauncherTheme.IconSize.button))), offline ? loc.t("console.device.offline") : "")
         }
-        let androids = model.consoleAndroidPhones.compactMap { row -> (value: String, label: String, icon: AnyView, warning: String)? in
-            guard let serial = row["serial"] as? String else { return nil }
-            return (S2ArmLauncherModel.ConsoleDevice.android(serial).key, S2ArmLauncherModel.androidPhoneName(row), AnyView(AndroidGlyph().scaleEffect(0.65).frame(height: 14)),
-                    S2ArmLauncherModel.androidUsable(row) ? "" : loc.t("console.device.waiting"))
-        }
         let tvs = model.appleTVs.map { row -> (value: String, label: String, icon: AnyView, warning: String) in
             let d = S2ArmLauncherModel.tvDevice(row)
             return (S2ArmLauncherModel.ConsoleDevice.appleTV(d.id).key, d.name, AnyView(AppleTVGlyph(width: LauncherTheme.IconSize.row)), row["online"] as? Bool == false ? loc.t("console.device.offline") : "")
         }
-        return group(loc.t("console.device.group.ios"), phones) + group("Android", androids) + group("Apple TV", tvs)
+        return group(loc.t("console.device.group.ios"), phones) + group("Apple TV", tvs)
             + (phones.isEmpty ? [ConsoleDeviceRow(value: "__connect", label: sx("console.intro.start"), mark: LauncherDropdownMark(icon: AnyView(Image(systemName: "plus").font(.system(size: LauncherTheme.IconSize.small)))))] : [])
     }
 
@@ -593,38 +559,6 @@ extension LauncherView {
         case .notPushed, .unknown: return LauncherTheme.Colors.secondary
         case .needsData: return LauncherPalette.warning
         }
-    }
-
-    /// 安卓的游戏同步：勾的游戏逐款出安卓包、出好推到页顶这台（exportAndroidOnly，一款一单排队；没变的只推不重出），勾选和 iPhone 各管各的。
-    ///   每款写它在这台手机上和游戏库一不一致（androidDevices 带 games: true）；作业层没回 → 每款不写状态，上面说一句「暂时看不到」
-    private func consoleAndroidSection(_ phone: [String: Any]) -> some View {
-        let usable = S2ArmLauncherModel.androidUsable(phone)
-        let installed = usable ? S2ArmLauncherModel.androidInstalled(phone) : nil
-        let ids = model.games.map { $0.id.uppercased() }.filter(model.consoleAndroidSelection.contains)
-        return CardGroup(sx("console.section.sync"), accessory: AnyView(LauncherInfoTip(text: loc.t("console.android.tip"), id: "console.android.info"))) {
-            consoleSyncHead(ids.isEmpty ? loc.t("console.sync.hint") : consolePicked(ids.count),
-                consoleButton(id: "console.android.push") { model.exportAndroidOnly(ids, serial: model.consoleAndroidSerial) } label: {
-                    Label(consoleCounted("console.do.updateSelected", ids.count), systemImage: "arrow.triangle.2.circlepath")
-                }
-                .disabled(ids.isEmpty || !usable).accessibilityIdentifier("console.android.push"))
-            if usable, installed == nil {
-                Text(LauncherCopy.note(sx("console.android.installedUnknown"))).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherTheme.Colors.secondary).launcherWrap()
-                    .launcherRow(interactive: false, vertical: 0).padding(.bottom, LauncherTheme.Space.medium).accessibilityIdentifier("console.android.installedUnknown")
-            }
-            ForEach(model.games) { game in
-                consoleRow {
-                    consoleTick(game.id.uppercased(), $model.consoleAndroidSelection)
-                    consoleGameTitle(game)
-                    if let state = model.androidState(game, installed: installed) { consoleAndroidState(state).font(LauncherTheme.TypeStyle.captionStrong).fixedSize() }
-                }
-                .accessibilityElement(children: .combine).accessibilityIdentifier("console.android.game." + game.id.uppercased())
-            }
-        }.accessibilityIdentifier("console.section.android")
-    }
-
-    private func consoleAndroidState(_ state: S2ArmLauncherModel.AndroidGameState) -> some View {
-        let look = state.look(loc)
-        return consoleState(look.text, symbol: look.symbol, color: look.color)
     }
 
     /// ⑥ 帮助：重看第一次的引导（欢迎页）、故障报修（同顶栏那颗：全局「上传给开发者」）

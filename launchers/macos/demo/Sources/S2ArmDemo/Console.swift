@@ -61,7 +61,6 @@ struct Console: View {
             HStack(spacing: 14) {
                 device("iPhone", on: stage.runner?.scene.phones.contains { $0["device"] as? String == "D1" } ?? false) { d, on in d.phones.removeAll { $0["device"] as? String == "D1" }; if on { d.phones.insert(DemoLibrary.phone(), at: 0) } }
                 device("iPad", on: stage.runner?.scene.phones.contains { $0["device"] as? String == "D2" } ?? false) { d, on in d.phones.removeAll { $0["device"] as? String == "D2" }; if on { d.phones.append(DemoLibrary.pad()) } }
-                device("Android", on: stage.runner?.scene.android ?? false) { d, on in d.android = on }
             }
             Text("账号、密码、验证码和选文件都会自动带入假数据，不要输入真的。").font(.caption).foregroundStyle(.secondary)
         }

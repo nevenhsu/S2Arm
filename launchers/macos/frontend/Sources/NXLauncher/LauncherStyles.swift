@@ -440,7 +440,7 @@ package struct LauncherSegmented: View {
         radius = capsule ? LauncherControl.height / 2 : LauncherTheme.Metrics.controlRadius
         curve = capsule ? .circular : .continuous
     }
-    /// 胶囊形的用在标题右边换一页内容（欢迎页 Apple / Android）
+    /// 胶囊形的用在标题右边换一页内容
     let radius: CGFloat
     /// 连续曲率的圆角做不成胶囊：两端会多出一截直线，像毛边
     private let curve: RoundedCornerStyle

@@ -16,7 +16,7 @@ using S2Arm.Launcher.Protocol;
 namespace S2Arm.Launcher;
 
 // 出包页 → 出包进度 → 装到 iPhone（#1629 后续片，启动器线）。交互照 Mac 新前端 ExportView / ExportSessionView / InstallView：
-// 游戏信息 + 平台卡（Windows 只出 iPhone / iPad；macOS 仅 Mac 可出；安卓、鸿蒙即将上线）→ 开始出包。没有「游戏选项」（维护者 11-07 拍板）：
+// 游戏信息 + 平台卡（Windows 只出 iPhone / iPad；macOS 仅 Mac 可出；Apple TV 导出安装包）→ 开始出包。没有「游戏选项」（维护者 11-07 拍板）：
 // 语言跟设备、移动端掌机、60 帧缺省开起不来自动降级、满屏缺省通用 + 补丁，全由后端 / App 定，出包页不给开关；
 // 进度只用作业层里程碑事件的真读数（MilestoneEstimate 与 Mac 适配层同一规则）；装机前清单 installCheck 全齐才可 install。
 // 游戏库页交过来的只有当前连接（connectedFolder / libraryId）、目录（catalog）和选中的 selectedGame；本文件不改游戏库。
@@ -158,33 +158,6 @@ public sealed partial class EnvironmentWindow
     private Action? afterMetalInstall;   // 缺 Metal 停下的那一单（点了「去安装」）：装好重查通过后接着出（ResumeAfterMetal）
     /// <summary>出包页勾了 Apple TV（11-16 维护者：Windows 出 Apple TV 包后导出安装包 .ipa，玩家自己签名装到电视）</summary>
     private bool exportTv;
-    // 安卓（开关后，缺省关：作业层 androidDevices 回报 enabled 才开卡，pack/jobs/android_export.py）：出 APK，选了手机就接着装（adb 序列号）
-    private bool exportAndroid;
-    private bool androidEnabled = true;   // 同后端缺省开；只有 androidDevices 明说 enabled = false 才关（探测失败不算关：出两个文件用不到 adb）
-    private bool androidProbed;
-    private List<(string Serial, string State, string Model)> androidPhones = [];
-    /// <summary>安卓手机上装着的一款（androidDevices 请求带 games: true 时每台的 games 一项）：名字、出包版本、和游戏库是否一致（库目录 android.update 为空 = 一致；没给 = null）</summary>
-    public sealed record AndroidInstalledGame(string GameId, string Name, string PackedBy, bool? MatchesLibrary);
-    /// <summary>每台安卓手机上装了哪些游戏（序列号 → 列表）：作业层回了 games 才有这台；没有 = 不知道（旧作业层不认 games 开关），总控台写「暂时看不到」，不猜</summary>
-    private Dictionary<string, List<AndroidInstalledGame>> androidInstalled = new();
-    private bool? androidAskedGames;   // 上一次问 androidDevices 带没带 games（单测核出包页 / 批量页不带）
-    /// <summary>本机已经有 adb 了没有，不下载（LocalAdb）：启动时、点进总控台现查时只在有 adb 时顺带问安卓手机。单测换成固定值</summary>
-    private Func<bool> adbPresent = () => LocalAdb(Environment.GetEnvironmentVariable,
-        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), File.Exists, OperatingSystem.IsWindows());
-
-    /// <summary>本机已经有 adb 了没有，不下载：同作业层 android_export.find_adb 的找法——~/.s2arm/android/platform-tools/adb、
-    /// ANDROID_HOME / ANDROID_SDK_ROOT / 各平台缺省 SDK（Windows %LOCALAPPDATA%\Android\Sdk、Mac ~/Library/Android/sdk、其余 ~/Android/Sdk）下的 platform-tools/adb、PATH 上的 adb</summary>
-    public static bool LocalAdb(Func<string, string?> env, string home, Func<string, bool> exists, bool windows)
-    {
-        var exe = windows ? "adb.exe" : "adb";
-        var sdk = windows ? Path.Combine(env("LOCALAPPDATA") ?? "", "Android", "Sdk")
-            : OperatingSystem.IsMacOS() ? Path.Combine(home, "Library", "Android", "sdk") : Path.Combine(home, "Android", "Sdk");
-        var roots = new[] { Path.Combine(home, ".s2arm", "android"), env("ANDROID_HOME"), env("ANDROID_SDK_ROOT"), sdk }
-            .Where(r => !string.IsNullOrEmpty(r)).Select(r => Path.Combine(r!, "platform-tools", exe));
-        var onPath = (env("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries).Select(d => Path.Combine(d, exe));
-        return roots.Concat(onPath).Any(exists);
-    }
-    private string? androidPhoneChoice;   // null = 只连着一台可用的就装它；"" = 不装、只出 APK
     // 存放位置（游戏库结构 v3）：locations 作业读回的各位置、为哪款读的、出包页选中的文件夹（"" = 还没定，不传，后端按这款现在的位置）
     private StorageLocations? locations;
     private string? locationsFor;
@@ -205,10 +178,7 @@ public sealed partial class EnvironmentWindow
     private string? packIpa;
     private string? packLocation;
     private long? packIpaBytes, packPackBytes;
-    // 安卓（ExportStream.Outcome 的 S2arm / Img / Folder / OutputBytes / InstalledSerial，推到手机失败的 facts）：结果页按安卓单独一种写法（AndroidResult）
-    private string? packPlatform, packS2arm, packImg, packFolder, packInstalledSerial;
-    private long? packOutputBytes;
-    private AndroidResult.PushFacts packPushFacts;
+    private string? packPlatform;
     /// <summary>这一单降级继续的玩家提示（作业层 notes，v0.3.1）：完成卡逐条显示</summary>
     private IReadOnlyList<string> packNotes = [];
     private JsonElement? packBoost;   // 补丁打入结果（ExportStream.Outcome.Boost，11-14）
@@ -504,33 +474,26 @@ public sealed partial class EnvironmentWindow
 
     // ---- export page ----
 
-    /// <summary>平台卡一排（出包页与导出确认页最上面共用）：iPhone / iPad、Apple TV、Mac、安卓、鸿蒙；没开放的上锁。
+    /// <summary>平台卡一排（出包页与导出确认页最上面共用）：iPhone / iPad、Apple TV、Mac；这台出不了的上锁。
     /// single = 只能选一个（导出确认页：选哪个平台就看哪个平台的那套选项），否则可多选（出包页一次出几种）</summary>
     private Control PlatformTiles(Func<string, bool> chosen, Action<string> pick, bool enabled, bool single = false)
     {
-        if (!androidProbed) { androidProbed = true; _ = LoadAndroidPhonesAsync(); }   // 安卓卡开不开由作业层回报（开关缺省开，S2A_ANDROID_EXPORT=0 关：关着照旧「即将推出」）
-        var tiles = new UniformGrid { Columns = 5, ColumnSpacing = 12 };
-        foreach (var platform in new[] { PlatformIos, PlatformTv, "mac", "android", "ohos" })
+        var tiles = new UniformGrid { Columns = 3, ColumnSpacing = 12 };
+        foreach (var platform in new[] { PlatformIos, PlatformTv, "mac" })
         {
-            var apple = platform == PlatformIos || platform == PlatformTv;
-            var open = apple || (platform == "android" && androidEnabled);   // Apple TV 不藏不锁（维护者 11-16）：安装包没带 tvOS 预编壳时出包作业照实报
+            var open = platform == PlatformIos || platform == PlatformTv;   // Apple TV 不藏不锁（维护者 11-16）：安装包没带 tvOS 预编壳时出包作业照实报
             var on = open && chosen(platform);
             var tile = new StackPanel { Spacing = 10 };
             var top = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
             var name = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
             name.Children.Add(Label(T("export.platform." + platform), 16));
-            if (platform == "android" && open)   // 安卓开放后标 Beta（12-04 维护者：还在完善、建议开发者测试用；同 Mac ExportView.tile）；各语言都写「Beta」
-                name.Children.Add(new Border { Child = new TextBlock { Text = "Beta", FontSize = 10, FontWeight = FontWeight.Bold, Foreground = Accent },
-                    BorderBrush = Accent, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(999), Padding = new Thickness(7, 1),
-                    VerticalAlignment = VerticalAlignment.Center });
             top.Children.Add(name);
             var mark = Label(!open ? "🔒" : single ? (on ? "◉" : "○") : on ? "☑" : "☐", 16);
             Grid.SetColumn(mark, 1); top.Children.Add(mark);
             tile.Children.Add(top);
             tile.Children.Add(Muted(T(platform switch
             {
-                PlatformIos => "export.note.ios", PlatformTv => "export.note.tvos_win",
-                "mac" => "export.note.mac_only", "android" when androidEnabled => "export.note.android", _ => "export.soon"
+                PlatformIos => "export.note.ios", PlatformTv => "export.note.tvos_win", _ => "export.note.mac_only"
             })));
             var card = new Button
             {
@@ -560,12 +523,11 @@ public sealed partial class EnvironmentWindow
         // 出到哪个平台放最上面（12-14）：先选平台，下面才是这款的补丁、存放位置和开始
         // iPhone 的去向不在出包页（0.6.4「更新 / 导出」改版）：原先右上「已有 iPhone 包？推到 iPhone」、下方「出完之后」两张卡都拆掉，推 / 导出只走游戏库「导出…」
         body.Children.Add(Label(T("export.platforms"), 16));
-        body.Children.Add(PlatformTiles(p => p == PlatformTv ? exportTv : p == "android" ? exportAndroid : exportIos,
-            p => { if (p == PlatformTv) exportTv = !exportTv; else if (p == "android") exportAndroid = !exportAndroid; else exportIos = !exportIos; Render(); }, !BusyFor(game)));
+        body.Children.Add(PlatformTiles(p => p == PlatformTv ? exportTv : exportIos,
+            p => { if (p == PlatformTv) exportTv = !exportTv; else exportIos = !exportIos; Render(); }, !BusyFor(game)));
         body.Children.Add(SGradeCard(game));   // S 级优化（Beta，11-13，同 Mac SGradeCard.swift）：这款这个版本命中了哪些社区补丁，命中的出包时自动打入
         if (DownstreamRow(game) is { } downstream) body.Children.Add(downstream);   // 移植方案（#1272，同 Mac ExportView downstream）：选过才出，能「更改」
         body.Children.Add(LocationRow(game));
-        if (exportAndroid && androidEnabled) body.Children.Add(AndroidPhoneRow(game));   // 出好推到哪台安卓手机（可选）；不选 / 没连 = 只出两个文件
 
         // action bar
         var bar = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 16 };
@@ -789,91 +751,6 @@ public sealed partial class EnvironmentWindow
         if (page is "build" or "batch") Render();
     }
 
-    /// <summary>问作业层：安卓出包开没开（开关只在后端读）、adb 列出哪些手机；选过的那台不在了就清掉选择</summary>
-    /// <param name="games">每台再列装了哪些游戏（只总控台要；出包页、批量页不带，省得每次都去列每台手机的游戏）</param>
-    private async Task LoadAndroidPhonesAsync(bool games = false)
-    {
-        if (connectedFolder is null || libraryId is null) return;
-        androidAskedGames = games;
-        try
-        {
-            var job = await LibraryJobClient.RunAsync(paths, privateRoot, connectedFolder, libraryId, "androidDevices", null, CancellationToken.None,
-                fields: games ? new Dictionary<string, object?> { ["games"] = true } : null);   // 新作业层回每台 games；旧的不认、不回
-            // 探测失败（没网下不到 adb、adb devices 报错）：安卓卡照常开着、手机列表清空（那一行显示没连手机、可点刷新重试）；只有明说 enabled = false 才关
-            if (!job.Report.Succeeded || job.Report.Result.ValueKind != JsonValueKind.Object) { androidPhones = new(); androidInstalled = new(); if (page is "build" or "batch" or "exportgame" or "library") Render(); return; }
-            var res = job.Report.Result;
-            androidEnabled = !(res.TryGetProperty("enabled", out var en) && en.ValueKind == JsonValueKind.False);
-            var (phones, installed) = ParseAndroidDevices(res);
-            if (!games)   // 这次没要已装游戏（出包页 / 批量页刷新）：还连着的那台留着总控台上次读到的，不因为刷新手机列表就变成「看不到」
-                foreach (var (serial, _, _) in phones)
-                    if (!installed.ContainsKey(serial) && androidInstalled.TryGetValue(serial, out var kept)) installed[serial] = kept;
-            androidPhones = phones; androidInstalled = installed;
-            if (androidPhoneChoice is { Length: > 0 } pick && !phones.Any(p => p.Item1 == pick)) androidPhoneChoice = null;
-        }
-        catch (Exception error) when (error is LibraryProtocolException or IOException or UnauthorizedAccessException or ArgumentException or
-            InvalidOperationException or System.ComponentModel.Win32Exception or KeyNotFoundException) { androidPhones = new(); androidInstalled = new(); }
-        if (page is "build" or "batch" or "exportgame" or "library") Render();
-    }
-
-    /// <summary>androidDevices 结果 → 手机列表 + 每台装了哪些游戏（只有回了 games 的那台才进表）</summary>
-    public static (List<(string Serial, string State, string Model)> Phones, Dictionary<string, List<AndroidInstalledGame>> Installed) ParseAndroidDevices(JsonElement res)
-    {
-        static string S(JsonElement o, string k) => o.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
-        var phones = new List<(string, string, string)>();
-        var installed = new Dictionary<string, List<AndroidInstalledGame>>();
-        if (res.TryGetProperty("devices", out var list) && list.ValueKind == JsonValueKind.Array)
-            foreach (var d in list.EnumerateArray())
-            {
-                if (d.ValueKind != JsonValueKind.Object || S(d, "serial") is not { Length: > 0 } sn) continue;
-                phones.Add((sn, S(d, "state"), S(d, "model")));
-                if (d.TryGetProperty("games", out var gs) && gs.ValueKind == JsonValueKind.Array)
-                    installed[sn] = gs.EnumerateArray().Where(g => g.ValueKind == JsonValueKind.Object && S(g, "gameId").Length > 0)
-                        // packedBy 是出包记录原样的 {packed_by_version, packed_by_build}（作业层 android_export，同 catalog android.packedBy），界面写版本字
-                        .Select(g => new AndroidInstalledGame(S(g, "gameId").ToUpperInvariant(), S(g, "name"),
-                            g.TryGetProperty("packedBy", out var pb) && pb.ValueKind == JsonValueKind.Object ? S(pb, "packed_by_version") : "",
-                            g.TryGetProperty("matchesLibrary", out var m) && m.ValueKind is JsonValueKind.True or JsonValueKind.False ? m.GetBoolean() : null)).ToList();
-            }
-        return (phones, installed);
-    }
-
-    /// <summary>出好推到哪台（可选）：玩家选的 &gt; 只连着一台可用的就是它 &gt; null（只出两个文件）</summary>
-    private string? AndroidPhone =>
-        androidPhoneChoice is { } pick ? (pick.Length == 0 ? null : pick)
-        : androidPhones.Where(p => p.State == "device").ToList() is { Count: 1 } one ? one[0].Serial : null;
-
-    /// <param name="games">点「刷新」时连已装游戏一起要（只总控台）</param>
-    private Control AndroidPhoneRow(LibraryGame? game, bool games = false)
-    {
-        // 标题 | 提示或下拉（占剩下的宽、长句折行，横排 StackPanel 不给宽度会把整句顶出窗口）| 刷新
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions(androidPhones.Count == 0 ? "Auto,*,Auto" : "Auto,Auto,Auto,*"), ColumnSpacing = 12 };
-        var label = Muted(T(game is null ? "export.android.device.required" : "export.android.device"), 14); label.VerticalAlignment = VerticalAlignment.Center;
-        row.Children.Add(label);
-        if (androidPhones.Count == 0)
-        {
-            var none = Muted(T(game is null ? "console.android.connect" : "export.android.none"), 13); none.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(none, 1); row.Children.Add(none);
-        }
-        else
-        {
-            var box = new ComboBox { MinWidth = 300, IsEnabled = game is null || !BusyFor(game), VerticalAlignment = VerticalAlignment.Center };
-            foreach (var (serial, state, model) in androidPhones)
-            {
-                var name = model.Length > 0 ? model : serial;
-                box.Items.Add(new ComboBoxItem { Content = state == "device" ? name : T("export.android.unauthorized").Replace("{0}", name), Tag = serial });
-            }
-            box.Items.Add(new ComboBoxItem { Content = T("export.android.skip"), Tag = "" });
-            var current = AndroidPhone ?? "";
-            box.SelectedIndex = box.Items.Cast<ComboBoxItem>().ToList().FindIndex(i => (string?)i.Tag == current);
-            box.SelectionChanged += (_, _) => { if (box.SelectedItem is ComboBoxItem { Tag: string value }) androidPhoneChoice = value; };
-            AutomationId(box, "export.android");
-            Grid.SetColumn(box, 1); row.Children.Add(box);
-        }
-        var refresh = Action("export.android.refresh", () => _ = LoadAndroidPhonesAsync(games));
-        refresh.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(refresh, 2); row.Children.Add(refresh);
-        return row;
-    }
-
     private async Task LoadLocationsAsync(LibraryGame game, string? probe = null)
     {
         if (connectedFolder is null || libraryId is null) return;
@@ -929,7 +806,7 @@ public sealed partial class EnvironmentWindow
 
     private string? ExportBlockerKind(LibraryGame game)
     {
-        if (!exportIos && !exportTv && !(exportAndroid && androidEnabled) && !ExportRunPacking(game.Id) && !androidOnly.ContainsKey(game.Id)) return "platform";   // 导出时先做 iPhone 版：只出 iPhone，不看出包页勾的平台
+        if (!exportIos && !exportTv && !ExportRunPacking(game.Id)) return "platform";   // 导出时先做 iPhone 版：只出 iPhone，不看出包页勾的平台
         if (game.Missing.Count > 0) return "files";
         if (game.NeedsKeys && catalog?.KeysReady != true) return "keys";
         if (exportQueue.Any(q => q.Game.Id == game.Id)) return "queued";
@@ -951,7 +828,7 @@ public sealed partial class EnvironmentWindow
     /// <summary>出包在跑时点「开始出包」的款：按点的顺序排着，前一个出完（单款或一批）接着出（同 Mac exportQueue）</summary>
     private readonly List<(LibraryGame Game, bool SpaceOverride, string? Location)> exportQueue = new();
 
-    // ---- 下游深度方案（#1272，同 Mac DownstreamConfirmSheet）：这款有下游项目做的专门移植时，导出它管的平台（iPhone / 安卓）前问玩家一次用哪套；
+    // ---- 下游深度方案（#1272，同 Mac DownstreamConfirmSheet）：这款有下游项目做的专门移植时，导出它管的平台（iPhone）前问玩家一次用哪套；
     //   选完记下（downstreamChoice 作业，"" = 仍用原版）再接着出，之后的出包 / 装机作业按记下的选择分流。出包页「移植方案」一行能改 ----
     private string downstreamError = "";
 
@@ -959,7 +836,7 @@ public sealed partial class EnvironmentWindow
     /// 控制口（AI 操作）直接走 StartPack，不弹页</summary>
     private async Task StartPackAskedAsync(LibraryGame game)
     {
-        if (game.Downstream is { Choice: null } offer && offer.Covers(exportIos || ExportRunPacking(game.Id), exportAndroid && androidEnabled))
+        if (game.Downstream is { Choice: null } offer && offer.Covers(exportIos || ExportRunPacking(game.Id)))
         {
             if (!await ChooseDownstreamAsync(game)) { exportRuns.Remove(game.Id); Render(); return; }   // 关掉方案确认页 = 这次不出，也不导出
             game = catalog?.Games.FirstOrDefault(g => g.Id == game.Id) ?? game;
@@ -1030,39 +907,8 @@ public sealed partial class EnvironmentWindow
         return panel;
     }
 
-    /// <summary>只出这一款的安卓包（导出确认页「出安卓包」、总控台「推到这台安卓手机」）：不看出包页勾的平台，serial = 出好推到哪台（null = 只出两个文件）。
-    /// 记在 androidOnly，起单时（RunPackAsync）取走；watch = 跳到进度页（总控台一次排几款时留在原页）</summary>
-    private readonly Dictionary<string, string?> androidOnly = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>出这款的安卓包、有手机就推过去：详情区安卓「更新这款」、导出确认页「出安卓包」、控制口 /android-update 都走这一个（不各写一份）。
-    /// 推不推按点下时现读的手机列表定（不读已装游戏，秒回）；推给哪台照旧按 AndroidPhone（出包页选过就按选的，选「不装」就只出包）。
-    /// 不先读的话，刚打开启动器、开机那次带已装游戏的读取还没回来时点，列表是空的，只出包不推（12-05 实测，同 Mac updateAndroid）。
-    /// 现读期间这款的按钮置灰（androidUpdating，防连点出两单）；回这次推给哪台（null = 没连手机，只出包）</summary>
-    private async Task<string?> ExportAndroidAsync(LibraryGame game)
-    {
-        if (!androidUpdating.Add(game.Id)) return null;
-        Render();
-        try
-        {
-            await readAndroidPhones();
-            var serial = AndroidPhone;
-            StartAndroidExport(game, serial);
-            return serial;
-        }
-        finally { androidUpdating.Remove(game.Id); Render(); }
-    }
-    private readonly HashSet<string> androidUpdating = new(StringComparer.OrdinalIgnoreCase);
-    private Func<Task>? readAndroidPhonesOverride = null;   // 单测换成固定结果
-    private Task readAndroidPhones() => readAndroidPhonesOverride?.Invoke() ?? LoadAndroidPhonesAsync();
-
-    private void StartAndroidExport(LibraryGame game, string? serial, bool watch = true)
-    {
-        androidOnly[game.Id] = serial;
-        if (!watch) sessionHidden = true;
-        StartPack(game, watch: watch);
-    }
-
     /// <summary>Linux 的离线着色器靠 Darling + Apple Metal 工具链；没装好时包照样能出、能玩，只是首次遇到的画面在设备上现编、前几分钟会卡。
-    /// 讲清后果让玩家选，不替玩家拒绝。只看这两项检查，不看整份环境是否就绪；只有 iPhone / iPad / Apple TV 包用得到，只出安卓不问。
+    /// 讲清后果让玩家选，不替玩家拒绝。只看这两项检查，不看整份环境是否就绪；只有 iPhone / iPad / Apple TV 包用得到。
     /// 检查还没回来时不问（不拿「没装」吓人）：真缺的由出包作业开头报</summary>
     /// <summary>出 iPhone / iPad / Apple TV 包要的 Metal 工具没就绪（Windows：Metal 编译器；Linux：Darling + Apple Metal Toolchain）。
     /// 环境没查成（report 为空 / 报错）不在这里拦：作业层开工前按同一判据再核一次（pack/orch/oneclick_win.py metal_missing），缺了照实报</summary>
@@ -1071,8 +917,8 @@ public sealed partial class EnvironmentWindow
     public static bool ShadersMissing(EnvironmentReport? report) =>
         report?.Checks.Any(c => c.Id is "metal" or "darling" && c.Status != "ok") == true;
 
-    /// <summary>这一单会不会出 iPhone / iPad / Apple TV 包：「只出安卓」的不会，导出确认页起的会，其余看出包页勾的平台</summary>
-    private bool PacksApple(LibraryGame game) => !androidOnly.ContainsKey(game.Id) && (exportIos || exportTv || ExportRunPacking(game.Id));
+    /// <summary>这一单会不会出 iPhone / iPad / Apple TV 包：导出确认页起的会，其余看出包页勾的平台</summary>
+    private bool PacksApple(LibraryGame game) => exportIos || exportTv || ExportRunPacking(game.Id);
 
     /// <summary>缺 Metal 工具时点出苹果包（12-15 维护者拍板 #3235：「没装 Metal 开发工具就提示用户安装」，只这一种方案，不再「不带着色器库照出」）：
     /// 开工前就停，说清缺什么、怎么装；「去安装」直达装 Metal 的那一页（Windows「准备这台电脑」、Linux「设置 → 离线着色器」），
@@ -1144,7 +990,7 @@ public sealed partial class EnvironmentWindow
         {
             var (queued, spaceOverride, location) = exportQueue[0];
             var game = catalog?.Games.FirstOrDefault(g => g.Id == queued.Id && !g.Hidden);
-            var wanted = game is not null && (exportIos || exportTv || ExportRunPacking(game.Id) || androidOnly.ContainsKey(game.Id));
+            var wanted = game is not null && (exportIos || exportTv || ExportRunPacking(game.Id));
             if (game is not null && wanted && LockedNow(game)) return;   // 暂时锁着：留在排头，等作业收尾再来
             exportQueue.RemoveAt(0);
             if (game is null || !wanted) continue;   // 已不在游戏库 / 平台都没勾：拿掉，接着下一款
@@ -1171,29 +1017,26 @@ public sealed partial class EnvironmentWindow
         if (packJob is not null) packJob.GameId = game.Id;   // 批量出包换到这一款：作业登记只锁正在出的这款（JobSlots.Blocks）
         packSeconds = null; packSummary = ""; packDiagnostics = ""; packIpa = null;
         packIpaBytes = null; packPackBytes = null; packNotes = []; packBoost = null; packSpace = null; sessionHidden = false; packFailureCode = null;
-        packPlatform = null; packS2arm = null; packImg = null; packFolder = null; packInstalledSerial = null; packOutputBytes = null; packPushFacts = default;
+        packPlatform = null;
         exportStepEnded = false; exportChildReport = null;
     }
 
     /// <summary>出包页单款：同批量出包走出包编排作业（剃刀 H13），计划只有这一款勾了的平台（iPhone / Apple TV）、不写批次文件</summary>
     private Task RunPackAsync(LibraryGame game, bool spaceOverride)
     {
-        var forExport = ExportRunPacking(game.Id) && !androidOnly.ContainsKey(game.Id) ? exportRuns[game.Id] : null;
+        var forExport = ExportRunPacking(game.Id) ? exportRuns[game.Id] : null;
         return RunExportAsync(PackPlan(game, spaceOverride), batch: false, mode: forExport is { Devices.Count: 0 } ? "export" : null);   // 出完导出到文件夹：步骤名照自签路写
     }
 
-    /// <summary>单款出包的编排计划（只有这一款）：「只出安卓」（androidOnly，取走）→ 只 android + 那台手机；导出确认页起的 → 只 iPhone；
+    /// <summary>单款出包的编排计划（只有这一款）：导出确认页起的 → 只 iPhone；
     /// 否则按出包页勾的平台</summary>
     private Dictionary<string, object?> PackPlan(LibraryGame game, bool spaceOverride)
     {
         var platforms = new List<string>();
-        var only = androidOnly.Remove(game.Id, out var onlySerial);   // 导出确认页 / 总控台起的「只出安卓」
-        var forExport = !only && ExportRunPacking(game.Id) ? exportRuns[game.Id] : null;   // 导出确认页起的：只出 iPhone（出包页勾的平台不带进来）
-        if (!only && (exportIos || forExport is not null)) platforms.Add("iphone");
-        if (!only && exportTv && forExport is null) platforms.Add("appletv");
-        if (only || (exportAndroid && androidEnabled && forExport is null)) platforms.Add("android");
+        var forExport = ExportRunPacking(game.Id) ? exportRuns[game.Id] : null;   // 导出确认页起的：只出 iPhone（出包页勾的平台不带进来）
+        if (exportIos || forExport is not null) platforms.Add("iphone");
+        if (exportTv && forExport is null) platforms.Add("appletv");
         var plan = ExportStream.InlinePlan(game.Id, game.Name, platforms, packLocation, spaceOverride);
-        if (platforms.Contains("android") && (only ? onlySerial : AndroidPhone) is { Length: > 0 } serial) plan["androidSerial"] = serial;   // 出好接着装到这台安卓手机（export_plan → installSerial）
         if (SGradeOff().Contains(game.Id)) plan["sgrade"] = false;   // 出包页取消「S 级优化（Beta）」：这次不带社区补丁与金手指（pack/jobs/patches.py prepare）
         return plan;
     }
@@ -1282,9 +1125,7 @@ public sealed partial class EnvironmentWindow
                 packTrack.Finish(Clock); packSeconds = (DateTime.UtcNow - packStarted).TotalSeconds;
                 packState = o.State == "completed" ? "succeeded" : o.State;
                 packSummary = o.Message; packIpa = o.Ipa; packIpaBytes = o.IpaBytes; packPackBytes = o.PackBytes; packNotes = o.Notes ?? []; packBoost = o.Boost; packFailureCode = o.Code;
-                packPlatform = ended.Where.Platform; packOutputBytes = o.OutputBytes; packInstalledSerial = o.InstalledSerial;
-                packPushFacts = exportChildReport is { } fr ? AndroidResult.Facts(fr.Diagnostics) : default;   // 安卓推到手机失败的原因 / 手机 / 两个文件（作业层 facts，在子作业终态的诊断里）
-                packS2arm = o.S2arm ?? packPushFacts.S2arm; packImg = o.Img ?? packPushFacts.Img; packFolder = o.Folder ?? packPushFacts.Folder;
+                packPlatform = ended.Where.Platform;
                 if (ended.Where.Platform == "appletv" && o.State == "completed") packNotes = [.. packNotes, T("export.done.tvos_win")];   // Windows 出好 Apple TV 包并导出了安装包：说清在哪、自己签名装
                 packDiagnostics = exportChildReport is { } r
                     ? JobDiagnostics(new LibraryJobOutput(r, new ProbeOutput(r.State == "succeeded" ? 0 : r.State == "cancelled" ? 130 : 1, "", "")))
@@ -1375,7 +1216,7 @@ public sealed partial class EnvironmentWindow
         statusRow.Children.Add(dot);
         var statusLabel = Label(statusText, 14); statusLabel.FontWeight = FontWeight.Bold;
         statusLabel.Foreground = Brush.Parse(statusColor); statusRow.Children.Add(statusLabel);
-        var platLabel = Muted(" · " + T(AndroidResult.PlatformKey(packPlatform)), 14);
+        var platLabel = Muted(" · " + T(packPlatform == "appletv" ? "export.platform.tvos" : "export.platform.ios"), 14);
         platLabel.Margin = new Thickness(2, 0, 0, 0); statusRow.Children.Add(platLabel);
         rightCol.Children.Add(statusRow);
 
@@ -1734,12 +1575,7 @@ public sealed partial class EnvironmentWindow
                     VerticalAlignment = VerticalAlignment.Center } };
             result.Children.Add(seal);
             result.Children.Add(Label(T("export.done.title"), 28));
-            var android = AndroidResult.IsAndroid(packPlatform);   // 安卓结果单独一种写法：副标题、大小格、按钮、下一步都不走 iPhone 的「导出…」
-            if (android)
-            {
-                result.Children.Add(Muted(T(AndroidResult.Subtitle(packInstalledSerial)), 16));
-            }
-            else result.Children.Add(Muted(T("export.done.ios"), 16));
+            result.Children.Add(Muted(T("export.done.ios"), 16));
 
             // 三个大数字
             var stats = new WrapPanel { Orientation = Orientation.Horizontal };
@@ -1752,12 +1588,8 @@ public sealed partial class EnvironmentWindow
                 stats.Children.Add(cell);
             }
             BigStat(T("export.done.time"), Duration(elapsed));
-            if (android) { if (packOutputBytes is { } ob) BigStat(T("export.done.android.size"), FormatBytes(ob)); }   // 两个文件共（outputBytes）
-            else
-            {
-                if (packIpaBytes is { } ib) BigStat(T("export.done.ipa"), FormatBytes(ib));
-                if (packPackBytes is { } pb) BigStat(T("export.done.pack"), FormatBytes(pb));
-            }
+            if (packIpaBytes is { } ib) BigStat(T("export.done.ipa"), FormatBytes(ib));
+            if (packPackBytes is { } pb) BigStat(T("export.done.pack"), FormatBytes(pb));
             result.Children.Add(stats);
             if (packNotes.Count > 0)   // 降级继续的玩家提示（作业层原句）：出成了照常给按钮，这里说清哪里用了兼容做法（同 Mac ExportSessionView）
             {
@@ -1773,18 +1605,6 @@ public sealed partial class EnvironmentWindow
 
             // 两个大按钮
             var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
-            if (android)
-            {
-                // 安卓主按钮只有「在资源管理器中显示」两个文件所在的文件夹：没有「导出…」那一套；两个文件不在游戏文件夹里
-                var showFiles = Primary(T("export.done.android.reveal_win"), () => RevealAndroidFolder(AndroidResult.Folder(packFolder, packS2arm)));
-                AutomationId(showFiles, "progress.android.reveal");
-                buttons.Children.Add(showFiles);
-                result.Children.Add(buttons);
-                if (revealProblem.Length > 0) result.Children.Add(Muted(revealProblem, 13));
-                result.Children.Add(AndroidNext());
-            }
-            else
-            {
             // 主按钮只有「导出…」（0.6.4 改版：推到手机 = 导出时勾设备）；这次出包是导出确认页起的 → 「查看导出」回那一单的逐台结果
             var forExport = packGame is not null && exportRuns.ContainsKey(packGame.Id);
             var install = forExport
@@ -1803,7 +1623,6 @@ public sealed partial class EnvironmentWindow
             folder.Margin = new Thickness(0, 0, 12, 0); buttons.Children.Add(folder);
             result.Children.Add(buttons);
             if (revealProblem.Length > 0) result.Children.Add(Muted(revealProblem, 13));
-            }
 
             // 详细记录（折叠步骤列表）
             if (estimate is not null)
@@ -1819,33 +1638,10 @@ public sealed partial class EnvironmentWindow
         }
         else if (packState is "failed" or "invalid")
         {
-            var pushFailed = AndroidResult.IsAndroid(packPlatform) && packFailureCode == AndroidResult.PushFailedCode;
-            if (pushFailed) result.Children.Add(Label(T("export.fail.android.title"), 16));   // 码名 android_install_failed，上屏说「推到手机没成功」
-            else if (packSummary.Length > 0) result.Children.Add(Label(packSummary, 16));
+            if (packSummary.Length > 0) result.Children.Add(Label(packSummary, 16));
             var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
-            if (pushFailed)
-            {
-                // 两个文件是好的、只有推到手机没成：写两个文件在哪（facts.folder / s2arm）、按原因给下一步；不给「重新出包」，给「重新推到手机」（照原请求带同一台手机再出一次）
-                var folder = AndroidResult.Folder(packFolder, packS2arm);
-                result.Children.Add(WrappedMuted(folder is null ? T("export.fail.android.filesLibrary") : T("export.fail.android.files").Replace("{0}", folder), 13));
-                var reason = new TextBlock { Text = T(AndroidResult.ReasonKey(packPushFacts.Reason)), FontSize = 13.5, FontWeight = FontWeight.SemiBold, Foreground = Ink, TextWrapping = TextWrapping.Wrap };
-                AutomationId(reason, "progress.android.reason");
-                result.Children.Add(reason);
-                result.Children.Add(AndroidHowto());   // 任何原因都能按三步手动拷过去
-                var again = Primary(T("export.fail.android.repush"), () => RepushAndroid(game), !BusyFor(game));
-                AutomationId(again, "progress.android.repush");
-                again.Margin = new Thickness(0, 0, 12, 0); buttons.Children.Add(again);
-                if (folder is not null)
-                {
-                    var showFiles = Action("export.done.android.reveal_win", () => RevealAndroidFolder(folder));
-                    showFiles.Margin = new Thickness(0, 0, 12, 0); buttons.Children.Add(showFiles);
-                }
-            }
-            else
-            {
-                var retry = Primary(T("progress.again"), () => Navigate("build"));
-                retry.Margin = new Thickness(0, 0, 12, 0); buttons.Children.Add(retry);
-            }
+            var retry = Primary(T("progress.again"), () => Navigate("build"));
+            retry.Margin = new Thickness(0, 0, 12, 0); buttons.Children.Add(retry);
             if (packFailureCode == "disk_full")   // 磁盘预算偏保守：和 Mac 一样允许玩家自己决定继续
             {
                 var space = Action("space.title", OpenStorage, !BusyFor(game));   // 同 Mac 出包失败页「释放空间」
@@ -1856,7 +1652,7 @@ public sealed partial class EnvironmentWindow
             }
             if (packState == "failed")
             {
-                var copy = CopyReportButton(game.Id, [AndroidResult.ReportOperation(packPlatform)], () => ErrorSummary(game));
+                var copy = CopyReportButton(game.Id, ["ipa"], () => ErrorSummary(game));
                 buttons.Children.Add(copy);
             }
             result.Children.Add(buttons);
@@ -1912,57 +1708,6 @@ public sealed partial class EnvironmentWindow
     }
 
     private static readonly IBrush Transparent = Brushes.Transparent;
-
-    /// 安卓成功页的下一步：写清拿到的两个文件；推到手机了只说打开 S2Arm 自动导入，没推列「怎么装到手机」三步
-    private Control AndroidNext()
-    {
-        var box = new StackPanel { Spacing = 10 };
-        if (AndroidResult.FileNames(packS2arm, packImg) is { } names)
-        {
-            var files = new TextBlock { Text = T("export.done.android.files").Replace("{0}", names.S2arm).Replace("{1}", names.Img), FontSize = 13.5, FontWeight = FontWeight.SemiBold, Foreground = Ink, TextWrapping = TextWrapping.Wrap };
-            AutomationId(files, "progress.android.files");
-            box.Children.Add(files);
-        }
-        box.Children.Add(string.IsNullOrEmpty(packInstalledSerial) ? AndroidHowto() : WrappedMuted(T("export.done.android.pushedNext"), 13));
-        return box;
-    }
-
-    /// 「怎么装到手机」三步（首次装一次通用 App → 两个文件拷进「放这里导入」→ 打开 S2Arm 自动导入）+「打开下载页」；成功页没推、推送失败页共用
-    private Control AndroidHowto()
-    {
-        var box = new StackPanel { Spacing = 6 };
-        AutomationId(box, "progress.android.howto");
-        var head = Label(T("export.done.android.howto"), 14); head.FontWeight = FontWeight.Bold; box.Children.Add(head);
-        for (var k = 1; k <= 3; k++) box.Children.Add(WrappedMuted(T("export.done.android.howto." + k), 13));
-        var download = new Button { Content = T("export.done.android.download"), Background = Transparent, Foreground = Accent, Padding = new Thickness(0, 4), FontSize = 13, FontWeight = FontWeight.SemiBold };
-        download.Click += async (_, _) => await OpenOfficialAsync(new Uri(AndroidResult.DownloadPage));
-        AutomationId(download, "progress.android.download");
-        box.Children.Add(download);
-        return box;
-    }
-
-    /// 安卓推到手机失败后「重新推到手机」：照原请求只出安卓、推到同一台（facts.serial；没给就按出包页当前选的那台），走同控制口 build android 的入口
-    private void RepushAndroid(LibraryGame game)
-    {
-        exportIos = false; exportTv = false; exportAndroid = true;
-        if (packPushFacts.Serial is { } serial) androidPhoneChoice = serial;
-        StartPack(game);
-    }
-
-    /// 安卓「在资源管理器中显示」：打开两个文件所在的文件夹；不在就在按钮下方提示（revealProblem），不打开空窗口
-    private void RevealAndroidFolder(string? folder)
-    {
-        // 路径来自作业层回报：只认存在的绝对路径；带引号的不拼进命令行
-        if (string.IsNullOrEmpty(folder) || !Path.IsPathFullyQualified(folder) || folder.Contains('"') || !Directory.Exists(folder)) { revealProblem = T("reveal.android_missing"); Render(); return; }
-        revealProblem = "";
-        try
-        {
-            LauncherReveal.Show(folder);
-        }
-        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
-        { packDiagnostics += "\n" + T("process.start_failed") + "\n" + error.Message; Render(); }
-        Render();
-    }
 
     private void Reveal(string? path, string missingKey = "reveal.ipa_missing")
     {

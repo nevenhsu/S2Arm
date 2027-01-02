@@ -32,47 +32,15 @@ macOS 15–25 继续使用已有材质和系统按钮兼容路径。构建显式
 装机说明、存档、输入设置与首次运行也使用相同间距，长操作引导内容滚动显示，
 底部操作保持可见。手柄图中按键几何与命中区域保持原样。
 
-## Optional cross-platform builds / 可选跨平台编译
+## Build page / 编译页
 
-在 Mac 侧栏打开「跨平台编译」，按需启用 iOS、安卓或鸿蒙。游戏详情中的
-「跨平台编译…」会携带当前游戏进入 iOS 页；iPhone 出包与目标设备选择
-统一收在该页，游戏详情不再单独显示。GUI 直接复用
-S2Arm 已有功能，不要求玩家定位源码、编译目录、产物目录或预生成工程。
-平台源码、构建缓存与产物由应用管理，默认不会下载额外平台支持。
+侧栏的编译页列两个目标：iPhone / iPad（同一个包）和 Mac，游戏详情里的入口会带着当前游戏进来。
+iPhone 走主线 `Store.packIPhone` → `pack/jobs/ipa.py` → `pack/oneclick/oneclick.sh`，
+产物在 `<游戏库>/iPhone/<游戏号>/`；Mac 复用游戏库的「准备」。两者共用环境检查、任务取消、进度和失败诊断，
+不要求玩家选源码、编译目录或 SDK。仍需要完整 Xcode。
 
-| 页面 | 玩家操作 | 复用的源码功能 | 当前输出 |
-|---|---|---|---|
-| iOS | 选择游戏库中的游戏和目标设备，点击「开始编译」 | 主线 `Store.packIPhone` → `pack/jobs/ipa.py` → `pack/oneclick/oneclick.sh` | IPA 与资源包 |
-| 安卓 | 按需添加平台支持、准备 Docker 工具链 | `android/docker/build.sh` | Android 壳的调试 APK；当前不暴露预生成工程接口 |
-| 鸿蒙 | 按需添加平台支持；自动检测已安装的工具链 | `runtime/ohos/build.sh` | 原生目标文件 `.o`；源码尚无 HAP 编译入口 |
-
-游戏下拉框显示游戏名称；三个平台的主按钮均为「开始编译」，使用锤子图标，
-位于配置卡片顶部。
-「编译环境」默认折叠，展开后可检查环境、查看结果并准备缺少的组件。
-满足条件后点击顶部的编译按钮。编译结束可通过任务中的
-「在访达中查看产物」打开结果，不需要设置内部路径。平台构建、下载、准备
-工具链与游戏运行共用串行执行槽，沿用任务取消、进度和失败诊断。
-
-引擎和组件定位由 Mac 前端内部完成：优先复用现有引擎；编译应用通过既有
-`pack/jobs/embedded.py` 安装已验证、可写的引擎缓存；缺少的可选平台在玩家
-点击「添加平台支持」时获取到应用私有目录。旧版本保存的源码、输出目录和
-SDK 路径配置不再使用。iOS 沿用主线的 `<游戏库>/iPhone/<游戏号>/`，OHOS 输出放在应用私有 `exports/`，Android 沿用
-原有脚本输出位置。NDK 从已安装的 DevEco Studio、应用管理的工具链，或已有
-`OHOS_NDK` / `OHOS_SDK_HOME` / `DEVECO_SDK_HOME` 环境中自动发现。
-
-iOS 直接复用主线的游戏库、目标设备检测、应用自带字体、磁盘预检、里程碑进度与
-.NET 10 SDK 一键安装；不再维护独立的文件夹出包入口。仍需要完整 Xcode。安卓工具链由源码的
-Dockerfile 准备，需要先安装并启动 Docker；不连接设备。当前源码没有提供的
-游戏加载、渲染与 HAP 编译能力，不在 GUI 中重复实现。
-
-The optional build page invokes S2Arm's existing features directly. Players do
-not choose source checkouts, build/output directories, SDK directories or prepared
-projects. The app resolves its engine, manages optional platform components and
-output locations, and reuses global player data settings. Compilation stays in
-the existing source scripts. iOS calls the mainline iPhone job, including target-device
-selection, bundled fonts, disk checks, milestone progress and SDK installation;
-the Mac-only `gui_jobs` bridge handles Android/OHOS arguments and
-job presentation using the shared job/engine installation functions unchanged.
+The build page offers iPhone / iPad and Mac. Both call the mainline jobs directly and share
+the same environment checks, task queue and diagnostics; no source or SDK paths are asked for.
 
 ## Review dependencies
 
@@ -334,7 +302,7 @@ engine packaging closure (`macos/`). No companion installation,
 Python UI, private game profile or copied local helper is required. Newly built
 engine bundles and newly prepared Mac game hosts include it automatically. Old
 prebuilt hosts must be rebuilt; merely updating launcher sources cannot retrofit
-a previously compiled executable. This does not change Android, iOS or HarmonyOS
+a previously compiled executable. This does not change iOS
 shells/builds, and does not imply game compatibility or playability.
 
 In game, use the menu-bar controller icon or **Controls / 查看键位 (⌘K)**. Closing
@@ -432,7 +400,7 @@ Unknown totals are null; phase counts are not measured percentages. Heartbeats
 keep silent compilers visible. Terminal protocol success is `succeeded`; the UI
 normalizes it to its persisted `completed` state. Extra `type`, `taskId`, `done`
 and `total` fields preserve the migrated UI's event adapter. This is a concrete Mac
-adapter, not a claim that all planned Android deployment/resume APIs are implemented.
+adapter, not a claim that all planned deployment/resume APIs are implemented.
 
 SIGTERM cancels only the job's subprocess groups through `tools/safe_killpg.sh`.
 Requests are removed by the launcher; diagnostic exports contain bounded redacted

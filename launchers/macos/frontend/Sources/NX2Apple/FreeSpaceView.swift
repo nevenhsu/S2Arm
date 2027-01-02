@@ -218,13 +218,9 @@ struct FreeSpaceView: View {
         let key = "s2arm.space.\(part.id).detail", detail = loc.t(key), can = canPick(part), on = binding(part.id)
         let shared = can && space?.shares(part) == true   // 看标签就知道要一起勾哪几项
         let mark = HStack(spacing: LauncherTheme.Space.small) {
-            if part.id == "android" {
-                LauncherInfoTip(text: loc.t("s2arm.space.android.info"), id: "space.android.info",
-                                content: LauncherTipContent(title: loc.backend(part.title), note: loc.t("s2arm.space.android.info")))
-            }
             if shared { LauncherBadge.scope(loc.t("s2arm.space.sharedOnly")).padding(.leading, LauncherTheme.Space.xSmall) }
         }
-        return CardRow(loc.backend(part.title), detail: detail == key ? loc.backend(part.rebuild) : detail, accessory: part.id == "android" || shared ? AnyView(mark) : nil, pressable: can) { trailing(part) }
+        return CardRow(loc.backend(part.title), detail: detail == key ? loc.backend(part.rebuild) : detail, accessory: shared ? AnyView(mark) : nil, pressable: can) { trailing(part) }
             .launcherClick { if can { on.wrappedValue.toggle() } }.launcherHandCursor(can)
     }
 

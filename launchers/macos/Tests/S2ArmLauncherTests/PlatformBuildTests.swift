@@ -6,67 +6,6 @@ import Darwin
 @testable import S2ArmLauncher
 
 @MainActor final class PlatformBuildTests: XCTestCase {
-    func testAndroidAvailabilityFollowsRuntimeAndBlocksStaleBuild() throws {
-        let previous = Localization.preference; defer {Localization.preference = previous}
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer {try? FileManager.default.removeItem(at:root)}
-        let source = root.appendingPathComponent("source")
-        let gradle = source.appendingPathComponent("android/app/build.gradle")
-        let activity = source.appendingPathComponent("android/app/src/main/java/org/s2arm/android/LibraryActivity.java")
-        try FileManager.default.createDirectory(at:gradle.deletingLastPathComponent(),withIntermediateDirectories:true)
-        try FileManager.default.createDirectory(at:activity.deletingLastPathComponent(),withIntermediateDirectories:true)
-        try "// shell only".write(to:gradle,atomically:true,encoding:.utf8)
-        let store = Store(privateRoot:root.appendingPathComponent("private"),resources:root.appendingPathComponent("resources"))
-        store.language = .simplifiedChinese
-        store.preferences.engineDir = source.path
-        store.setPlatformConfiguration(.init(enabled:true),for:.android)
-        store.games = [.init(id:"game",name:"Game",display:"Game",packages:[],hidden:false,compatibility:"experimental")]
-        store.selectedGame = "game"; store.hasImportedKeys = true
-        store.platformChecks["android"] = [.init(name:"fixture",ok:true,message:"")]
-        store.platformCheckRequests["android"] = NSDictionary(dictionary:store.platformRequest(.android))
-        XCTAssertFalse(store.platformAvailable(.android))
-        XCTAssertEqual(store.platformUnavailableReason(.android),"计划中")   // 11-02 维护者：安卓未开放，置灰
-        store.selectBuildPlatform(.android)
-        XCTAssertEqual(store.buildPlatform,.mac)
-        store.buildPlatform = .android // persisted selection from an older engine
-        XCTAssertEqual(store.displayedBuildPlatform,.mac)
-        XCTAssertFalse(store.canBuildPlatform(.android))
-        store.runPlatform(.android,operation:"platformBuild")
-        XCTAssertNil(store.executionTask)
-        XCTAssertTrue(store.tasks.isEmpty)
-        try "// s2arm.nativeMode".write(to:gradle,atomically:true,encoding:.utf8)
-        XCTAssertFalse(store.platformAvailable(.android)) // marker alone is insufficient
-        try Data().write(to:activity)
-        XCTAssertTrue(store.platformAvailable(.android))   // 引擎能力探测照常
-        // 11-02 维护者：引擎有了安卓支持也不对玩家开放——选项卡选不中、页面不显示它，原因写「计划中」；执行层仍按引擎探测
-        XCTAssertFalse(store.platformSelectable(.android))
-        XCTAssertEqual(store.platformUnavailableReason(.android),"计划中")
-        store.selectBuildPlatform(.android)
-        XCTAssertEqual(store.displayedBuildPlatform,.mac)
-        XCTAssertTrue(store.canBuildPlatform(.android))
-        try FileManager.default.removeItem(at:activity)
-        XCTAssertFalse(store.canBuildPlatform(.android)) // a stale green check cannot start a build
-        store.runPlatform(.android,operation:"platformBuild")
-        XCTAssertNil(store.executionTask)
-        // 可选实树核验：同一个页面分别指向当前源码和带运行时的叠层。
-        if let absent = ProcessInfo.processInfo.environment["S2A_TEST_ANDROID_ABSENT_ENGINE"],
-           let present = ProcessInfo.processInfo.environment["S2A_TEST_ANDROID_PRESENT_ENGINE"] {
-            for (label,path,expected) in [("absent",absent,false),("present",present,true)] {
-                store.preferences.engineDir = path
-                XCTAssertEqual(store.platformAvailable(.android),expected,label)
-                store.buildPlatform = .ios
-                store.selectBuildPlatform(.android)
-                XCTAssertEqual(store.displayedBuildPlatform,.ios,label)   // 安卓未开放：探测到支持也选不中
-                let view = NSHostingView(rootView:PlatformBuildView().environmentObject(store).frame(width:1000,height:900).background(LibraryBackdrop()))
-                view.frame = NSRect(x:0,y:0,width:1000,height:900); view.layoutSubtreeIfNeeded()
-                let bitmap = try XCTUnwrap(TestPixels.render(view))
-                if let directory = ProcessInfo.processInfo.environment["S2A_TEST_ANDROID_PREVIEWS"] {
-                    try XCTUnwrap(bitmap.representation(using:.png,properties:[:])).write(to:URL(fileURLWithPath:directory).appendingPathComponent("android-\(label).png"))
-                }
-                print("Android actual engine \(label): available=\(expected)")
-            }
-        }
-    }
     func testSourceToolFailureUsesEnglishSummaryAndSuggestion() {
         let previous=Localization.preference;defer {Localization.preference=previous}
         let root=FileManager.default.temporaryDirectory.appendingPathComponent("s2arm-tool-error-"+UUID().uuidString)
@@ -82,7 +21,7 @@ import Darwin
         XCTAssertFalse(store.failureMessage.contains(summary))
         XCTAssertFalse(store.failureMessage.contains(suggestion))
     }
-    func testOptionalPlatformsPersistAndInvalidateReadinessWhenSettingsChange() throws {
+    func testPlatformSettingsPersist() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer {try? FileManager.default.removeItem(at:root)}
         let store = Store(privateRoot:root)
@@ -91,20 +30,10 @@ import Darwin
         XCTAssertTrue(store.platformConfiguration(.mac).enabled)
         XCTAssertEqual(store.buildPlatform,.mac)
         XCTAssertTrue(store.platformConfiguration(.ios).enabled, "iOS 是主产品，缺省启用（审计 P2-8）")
-        XCTAssertTrue([BuildPlatform.android,.ohos].allSatisfy{!store.platformConfiguration($0).enabled})
-        var config = PlatformBuildConfiguration()
-        config.enabled = true
-        store.setPlatformConfiguration(config,for:.ohos)
-        store.platformChecks["ohos"] = [.init(name:"fixture",ok:true,message:"")]
-        store.platformCheckRequests["ohos"] = NSDictionary(dictionary:store.platformRequest(.ohos))
-        XCTAssertTrue(store.canBuildPlatform(.ohos))
-        store.preferences.developerDir = "/another/Xcode.app/Contents/Developer"
-        XCTAssertFalse(store.canBuildPlatform(.ohos))
-        store.savePreferences()
+        let config = PlatformBuildConfiguration(enabled:false)
+        store.setPlatformConfiguration(config,for:.ios)
         let reopened = Store(privateRoot:root)
-        XCTAssertEqual(reopened.platformConfiguration(.ohos),config)
-        XCTAssertFalse(reopened.platformConfiguration(.android).enabled)
-        XCTAssertFalse(reopened.canBuildPlatform(.ohos))
+        XCTAssertEqual(reopened.platformConfiguration(.ios),config)
         XCTAssertNil(reopened.executionTask)
     }
 
@@ -120,20 +49,6 @@ import Darwin
         XCTAssertTrue(reopened.platformConfiguration(.ios).enabled, "没显式设过 iOS：取缺省（启用）")
         reopened.preferences.selectedBuildPlatform = "obsolete"
         XCTAssertEqual(reopened.buildPlatform,.mac)
-    }
-
-    func testLegacyCompilationPathsAreIgnoredAndPlayerDataIsReused() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer {try? FileManager.default.removeItem(at:root)}
-        let store = Store(privateRoot:root)
-        let legacy = Data(#"{"enabled":true,"inputDir":"/player/game","sourceDir":"/legacy/source","outputDir":"/legacy/output","ndkDir":"/legacy/sdk","keysPath":"/legacy/prod.keys","fontsDir":"/legacy/fonts"}"#.utf8)
-        store.setPlatformConfiguration(try JSONDecoder().decode(PlatformBuildConfiguration.self,from:legacy),for:.ios)
-        store.preferences.fontsDir = "/player/shared-fonts"
-        let request = store.platformRequest(.ios)
-        for key in ["sourceDir","outputDir","ndkDir","inputDir"] {XCTAssertNil(request[key])}
-        XCTAssertEqual(request["keysPath"] as? String,root.appendingPathComponent("keys/prod.keys").path)
-        XCTAssertEqual(request["fontsDir"] as? String,"/player/shared-fonts")
-        XCTAssertNil(store.platformRequest(.android)["inputDir"])
     }
 
     func testIOSReadinessReusesLibraryKeysEnvironmentAndTargetDevice() throws {
@@ -166,19 +81,13 @@ import Darwin
         XCTAssertTrue(reopened.platformConfiguration(.ios).enabled)
     }
 
-    // 10-25 维护者：四个选项 iOS / iPad、Mac、安卓、鸿蒙；出不了能玩的包的置灰并写原因；Mac 复用游戏库的「准备」（同一套环境检查、要游戏可准备）
-    func testFourTargetsMacReusesPrepareAndUnplayableTargetsAreGreyed() throws {
+    // 10-25 维护者：两个选项 iOS / iPad、Mac；Mac 复用游戏库的「准备」（同一套环境检查、要游戏可准备）
+    func testMacReusesPrepare() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer {try? FileManager.default.removeItem(at:root)}
-        XCTAssertEqual(BuildPlatform.allCases.map(\.rawValue),["ios","mac","android","ohos"])
+        XCTAssertEqual(BuildPlatform.allCases.map(\.rawValue),["ios","mac"])
         let store = Store(privateRoot:root)
-        XCTAssertTrue(store.platformAvailable(.ios)); XCTAssertTrue(store.platformAvailable(.mac))
-        XCTAssertNil(store.platformUnavailableReason(.ios)); XCTAssertNil(store.platformUnavailableReason(.mac))
-        XCTAssertFalse(store.platformAvailable(.ohos)); XCTAssertNotNil(store.platformUnavailableReason(.ohos))
-        // 11-02 维护者：iPhone / iPad、Mac 开放；安卓、鸿蒙置灰，写「计划中」
-        XCTAssertEqual(BuildPlatform.allCases.filter(\.released),[.ios,.mac])
         XCTAssertEqual(BuildPlatform.ios.name,L("iPhone / iPad"))
-        for p in [BuildPlatform.android,.ohos] { XCTAssertFalse(store.platformSelectable(p)); XCTAssertEqual(store.platformUnavailableReason(p),L("计划中")) }
         store.setPlatformConfiguration(.init(enabled:true),for:.mac)
         store.games = [.init(id:"game",name:"Game",display:"Game",packages:[],hidden:false,compatibility:"experimental")]
         store.selectedGame = "game"
@@ -193,102 +102,6 @@ import Darwin
         store.hasImportedKeys = true
         store.selectedGame = nil
         XCTAssertFalse(store.canBuildPlatform(.mac))
-    }
-
-    func testPlatformTasksRemainVisibleWithUpstreamTaskFiltering() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer {try? FileManager.default.removeItem(at:root)}
-        let store = Store(privateRoot:root)
-        store.tasks = ["platformSource","platformSetup","platformBuild","platformCheck","ipa","installDotnet"].map {
-            TaskRecord(id:$0,operation:$0,state:"completed")
-        }
-        XCTAssertEqual(Set(store.visibleTasks.map(\.operation)),["platformSource","platformSetup","platformBuild","ipa","installDotnet"])
-    }
-
-    func testPackagedAvailabilityUsesBundledOrManagedComponentsOnly() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer {try? FileManager.default.removeItem(at:root)}
-        let resources = root.appendingPathComponent("Resources")
-        let external = root.appendingPathComponent("old-checkout")
-        let entry = BuildPlatform.android.entry
-        try FileManager.default.createDirectory(at:resources.appendingPathComponent("Engine"),withIntermediateDirectories:true)
-        try Data("{}".utf8).write(to:resources.appendingPathComponent("Engine/engine.json"))
-        try FileManager.default.createDirectory(at:external.appendingPathComponent(entry).deletingLastPathComponent(),withIntermediateDirectories:true)
-        try Data().write(to:external.appendingPathComponent(entry))
-        let store = Store(privateRoot:root.appendingPathComponent("private"),resources:resources)
-        store.preferences.engineDir = external.path
-        XCTAssertFalse(store.platformComponentsAvailable(.android))
-        let managed = store.privateRoot.appendingPathComponent("platform-sources/android").appendingPathComponent(entry)
-        try FileManager.default.createDirectory(at:managed.deletingLastPathComponent(),withIntermediateDirectories:true)
-        try Data().write(to:managed)
-        XCTAssertFalse(store.platformComponentsAvailable(.android)) // 不混用单独下载的源码与内置引擎
-    }
-
-    func testAndroidRuntimeProbeUsesBundledEngineBeforeExternalCheckout() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer {try? FileManager.default.removeItem(at:root)}
-        let resources = root.appendingPathComponent("Resources")
-        let bundled = resources.appendingPathComponent("Engine")
-        let external = root.appendingPathComponent("checkout")
-        let gradle = "android/app/build.gradle"
-        let activity = "android/app/src/main/java/org/s2arm/android/LibraryActivity.java"
-        for engine in [bundled,external] {
-            for path in [gradle,activity] {
-                try FileManager.default.createDirectory(at:engine.appendingPathComponent(path).deletingLastPathComponent(),withIntermediateDirectories:true)
-            }
-        }
-        try Data("{}".utf8).write(to:bundled.appendingPathComponent("engine.json"))
-        try Data("s2arm.nativeMode".utf8).write(to:external.appendingPathComponent(gradle))
-        try Data().write(to:external.appendingPathComponent(activity))
-        let store = Store(privateRoot:root.appendingPathComponent("private"),resources:resources)
-        store.preferences.engineDir = external.path
-        XCTAssertFalse(store.platformAvailable(.android)) // 有外部运行时也不能替代内置引擎
-        try Data().write(to:bundled.appendingPathComponent(activity))
-        XCTAssertFalse(store.platformAvailable(.android)) // 缺 build.gradle
-        try Data("s2arm.nativeMode".utf8).write(to:bundled.appendingPathComponent(gradle))
-        XCTAssertTrue(store.platformAvailable(.android))
-        try FileManager.default.removeItem(at:bundled.appendingPathComponent(activity))
-        try FileManager.default.createDirectory(at:bundled.appendingPathComponent(activity),withIntermediateDirectories:true)
-        XCTAssertFalse(store.platformAvailable(.android)) // is_file，目录不能冒充文件
-    }
-
-    func testActualGUIWorkerChecksDispatchesAndRecoversWithoutMacLibrary() async throws {
-        // Foundation preserves /var aliases; Python Path.resolve uses realpath.
-        let temporary = try XCTUnwrap(realpath(NSTemporaryDirectory(),nil))
-        defer {free(temporary)}
-        let root = URL(fileURLWithPath:String(cString:temporary)).appendingPathComponent("s2arm-gui-"+UUID().uuidString)
-        defer {try? FileManager.default.removeItem(at:root)}
-        let source = root.appendingPathComponent("source with spaces")
-        let script = source.appendingPathComponent("runtime/ohos/build.sh")
-        let ndk = root.appendingPathComponent("private/toolchains/ohos/native")
-        try FileManager.default.createDirectory(at:script.deletingLastPathComponent(),withIntermediateDirectories:true)
-        try FileManager.default.createDirectory(at:ndk.appendingPathComponent("sysroot"),withIntermediateDirectories:true)
-        try FileManager.default.createDirectory(at:ndk.appendingPathComponent("llvm/bin"),withIntermediateDirectories:true)
-        try "#!/bin/sh\nexit 0\n".write(to:ndk.appendingPathComponent("llvm/bin/clang"),atomically:true,encoding:.utf8)
-        try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:ndk.appendingPathComponent("llvm/bin/clang").path)
-        // A fixture source entry proves the frontend calls the script with its
-        // paths/environment; no compiler, game, SDK download or device is used.
-        try "mkdir -p \"$1\"\nprintf '%s' \"$OHOS_NDK\" > \"$1/called.o\"\n".write(to:script,atomically:true,encoding:.utf8)
-        let store = Store(privateRoot:root.appendingPathComponent("private"))
-        store.preferences.engineDir = source.path
-        let config = PlatformBuildConfiguration(enabled:true)
-        store.setPlatformConfiguration(config,for:.ohos)
-        store.runPlatform(.ohos,operation:"platformCheck")
-        for _ in 0..<200 where store.executionBusy {try await Task.sleep(for:.milliseconds(50))}
-        XCTAssertTrue(store.canBuildPlatform(.ohos),store.errorDiagnostic?.detail ?? store.error ?? "check did not complete")
-        store.runPlatform(.ohos,operation:"platformBuild")
-        for _ in 0..<200 where store.executionBusy {try await Task.sleep(for:.milliseconds(50))}
-        XCTAssertNil(store.executionTask)
-        XCTAssertEqual(store.tasks.first?.state,"completed",store.error ?? "")
-        let output = store.privateRoot.appendingPathComponent("exports/ohos/native")
-        XCTAssertEqual(try String(contentsOf:output.appendingPathComponent("called.o"),encoding:.utf8),ndk.path)
-        let reopened = Store(privateRoot:store.privateRoot)
-        XCTAssertEqual(reopened.tasks.first?.target,"ohos")
-        XCTAssertEqual(reopened.tasks.first?.outputPath,output.path)
-        reopened.retry(try XCTUnwrap(reopened.tasks.first))
-        XCTAssertEqual(reopened.selection,"platforms")
-        XCTAssertEqual(reopened.buildPlatform,.ohos)
-        XCTAssertTrue(reopened.preferences.library.isEmpty)
     }
 
     func testPlatformViewsRenderInBothLanguages() async throws {

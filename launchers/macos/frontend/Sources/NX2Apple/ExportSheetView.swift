@@ -120,7 +120,7 @@ struct ExportSheetView: View {
                 Spacer(minLength: 0)
             }
             .accessibilityElement(children: .combine)
-            ExportRefreshButton(title: t("export.android.refresh"), id: "exportsheet.refresh") { model.loadExportPhones() }
+            ExportRefreshButton(title: t("export.devices.refresh"), id: "exportsheet.refresh") { model.loadExportPhones() }
         }
         .padding(.vertical, LauncherTheme.Space.medium)
     }
@@ -297,7 +297,7 @@ struct ExportOfflineRow: View {
             if reading { Text(loc.t("exportsheet.read.busy")) }
             else { (Text(loc.t("save.place.offline")).foregroundColor(LauncherPalette.warning) + Text(" · " + loc.t("exportsheet.offline.next"))).launcherWrap() }
         } trailing: {
-            ExportRefreshButton(title: BackendText.launcherText("export.android.refresh", language: loc.lang.sharedCode), id: "exportsheet.refresh." + row.device, busy: reading) { reading = true }
+            ExportRefreshButton(title: BackendText.launcherText("export.devices.refresh", language: loc.lang.sharedCode), id: "exportsheet.refresh." + row.device, busy: reading) { reading = true }
         }
         .task(id: reading) {
             guard reading else { return }

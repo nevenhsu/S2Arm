@@ -36,7 +36,7 @@ struct DeviceSigningSheet: View {
                 LauncherSheetHeading(loc.t("sign.title"), game: target.fresh ? loc.t("sign.default") : target.device.name)
                 if offline, !target.tv {
                     Text(loc.t("save.place.offline")).font(LauncherTheme.TypeStyle.detail).foregroundStyle(LauncherPalette.warning).fixedSize()
-                    ExportRefreshButton(title: BackendText.launcherText("export.android.refresh", language: loc.lang.sharedCode), id: "sign.refresh", busy: model.consoleRefreshing) { model.refreshConsoleDevices() }
+                    ExportRefreshButton(title: BackendText.launcherText("export.devices.refresh", language: loc.lang.sharedCode), id: "sign.refresh", busy: model.consoleRefreshing) { model.refreshConsoleDevices() }
                         .padding(.vertical, -LauncherTheme.Space.xSmall)   // 比标题高一点：不把页头撑高
                 }
             }

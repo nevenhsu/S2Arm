@@ -1,6 +1,6 @@
 # 四端共享体验规格（launchers/shared/）
 
-「一套体验」的数据文件：状态机、文案、错误码、任务事件到界面的映射只在这里定义一次。Mac（SwiftUI）、iOS、Android、鸿蒙四个前端只负责画，不各写一套措辞。任务单：[#187](https://github.com/jhaizhou-ops/S2Arm/issues/187)。
+「一套体验」的数据文件：状态机、文案、错误码、任务事件到界面的映射只在这里定义一次。Mac（SwiftUI）、iOS、Windows / Linux 各前端只负责画，不各写一套措辞。任务单：[#187](https://github.com/jhaizhou-ops/S2Arm/issues/187)。
 
 ## 文件
 
@@ -52,7 +52,7 @@ bash tests/experience_spec_test.sh                 # 门禁同一入口，支持
 - **Mac 的资源与语言**：适配层包（`launchers/macos/adapter`，新旧两个 Mac 前端共用）的 SwiftPM `SharedExperienceResource` 构建插件声明本目录原件为输入，将普通 JSON 文件生成到构建目录并与作业层文字对照表 `Localizable.json` 一起纳入适配层资源 bundle（翻译与加载在 `BackendText`）；源码资源目录不存副本或符号链接。`build_app.py` 同时兼容 native 与默认 swiftbuild 的资源目录布局，复制后核对普通文件及其字节与原件一致。开发版读 `Bundle.module`，`.app` 必须读包内 `S2ArmAppleAdapter_S2ArmAppleAdapter.bundle`；缺 bundle、缺 JSON、缺消费字段、非法合同或缺中英文均明确失败，不回落到源码路径。资源 loader 抛错供调用方处理，应用启动层写诊断并退出；Mac 门禁动态列举并逐例核对 XCTest 已执行完。中英字段是共享文本唯一来源，现有其它 `L()` 调用合入这些真实字段，不维护重复字符串表。revision 4 将 Completed / Unpack / Asset index 三处英文对齐接入前的 Mac 译法，不改变状态含义。
 - **错误下一步**：四端都不在自己的字符串表里再写一遍，显示时取 `pack/jobs/errors.py` 的 `RECOVERY[code]`（`recovery(code, packaged=…)` 已处理开发版差异与 `job_failed` 兜底）；规格里的 `next_action.from` 只是指路。
 - **出包画面模式**：模式证据仍只读 IPA 的 `Info.plist`，Mac 展示的两句标签从 `pack_graphics_mode.labels` 读取。
-- **iOS / Android / 鸿蒙（后续接入）**：本 Mac 消费分片尚未让这些前端读取 JSON，继续留在 #187。接入时同名字段同一含义，字符串表按 `languages` 取；新增语言时四端同一次 `revision` 内补齐，缺语言按源语言（`zh-Hans`）回落，不自造译名。
+- **iOS（后续接入）**：本 Mac 消费分片尚未让这些前端读取 JSON，继续留在 #187。接入时同名字段同一含义，字符串表按 `languages` 取；新增语言时各端同一次 `revision` 内补齐，缺语言按源语言（`zh-Hans`）回落，不自造译名。
 - **游戏内横幅**：仍由 `runtime/include/s2a_direct_prompt.h` 出，不读这个 JSON（那条路径在游戏进程里，不能依赖应用资源）。
 
 ## 边界

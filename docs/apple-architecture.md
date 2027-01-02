@@ -22,7 +22,7 @@
 | A2 | 共用原始碼拿掉非蘋果分支；守門 `tests/apple_only_test.sh` 接進門禁與 CI | 完成 | 見「A2 的讀數」 | 接手步驟 1–3 |
 | B0 | 把蘋果還在用的檔案搬出 `android/`、`graphics/vulkan/` | 完成 | 見「B 的讀數」 | 重編 |
 | B | 刪掉安卓、鴻蒙、Vulkan 回放核心與只服務它們的工具、測試（倉庫主人 2027-01-02 同意：「搬完就刪」） | 完成 | 見「B 的讀數」 | 重跑接手步驟 |
-| B2 | 啟動器（macOS / Windows / Linux）拿掉安卓畫面、作業入口與多語系文字 | 進行中 | | `swift test` 與 C# 單測 |
+| B2 | 啟動器（macOS / Windows / Linux）拿掉安卓畫面、作業入口與多語系文字 | 完成 | 見「B2 的讀數」 | `swift test` 與 C# 單測 |
 | B3 | 文件、授權清單拿掉安卓內容 | 未開始 | | |
 | P | Mac、iPhone / iPad、Apple TV 分開建置，啟動器可選要帶哪些核心（例如只帶 Mac） | 未開始 | | 三種組合各打包一次 |
 | C1 | FSR 的規劃（裁剪、視口、走哪條路、各遍常數）收成純 C 模組 `nvn_present_fsr_plan.h` | 完成 | 見「C1 的讀數」 | `make native-test-present_fsr_plan native-test-present_fsr` |
@@ -95,6 +95,13 @@ make native-test-thread_wait_diag native-test-nvn2_codec native-test-present_fsr
 | 改寫器 `runtime/rewriter` 的 `android` / `ohos` 目標 | 位元組金樣測試還包含它們；拆掉要在 Mac 上重跑金樣 |
 | `hle_nvn.c` 裡 `s2a_android_*` 的弱引用 | 蘋果上恆為空，拆掉會動到產品程式碼 |
 | 原始碼註解裡提到的舊檔名 | 歷史說明，不影響行為 |
+
+## B2 的讀數
+
+- 拿掉：安卓平台卡、首頁與批量頁的安卓欄、總控台的安卓手機區、安卓結果頁、控制口 `/android-update` 與 `target=android/harmony`、`s2armctl` 的對應參數、打包腳本裡的安卓引擎、GUI 作業容器 `launchers/macos/gui_jobs/`，以及六種語言裡只給它們用的文字。
+- 平台入口收成 `ExportPlatform`（`ios`、`tvos`、`mac`）；`ExportPlatform.included` 決定這個 App 露出哪幾個，P 段會用它。
+- 文字鍵：程式碼用到的鍵全部查得到；`check_experience.py` 10485 項全過；占位符不一致 0。
+- **沒有編譯過**：這台沒有 Swift 也沒有 .NET SDK。Swift 與 C# 只做過語法解析，以及「刪掉的成員沒有別處還在用」的檢查。Mac 上先跑 `launchers/macos/test.sh`；C# 在有 .NET 10 SDK 的機器跑 `python3 launchers/windows/launcher/tests/run.py`。
 
 ## 規矩
 

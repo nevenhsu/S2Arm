@@ -15,8 +15,7 @@ PROPS = {'Nx': os.path.join(REPO, 'graphics/nvn') + '/', 'Ryu': os.path.join(REP
 def src_files(proj):   # src_digest 读的文件集（手机出包子集清单 pack/onphone/subset_manifest.py 按它收，同一个函数，新加的源文件不会漏）
     # 工程按内容的摘要：ProjectReference 闭包里每个工程目录的全部文件（除 bin / obj / __pycache__ 与 .pyc / 点文件）+ 工程目录外单列的 Compile / DshXfpInput 文件 + 上层 Directory.Build.props
     #   重编按它判、不信时间戳（11-02 gate-host 时钟被手设慢 16 小时：旧 obj 时间戳落在将来，dotnet 增量把新源码当成旧的不重编，nxgal_fp_test 跑到旧 dll）
-    #   __pycache__ / .pyc 不是源码：12-04 0.7.0 候选 Mac App 里 vklib/ 下有发版时 import dsh_vklib 顺手生成的 .pyc，摘要收进去后与写进内置件的 .src_digest
-    #   对不上，玩家机判「内置 dsh_vklib 不符」、安卓包不带直连库；玩家机上任何不带 -B 的 python 一跑也会同样生出 .pyc
+    #   __pycache__ / .pyc 不是源码：任何不带 -B 的 python 一跑就会生出来，收进去会和内置件的 .src_digest 对不上
     seen, files, todo = set(), set(), [os.path.normpath(proj)]
     while todo:
         p = todo.pop(); d = os.path.dirname(p)

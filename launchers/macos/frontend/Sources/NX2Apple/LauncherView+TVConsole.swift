@@ -99,10 +99,10 @@ extension LauncherView {
                         consolePushState(task, id: id, offline: offline(tv)) { model.updateAppleTV([id], device: device) }
                     } else {
                         HStack(spacing: 2) {
-                            consoleState(loc.t(state == .latest ? "console.android.same" : state == .old ? "console.android.old" : "console.android.notSent"), symbol: state == .latest ? "checkmark" : state == .old ? "exclamationmark.triangle" : "",
+                            consoleState(loc.t(state == .latest ? "console.tv.state.same" : state == .old ? "console.tv.state.old" : "console.tv.state.notSent"), symbol: state == .latest ? "checkmark" : state == .old ? "exclamationmark.triangle" : "",
                                          color: state == .latest ? LauncherPalette.ready : state == .old ? LauncherPalette.warning : LauncherTheme.Colors.secondary).font(LauncherTheme.TypeStyle.captionStrong).fixedSize()
                             if state == .old {
-                                LauncherInfoTip(text: loc.t("console.tv.old"), id: "console.tv.info." + id, content: LauncherTipContent(title: loc.t("console.android.old"), lead: loc.t("console.tv.old")))
+                                LauncherInfoTip(text: loc.t("console.tv.old"), id: "console.tv.info." + id, content: LauncherTipContent(title: loc.t("console.tv.state.old"), lead: loc.t("console.tv.old")))
                             }
                         }
                     }

@@ -93,7 +93,7 @@
 入	graphics/tools/direct/dsh/batch/BuildXlate.cs	出库里影响翻译产物的那段（包记录切片、逐键翻译、翻译前开关）：从 Build.cs 拆出，同时是翻译器指纹 DshXfpInput 的输入（11-02 指纹单一来源）
 入	graphics/tools/direct/dsh/batch/C1Cb.cs	c1 越界核查表与常量读范围表（原 c1_guard.py / cb_extent.py）
 入	graphics/tools/direct/dsh/batch/LibPack.cs	发布核验、库容器打包、ps_inputs（原 lib_swap.py / lib_pack.py / ps_inputs.py）
-入	graphics/tools/direct/dsh/batch/PkgRead.cs	读着色器包 / shader_map.tsv（Build 与出包 Vulkan 库工具 vklib 共用一份，#1419 审 2）
+入	graphics/tools/direct/dsh/batch/PkgRead.cs	读着色器包 / shader_map.tsv
 入	graphics/tools/direct/dsh/batch/Store.cs	内容寻址缓存仓与出库工具原生库的功能身份（11-24 从 Build.cs 挪出，苹果出库与出包 Vulkan 库共用）
 入	graphics/tools/direct/dsh/batch/Unity.cs	编批库源码、切批与共享入口改写（原 dmsh_build.py unity_flush / dmsh_ushare.py）
 入	graphics/tools/direct/dsh/batch/MetalBackend.cs	一份 MSL 怎么编成库字节（编译后端）

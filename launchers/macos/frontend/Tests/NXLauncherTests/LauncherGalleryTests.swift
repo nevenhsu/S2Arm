@@ -142,7 +142,7 @@ import S2ArmAppleAdapter
         }
         return targets.compactMap { t in
             // 封面自己画框；按键图照实物排，键和键本来就挨着；分段开关的选项在自己的外壳里
-            guard !["card.", "input.map.", "androidsheet.use.", "welcome.platform."].contains(where: t.id.hasPrefix) || t.id.hasSuffix(".info"), let own = t.unclippedFrame, t.clippingFrame.map({ $0.insetBy(dx: -1, dy: -1).contains(own) && (own.minY - $0.minY > 12 || $0.minY <= window.frame.minY + 1) }) ?? true else { return nil }   // 滚动区最下面正在淡出的不算
+            guard !["card.", "input.map."].contains(where: t.id.hasPrefix) || t.id.hasSuffix(".info"), let own = t.unclippedFrame, t.clippingFrame.map({ $0.insetBy(dx: -1, dy: -1).contains(own) && (own.minY - $0.minY > 12 || $0.minY <= window.frame.minY + 1) }) ?? true else { return nil }   // 滚动区最下面正在淡出的不算
             // 备份那一列的垃圾桶：停上去时大小才让开，没停的时候底下是大小那行字。整列按钮照样量
             if t.id.hasPrefix("saves.row."), own.width < 40 { return nil }
             let ring = t.ringRadius == nil ? own.insetBy(dx: -LauncherTheme.Focus.plainPaddingX, dy: -LauncherTheme.Focus.plainPaddingY) : t.ringFrame.insetBy(dx: -t.ringOutset, dy: -t.ringOutset)
@@ -196,7 +196,7 @@ import S2ArmAppleAdapter
         "profileName": "Example Profile", "profileExpires": "2027-08-14", "bundleId": "org.example.s2arm", "deviceCount": 3, "deviceListed": true]
 
     static func game(_ id: String = "fixture", _ name: String = "示例冒险", _ extra: [String: Any] = [:]) -> [String: Any] {
-        ["id": id, "name": name, "display": "1.0.0", "ready": true, "needsPreparation": false, "missing": [], "iphoneReady": true, "androidReady": true, "buildable": true, "sgrade": true,
+        ["id": id, "name": name, "display": "1.0.0", "ready": true, "needsPreparation": false, "missing": [], "iphoneReady": true, "buildable": true, "sgrade": true,
          "playtime": ["seconds": 64800, "lastPlayed": Date().timeIntervalSince1970 - 86400],
          "sizes": ["measured": true, "sources": 0, "categories": ["resources": 6_200_000_000, "programs": 5_800_000_000, "playerData": 12_000_000, "cache": 840_000_000]]].merging(extra) { $1 }
     }
@@ -213,14 +213,12 @@ import S2ArmAppleAdapter
         defer { fixture.remove() }
         let m = fixture.model, wide = CGSize(width: 1440, height: 900), narrow = CGSize(width: 800, height: 680)
         let page = { AnyView(LauncherView(model: m, brand: "S2ARM")) }
-        let four = [Self.game(), Self.game("fixture-1", "示例赛车", ["androidReady": false]), Self.game("fixture-2", "示例派对"), Self.game("fixture-3", "这是一个名字特别特别长、用来检查标题会不会挤出画面的示例游戏完整典藏版")]
+        let four = [Self.game(), Self.game("fixture-1", "示例赛车"), Self.game("fixture-2", "示例派对"), Self.game("fixture-3", "这是一个名字特别特别长、用来检查标题会不会挤出画面的示例游戏完整典藏版")]
         try await library(fixture, four)
         try await show("R01-01-home", fixture, size: wide, page)
         try await show("R01-07-home-narrow", fixture, size: narrow, page)
-        // 出过安卓包的款：「…」里有 Android 那一项（按下开导出弹窗在示例 App 里点：demo Scenarios panel-game-more-android）
-        let packed = try XCTUnwrap(m.games.first)
-        XCTAssertEqual(m.androidEntry(packed), .upToDate)
-        try await show("R01-X03-menu-android", fixture) { AnyView(MoreMenu(model: m, game: packed) { _ in }.background(Color(red: 0.1, green: 0.11, blue: 0.14))) }
+        let first = try XCTUnwrap(m.games.first)
+        try await show("R01-X03-menu", fixture) { AnyView(MoreMenu(model: m, game: first) { _ in }.background(Color(red: 0.1, green: 0.11, blue: 0.14))) }
         m.updateHints = ["FIXTURE": ["hostAbi", "rewriter"]]
         try await show("R01-03-home-rebuild", fixture, size: wide, page)
         try await show("R01-03-home-rebuild-narrow", fixture, size: narrow, page)
@@ -230,7 +228,7 @@ import S2ArmAppleAdapter
         m.home.search = "未知游戏"
         try await show("R01-X01-home-no-match", fixture, size: wide, page)
         m.home.search = ""
-        try await library(fixture, [Self.game("fixture", "示例冒险", ["ready": false, "iphoneReady": false, "androidReady": false, "needsPreparation": true])])
+        try await library(fixture, [Self.game("fixture", "示例冒险", ["ready": false, "iphoneReady": false, "needsPreparation": true])])
         m.home.group = .ready
         try await show("R01-06-home-empty-group", fixture, size: wide, page)
         m.home.group = .all
@@ -524,13 +522,13 @@ import S2ArmAppleAdapter
             m.recordTask(s)
         }
         done("a", .completed, 300); done("b", .cancelled, 200); done("c", .completed, 100)
-        done("half", .completed, 50, [.ios: .completed, .android: .failed])
+        done("half", .completed, 50, [.ios: .completed, .tvos: .failed])
         var push = JobSession(kind: .pushSelected, gameID: nil, name: ""); push.device = TaskDevice(id: "P1", name: "iPhone", kind: "iPhone")
         push.pushes = [PushItem(id: "x", name: "x", state: .running), PushItem(id: "y", name: "y"), PushItem(id: "z", name: "z")]
         m.phoneSession = push
         let pack = LauncherTask.sections(m.tasks.filter { $0.page == .pack }), device = LauncherTask.sections(m.tasks.filter { $0.page == .device })
         XCTAssertEqual(pack.map(\.section), [.failed, .done, .cancelled]); XCTAssertEqual(pack.map { $0.tasks.map(\.name) }, [["half"], ["a", "c"], ["b"]])
-        XCTAssertEqual(pack[0].tasks[0].state(of: .ios), .done); XCTAssertEqual(pack[0].tasks[0].state(of: .android), .failed)
+        XCTAssertEqual(pack[0].tasks[0].state(of: .ios), .done); XCTAssertEqual(pack[0].tasks[0].state(of: .tvos), .failed)
         XCTAssertEqual(device.map(\.section), [.running, .queued]); XCTAssertEqual(device[1].tasks.map(\.name), ["y", "z"], "同一刻加进来的照先后")
         let added = device[1].tasks[0].added
         XCTAssertLessThan(abs(added.timeIntervalSince(now)), 10); XCTAssertEqual(m.tasks.first { $0.name == "y" }?.added, added, "加入时间不会每次重算")
@@ -595,26 +593,22 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
             }
         }
     }
-    /// 只出过 Android / Apple TV 版的款，名字下面写哪个已出包，不写未出包
-    func testStatusNamesAndroidAndAppleTVBuilds() async throws {
-        func line(_ tv: Bool, _ android: Bool, _ language: String) throws -> String? {
-            let game = try XCTUnwrap(GameSummary(catalog: Self.game("fixture", "示例冒险", ["ready": false, "iphoneReady": false, "appleTvReady": tv, "androidReady": android])))
+    /// 只出过 Apple TV 版的款，名字下面写 Apple TV 已出包，不写未出包
+    func testStatusNamesAppleTVBuilds() async throws {
+        func line(_ tv: Bool, _ language: String) throws -> String? {
+            let game = try XCTUnwrap(GameSummary(catalog: Self.game("fixture", "示例冒险", ["ready": false, "iphoneReady": false, "appleTvReady": tv])))
             return LauncherView.otherBuilds(game, Localizer(try XCTUnwrap(Lang.all.first { $0.code == language })))
         }
-        XCTAssertNil(try line(false, false, "zh-Hant"))
-        XCTAssertEqual(try line(false, true, "zh-Hant"), "Android 已出包")
-        XCTAssertEqual(try line(true, false, "zh-Hant"), "Apple TV 已出包")
-        XCTAssertEqual(try line(false, true, "en"), "Built for Android")
+        XCTAssertNil(try line(false, "zh-Hant"))
+        XCTAssertEqual(try line(true, "zh-Hant"), "Apple TV 已出包")
         for language in Lang.all {
-            let both = try XCTUnwrap(line(true, true, language.code))
-            XCTAssertTrue(both.contains("Apple TV") && both.contains("Android") && !both.contains("{0}"), both)
+            let text = try XCTUnwrap(line(true, language.code))
+            XCTAssertTrue(text.contains("Apple TV") && !text.contains("{0}"), text)
         }
         let fixture = try SettingsFixture(); defer { fixture.remove() }
         let m = fixture.model, page = { AnyView(LauncherView(model: m, brand: "S2ARM")) }
-        for (name, tv, android) in [("android", false, true), ("tv", true, false), ("both", true, true)] {
-            try await library(fixture, [Self.game("fixture", "示例冒险", ["ready": false, "iphoneReady": false, "appleTvReady": tv, "androidReady": android])])
-            try await show("R38-" + name, fixture, size: CGSize(width: 1440, height: 848), page)
-        }
+        try await library(fixture, [Self.game("fixture", "示例冒险", ["ready": false, "iphoneReady": false, "appleTvReady": true])])
+        try await show("R38-tv", fixture, size: CGSize(width: 1440, height: 848), page)
     }
     /// 首页提示跟着焦点换字：停在卡片上写开始游戏 / 出包，走到下面的按钮写确认
     func testConfirmHintFollowsTheFocus() async throws {
@@ -636,7 +630,7 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
             XCTAssertEqual(pad.presentation.symbols[.primary], "x.circle"); XCTAssertEqual(pad.presentation.symbols[.back], "a.circle")
         }, page)
         try await show("R37-button", fixture, size: size, act: on("hero.play"), page)
-        try await library(fixture, [Self.game("fixture", "示例冒险", ["ready": false, "iphoneReady": false, "androidReady": false])])
+        try await library(fixture, [Self.game("fixture", "示例冒险", ["ready": false, "iphoneReady": false])])
         try await show("R37-build", fixture, size: size, act: on("card.fixture"), page)
     }
 
@@ -1102,7 +1096,7 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         let m = fixture.model, wide = CGSize(width: 1440, height: 900)
         let page = { AnyView(LauncherView(model: m, brand: "S2ARM")) }
         func hold(_: EventSink) async throws -> String? { try await Task.sleep(for: .seconds(600)); return nil }
-        let fresh: [String: Any] = ["ready": false, "iphoneReady": false, "androidReady": false, "needsPreparation": true]
+        let fresh: [String: Any] = ["ready": false, "iphoneReady": false, "needsPreparation": true]
         try await library(fixture, [Self.game("fixture-1", "示例赛车", fresh), Self.game()])
         let game = try XCTUnwrap(m.games.first { $0.id == "fixture-1" })
         var export = JobSession(kind: .export, gameID: "fixture", name: "示例冒险"); export.export = ExportRun(platforms: [.mac])
@@ -1149,17 +1143,17 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         }
         let two: [PhoneOverview.Candidate] = [.init(bundleId: "io.s2arm.games.teamfixa", team: "TEAMFIXA", byThisLauncher: true, identityTeam: "TEAMFIXA"),
                                               .init(bundleId: "com.altstore.s2arm.TEAMFIXB", team: "TEAMFIXB", byThisLauncher: false, identityTeam: nil)]
-        func console(_ name: String, _ size: CGSize, _ overview: PhoneOverview, picked: Set<String> = [], android: [[String: Any]] = [], open: Bool = false) async throws {
+        func console(_ name: String, _ size: CGSize, _ overview: PhoneOverview, picked: Set<String> = [], open: Bool = false) async throws {
             try await show(name, fixture, size: size, act: { window in   // 首页一出来焦点会回到游戏卡，出来后再选总控台
                 m.selectedID = S2ArmLauncherModel.consoleID
                 m.gamepad.focus("card." + S2ArmLauncherModel.consoleID)
                 try await waitForUI { m.gamepad.focusedID == "card." + S2ArmLauncherModel.consoleID }
-                m.phoneOverview = overview; m.consoleSelection = picked; m.consoleAndroidSelection = picked; m.androidPhones = android
+                m.phoneOverview = overview; m.consoleSelection = picked;
                 XCTAssertTrue(m.consoleSelected)
                 // 手柄走得到：页顶切换手机和刷新（没连过手机的介绍页没有页顶）
                 try await settledUI(window, fixture.navigation, m.gamepad)
                 let reach = Set(m.gamepad.controlTargets(in: window).map(\.id))
-                if !overview.phones.isEmpty || !android.isEmpty { XCTAssertTrue(reach.isSuperset(of: ["console.phonePicker", "console.refresh"]), "\(name)：\(reach)") }
+                if !overview.phones.isEmpty { XCTAssertTrue(reach.isSuperset(of: ["console.phonePicker", "console.refresh"]), "\(name)：\(reach)") }
                 if open {
                     m.gamepad.focus("console.phonePicker"); m.gamepad.handle(.confirm)
                     try await waitForUI { m.gamepad.controlTargets(in: window).contains { $0.id.hasPrefix("dropdown.") } }
@@ -1186,13 +1180,7 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         try await console("R02-02-console-choose-narrow", narrow, choose)
         try await console("R02-02-console-external", wide, external, picked: ["FIXTURE", "FIXTURE-2"])
         try await console("R02-02-console-external-narrow", narrow, external, picked: ["FIXTURE", "FIXTURE-2"])
-        let pixel: [String: Any] = ["serial": "A1", "state": "device", "model": "Pixel 9 Pro", "games": [["gameId": "fixture", "matchesLibrary": true], ["gameId": "fixture-1", "matchesLibrary": false]]]
-        let locked: [String: Any] = ["serial": "A2", "state": "unauthorized", "model": "Galaxy S25 Ultra"], none = PhoneOverview(phones: [])
-        try await console("R02-X02-console-android", wide, none, picked: ["FIXTURE", "FIXTURE-1"], android: [pixel])
-        try await console("R02-X02-console-android-narrow", narrow, none, picked: ["FIXTURE", "FIXTURE-1"], android: [pixel])
-        try await console("R02-X02-console-android-waiting", narrow, none, android: [locked])
-        try await console("R02-X02-console-switch-android", wide, none, android: [pixel, locked], open: true)
-        try await console("R02-04-console-switch", wide, latest, android: [pixel, locked], open: true)
+        try await console("R02-04-console-switch", wide, latest, open: true)
         try await console("R02-X03-console-help", CGSize(width: 1440, height: 1200), latest)
     }
 
@@ -1329,7 +1317,6 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         let done = { defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain); fixture.remove() }
         fixture.runner.overrides["patchMatch"] = ["build": "ABCD", "exact": ["fps": 1, "res": 1], "others": [], "ownWiden": false]
         do { try await library(fixture, [Self.game("fixture", "示例冒险", ["appleTvReady": true])]) } catch { done(); throw error }
-        fixture.runner.overrides["androidDevices"] = ["enabled": true, "devices": [["serial": "A1", "state": "device", "model": "Pixel 9"]]]
         fixture.runner.overrides["tvDevices"] = ["devices": [["id": "T1", "name": "客厅的 Apple TV", "online": true], ["id": "T2", "name": "卧室", "online": false]]]
         return (fixture, done)
     }
@@ -1344,7 +1331,7 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         m.exportFor = "fixture"
         choose(["mac", "ios"])
         try await show("R03-01-export", fixture, size: wide, page)
-        choose(["mac", "ios", "android", "tvos"])
+        choose(["mac", "ios", "tvos"])
         try await show("R03-02-export-all", fixture, size: CGSize(width: 1440, height: 1300), page)
         try await show("R03-03-export-narrow", fixture, size: narrow, page)
         choose([])
@@ -1377,7 +1364,7 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         try await sheet("R03-X02-sheet-nodevice", sign: "appleId", layout: "shell")
     }
 
-    /// 安卓 / Apple TV 出包弹窗与 Apple ID 登录：接着上一个用例末尾的状态（出包页没选平台、签名信息在、没登录、没手机）
+    /// Apple TV 出包弹窗与 Apple ID 登录：接着上一个用例末尾的状态（出包页没选平台、签名信息在、没登录、没手机）
     func testDeviceExportAndLoginFitInEveryLanguage() async throws {
         let (fixture, done) = try await exportFixture()
         defer { done() }
@@ -1387,69 +1374,11 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         m.installMode = InstallModeInfo(result: ["mode": "device", "signMode": "appleId", "signChoice": "appleId", "layout": "standalone", "recommend": "standalone", "recommendWhy": "distribution",
                                                  "standaloneHints": ["appleId": "appleId", "devCert": "explicit", "none": "external"]])
         m.exportPhones = []; m.appleAccount = AppleAccount()
-        let connect = {
-            m.androidPhones = [["serial": "A1", "state": "device", "model": "Pixel 9"]]
-            m.appleTVs = [["id": "T1", "name": "客厅的 Apple TV", "online": true], ["id": "T2", "name": "卧室", "online": false]]
-        }
-        connect()
-        try await library(fixture, [Self.game("fixture", "示例冒险", ["appleTvReady": true, "androidReady": false])])
-        try await show("R03-X03-android", fixture, act: { window in
-            XCTAssertFalse(fixture.navigation.controlTargets(in: window).contains { $0.id == "androidsheet.package" || $0.id.hasPrefix("androidsheet.use.") },
-                           "没出过包：不放打开文件夹的按钮，也没有沿用可选")
-        }) { AnyView(DeviceExportSheet(model: m, request: .init(kind: .android, gameID: "fixture"), refreshOnAppear: false)) }
-        try await show("R03-X05-appletv", fixture) { AnyView(DeviceExportSheet(model: m, request: .init(kind: .appleTV, gameID: "fixture"), refreshOnAppear: false)) }
-        // 出过包：已是最新 / 有更新 / 没接手机又有更新
-        func packed(_ update: [String]) async throws {
-            try await library(fixture, [Self.game("fixture", "示例冒险", ["appleTvReady": true, "android": ["update": update]])])
-            try await waitForUI { m.games.first?.androidUpdate == update }
-        }
-        let on: (Bool?) -> [[String: Any]] = { same in same.map { [["gameId": "FIXTURE", "matchesLibrary": $0]] } ?? [] }
-        m.androidPhones = [["serial": "a1", "state": "device", "model": "Pixel Probe", "games": on(true)], ["serial": "a2", "state": "device", "model": "Galaxy S25", "games": on(nil)],
-                           ["serial": "a3", "state": "device", "model": "Xperia 1", "games": on(false)]]
-        let android = { AnyView(DeviceExportSheet(model: m, request: .init(kind: .android, gameID: "fixture"), refreshOnAppear: false)) }
-        try await packed([])
-        try await show("R03-X09-android-latest", fixture, act: { window in
-            let navigation = fixture.navigation
-            navigation.focus("devicesheet.cancel"); navigation.handle(.left)
-            XCTAssertEqual(navigation.focusedID, "androidsheet.package", "出过包：左下角能打开游戏库里那份")
-            navigation.focus("androidsheet.phone")
-        }, android)
-        try await show("R03-X11-android-menu", fixture, act: { window in
-            fixture.navigation.focus("androidsheet.phone.pick"); fixture.navigation.handle(.confirm)
-            try await waitForUI { fixture.navigation.controlTargets(in: window).contains { $0.id == "dropdown.a3" } }
-        }, android)
-        try await show("R03-X12-android-folder-info", fixture, act: { window in
-            let navigation = fixture.navigation
-            navigation.focus("androidsheet.folder"); navigation.handle(.right)
-            XCTAssertEqual(navigation.focusedID, "androidsheet.folder.info", "手柄从「导出到文件夹」往右先到 ⓘ")
-            func tip() -> NSWindow? { UIStage.shared.children(of: window).first { $0.identifier?.rawValue == "launcher.tooltip" && UIStage.shared.isShown($0) } }
-            navigation.handle(.confirm)
-            try await waitForUI { tip() != nil }
-            navigation.handle(.right)
-            XCTAssertEqual(navigation.focusedID, "androidsheet.folder.choose", "再往右是「选择…」")
-            try await waitForUI { tip() == nil }
-            navigation.focus("androidsheet.folder.info"); navigation.handle(.left)
-            XCTAssertEqual(navigation.focusedID, "androidsheet.folder", "往左回到勾选")
-            navigation.handle(.right); navigation.handle(.confirm)
-            try await waitForUI { tip() != nil }
-        }, android)
-        m.androidPhoneChoice = "a3"
-        try await show("R03-X09-android-differs", fixture, android)
-        m.androidPhoneChoice = nil
-        try await packed(["game"])
-        try await show("R03-X10-android-stale", fixture, android)
-        try await show("R03-X13-android-stale-keep", fixture, act: { window in
-            let navigation = fixture.navigation
-            navigation.focus("androidsheet.phone.pick"); navigation.handle(.up)
-            XCTAssertTrue(navigation.focusedID?.hasPrefix("androidsheet.use.") == true, "手柄往上走得到「沿用现有／重新出包」：\(navigation.focusedID ?? "nil")")
-            navigation.focus("androidsheet.use.keep"); navigation.handle(.confirm)
-        }, android)
-        m.androidPhones = []
-        try await show("R03-X10-android-stale-none", fixture, android)
-        try await packed([])
+        m.appleTVs = [["id": "T1", "name": "客厅的 Apple TV", "online": true], ["id": "T2", "name": "卧室", "online": false]]
+        try await library(fixture, [Self.game("fixture", "示例冒险", ["appleTvReady": true])])
+        try await show("R03-X05-appletv", fixture) { AnyView(DeviceExportSheet(model: m, request: .init(gameID: "fixture"), refreshOnAppear: false)) }
         m.appleTVs = []; m.appleTVsLoaded = true
-        try await show("R03-X04-android-none", fixture) { AnyView(DeviceExportSheet(model: m, request: .init(kind: .android, gameID: "fixture"), refreshOnAppear: false)) }
-        try await show("R03-X06-appletv-none", fixture) { AnyView(DeviceExportSheet(model: m, request: .init(kind: .appleTV, gameID: "fixture"), refreshOnAppear: false)) }
+        try await show("R03-X06-appletv-none", fixture) { AnyView(DeviceExportSheet(model: m, request: .init(gameID: "fixture"), refreshOnAppear: false)) }
         let login = { AnyView(AppleLoginSheet(model: m)) }
         m.appleLoginPhase = .idle
         try await show("R03-08-login", fixture, login)
@@ -1531,7 +1460,7 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         }
         let packing = Self.progress(["一键出包：翻译程序、预编着色器"], count: 1, overall: 0.37)
         try await export("R04-04-exporting", wide, ExportRun(platforms: [.ios]), .running, packing, log: log)
-        try await export("R04-04-exporting-narrow", narrow, ExportRun(platforms: [.mac, .ios, .android, .tvos]), .running, packing, log: log)
+        try await export("R04-04-exporting-narrow", narrow, ExportRun(platforms: [.mac, .ios, .tvos]), .running, packing, log: log)
         func done(_ ps: [ExportPlatform], _ outcome: ExportRun.Outcome) -> ExportRun { var r = ExportRun(platforms: ps); for p in ps { r.outcomes[p] = outcome }; return r }
         let ok = ExportRun.Outcome(state: .completed, output: "/tmp/out", appBytes: 48_000_000, packBytes: 11_200_000_000, seconds: 90)
         try await export("R04-06-done-ios", wide, done([.ios], ok), .finished(.completed))
@@ -1541,11 +1470,6 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         try await export("R04-07-failed", wide, done([.ios], full), .finished(.failed))
         try await export("R04-07-failed-narrow", narrow, done([.ios], full), .finished(.failed))
         try await export("R04-08-cancelled", wide, ExportRun(platforms: [.ios]), .finished(.cancelled))
-        var android = ok; android.s2arm = "/tmp/a/x.s2arm"; android.img = "/tmp/a/x.img"; android.folder = "/tmp/S2Arm/Android/0100AAAA00000000"; android.packBytes = nil
-        try await export("R04-09-android", wide, done([.android], android), .finished(.completed))
-        var unsent = android; unsent.state = .failed; unsent.code = "android_install_failed"; unsent.installReason = "app_missing"
-        try await export("R04-10-android-unsent", wide, done([.android], unsent), .finished(.failed))
-        try await export("R04-10-android-unsent-narrow", narrow, done([.android], unsent), .finished(.failed))
 
         m.exportFlows["fixture"] = ExportFlow(gameID: "fixture", sign: "appleId", rows: [.init(device: "P1", kind: "iPhone", name: "我的 iPhone", state: .running), .init(device: "P2", kind: "iPad", name: "客厅", state: .queued)])
         let results = { AnyView(LauncherView(model: m, brand: "S2ARM")) }
@@ -1739,19 +1663,18 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         try await show("R09-03-upgrading", fixture) { upgrade(["alpha": "running", "beta": "queued"], SGradeBatch(running: true, index: 1, count: 2)) }
         let page: () -> AnyView = { AnyView(InLanguage { BatchExportView(model: m, covers: CoverCache(), uiLanguage: $0) }) }
         let sizes = [("", CGSize(width: 1440, height: 848)), ("-narrow", CGSize(width: 900, height: 600))]
-        m.androidPhones = [["serial": "a1", "model": "Pixel Probe", "state": "device"]]
         m.exportPhones = [Self.device("P1", "我的 iPhone"), Self.device("P2", "我的 iPad", online: nil)]
         m.batchUnrecognized = ImportSource.rows(in: ["sources": [["id": "bad", "path": "/x/示例损坏.nsp", "name": "示例损坏", "fileName": "示例损坏.nsp", "needsKeys": false,
                                                                   "status": "failed", "code": "source_incomplete", "reason": "", "diagnostic": ""]]])
         XCTAssertEqual(m.batchUnrecognized.count, 1)
-        m.batchDraft = [BatchRow(id: "alpha", name: "示例冒险", picked: [.ios, .android]), BatchRow(id: "beta", name: "示例赛车 特别长的完整名称 年度完整收藏版", problem: "keys", picked: [.mac]),
+        m.batchDraft = [BatchRow(id: "alpha", name: "示例冒险", picked: [.ios, .tvos]), BatchRow(id: "beta", name: "示例赛车 特别长的完整名称 年度完整收藏版", problem: "keys", picked: [.mac]),
                         BatchRow(id: "gamma", name: "示例游戏三")]
         for (tag, size) in sizes { try await show("R09-05-batch" + tag, fixture, size: size, page) }
-        try await library(fixture, [Self.game("alpha", "示例冒险"), Self.game("beta", "示例赛车"), Self.game("gamma", "示例游戏三"), Self.game("delta", "示例游戏四", ["ready": false, "iphoneReady": false, "androidReady": false])])
+        try await library(fixture, [Self.game("alpha", "示例冒险"), Self.game("beta", "示例赛车"), Self.game("gamma", "示例游戏三"), Self.game("delta", "示例游戏四", ["ready": false, "iphoneReady": false])])
         // 全部重新出包：关（一款建议重做）、开；最窄的窗口底栏四种款数放不下时先收剩余空间
         m.updateHints = ["ALPHA": ["settings"]]; m.batchUnrecognized = []
-        m.batchDraft = [BatchRow(id: "alpha", name: "示例冒险", picked: [.ios, .android]), BatchRow(id: "beta", name: "示例赛车", picked: [.mac, .android]), BatchRow(id: "gamma", name: "示例游戏三", picked: [.android]),
-                        BatchRow(id: "delta", name: "示例游戏四", picked: [.tvos, .android])]
+        m.batchDraft = [BatchRow(id: "alpha", name: "示例冒险", picked: [.ios, .tvos]), BatchRow(id: "beta", name: "示例赛车", picked: [.mac, .tvos]), BatchRow(id: "gamma", name: "示例游戏三", picked: [.tvos]),
+                        BatchRow(id: "delta", name: "示例游戏四", picked: [.tvos])]
         m.batchLocation = "/Volumes/Example 示例磁盘 很长的名字/S2Arm"; m.locations = [["id": "ext", "path": m.batchLocation, "volume": "Example 示例磁盘 很长的名字", "connected": true, "freeBytes": 183_000_000_000]].compactMap(StorageLocation.init)
         for (tag, size) in [("", sizes[0].1), ("-least", CGSize(width: 800, height: 600))] {
             m.batchRebuild = false; try await show("R09-06-rebuild-off" + tag, fixture, size: size, page)
@@ -1765,7 +1688,7 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
             m.batchRebuild = true; try await waitForUI { open() }
             m.batchRebuild = false; try await waitForUI { !open() }
         }, page)
-        m.androidPhones = []; m.exportPhones = []   // 没接手机：下拉照样在，选单里写怎么连上
+        m.exportPhones = []   // 没接手机：下拉照样在，选单里写怎么连上
         try await show("R09-05-nophone", fixture, size: sizes[1].1, page)
     }
 
@@ -1777,10 +1700,10 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         func files(_ name: String, _ mounted: Bool, _ count: Int = 1) -> [String: Any] {
             ["missing": ["x"], "missingFiles": (0..<count).map { ["name": "\(name) [0100000000001000][v\($0 * 65536)].nsp", "folder": "/Volumes/Example/\(name)", "volume": "Games", "mounted": mounted] as [String: Any] }]
         }
-        let none: [String: Any] = ["iphoneReady": false, "androidReady": false]
+        let none: [String: Any] = ["iphoneReady": false]
         func games(_ away: Bool) -> [[String: Any]] {
             [Self.game("a", "示例冒险", (away ? files("示例冒险", false) : [:]).merging(none) { $1 }), Self.game("b", "示例赛车", ["ready": false]),
-             Self.game("c", "示例海洋", (away ? files("示例海洋", false) : [:]).merging(["androidReady": false]) { $1 }), Self.game("d", "示例游戏三", away ? files("示例游戏三", false) : [:]),
+             Self.game("c", "示例海洋", away ? files("示例海洋", false) : [:]), Self.game("d", "示例游戏三", away ? files("示例游戏三", false) : [:]),
              Self.game("e", "示例游戏四", files("示例游戏四", !away, 5).merging(none) { $1 }), Self.game("f", "示例游戏五", [:])]
         }
         m.exportPhones = [Self.device("P1", "我的 iPhone")]
@@ -1881,7 +1804,7 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         }, page)
         let space = try XCTUnwrap(m.space)
         XCTAssertEqual(Set(space.parts.filter(space.shares).map(\.id)), ["mac", "ipa"])
-        XCTAssertTrue(space.includesShared(["mac", "ipa"])); XCTAssertFalse(space.includesShared(["mac", "precompile", "shaders", "temp", "android"]))
+        XCTAssertTrue(space.includesShared(["mac", "ipa"])); XCTAssertFalse(space.includesShared(["mac", "precompile", "shaders", "temp"]))
         try await show("R05-10-shared", fixture, act: { window in
             let pad = fixture.navigation
             try await waitForUI { pad.controlTargets(in: window).contains { $0.id == "space.part.precompile" } }
@@ -1992,8 +1915,7 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         func sizes(_ resources: Double, _ cache: Double) -> [String: Any] { ["measured": true, "sources": gb(15.9), "categories": ["resources": gb(resources), "programs": gb(1.4), "playerData": gb(0.012), "cache": gb(cache)]] }
         func row(_ shaders: Double, _ mac: Double) -> [String: Any] {
             ["gameId": "fixture", "name": "示例冒险",
-             "parts": [["id": "shaders", "title": "着色器与出包缓存", "rebuild": "下次出包会重新翻译着色器（大游戏要多花较长时间）", "bytes": gb(shaders)], ["id": "mac", "title": "Mac 运行版本", "rebuild": "下次在 Mac 上玩之前会重新准备", "bytes": gb(mac)],
-                       ["id": "android", "title": "已出好的安卓包", "rebuild": "游戏库 Android 文件夹里这款的两个文件：手机上已导入的不受影响；要再装到手机时重新出安卓包", "bytes": 0]],
+             "parts": [["id": "shaders", "title": "着色器与出包缓存", "rebuild": "下次出包会重新翻译着色器（大游戏要多花较长时间）", "bytes": gb(shaders)], ["id": "mac", "title": "Mac 运行版本", "rebuild": "下次在 Mac 上玩之前会重新准备", "bytes": gb(mac)]],
              "kept": [["id": "saves", "bytes": 12_000_000], ["id": "logs", "bytes": 3_400_000]], "combos": ["shaders": gb(shaders), "mac": gb(mac), "mac+shaders": gb(shaders + mac)]]
         }
         let place = NSHomeDirectory() + "/S2Arm"
@@ -2155,9 +2077,6 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         defer { fixture.remove() }
         let m = fixture.model
         let sizes = [("", CGSize(width: 1440, height: 848)), ("-low", CGSize(width: 1120, height: 548)), ("-narrow", CGSize(width: 800, height: 848)), ("-min", CGSize(width: 800, height: 398))]
-        let android = UserDefaults.standard.object(forKey: S2ArmLauncherModel.welcomeAndroidKey)
-        defer { UserDefaults.standard.set(android, forKey: S2ArmLauncherModel.welcomeAndroidKey) }
-        m.welcomeAndroid = false
         func welcome(_ name: String, size: CGSize = sizes[0].1, games: Bool = false, tools: Bool? = nil) async throws {
             try await show(name, fixture, size: size) { AnyView(WelcomeView(model: m, toolsOpen: tools, gamesOpen: games).background(LauncherWindowMaterial()).launcherText()) }
         }
@@ -2183,9 +2102,6 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         try await checks([])
         try await welcome("R10-X10-ready")
         try await welcome("R10-X03-tools-open", tools: true)
-        m.welcomeAndroid = true
-        for (tag, size) in sizes { try await welcome("R10-X13-android" + tag, size: size) }
-        m.welcomeAndroid = false
         // 选了三款：两款在等密钥，一款解包好的已经认出来
         let files = ["示例冒险.nsp", "示例赛车 特别长的完整名称 年度完整收藏版 [0100AAAA00000000][v0].xci"].map { fixture.root.appendingPathComponent($0) }
         for file in files { try Data(count: 4096).write(to: file) }

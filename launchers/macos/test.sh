@@ -51,7 +51,6 @@ capped() {   # capped <日志> <命令…>：前台跑，输出进日志
   echo "[分段] $log 用时 $((SECONDS - t0)) 秒 rc=$rc"; return $rc
 }
 capped build/macos/tests/py-tests.log python3 -B -m unittest discover -s launchers/macos/Tests -p 'test_*.py' -v & py_tests=$!
-capped build/macos/tests/py-gui-jobs.log python3 -B -m unittest discover -s launchers/macos/gui_jobs/tests -v & py_gui=$!
 python3 launchers/macos/sparkle_vendor.py > /dev/null   # Sparkle 二进制包不随仓库，按校验值备到 frontend/Vendor/
 swift_args=(--disable-sandbox --cache-path "$R/build/macos/spm-cache" --package-path launchers/macos --scratch-path build/macos/spm)
 # 前端包（launchers/macos/frontend）的编译 + 用例与主包互不依赖（各用各的 scratch 目录），和主包同时跑（11-28：原先主包全跑完才开始前端，
@@ -95,7 +94,6 @@ pids=(); for m in "${mods[@]}"; do
 for i in "${!pids[@]}"; do wait "${pids[$i]}" || swift_rc=$?; done
 for m in "${mods[@]}"; do cat "build/macos/tests/swift-execution.$m.log"; done > build/macos/tests/swift-execution.log
 py_rc=0; wait "$py_tests" || py_rc=$?; cat build/macos/tests/py-tests.log
-wait "$py_gui" || py_rc=$?; cat build/macos/tests/py-gui-jobs.log
 [ "$py_rc" = 0 ] || exit "$py_rc"
 cat build/macos/tests/swift-execution.log
 python3 launchers/macos/check_xctest.py build/macos/tests/swift-discovery.log build/macos/tests/swift-execution.log

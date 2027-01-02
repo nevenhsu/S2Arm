@@ -33,7 +33,7 @@ struct BatchWork: Equatable {
 }
 
 struct BatchRow: Identifiable, Equatable {
-    static let platforms: [ExportPlatform] = [.ios, .tvos, .android, .mac]
+    static let platforms: [ExportPlatform] = [.ios, .tvos, .mac]
     let id: String
     let name: String
     /// 缺密钥、缺文件：只写原因，照样能勾
@@ -119,8 +119,4 @@ struct BatchItem {
     var platforms: [String]
     /// 先只补 iPhone 包里变了的部分，补不齐再整款重出
     var update = false
-    /// keep = 沿用现有的 Android 包，rebuild = 重出，nil = 没变就沿用
-    var androidPackage: String?
-    /// Android 包出好传到哪台；"" = 不传
-    var androidSerial = ""
 }

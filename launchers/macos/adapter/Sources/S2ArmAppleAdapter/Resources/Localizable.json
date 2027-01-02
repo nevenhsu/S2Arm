@@ -376,36 +376,12 @@
   "en": "Cross-platform builds"
  },
  {
-  "source": "安卓",
-  "en": "Android"
- },
- {
-  "source": "APK、游戏资源包与账本",
-  "en": "APK, game resource pack and manifest"
- },
- {
-  "source": "使用游戏库中的游戏生成 Android APK 和与之绑定的资源包。",
-  "en": "Build an Android APK and its bound resource pack from a game in your library."
- },
- {
   "source": "安装到已连接设备（可选，填写设备序列号）",
   "en": "Install on a connected device (optional serial number)"
  },
  {
-  "source": "安卓游戏运行时",
-  "en": "Android game runtime"
- },
- {
   "source": "游戏运行时已接入。",
   "en": "The game runtime is available."
- },
- {
-  "source": "安卓游戏运行时尚未接入。",
-  "en": "The Android game runtime is not yet available."
- },
- {
-  "source": "鸿蒙",
-  "en": "HarmonyOS"
  },
  {
   "source": "检查环境",
@@ -422,10 +398,6 @@
  {
   "source": "IPA 与游戏资源包",
   "en": "IPA and game resource pack"
- },
- {
-  "source": "调试 APK",
-  "en": "Debug APK"
  },
  {
   "source": "原生目标文件（.o）",
@@ -480,10 +452,6 @@
   "en": "Install and start Docker first. The source Dockerfile downloads the tools when requested. No device connection or installation is performed."
  },
  {
-  "source": "OpenHarmony NDK",
-  "en": "OpenHarmony NDK"
- },
- {
   "source": "HAP 导出：等待源码提供打包入口",
   "en": "HAP export: awaiting a source packaging entry point"
  },
@@ -506,10 +474,6 @@
  {
   "source": "检查配置并重试",
   "en": "Review settings and retry"
- },
- {
-  "source": "iOS、安卓与鸿蒙均为可选项，在独立页面中启用与配置。",
-  "en": "iOS, Android and HarmonyOS are optional. Enable and configure them on the build page."
  },
  {
   "source": "管理跨平台编译",
@@ -548,10 +512,6 @@
   "en": "Docker tools"
  },
  {
-  "source": "Docker 需运行，镜像 s2arm-android-build:1 需准备完成",
-  "en": "Docker must be running with the s2arm-android-build:1 image available"
- },
- {
   "source": "检查编译配置",
   "en": "Check build configuration"
  },
@@ -578,14 +538,6 @@
  {
   "source": "选择游戏包后，直接使用 S2Arm 已有的 iOS 出包功能生成 IPA 与资源包。",
   "en": "Select game packages to use the existing S2Arm iOS build feature and produce an IPA and resource pack."
- },
- {
-  "source": "直接使用 S2Arm 已有的 Android 构建功能生成调试 APK。当前提供 Android 壳，游戏加载与渲染仍在开发。",
-  "en": "Use the existing S2Arm Android build feature to produce a debug APK. It currently provides the Android shell; game loading and rendering are still in development."
- },
- {
-  "source": "直接使用 S2Arm 已有的鸿蒙原生层构建功能。当前仅生成目标文件，尚未提供 HAP 打包功能。",
-  "en": "Use the existing S2Arm HarmonyOS native build feature. It currently produces object files; HAP packaging is not yet available."
  },
  {
   "source": "选择目标平台，直接使用 S2Arm 已有的编译功能。其他平台支持按需添加。",
@@ -628,10 +580,6 @@
   "en": "Manage player data and tools"
  },
  {
-  "source": "自动检测已安装的 DevEco Studio 与 OpenHarmony 工具链。",
-  "en": "Automatically detects installed DevEco Studio and OpenHarmony tools."
- },
- {
   "source": "检查所需组件与玩家数据，满足条件后即可编译。",
   "en": "Check the required components and player data before building."
  },
@@ -648,20 +596,8 @@
   "en": "Add support for this platform first."
  },
  {
-  "source": "已自动识别 OpenHarmony NDK。",
-  "en": "OpenHarmony NDK detected automatically."
- },
- {
-  "source": "请安装 DevEco Studio 与 OpenHarmony NDK 后重新检查。",
-  "en": "Install DevEco Studio and OpenHarmony NDK, then check again."
- },
- {
   "source": "平台组件不完整，请检查任务日志或重新安装应用。",
   "en": "Platform components are incomplete. Check the task log or reinstall the application."
- },
- {
-  "source": "请先添加安卓平台支持。",
-  "en": "Add Android platform support first."
  },
  {
   "source": "使用游戏库中的游戏与现有的 iPhone 出包功能，按目标设备生成 IPA 与资源包。",
@@ -4588,10 +4524,6 @@
   "en": "iOS / iPad"
  },
  {
-  "source": "开发中：现有构建只出调试 APK，游戏加载与渲染还在开发",
-  "en": "In development: the current build only produces a debug APK; game loading and rendering are still in development"
- },
- {
   "source": "开发中：现有构建只出原生目标文件，还没有 HAP 打包",
   "en": "In development: the current build only produces native object files; HAP packaging is not available yet"
  },
@@ -5470,10 +5402,6 @@
  {
   "source": "HAP 导出：等待源码提供编译入口",
   "en": "HAP export: awaiting a source packaging entry point"
- },
- {
-  "source": "直接使用 S2Arm 已有的鸿蒙原生层构建功能。当前仅生成目标文件，尚未提供 HAP 编译功能。",
-  "en": "Use the existing S2Arm HarmonyOS native build feature. It currently produces object files; HAP packaging is not yet available."
  },
  {
   "source": "当前引擎未声明 S2A_INPUT_CONFIG 支持。映射可保存，但游戏将使用引擎自己的默认操作；选择支持该接口的引擎并重新编译后才会应用。",
@@ -10476,42 +10404,6 @@
   "en": "Couldn't delete this game's data on the {0}. Make sure it is connected and unlocked, then try again."
  },
  {
-  "source": "安卓出包还没开放：等新版本开放后再出。",
-  "en": "Android export isn't open yet: wait for a version that opens it."
- },
- {
-  "source": "检查网络后重试；也可以自己装 Android SDK Platform-Tools（含 adb），装好后再试。",
-  "en": "Check your network and try again, or install Android SDK Platform-Tools (with adb) yourself and retry."
- },
- {
-  "source": "重新插好数据线，在手机上允许 USB 调试，然后点「刷新」再试。",
-  "en": "Reconnect the cable, allow USB debugging on the phone, then tap Refresh and try again."
- },
- {
-  "source": "安卓出包还没开放。",
-  "en": "Android export isn't open yet."
- },
- {
-  "source": "安卓包已出好，装到手机没成功。",
-  "en": "The Android build is ready, but installing it on the phone failed."
- },
- {
-  "source": "下载安卓调试工具（adb）",
-  "en": "Downloading the Android debugging tool (adb)"
- },
- {
-  "source": "adb devices 失败：",
-  "en": "adb devices failed: "
- },
- {
-  "source": "下载的 platform-tools 里没有 adb。",
-  "en": "The downloaded platform-tools has no adb."
- },
- {
-  "source": "下载安卓调试工具（adb）失败：{0}。检查网络后重试；也可以自己装 Android SDK Platform-Tools。",
-  "en": "Downloading the Android debugging tool (adb) failed: {0}. Check your network and try again, or install Android SDK Platform-Tools yourself."
- },
- {
   "source": "起局前已知：{0}",
   "en": "Known before launch: {0}"
  },
@@ -11324,10 +11216,6 @@
   "en": "This is an internal device-test check: the S-grade optimization patches did not go into the program, so this run was not started. Fix the patch or the rewriter and run it again."
  },
  {
-  "source": "adb 出错：{0}: {0}",
-  "en": "adb error: {0}: {0}"
- },
- {
   "source": "这款的着色器库这次没能重编：游戏库里重编要用的游戏文件不在了。原件还在，点「重新出包」可以从原件重新出整个包（时间较长）。",
   "en": "This game's shader library couldn't be rebuilt this time: the game files needed to rebuild it are no longer in the library. The original is still there: click \"Rebuild\" to rebuild the whole package from it (takes a while)."
  },
@@ -11496,36 +11384,12 @@
   "en": "Metal compiler (for iPhone / iPad builds)"
  },
  {
-  "source": "已出好的安卓包",
-  "en": "Finished Android build"
- },
- {
-  "source": "游戏库 Android 文件夹里这款的两个文件：手机上已导入的不受影响；要再装到手机时重新出安卓包",
-  "en": "This game's two files in the library's Android folder: what's already imported on the phone isn't affected; build for Android again to install on a phone later"
- },
- {
-  "source": "打安卓包",
-  "en": "Build Android package"
- },
- {
   "source": "把改写好的游戏程序和资源打成两个文件（.s2arm 和 .img），手机上的 S2Arm 导入就能玩。",
   "en": "Packs the converted game program and resources into two files (.s2arm and .img) that S2Arm on your phone can import and play."
  },
  {
-  "source": "整理 DLC 和宽屏界面布局，同时在后台把游戏代码改写成安卓手机能直接运行的形式。",
-  "en": "Sorts out DLC and the widescreen UI layout, while converting the game code in the background so it runs directly on Android phones."
- },
- {
-  "source": "把着色器预先编成安卓手机显卡能用的格式，进游戏时不用现编，减少卡顿。",
-  "en": "Precompiles the shaders into a format Android phone GPUs can use, so the game doesn't compile them while you play and stutters less."
- },
- {
   "source": "推到手机",
   "en": "Send to phone"
- },
- {
-  "source": "把这两个文件传进连着的安卓手机，并打开 S2Arm 导入。",
-  "en": "Copies the two files to the connected Android phone and opens S2Arm to import them."
  },
  {
   "source": "只收到 {0} / {1} 字节，连接就断了",
@@ -11652,34 +11516,6 @@
   "en": "This install replaces {0} on the device: your provisioning profile allows only one bundle ID ({1}), so the replaced app stops opening. Its saves stay on the device under that bundle ID and come back if you switch back."
  },
  {
-  "source": "这款还没用 {0} 出过安卓包：先导出安卓包。",
-  "en": "This game hasn't been built for Android with {0} yet. Export the Android build first."
- },
- {
-  "source": "{0} 的安卓包只能在 Mac 上出：用 Mac 版 S2Arm 才能选它。",
-  "en": "The Android build of {0} can only be made on a Mac. Use S2Arm for Mac to choose it."
- },
- {
-  "source": "{0} 的安卓 App 还没登记，现在只能用原版方案出安卓包。",
-  "en": "The Android app for {0} isn't registered yet, so for now Android builds can only use the original route."
- },
- {
-  "source": "{0} 的安卓 App 下载不下来：{1}。检查网络后再点一次。",
-  "en": "Couldn't download the Android app for {0}: {1}. Check your network and try again."
- },
- {
-  "source": "{0} 没登记安卓。",
-  "en": "{0} isn't registered for Android."
- },
- {
-  "source": "安卓 App 已出好，装到手机没成功。",
-  "en": "The Android app is ready, but installing it on the phone failed."
- },
- {
-  "source": "装安卓 App",
-  "en": "Install the Android app"
- },
- {
   "source": "推游戏资源（只推手机上还没有的；第一次要几分钟）",
   "en": "Send game data (only what the phone doesn't have yet; the first time takes a few minutes)"
  },
@@ -11802,10 +11638,6 @@
  {
   "source": "先备份存档再卸载：打开手机上那个 App，把存档备份出来（它的文档里写了怎么备份），再从手机设置里卸载它，然后点「重新发送」。同一个包名、不同签名不能覆盖安装，卸载会把 App 里的存档一起删掉，所以这一步不替你点。",
   "en": "Back up your saves before uninstalling: open that app on the phone and back up its saves (its documentation explains how), uninstall it from the phone's Settings, then click Send again. An app with the same package name but a different signature can't be installed over, and uninstalling deletes the saves inside the app, so S2Arm won't do this step for you."
- },
- {
-  "source": "推到手机没成功：按原因处理后点「重新发送」（没允许调试 → 在手机上允许这台电脑的 USB 调试；断开或没找到 → 检查数据线、重新连上；空间不足 → 在手机上腾出空间，游戏有几 GB；没装 S2Arm → 先在手机上装一次 S2Arm-Android 安装包（.apk）；其他 → 也可以手动把两个文件拷进手机的「放这里导入」文件夹，或点「故障报修」发给我们）。",
-  "en": "Sending to the phone failed. Fix the cause, then click Send again (USB debugging not allowed → allow USB debugging from this computer on the phone; disconnected or not found → check the cable and reconnect; out of space → free up space on the phone, a game takes several GB; S2Arm not installed → install the S2Arm-Android .apk on the phone once; anything else → copy the two files into the phone's 放这里导入 folder yourself, or click \"Report a problem\" to send it to us)."
  },
  {
   "source": "手机上装着同一个包名、别的签名的 {0}，装不上。先打开它在 App 里备份存档，再从手机设置里卸载那个版本，然后点「重新发送」。",

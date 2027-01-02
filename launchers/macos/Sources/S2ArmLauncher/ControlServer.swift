@@ -111,15 +111,14 @@ typealias Request = ControlRequest
             if store.installReadiness?.gameId == g.id { store.installReadiness = nil }
             store.checkInstallReadiness(gameId: g.id); return ok()
         case ("POST", "/build"):
-            // 统一出包入口（11-02 维护者：导出目标 iPhone / iPad、macOS、安卓、鸿蒙）：ios = 打 iPhone 包，mac = Mac 编译；安卓、鸿蒙未开放
+            // 统一出包入口（11-02 维护者：导出目标 iPhone / iPad、macOS）：ios = 打 iPhone 包，mac = Mac 编译
             guard let g = game() else { return bad("没有这个 gameId") }
             switch str("target") ?? "ios" {
             case "ios", "iphone", "ipad": closeOnboarding(); store.packIPhone(g); return ok()
             case "mac", "macos":
                 if let why = store.enqueueBlocker(g) { return (409, "application/json", Self.json(["error": why])) }
                 closeOnboarding(); store.enqueue(g); return ok()
-            case "android", "harmony", "ohos": return (409, "application/json", Self.json(["error": "即将上线，敬请期待", "comingSoon": true]))
-            default: return bad("target 只认 ios / mac / android / harmony")
+            default: return bad("target 只认 ios / mac")
             }
         case ("POST", "/delete"):
             guard let g = game() else { return bad("没有这个 gameId") }
@@ -173,7 +172,7 @@ typealias Request = ControlRequest
         ["POST /games {paths:[…]}", "放入游戏（NSP / XCI 文件或文件夹；本体、更新、DLC 一起放）"],
         ["POST /prepare {gameId}", "Mac 编译（排队，一款一款来）"],
         ["POST /ipa {gameId}", "打 iPhone 包（出 IPA + 资源包）；没装 .NET SDK 会先自动装"],
-        ["POST /build {gameId, target}", "出包：target = ios（iPhone / iPad，缺省）| mac | android | harmony；安卓、鸿蒙回 409「即将上线，敬请期待」"],
+        ["POST /build {gameId, target}", "出包：target = ios（iPhone / iPad，缺省）| mac"],
         ["POST /installCheck {gameId}", "装机前清单（只读）：iPhone 版做好没有、Xcode 登录 Apple ID、iPhone 连上、信任、开发者模式；几秒后看 GET /state 的 installReadiness"],
         ["POST /install {gameId}", "装到 iPhone：用 Xcode 登录的 Apple ID 签名、数据线安装、拷资源包并逐文件核对（要连着 iPhone）"],
         ["POST /delete {gameId}", "删除这款游戏：IPA / 资源包 / 出包中间产物 / 缓存全删、从游戏库移除；存档与原始游戏文件保留"],

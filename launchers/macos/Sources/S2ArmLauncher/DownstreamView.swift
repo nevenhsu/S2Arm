@@ -9,7 +9,7 @@ extension Store {
         guard let d = game.downstream, d.eligible, let c = d.choice, !c.isEmpty else { return nil }
         return c
     }
-    /// 导出页「开始导出」：命中方案、没选过、勾了的平台里有方案登记的平台（ios / android）→ 先弹确认页；否则照常导出
+    /// 导出页「开始导出」：命中方案、没选过、勾了的平台里有方案登记的平台（ios / mac）→ 先弹确认页；否则照常导出
     func exportChecked(_ game: Game) {
         if let d = game.downstream, d.choice == nil, exportPicked.contains(where: { d.registered.contains($0.rawValue) }) { downstreamPrompt = game; return }
         exportTargets(game)

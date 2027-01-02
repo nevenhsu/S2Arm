@@ -25,8 +25,6 @@ final class WorkerOutput: @unchecked Sendable {
     @Published var downstreamPrompt: Game?   // 下游深度方案确认页（DownstreamView.swift）：导出前弹，选完记下再接着导出
     @Published var tasks: [TaskRecord] = []
     @Published var checks: [ToolCheck] = []
-    @Published var platformChecks: [String:[ToolCheck]] = [:]
-    var platformCheckRequests: [String:NSDictionary] = [:]
     @Published private(set) var checkingEnvironment = false
     @Published private(set) var catalogWorkers = 0
     @Published var environmentReportComplete = false
@@ -134,7 +132,7 @@ final class WorkerOutput: @unchecked Sendable {
     }
     var refreshingLibrary: Bool {catalogWorkers>0}
     // 玩家看得见的任务（任务页、侧栏角标）：环境检查、读游戏库、存映射这类后台小动作不上卡片
-    static let visibleOperations: Set<String> = ["install","build","import","keys","downloadMetal","downloadIosPlatform","launch","clean","remove","delete","diagnostics","prepareEngine","pullDiagnostics","ipa","installDotnet","platformSource","platformSetup","platformBuild","saveBackup","saveInspect","saveRestore"]
+    static let visibleOperations: Set<String> = ["install","build","import","keys","downloadMetal","downloadIosPlatform","launch","clean","remove","delete","diagnostics","prepareEngine","pullDiagnostics","ipa","installDotnet","saveBackup","saveInspect","saveRestore"]
     var visibleTasks: [TaskRecord] { tasks.filter { Self.visibleOperations.contains($0.operation) } }
     var activeTasks: [TaskRecord] {tasks.filter{$0.active && $0.state != "queued" && $0.operation != "launch"}}
     var environmentReady: Bool { environmentReportComplete && !checkingEnvironment && !checks.isEmpty && checks.filter{$0.required(for:"prepare")}.allSatisfy(\.ok) }
@@ -230,8 +228,6 @@ final class WorkerOutput: @unchecked Sendable {
                 obj["state"] = "interrupted"; obj["message"] = "上次运行被中断，可验证已有阶段后重试。"
                 if let d = try? JSONSerialization.data(withJSONObject:obj) { persist(d,to:path,"任务记录") }
             }
-            if (obj["operation"] as? String)?.hasPrefix("platform") == true,
-               let record = Self.decode(TaskRecord.self,obj) { tasks.append(record) }
         }
         tasks.sort { ($0.started ?? 0) > ($1.started ?? 0) }
     }
@@ -239,7 +235,6 @@ final class WorkerOutput: @unchecked Sendable {
     ///   出 iPhone 包、装机、存档不占位，「构建与游戏运行互斥」挡不住，能再起一局 / 一次出包撞在一起
     nonisolated static func occupiesExecution(_ operation: String) -> Bool {
         ["build", "ipa", "install", "launch", "installDotnet", "downloadMetal", "downloadIosPlatform", "prepareEngine", "saveBackup", "saveInspect", "saveRestore", "saveStatus"].contains(operation)
-            || operation.hasPrefix("platform")
     }
     // 作业进程活着没有：kill(pid, 0) 通、不是僵尸、起始时刻对得上（进程号被复用 = 已没了），同 s2armctl.py job_alive / core.py pid_start
     nonisolated static func jobAlive(_ pid: Int, start: String?) -> Bool {
@@ -612,7 +607,7 @@ final class WorkerOutput: @unchecked Sendable {
             self.hasImportedKeys = keys["ready"] as? Bool == true
             self.keyStatus = keys["message"] as? String ?? "尚未导入 prod.keys"
             if let records = Self.decode([TaskRecord].self,r["jobs"]) {
-                for rec in records where rec.state=="failed" || rec.operation.hasPrefix("platform") || rec.operation=="setup" || Self.visibleOperations.contains(rec.operation) {
+                for rec in records where rec.state=="failed" || rec.operation=="setup" || Self.visibleOperations.contains(rec.operation) {
                     if !self.tasks.contains(where: { $0.id == rec.id }) { self.tasks.append(rec) }
                 }
                 self.tasks.sort { ($0.started ?? 0) > ($1.started ?? 0) }
@@ -640,8 +635,7 @@ final class WorkerOutput: @unchecked Sendable {
         do {
             let data = try JSONSerialization.data(withJSONObject:req); try data.write(to:file,options:.atomic)
             let python = try pythonExecutable()
-            let isGUI = operation.hasPrefix("platform")
-            let entry = try isGUI ? guiJobURL() : jobEngineURL()
+            let entry = try jobEngineURL()
             let process = Process(); process.executableURL = python; process.arguments = ["-B","-I",entry.path,"--request",file.path]
             var env = ProcessInfo.processInfo.environment; env["PYTHONUNBUFFERED"] = "1"; env["PYTHONDONTWRITEBYTECODE"] = "1"; env["PYTHONNOUSERSITE"] = "1"; env.removeValue(forKey:"PYTHONPATH"); env.removeValue(forKey:"PYTHONHOME"); process.environment = env
             let pipe = Pipe(); process.standardOutput = pipe; let err = Pipe(); process.standardError = err
@@ -831,9 +825,6 @@ final class WorkerOutput: @unchecked Sendable {
         processes[task.id]?.terminate()
     }
     func retry(_ task: TaskRecord) {
-        if task.operation.hasPrefix("platform"), let platform = BuildPlatform(rawValue:task.target ?? "") {
-            buildPlatform = platform; selection = "platforms"; return
-        }
         guard let game = games.first(where:{$0.id == task.gameId}) else { return }
         error=nil
         switch Store.retryRoute(task) {

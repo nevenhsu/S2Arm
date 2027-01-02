@@ -1,20 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Linux 启动器发版预编件（同 launchers/windows/bundle_prepare_win.py 的口径与目录名，去掉 .exe）：一份同时供出 iPhone 包和安卓包。
+"""Linux 启动器发版预编件（同 launchers/windows/bundle_prepare_win.py 的口径与目录名，去掉 .exe）：供出 iPhone / iPad / Apple TV 包。
 在 x86_64 Linux 出包机上（要 clang / clang++ / make / cmake / ninja / cargo，.NET SDK 由 tools/dotnet_sdk.sh 按钉版引导，
 改写器另要 S2A_REWRITER_DEPS 或本树 build/rewriter-deps）；发版走 launchers/linux/build_portable.sh，在低 glibc 容器里跑本脚本：
   python3 launchers/linux/bundle_prepare_linux.py <目标>     → <目标>/Binaries/Prepare/（不许已存在：不混旧件）
 出包作业设 S2A_PREBUILT_TOOLS=<目标>/Binaries/Prepare 后各使用方直接用预编件、不现编：
-  两种包都用：
   romfs/romfs_index                     RomFS 索引（pack/orch/stages.py、services/romfs_index.sh）
   nx_unpack/nx_unpack + .src_digest     解包（oneclick_win.nx_unpack，身份 = nx_unpack_id）
   gamedec/gamedec + .src_digest         游戏自带解码器工具模式（oneclick_win.gamedec，身份 = gamedec_id）
   dsx/libdsx.so                         直连翻译库（graphics/dsx/Makefile 的 linux/libdsx.so）
   codecs/yaz0enc-<哈希>、libyaz0dec_<摘要>、libcrilayla_<摘要>  Yaz0 编 / 解、CRI 解压小库（名字即源码身份，同现编缓存名）
   rewriter/s2a-rewrite + .source        C 改写器（pack/rewriter.py prebuilt_path，.source = 源码指纹）
-  安卓包：
-  dsh_vklib/dsh_vklib + .src_digest + .vkfpv  安卓直连库的 Vulkan 库工具（graphics/tools/direct/vklib/dsh_vklib.py）
-  iPhone 包：
   dsh_batch/dsh_batch + .src_digest + .xfp    Metal 出库
   spvc/…                                spirv-cross 库与命令行（Runtime/s2arm_env.sh 把 cli/bin 放进 PATH）
   astc/、codecs/<glsl_es>、glslang/glslangValidator   Apple TV 贴图与 OpenGL 款离线库
@@ -52,7 +48,7 @@ def run(args, log, env=None):
 
 
 def dotnet():
-    """钉版 .NET SDK（tools/dotnet_sdk.sh 与安卓构建同一份：S2A_ANDROID_DOTNET，或按 SHA-512 引导到构建缓存）"""
+    """钉版 .NET SDK（tools/dotnet_sdk.sh S2A_PINNED_DOTNET，或按 SHA-512 引导到构建缓存）"""
     p = subprocess.run(["bash", ROOT / "tools/dotnet_sdk.sh"], capture_output=True, text=True)
     out = p.stdout.strip().splitlines()
     if p.returncode or not out or not os.access(out[-1], os.X_OK):
@@ -106,7 +102,7 @@ def bundle(target):
         os.environ.pop(k, None)   # 编的是本仓库源码的现编件，不许被覆盖变量换成别的
     os.environ["PathMap"] = "%s=/_/" % ROOT   # 发布进包的 .NET 程序集不带出包机路径（同 Windows / Mac）
     dn = dotnet()
-    # dsh_vklib 指纹（dsh_vklib.py fp_source）、translator/dmsh_chain.py 都按 DOTNET / PATH 找 SDK：钉成同一份
+    # translator/dmsh_chain.py 按 DOTNET / PATH 找 SDK：钉成同一份
     os.environ.update(DOTNET=dn, PATH=os.pathsep.join([str(Path(dn).parent), os.environ.get("PATH", "")]),
                       DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1")
     stage = ROOT / "build/linux/prepare"
@@ -116,12 +112,6 @@ def bundle(target):
 
     dotnet_publish(dn, "services/romfs_index/romfs_index.csproj", stage / "romfs", "romfs.log", aot=False)
     win.copy_exe(stage / "romfs", tools / "romfs", "romfs_index")
-
-    # Vulkan 库工具：摘要与 VkFp.V 按本仓库源码写下，自报全指纹与源码合算的对不上当场停（同 Windows vklib_stamp）
-    import dmsh_chain
-    dotnet_publish(dn, "graphics/tools/direct/vklib/S2A.DshVkLib.csproj", stage / "dsh_vklib", "dsh_vklib.log")
-    win.copy_exe(stage / "dsh_vklib", tools / "dsh_vklib", "dsh_vklib")
-    win.vklib_stamp(tools / "dsh_vklib", tools / "dsh_vklib/dsh_vklib", dmsh_chain.xlate_fp(), dotnet_exe=dn)
 
     dotnet_publish(dn, "pack/nx_unpack/nx_unpack.csproj", stage / "nx_unpack", "nx_unpack.log")
     win.copy_exe(stage / "nx_unpack", tools / "nx_unpack", "nx_unpack")

@@ -54,15 +54,11 @@ var addGameBusyProbe = args.Length > 0 && args[0] == "--add-game-busy-probe";
 var controlBuildProbe = args.Length > 0 && args[0] == "--control-build-probe";
 // --pack-mutex-probe <目录>：出包时只挡正在出的那一款（#2191，PackMutexProbe.cs）
 var packMutexProbe = args.Length > 0 && args[0] == "--pack-mutex-probe";
-// --android-cards-probe <目录>：出包页安卓卡（Beta 小标 + 备注）六语截图，备注不截断、Beta 不挤行（AndroidCardsProbe.cs）
-var androidCardsProbe = args.Length > 0 && args[0] == "--android-cards-probe";
 // --welcome-metal-probe <目录>：欢迎页缺 Metal 不堵门（只提示，放密钥 / 下一步照出，WelcomeMetalProbe.cs）
 var welcomeMetalProbe = args.Length > 0 && args[0] == "--welcome-metal-probe";
 // --metal-install-probe <目录>：出苹果包缺 Metal 开工前提示安装、装好接着出（12-15 #3235，MetalInstallProbe.cs）
 var metalInstallProbe = args.Length > 0 && args[0] == "--metal-install-probe";
-// --android-entry-probe <目录>：安卓入口（游戏库导出… / 欢迎页下一步进出包页、批量出包安卓一栏，AndroidEntryProbe.cs）
-var androidEntryProbe = args.Length > 0 && args[0] == "--android-entry-probe";
-if (androidEntryProbe || welcomeMetalProbe || metalInstallProbe || reportProbe || buildRouteProbe || dismissProbe || installActionProbe || detailsProbe || consoleProbe || updateExportProbe || walkProbe || confirmProbe || coverProbe || endJobProbe || addGameBusyProbe || packMutexProbe || controlBuildProbe) args = args[1..];
+if (welcomeMetalProbe || metalInstallProbe || reportProbe || buildRouteProbe || dismissProbe || installActionProbe || detailsProbe || consoleProbe || updateExportProbe || walkProbe || confirmProbe || coverProbe || endJobProbe || addGameBusyProbe || packMutexProbe || controlBuildProbe) args = args[1..];
 var outDir = args.Length > 0 ? args[0] : Path.Combine(
     Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
     ".s2arm/run/s2arm/cmdr/evidence/launcher/win");
@@ -93,10 +89,8 @@ if (addGameBusyProbe) { Environment.Exit(AddGameBusyProbe.Run(outDir)); }
 if (controlBuildProbe) { Environment.Exit(ControlBuildProbe.Run(outDir)); }
 if (packMutexProbe) { Environment.Exit(PackMutexProbe.Run(outDir)); }
 if (walkProbe) { Environment.Exit(WalkProbe.Run(outDir)); }
-if (androidCardsProbe) { Environment.Exit(AndroidCardsProbe.Run(outDir)); }
 if (welcomeMetalProbe) { Environment.Exit(WelcomeMetalProbe.Run(outDir)); }
 if (metalInstallProbe) { Environment.Exit(MetalInstallProbe.Run(outDir)); }
-if (androidEntryProbe) { Environment.Exit(AndroidEntryProbe.Run(outDir)); }
 
 // ── 统一夹具游戏（不用固定游戏名字符串以外的占位）────────────────────
 static LibraryGame MockGame(bool keysReady = true) => new(

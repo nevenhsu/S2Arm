@@ -1213,7 +1213,7 @@ import S2ArmAppleAdapter
         fixture.navigation.attach(window); fixture.navigation.source.stop()
         defer { fixture.navigation.detach(); window.close() }
         func ids() -> Set<String> { Set(fixture.navigation.controlTargets(in: window).map(\.id)) }
-        XCTAssertTrue(ids().isSuperset(of: ["welcome.platform.apple", "welcome.platform.android", "welcome.tools", "tools.xcode", "welcome.addGames", "welcome.keys", "welcome.library"]), "\(ids())")
+        XCTAssertTrue(ids().isSuperset(of: ["welcome.tools", "tools.xcode", "welcome.addGames", "welcome.keys", "welcome.library"]), "\(ids())")
         fixture.model.session = JobSession(kind: .downloadMetal, gameID: nil, name: "")
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertTrue(ids().contains("welcome.addGames"), "有作业在跑时也能点")
@@ -1224,29 +1224,22 @@ import S2ArmAppleAdapter
 
     /// 欢迎页选了几款：留在清单里可以拿掉；一键出包按那一页勾平台，一款进出包页、多款进批量出包
     func testWelcomeKeepsSeveralGamesUntilExport() async throws {
-        let saved = UserDefaults.standard.object(forKey: S2ArmLauncherModel.welcomeAndroidKey)
-        defer { UserDefaults.standard.set(saved, forKey: S2ArmLauncherModel.welcomeAndroidKey) }
-        for android in [false, true] {
-            let fixture = try SettingsFixture()
-            defer { fixture.remove() }
-            let model = fixture.model
-            fixture.runner.catalogGameCount = 3
-            model.refresh()
-            try await waitUntil { model.games.count == 3 }
-            model.androidEnabled = true
-            model.welcomeAndroid = android
-            model.welcomeGameIDs = model.games.map(\.id)
-            XCTAssertTrue(model.showsWelcome)
-            let dropped = model.games[2].id
-            model.dropWelcomeGame(dropped)
-            XCTAssertEqual(model.welcomeGames.count, 2)
-            XCTAssertTrue(model.games.contains { $0.id == dropped }, "只从这次的清单拿掉，游戏还在库里")
-            model.oneClickExport()
-            XCTAssertTrue(model.batchShown); XCTAssertNil(model.exportFor)
-            XCTAssertEqual(model.batchDraft.filter { !$0.wanted.isEmpty }.count, 2)
-            XCTAssertEqual(model.exportChoice.contains("android"), android)
-            XCTAssertEqual(model.exportChoice.contains { $0 != "android" }, !android)
-        }
+        let fixture = try SettingsFixture()
+        defer { fixture.remove() }
+        let model = fixture.model
+        fixture.runner.catalogGameCount = 3
+        model.refresh()
+        try await waitUntil { model.games.count == 3 }
+        model.welcomeGameIDs = model.games.map(\.id)
+        XCTAssertTrue(model.showsWelcome)
+        let dropped = model.games[2].id
+        model.dropWelcomeGame(dropped)
+        XCTAssertEqual(model.welcomeGames.count, 2)
+        XCTAssertTrue(model.games.contains { $0.id == dropped }, "只从这次的清单拿掉，游戏还在库里")
+        model.oneClickExport()
+        XCTAssertTrue(model.batchShown); XCTAssertNil(model.exportFor)
+        XCTAssertEqual(model.batchDraft.filter { !$0.wanted.isEmpty }.count, 2)
+        XCTAssertFalse(model.exportChoice.isEmpty)
     }
 
     func testAppleTVStepsOpenOnlyWhenNoTVIsPaired() async throws {
@@ -3094,11 +3087,10 @@ final class SettingsRunner: JobProcessRunner {
                 "parts": [["id": "shaders", "title": "着色器与出包缓存", "rebuild": "下次出包会重新翻译着色器（大游戏要多花较长时间）", "bytes": 3_100_000_000],
                           ["id": "precompile", "title": "预先编译", "rebuild": "要重新预先编译，否则游戏中可能卡顿", "bytes": 7_700_000_000],
                           ["id": "mac", "title": "Mac 运行版本", "rebuild": "下次在 Mac 上玩之前会重新准备", "bytes": 9_400_000_000],
-                          ["id": "android", "title": "已出好的安卓包", "rebuild": "游戏库 Android 文件夹里这款的两个文件：手机上已导入的不受影响；要再装到手机时重新出安卓包", "bytes": 4_200_000_000],
                           ["id": "ipa", "title": "已出好的 iPhone 包", "rebuild": "", "bytes": 0],
                           ["id": "temp", "title": "其他临时文件", "rebuild": "游戏运行时留下的，删除不影响游戏", "bytes": 909_000_000],
                           ["id": "legacy", "title": "旧版残留", "rebuild": "", "bytes": 0]], "sharedBytes": 4_030_000_000, "combos": spaceCombos([
-                    "shaders": 3_100_000_000, "precompile": 7_700_000_000, "mac": 9_400_000_000, "android": 4_200_000_000, "ipa": 0, "temp": 909_000_000, "legacy": 0], shared: 4_030_000_000),
+                    "shaders": 3_100_000_000, "precompile": 7_700_000_000, "mac": 9_400_000_000, "ipa": 0, "temp": 909_000_000, "legacy": 0], shared: 4_030_000_000),
                 "kept": [["id": "saves", "bytes": 12_000_000], ["id": "logs", "bytes": 3_400_000]]]]]
         }
         if let op = request["operation"] as? String, let fixed = overrides[op] { result = fixed }

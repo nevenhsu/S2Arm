@@ -12,7 +12,7 @@ import TestPixels
     }
     private func body(_ d: Data) -> [String:Any] { (try? JSONSerialization.jsonObject(with: d) as? [String:Any]) ?? [:] }
 
-    // 安卓、鸿蒙回 409「即将上线，敬请期待」且不发起任何任务；不认识的目标、没有的游戏回 400
+    // 不认识的目标、没有的游戏回 400，不发起任何任务
     func testBuildEndpointTargets() throws {
         _ = NSApplication.shared
         let root = tempRoot(); defer { try? FileManager.default.removeItem(at: root) }
@@ -21,10 +21,6 @@ import TestPixels
         let server = try ControlServer(store: store); ControlServer.shared = server
         defer { ControlServer.stop(store: store) }
         func post(_ b: [String:Any]) -> (Int, [String:Any]) { let r = server.handle(Request(method: "POST", path: "/build", headers: [:], body: b)); return (r.0, body(r.2)) }
-        for t in ["android", "harmony", "ohos"] {
-            let (code, b) = post(["gameId": "0100535012974000", "target": t])
-            XCTAssertEqual(code, 409, t); XCTAssertEqual(b["error"] as? String, "即将上线，敬请期待"); XCTAssertEqual(b["comingSoon"] as? Bool, true)
-        }
         XCTAssertEqual(post(["gameId": "0100535012974000", "target": "xbox"]).0, 400)
         XCTAssertEqual(post(["gameId": "nope", "target": "ios"]).0, 400)
         XCTAssertTrue(store.tasks.isEmpty); XCTAssertNil(store.executionTask)
@@ -88,17 +84,15 @@ import TestPixels
         }
     }
 
-    // 11-02 维护者：导出默认一个都不勾；顺序 iPhone / iPad、macOS、安卓、鸿蒙；不勾不能导出；勾选下次打开还在；未开放的勾不上
+    // 11-02 维护者：导出默认一个都不勾；顺序 iPhone / iPad、macOS；不勾不能导出；勾选下次打开还在
     func testExportSelectionDefaultsEmptyAndPersists() throws {
         let root = tempRoot(); defer { try? FileManager.default.removeItem(at: root) }
         let store = Store(privateRoot: root)
-        XCTAssertEqual(BuildPlatform.allCases.map(\.name), [L("iPhone / iPad"), "macOS", L("安卓"), L("鸿蒙")])
+        XCTAssertEqual(BuildPlatform.allCases.map(\.name), [L("iPhone / iPad"), "macOS"])
         XCTAssertEqual(store.exportPicked, [])
         let game = Game(id: "g", name: "G", display: "1.0", packages: [], hidden: false, compatibility: "experimental")
         store.games = [game]; store.exportTargets(game)
         XCTAssertNil(store.executionTask); XCTAssertTrue(store.queue.isEmpty); XCTAssertTrue(store.tasks.isEmpty)   // 一个不勾：什么都不发起
-        store.toggleExport(.android); store.toggleExport(.ohos)
-        XCTAssertEqual(store.exportPicked, [])   // 未开放的勾不上
         store.toggleExport(.mac); store.toggleExport(.ios)
         XCTAssertEqual(store.exportPicked, [.ios, .mac])   // 按页面顺序，不按点击顺序
         XCTAssertEqual(Store(privateRoot: root).exportPicked, [.ios, .mac])   // 重开还在

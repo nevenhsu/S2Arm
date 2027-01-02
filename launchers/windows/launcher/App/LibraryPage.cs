@@ -140,7 +140,7 @@ public sealed partial class EnvironmentWindow
 
     private Control GameCover(LibraryGame game, int size)
     {
-        var cover = WithSGradeProgress(game, WithUpdateHintBadge(game, WithAndroidBadge(game, WithIntegrityBadge(game, GameCoverImage(game, size), size), size), size), size);
+        var cover = WithSGradeProgress(game, WithUpdateHintBadge(game, WithIntegrityBadge(game, GameCoverImage(game, size), size), size), size);
         if (!game.SGrade) return cover;
         var s = Math.Max(20, size / 3.2);
         var badge = new Panel { Width = s, Height = s, Margin = new Thickness(3), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
@@ -167,21 +167,6 @@ public sealed partial class EnvironmentWindow
         ToolTip.SetTip(badge, B(IntegritySkippedNote));
         Avalonia.Automation.AutomationProperties.SetName(badge, B(IntegritySkippedNote));
         Avalonia.Automation.AutomationProperties.SetAutomationId(badge, "card.integritySkipped");
-        return new Panel { Width = size, Height = size, Children = { cover, badge } };
-    }
-
-    /// <summary>出过安卓两件套的款（catalog androidReady，0.7.2）：封面左下角「安卓（Beta）」胶囊，同「建议更新」角标样式、用「可装到 iPhone」那种就绪绿（同 Mac）。
-    /// 列表缩略图（72）缩小一号；整句一行，放不下就整体等比缩小（不截断、不折行：日文「Android（Beta）」没有断行点，折行会拆词）</summary>
-    private Control WithAndroidBadge(LibraryGame game, Control cover, int size)
-    {
-        if (!game.AndroidReady) return cover;
-        var small = size < 80;
-        var badge = new Border { Margin = new Thickness(small ? 3 : 6), Padding = small ? new Thickness(4, 1.5) : new Thickness(7, 3), CornerRadius = new CornerRadius(10),
-            Background = Brush.Parse("#AD000000"), BorderBrush = Brush.Parse("#9952C87A"), BorderThickness = new Thickness(1),
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, MaxWidth = size - (small ? 6 : 12),
-            Child = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
-                Child = new TextBlock { Text = T("batch.android"), FontSize = small ? 8.5 : 10.5, FontWeight = FontWeight.Bold, Foreground = Brush.Parse("#52C87A") } } };
-        Avalonia.Automation.AutomationProperties.SetAutomationId(badge, "card.android");
         return new Panel { Width = size, Height = size, Children = { cover, badge } };
     }
 
@@ -216,7 +201,7 @@ public sealed partial class EnvironmentWindow
     }
 
     /// <summary>游戏库「导出…」（大卡 / 列表卡）去哪，同 Mac homePrimary：做过 iPhone 版 → 导出确认页（签名、装到哪台）；
-    /// 没做过 → 这款的出包页（平台卡里有安卓 Beta；0.7.0 前一律去导出确认页，那页只有 iPhone 设备）</summary>
+    /// 没做过 → 这款的出包页</summary>
     private void OpenExportOrBuild(LibraryGame game)
     {
         if (game.IphoneReady) { OpenExport(game); return; }
@@ -226,7 +211,7 @@ public sealed partial class EnvironmentWindow
     }
 
     /// <summary>顶部选中游戏的主操作（有横图的大图叠加、无横图的封面卡片两分支共用）：只有两件事——更新（做过 iPhone 版才有，ExportFlow.cs）+「导出…」。
-    /// 出到哪个平台在「导出…」点开那页的最上面选（PlatformTiles，12-14；原先安卓等平台的出包页只藏在右键菜单里，玩家找不到）。</summary>
+    /// 出到哪个平台在「导出…」点开那页的最上面选（PlatformTiles）。</summary>
     private StackPanel HeroActions(LibraryGame hero)
     {
         var heroActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(0, 6, 0, 0) };
@@ -236,10 +221,10 @@ public sealed partial class EnvironmentWindow
         var exportBlock = ExportChoice.BlockReasonKey(hero.LocationState, upgrading, BlockingJob(hero, j => j.Kind is not (JobKind.Pack or JobKind.Phone or JobKind.Update)), PhoneQueued(hero.Id));
         var exportEnabled = exportBlock is null;
         var exportText = upgrading ? SGradeUpgradingTitle(hero) : T("library.hero.export");
-        // 一次只一颗主色：建议更新时更新是主色、导出退成次按钮（安卓建议更新同样，0.7.2）。
-        //   退成次按钮只换颜色、不换尺寸（0.7.3）：原先换成 Action 会矮 9 像素，安卓建议更新一出现，这一排和下面安卓那一格就跟着上移
+        // 一次只一颗主色：建议更新时更新是主色、导出退成次按钮。
+        //   退成次按钮只换颜色、不换尺寸（0.7.3）：原先换成 Action 会矮 9 像素，这一排跟着上移
         var export = Primary(exportText, () => OpenExportOrBuild(hero), exportEnabled);
-        if (UpdateStateOf(hero) == ExportChoice.Update.Suggested || ExportChoice.AndroidUpdateState(androidEnabled, hero.AndroidReady, hero.AndroidUpdate) == ExportChoice.Update.Suggested)
+        if (UpdateStateOf(hero) == ExportChoice.Update.Suggested)
         { export.Background = Brush.Parse("#29292D"); export.Foreground = Ink; }
         if (upgrading) export.Content = exportText;
         BlockHint(export, exportBlock);
@@ -301,7 +286,6 @@ public sealed partial class EnvironmentWindow
             overlay.Children.Add(HeroActions(hero));   // 有横图时按钮也叠在底部渐变上（v0.4.5 修：说明写着「常驻」，之前只画了大图）
             if (UpdateRepackNote(hero) is { } heroRepack) overlay.Children.Add(heroRepack);   // #1961：按钮下一行「要整款重新出包」
             if (UpdateOutcomeLines(hero) is { } heroDone) overlay.Children.Add(heroDone);
-            if (AndroidUpdateBlock(hero) is { } heroAndroid) overlay.Children.Add(heroAndroid);   // 安卓那一格（「出安卓包」/「更新这款」/「无需更新」同一位置）+ 原因，单独一行（同 Mac）
             art.Children.Add(overlay);
             body.Children.Add(new Border { CornerRadius = new CornerRadius(16), ClipToBounds = true, Child = art });
         }
@@ -319,7 +303,6 @@ public sealed partial class EnvironmentWindow
             title.Children.Add(HeroActions(hero));
             if (UpdateRepackNote(hero) is { } heroRepack) title.Children.Add(heroRepack);   // #1961：按钮下一行「要整款重新出包」
             if (UpdateOutcomeLines(hero) is { } heroDone) title.Children.Add(heroDone);
-            if (AndroidUpdateBlock(hero) is { } heroAndroid) title.Children.Add(heroAndroid);   // 安卓那一格（「出安卓包」/「更新这款」/「无需更新」同一位置）+ 原因，单独一行（同 Mac）
             Grid.SetColumn(title, 1); banner.Children.Add(title); body.Children.Add(Card(banner, 20));
         }
 
@@ -360,7 +343,7 @@ public sealed partial class EnvironmentWindow
             if (games.Length > 0) head.Children.Add(SGradeUpgradeEntry());
             body.Children.Add(head);
         }
-        if (catalog is not null && ConsoleShown) body.Children.Add(ConsoleRow());   // 首位固定「S2Arm」（0.6.0 开关后面），不算进游戏数；有 iPhone 或安卓手机任一就出
+        if (catalog is not null && ConsoleShown) body.Children.Add(ConsoleRow());   // 首位固定「S2Arm」（0.6.0 开关后面），不算进游戏数；有 iPhone 总览就出
         foreach (var game in games)
         {
             var line = new Grid { ColumnDefinitions = new ColumnDefinitions("72,*,Auto"), ColumnSpacing = 18 };
@@ -494,7 +477,7 @@ public sealed partial class EnvironmentWindow
             BlockHint(item, block);
             menu.Items.Add(item);
         }
-        var built = game.IphoneReady || game.AndroidReady || finishedPacks.ContainsKey(game.Id);
+        var built = game.IphoneReady || finishedPacks.ContainsKey(game.Id);
         Add(built ? T("update.repackButton") + "…" : T("nav.build"), "export",
             () => { libraryFolder = libraryFolderBox.Text ?? ""; selectedGame = game.Id; OpenBuildPage(showLastResult: false); }, true, where);
         Add(T("cheats.page.menu"), "cheats", () => OpenCheats(game), true, busy);

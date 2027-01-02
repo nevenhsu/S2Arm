@@ -94,13 +94,12 @@ struct BatchExportView: View {
             HStack {
                 Text(t("to")).font(LauncherTheme.TypeStyle.section).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: LauncherTheme.Space.small)
-                ExportRefreshButton(title: BackendText.launcherText("export.android.refresh", language: uiLanguage), id: "batch.refresh", busy: model.batchReading) {
+                ExportRefreshButton(title: BackendText.launcherText("export.devices.refresh", language: uiLanguage), id: "batch.refresh", busy: model.batchReading) {
                     Task { await model.refreshBatchPhones() }
                 }
             }
             phonePicker
             tvPicker
-            if model.androidEnabled { androidPicker }
             VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
                 deviceTitle("macbook", "Mac")
                 Text(t("mac.note")).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary).launcherWrap()
@@ -163,14 +162,6 @@ struct BatchExportView: View {
     private var tvPicker: some View {
         picker(.tvos, "appletv", "Apple TV", model.appleTVOptions(offline: loc.t("batch.offline")), model.batchTVTarget?.id, hint: t("connect.tv")) { model.batchTVChoice = $0 }
     }
-    private var androidPicker: some View {
-        picker(.android, "android", "Android",
-               model.androidPhones.compactMap { d in
-                   guard let serial = d["serial"] as? String else { return nil }
-                   let name = S2ArmLauncherModel.androidPhoneName(d)
-                   return (serial, S2ArmLauncherModel.androidUsable(d) ? name : loc.t("export.phone.unauthorized").replacingOccurrences(of: "{0}", with: name))
-               }, model.androidPhone, hint: t("connect.android")) { model.androidPhoneChoice = $0 }
-    }
 
     /// 一种设备：名字在上，下面一个占满的下拉。没有能选的也留着，选单里写怎么连上
     private func picker(_ p: ExportPlatform, _ symbol: String, _ title: String, _ devices: [(value: String, label: String)], _ selection: String?, hint: String,
@@ -232,10 +223,10 @@ struct BatchExportView: View {
 
     /// 勾选框那几栏的宽：几栏等距，最后一栏右边不用留。平台名只写在表头，下面每一格和它左缘对齐
     struct Columns {
-        var platforms: [ExportPlatform: CGFloat] = [.ios: 112, .tvos: 112, .android: 112, .mac: 84]
+        var platforms: [ExportPlatform: CGFloat] = [.ios: 112, .tvos: 112, .mac: 84]
         /// 一般大小的窗口收窄，留给游戏名和状态
         init(_ width: CGFloat) {
-            if width < BatchExportView.twoColumns + 240 { platforms = [.ios: 96, .tvos: 96, .android: 96, .mac: 60] }
+            if width < BatchExportView.twoColumns + 240 { platforms = [.ios: 96, .tvos: 96, .mac: 60] }
             let wider = LauncherTextSize.current.control * 2   // 字大了，平台名不贴到下一栏的勾选框
             platforms = platforms.mapValues { $0 + wider }
         }
@@ -350,8 +341,6 @@ struct BatchExportView: View {
         case .ios: return "iPhone"
         case .tvos: return "Apple TV"
         case .mac: return "Mac"
-        case .android: return "Android"
-        default: return p.rawValue   // 没开放的平台不进批量出包
         }
     }
     static func names(_ platforms: [ExportPlatform], _ loc: Localizer) -> String {
@@ -361,7 +350,6 @@ struct BatchExportView: View {
         switch p {
         case .ios: return model.batchPhoneTarget?.name
         case .tvos: return model.batchTVTarget?.name
-        case .android: return model.androidPhone.map { model.androidTaskDevice($0).name }
         default: return nil
         }
     }
@@ -613,39 +601,5 @@ struct StorageLocationRow: View {
     private func dropdown(fill: Bool) -> some View {
         LauncherDropdown(options: menu.options, selection: selection, label: menu.x("title"), fill: fill, choose: menu.pick)
             .truncationMode(.middle).controllerID(id).accessibilityIdentifier(id)
-    }
-}
-
-/// 推到哪台安卓手机（可选）：adb 列出的手机成下拉（androidDevices 作业），加一项「不传送」（只出文件）；没连时说不连也行。
-///   批量出包、单款出包页、导出确认页、总控台共用。说明放在名称下面占满整行，不挤成右边一窄栏
-struct AndroidPhoneRow: View {
-    @ObservedObject var model: S2ArmLauncherModel
-    let language: String
-    let id: String
-    var games = false   // 刷新时连已装游戏一起要（只总控台）
-    var required = false   // 总控台那颗按钮要选了手机才能点
-    @EnvironmentObject var loc: Localizer
-    private func x(_ key: String) -> String { BackendText.launcherText("export." + key, language: language) }
-
-    var body: some View {
-        let phones = model.androidPhones.compactMap { d -> (value: String, label: String)? in
-            guard let serial = d["serial"] as? String else { return nil }
-            let name = (d["model"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? serial
-            return (serial, d["state"] as? String == "device" ? name : loc.t("export.phone.unauthorized").replacingOccurrences(of: "{0}", with: name))
-        }
-        return HStack(spacing: 12) {
-            LauncherRowIcon("iphone")
-            VStack(alignment: .leading, spacing: 4) {
-                Text(loc.t("export.android.pick")).font(LauncherTheme.TypeStyle.section)
-                if phones.isEmpty {
-                    Text(x("android.none")).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary).launcherWrap()
-                }
-            }
-            Spacer(minLength: 12)
-            LauncherDropdown(options: phones.isEmpty ? [] : phones + [("", loc.t("batch.send.skip"))], selection: model.androidPhone ?? "", label: x("android.device"),
-                             none: loc.t("dropdown.none")) { model.androidPhoneChoice = $0 }
-                .controllerID(id)
-            ExportRefreshButton(title: x("android.refresh"), id: id + ".refresh") { model.loadAndroidPhones(games: games) }
-        }
     }
 }

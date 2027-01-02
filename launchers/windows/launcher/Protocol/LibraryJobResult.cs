@@ -75,8 +75,7 @@ public sealed record LibraryGame(string Id, string Name, string Version, string 
     GameLocation? Location = null, bool IphoneRestorable = false, GameSizes? Sizes = null, bool NeedsKeys = false, string IphoneInstallDevice = "",
     bool OnPhone = false, string Banner = "", bool SGrade = false, bool IphoneExportable = false, DownstreamOffer? Downstream = null,
     bool SGradeUpgrading = false, bool SGradeIncomplete = false, string? SGradeState = null, double? SGradeProgress = null, double? IphoneExpires = null,
-    string IphoneInstallKind = "",
-    bool AndroidReady = false, IReadOnlyList<string>? AndroidUpdate = null)   // AndroidReady / AndroidUpdate：出过安卓两件套、和上次出包比变了的输入（catalog androidReady / android.update，0.7.2；旧作业层没有 → false / null）   // S 级优化单款升级正在跑 / 上次中途退出没做完（catalog sgradeUpgrading / sgradeIncomplete，11-18）   // SGrade：已打上 S 级优化（catalog sgrade，pack/jobs/library.py sgrade_badge）→ 封面左上角金色 S（同 Mac）
+    string IphoneInstallKind = "")   // S 级优化单款升级正在跑 / 上次中途退出没做完（catalog sgradeUpgrading / sgradeIncomplete，11-18）   // SGrade：已打上 S 级优化（catalog sgrade，pack/jobs/library.py sgrade_badge）→ 封面左上角金色 S（同 Mac）
 {
     /// <summary>免费签名还剩几天（到期 = 0）：只在作业层判出「那台手机现在用的就是启动器免费签的那份」（free）且给了到期时刻 expires 时有，
     /// expires 是签好的包里的真值、读不到时作业层按 7 天估（pack/jobs/layout.py install_record），这里不再自己加天数；其余为 null。同 Mac GameSummary.iphoneDaysLeft</summary>
@@ -130,7 +129,7 @@ public sealed record LibraryGame(string Id, string Name, string Version, string 
 };
 
 /// <summary>下游深度方案（catalog 每款的 downstream，pack/jobs/downstream.py describe；同 Mac DownstreamOffer）：方案、能不能选与原因、
-/// 确认页文案（按语言）、玩家上次的选择（null = 没选过，导出前弹确认页；"" = 仍用原版）、这台电脑上能出它的哪些平台（Here：ios / android；旧作业层不带这一项时按只有 ios）。</summary>
+/// 确认页文案（按语言）、玩家上次的选择（null = 没选过，导出前弹确认页；"" = 仍用原版）、这台电脑上能出它的哪些平台（Here：ios；旧作业层不带这一项时按只有 ios）。</summary>
 public sealed record DownstreamOffer(string Id, string Name, bool Eligible, IReadOnlyDictionary<string, string> Reason,
     IReadOnlyDictionary<string, DownstreamOffer.Copy> Copies, string? Choice, IReadOnlyList<string> Here)
 {
@@ -142,7 +141,7 @@ public sealed record DownstreamOffer(string Id, string Name, bool Eligible, IRea
         ?? map.GetValueOrDefault("en") ?? map.GetValueOrDefault("zh");
     public Copy? Text(string language) => Pick(Copies, language);
     /// <summary>这次要出的平台里有没有它在这台电脑上能出的：有才弹确认页</summary>
-    public bool Covers(bool ios, bool android) => (ios && Here.Contains("ios")) || (android && Here.Contains("android"));
+    public bool Covers(bool ios) => ios && Here.Contains("ios");
     public string Why(string language) => Pick(Reason, language) ?? "";
 
     /// <summary>缺 id / name 或不是对象 → null（这款没有下游方案）</summary>
@@ -261,10 +260,7 @@ public sealed record LibraryCatalog(IReadOnlyList<LibraryGame> Games, bool KeysR
                     game.TryGetProperty("sgradeUpgrading", out var sgu) && sgu.ValueKind == JsonValueKind.True,
                     game.TryGetProperty("sgradeIncomplete", out var sgi) && sgi.ValueKind == JsonValueKind.True,
                     game.TryGetProperty("sgradeState", out var sgs) && sgs.ValueKind == JsonValueKind.String ? sgs.GetString() : null,
-                    game.TryGetProperty("sgradeProgress", out var sgp) && sgp.ValueKind == JsonValueKind.Number ? sgp.GetDouble() : null, iphoneExpires, iphoneKind,
-                    game.TryGetProperty("androidReady", out var ar) && ar.ValueKind == JsonValueKind.True,
-                    game.TryGetProperty("android", out var an) && an.ValueKind == JsonValueKind.Object && an.TryGetProperty("update", out var au) && au.ValueKind == JsonValueKind.Array
-                        ? au.EnumerateArray().Where(u => u.ValueKind == JsonValueKind.String).Select(u => u.GetString()!).ToList().AsReadOnly() : null));
+                    game.TryGetProperty("sgradeProgress", out var sgp) && sgp.ValueKind == JsonValueKind.Number ? sgp.GetDouble() : null, iphoneExpires, iphoneKind));
             }
             var keys = result.GetProperty("keys");
             return new(games.AsReadOnly(), keys.GetProperty("ready").GetBoolean(),

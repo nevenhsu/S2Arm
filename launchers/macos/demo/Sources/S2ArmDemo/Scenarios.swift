@@ -124,10 +124,10 @@ struct ScenarioGroup: Identifiable { let id: String; let items: [Scenario] }
             s.platforms([.ios, .mac]); s.model.exportFor = "fixture-3"; try await s.until("检查") { s.model.missingIOS != nil }
         },
         Scenario(id: "pack-running", title: "出包中（停住）", figma: "R04-04", data: ready) { s in
-            s.hold(0.6); try await pack(s, [.ios, .android], done: false); try await s.until("出包到一半") { s.runner.holding }
+            s.hold(0.6); try await pack(s, [.ios, .mac], done: false); try await s.until("出包到一半") { s.runner.holding }
         },
         Scenario(id: "log-focus", title: "详细记录：手柄收合再展开，焦点留着", figma: "N43", data: ready) { s in
-            s.hold(0.6); try await pack(s, [.ios, .android], done: false); try await s.until("出包到一半") { s.runner.holding }
+            s.hold(0.6); try await pack(s, [.ios, .mac], done: false); try await s.until("出包到一半") { s.runner.holding }
             s.model.gamepad.handle(.down); try await s.until("焦点在详细记录") { s.model.gamepad.focus("job.log"); return s.model.gamepad.focusedID == "job.log" }
             s.model.gamepad.handle(.confirm); try await s.until("展开") { UserDefaults.standard.bool(forKey: "jobLogOpen") }; try await s.pause(500)
             guard s.model.gamepad.focusedID == "job.log" else { throw Wrong(description: "展开后焦点跑到 " + (s.model.gamepad.focusedID ?? "没有")) }
@@ -136,11 +136,10 @@ struct ScenarioGroup: Identifiable { let id: String; let items: [Scenario] }
             s.model.gamepad.handle(.confirm); try await s.until("再展开") { UserDefaults.standard.bool(forKey: "jobLogOpen") }
         },
         Scenario(id: "pack-stop-focus", title: "红色按钮停着焦点", figma: "N42", data: ready) { s in
-            s.hold(0.6); try await pack(s, [.ios, .android], done: false); try await s.until("出包到一半") { s.runner.holding }
+            s.hold(0.6); try await pack(s, [.ios, .mac], done: false); try await s.until("出包到一半") { s.runner.holding }
             s.model.gamepad.handle(.down); try await s.until("焦点在停止") { s.model.gamepad.focus("tasks.stop"); return s.model.gamepad.focusedID == "tasks.stop" }
         },
         Scenario(id: "pack-done", title: "出包完成", figma: "R04-06", data: ready) { s in try await pack(s, [.ios]) },
-        Scenario(id: "pack-android", title: "Android 包完成", figma: "R04-09", data: ready) { s in try await pack(s, [.android]) },
         failed("disk", "失败：磁盘满了", "disk_full", "R04-07"),
         failed("memory", "失败：内存不够", "out_of_memory", "R04-07"),
         failed("shader", "失败：编译没过", "compilation_failed", "R04-07"),
@@ -150,7 +149,7 @@ struct ScenarioGroup: Identifiable { let id: String; let items: [Scenario] }
             try await s.press("hero.more"); try await s.pause(300); try await s.press("more.delete"); try await s.until("删除弹窗") { s.window?.attachedSheet != nil }
         },
         Scenario(id: "pack-stop", title: "停止出包前确认", figma: "R07-I", data: ready) { s in
-            s.hold(0.3); try await pack(s, [.ios, .android], done: false); try await s.until("出包到一半") { s.runner.holding }
+            s.hold(0.3); try await pack(s, [.ios, .mac], done: false); try await s.until("出包到一半") { s.runner.holding }
             try await s.press("tasks.stop"); try await s.until("确认") { s.window?.attachedSheet != nil }
         },
         Scenario(id: "pack-cancel", title: "自己取消", figma: "R04-08", data: ready) { s in
@@ -172,7 +171,7 @@ struct ScenarioGroup: Identifiable { let id: String; let items: [Scenario] }
         Scenario(id: "sheet", title: "导出，用 Apple ID", figma: "R03-04", data: ready) { $0.model.openExportSheet("fixture") },
         Scenario(id: "sheet-cert", title: "导出，用我的证书", figma: "R03-05", data: { ready(&$0); $0.cert = "dev"; $0.signMode = "devCert" }) { s in s.model.openExportSheet("fixture"); try await s.until("读证书") { s.model.devCert?.imported == true }; try await s.pause(300); try await s.press("exportsheet.sign.devCert") },
         Scenario(id: "sheet-self", title: "导出 IPA，自己签", figma: "R03-06", data: { ready(&$0); $0.signMode = "external" }) { $0.model.openExportSheet("fixture") },
-        Scenario(id: "sheet-empty", title: "没登录、没接设备", figma: "R03-07", data: { ready(&$0); signedOut(&$0); $0.phones = []; $0.android = false; $0.tvs = [] }) { $0.model.openExportSheet("fixture") },
+        Scenario(id: "sheet-empty", title: "没登录、没接设备", figma: "R03-07", data: { ready(&$0); signedOut(&$0); $0.phones = []; $0.tvs = [] }) { $0.model.openExportSheet("fixture") },
         Scenario(id: "sheet-offline", title: "导出，iPad 没连接", data: { ready(&$0); $0.phones[1]["online"] = NSNull() }) { $0.model.openExportSheet("fixture") },
         Scenario(id: "install", title: "安装中（停住）", figma: "R04-11", data: ready) { try await devices($0, hold: true) },
         Scenario(id: "install-done", title: "两台都装好", figma: "R04-12", data: ready) { try await devices($0) },
@@ -226,7 +225,7 @@ struct ScenarioGroup: Identifiable { let id: String; let items: [Scenario] }
         s.model.updatePhone(acceptStale: false, repack: [], language: s.model.dynamicLanguage, device: "D1"); s.model.openTasks()
     }
     static let console = ScenarioGroup(id: "iPhone 总控台", items: [
-        Scenario(id: "phone-none", title: "还没连过 iPhone", figma: "R02-03", data: { $0.phones = []; $0.android = false }, go: openConsole),
+        Scenario(id: "phone-none", title: "还没连过 iPhone", figma: "R02-03", data: { $0.phones = [] }, go: openConsole),
         phone("latest", "全部最新", "R02-01", ["games": latest]),
         phone("suggested", "有游戏建议更新", "R02-01", [:]),
         phone("empty", "还没安装 S2Arm", "", ["installed": false, "installedBy": NSNull(), "version": "", "previousVersion": NSNull(), "games": [[String: Any]]()]),
@@ -263,7 +262,7 @@ struct ScenarioGroup: Identifiable { let id: String; let items: [Scenario] }
                 try await s.pause(200)
             }
         },
-        Scenario(id: "phone-failed", title: "连接失败", figma: "R02-X01", data: { $0.phones = []; $0.android = false; $0.fail = ["installUpdate": "device_not_connected"] }) { s in
+        Scenario(id: "phone-failed", title: "连接失败", figma: "R02-X01", data: { $0.phones = []; $0.fail = ["installUpdate": "device_not_connected"] }) { s in
             try await openConsole(s); try await s.press("console.intro.start"); try await s.until("连接失败") { s.finished(s.model.lastPhoneSession) }; try await openConsole(s)
         },
         Scenario(id: "phone-updating", title: "正在更新游戏（停住）", figma: "R02-04") { s in
@@ -315,7 +314,6 @@ struct ScenarioGroup: Identifiable { let id: String; let items: [Scenario] }
         Scenario(id: "phone-restored", title: "装回上一版完成", figma: "R02-X07") { s in
             try await openConsole(s); s.model.restorePhone(device: "D1"); try await s.until("装回上一版") { s.finished(s.model.lastPhoneSession) }
         },
-        Scenario(id: "phone-android", title: "Android 手机", figma: "R02-X02", data: { $0.phones = [] }) { s in try await openConsole(s); s.model.consolePlatform = .android },
     ])
 
     // MARK: 签署管理
@@ -377,24 +375,23 @@ struct ScenarioGroup: Identifiable { let id: String; let items: [Scenario] }
     static func batchGames(_ d: inout DemoScene) {
         d.environmentReady = true
         func game(_ id: String, _ name: String, _ on: Set<String> = [], cover: String? = nil) -> [String: Any] {
-            var g = DemoLibrary.make(id, name, ["ready": on.contains("mac"), "needsPreparation": !on.contains("mac"), "iphoneReady": on.contains("ios"), "androidReady": on.contains("android"), "appleTvReady": on.contains("tv"), "sgrade": false])
+            var g = DemoLibrary.make(id, name, ["ready": on.contains("mac"), "needsPreparation": !on.contains("mac"), "iphoneReady": on.contains("ios"), "appleTvReady": on.contains("tv"), "sgrade": false])
             if let cover { g["cover"] = DemoLibrary.art(cover); g["banner"] = DemoLibrary.art(cover) }
             return g
         }
-        d.games = [game("b1", "示例冒险", cover: "adventure"), game("b2", "示例赛车", ["ios", "android"], cover: "race"), game("b3", "示例海洋", ["ios"], cover: "ocean"),
-                   game("b4", "示例派对", ["ios", "android", "mac"], cover: "party"), game("b5", "示例农场", cover: "farm"), game("b6", "示例乐园", ["ios", "mac"]),
-                   game("b7", "示例网球", ["android"]), game("b8", "示例拼图"), game("b9", "示例钓鱼", ["mac"]), game("b10", "示例滑雪", ["ios"]), game("b11", "示例射箭"), game("b12", "示例高尔夫", ["android", "tv"])]
+        d.games = [game("b1", "示例冒险", cover: "adventure"), game("b2", "示例赛车", ["ios", "tv"], cover: "race"), game("b3", "示例海洋", ["ios"], cover: "ocean"),
+                   game("b4", "示例派对", ["ios", "tv", "mac"], cover: "party"), game("b5", "示例农场", cover: "farm"), game("b6", "示例乐园", ["ios", "mac"]),
+                   game("b7", "示例网球", ["tv"]), game("b8", "示例拼图"), game("b9", "示例钓鱼", ["mac"]), game("b10", "示例滑雪", ["ios"]), game("b11", "示例射箭"), game("b12", "示例高尔夫", ["tv"])]
         d.hints = ["b3": ["rewriter"], "b6": ["rewriter"]]
         let on = ["b2": "latest", "b3": "latest", "b4": "suggested", "b10": "latest"]
         d.phones = [DemoLibrary.phone().merging(["games": d.games.map { g in ["gameId": g["id"]!, "state": on[g["id"] as! String] ?? "notPushed", "reasons": [String](), "dataOnComputer": true] as [String: Any] }]) { $1 }, DemoLibrary.pad()]
-        d.androids = [("A1", "Pixel 9 Pro", ["b4": false, "b7": false])]
-        d.tvs[0]["games"] = [["gameId": "b12", "matchesLibrary": true]]
+        d.tvs[0]["games"] = [["gameId": "b12", "matchesLibrary": true], ["gameId": "b4", "matchesLibrary": false], ["gameId": "b7", "matchesLibrary": false]]
     }
     private static func openBatch(_ s: Stage, _ added: [String] = [], _ press: String...) async throws {
         s.model.openBatch(added); try await s.until("读设备") { !s.model.batchReading }; try await s.pause(500)
         for id in press { try await s.press(id) }
     }
-    private static let mixed = ["batch.rebuild.b6", "batch.android.b7", "batch.tvos.b1", "batch.android.b1", "batch.android.b2"]
+    private static let mixed = ["batch.rebuild.b6", "batch.tvos.b7", "batch.tvos.b1", "batch.tvos.b2"]
     static let batch = ScenarioGroup(id: "批量出包/安装", items: [
         Scenario(id: "batch", title: "批量出包/安装", figma: "23:29998", data: batchGames) { s in try await openBatch(s); for id in mixed { try await s.press(id) } },
         Scenario(id: "batch-fresh", title: "刚打开：可更新的先勾好", data: batchGames) { try await openBatch($0) },
@@ -405,7 +402,7 @@ struct ScenarioGroup: Identifiable { let id: String; let items: [Scenario] }
             s.model.openBatch(["b8", "b11"], unrecognized: ImportSource.rows(in: ["sources": [["id": "bad", "path": "/Demo/坏掉的文件.nsp", "name": "坏掉的文件", "fileName": "坏掉的文件.nsp", "needsKeys": false, "status": "failed", "code": "source_incomplete", "reason": "", "diagnostic": ""]]]))
             try await s.until("读设备") { !s.model.batchReading }
         },
-        Scenario(id: "batch-nodevice", title: "没有连上的设备", data: { batchGames(&$0); $0.phones = []; $0.android = false; $0.tvs = [] }) { try await openBatch($0) },
+        Scenario(id: "batch-nodevice", title: "没有连上的设备", data: { batchGames(&$0); $0.phones = []; $0.tvs = [] }) { try await openBatch($0) },
         Scenario(id: "batch-busy", title: "一批正在出，又打开这页", figma: "23:30933", data: batchGames) { s in
             try await openBatch(s, ["b1", "b8"]); s.hold(0.4); try await s.press("batch.start"); try await s.until("出包中") { s.runner.holding }; s.model.openBatchSetup(); try await s.until("读设备") { !s.model.batchReading }
         },
@@ -505,7 +502,7 @@ struct ScenarioGroup: Identifiable { let id: String; let items: [Scenario] }
         pads("xbox", "首页：Xbox", .xbox),
         pads("side", "首页：单只 Joy-Con 横拿", .nintendo, sideways: 1),
         pads("button", "停在别的按钮：写确认", .nintendo, figma: "24:74649") { try await land($0, "hero.more") },
-        pads("build", "还没出包：写出包", .nintendo, figma: "24:74649", data: { d in d.games[0].merge(["ready": false, "needsPreparation": true, "iphoneReady": false, "androidReady": false, "appleTvReady": false]) { $1 } }),
+        pads("build", "还没出包：写出包", .nintendo, figma: "24:74649", data: { d in d.games[0].merge(["ready": false, "needsPreparation": true, "iphoneReady": false, "appleTvReady": false]) { $1 } }),
         pads("sheet", "弹窗底栏的键", .playstation) { s in s.model.openExportSheet("fixture"); try await s.pause(500) },
         pads("saves", "存档页的键", .nintendo, data: cloud("fine")) { s in try await openSaves(s); try await land(s, "saves.place.D1") },
     ])
@@ -544,7 +541,7 @@ struct ScenarioGroup: Identifiable { let id: String; let items: [Scenario] }
     }
     /// 有一件正在出包，导航停在它那一列（prefix = task.）或右边的停止（task.end.）
     private static func runningTask(_ s: Stage, _ prefix: String) async throws {
-        s.hold(0.3); try await pack(s, [.ios, .android], done: false); try await s.until("出包到一半") { s.runner.holding }
+        s.hold(0.3); try await pack(s, [.ios, .mac], done: false); try await s.until("出包到一半") { s.runner.holding }
         guard let id = s.model.tasks.first(where: { $0.state == .running })?.id else { throw Wrong(description: "没有正在做的任务") }
         s.model.gamepad.handle(.down); try await land(s, prefix + id); try await s.pause(500)
     }
@@ -554,7 +551,7 @@ struct ScenarioGroup: Identifiable { let id: String; let items: [Scenario] }
     }
     static let others = ScenarioGroup(id: "其他页面", items: [
         Scenario(id: "credits", title: "致谢名单", figma: "N35") { $0.model.showCredits = true },
-        Scenario(id: "welcome", title: "首次使用", figma: "R10-01", data: { $0.games = []; $0.keys = false; signedOut(&$0); $0.phones = []; $0.android = false; $0.tvs = []; $0.hints = [:] }) { _ in },
+        Scenario(id: "welcome", title: "首次使用", figma: "R10-01", data: { $0.games = []; $0.keys = false; signedOut(&$0); $0.phones = []; $0.tvs = []; $0.hints = [:] }) { _ in },
         Scenario(id: "home", title: "首页", figma: "R01-01") { _ in },
         Scenario(id: "tasks-sections", title: "任务：五种状态都有（停住）", figma: "24:58051", data: ready) { s in
             s.runner.scene.fail["pushSelected@fixture-1"] = "push_failed"
@@ -620,10 +617,6 @@ struct ScenarioGroup: Identifiable { let id: String; let items: [Scenario] }
         Scenario(id: "panel-players", title: "玩家面板") { try await $0.press("top.player"); try await $0.pause(500) },
         Scenario(id: "panel-home-more", title: "首页更多菜单") { try await $0.press("home.more"); try await $0.pause(500) },
         Scenario(id: "panel-game-more", title: "游戏更多菜单") { try await $0.press("hero.more"); try await $0.pause(500) },
-        Scenario(id: "panel-game-more-android", title: "游戏更多菜单 · Android 包") {
-            try await $0.press("hero.more"); try await $0.pause(300); try await $0.press("more.android")
-            let s = $0; try await s.until("导出弹窗") { s.model.deviceExport?.kind == .android }; try await s.pause(700)
-        },
         Scenario(id: "panel-players-two", title: "玩家面板 · 两位玩家") {
             let store = S2ArmLauncherModel.playerStore(firstDefault: "玩家 1")
             if store.all.count < 2 { _ = try? store.add("示例玩家") }
