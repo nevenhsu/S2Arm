@@ -21,6 +21,7 @@
 | 12 | 整遍沒用到的深度、模板不載入也不寫回；整張深度清除當成這一遍的結尾；只清模板（或只清深度）的遍不載入另一面（`DM_NVN_NOLOAD_DS`，**缺省關**） | 寫完，**還沒編譯過** | `nvn_cover_core` 的清除規則 11 項；語法比對只剩替身的假差異 | `make native-test-nvn_noload native-test-nvn_noload_geo native-test-nvn_cover_core`；日誌不能出現 `lookahead wrong` |
 | 13 | 換繪製目標先扣住，中間沒畫就換回來時同一遍接著畫（`DM_NVN_RT_DEFER`，**缺省關**） | 寫完，**還沒編譯過** | 語法比對只剩替身的假差異。順帶修正：`DM_NVN_UNBIND_DEFER` 扣住空目標時，免載入前瞻不知道同一遍還會接著畫，會漏載入後面才寫的附件 | `make native-test-nvn_noload`；日誌不能出現 `lookahead wrong` |
 | 14 | 整張貼圖清除併進延後清除，下一遍掛上它時當載入動作（`DM_NVN_CLEAR_TEX_FOLD`，**缺省關**） | 寫完，**還沒編譯過** | 語法比對只剩替身的假差異 | `make native-test-nvn_lc_order native-test-nvn_clear_tex native-test-nvn_dispatch_clear` |
+| 15 | 建在緩衝上的貼圖視圖不再各自進出駐留集，駐留跟著緩衝走（`DM_NVN_RES_TBUF`，**缺省關**） | 寫完，**還沒編譯過** | 登記表單測；語法比對只剩替身的假差異 | `make native-test-nvn_res_tbuf`；開著跑一局加 `DM_RES_CHECK=1`，日誌不能出現 `missing residency` |
 
 ## 接手步驟（Mac）
 
@@ -88,6 +89,7 @@ python3 tools/port_ab.py judge DM_NVN_PRIM_LATE --off off1 off2 off3 off4 --on o
 | `DM_NVN_DLSS_QUEUE` | 第二代主機的遊戲、有用時域超分的場景；缺省關，「開」組是 1 | 未運行（nxnative 在 M5 Max 讀到同步提交佔 1.1–1.6 ms） | 未判 |
 | `DM_NVN_RES_CB` | 16 GB 以下的機器、記憶體吃緊的遊戲；缺省關，「開」組是 1。每次都重開遊戲，各至少 10 次，逐次看，不只比平均 | 未運行（nxnative 在 M4 16 GB：慢啟動 10/20 → 0/20） | 未判 |
 | `DM_NVN_RES_TMP` | 邊跑邊載入貼圖、會卡一下的路線；缺省關。先用 `DM_NVN_RC_LOG=1` 看卡頓幀有沒有對上 1 ms 以上的 commit | 未運行 | 未判 |
+| `DM_NVN_RES_TBUF` | 每幀新建緩衝貼圖的遊戲；缺省關。日誌先看 `buffer views left to their buffer` 是不是夠多 | 未運行（nxnative 在 M4 Pro：駐留 commit 每 300 幀 3.97 → 0.39 ms） | 未判 |
 | `DM_NVN_PKG_RECYCLE` | 每幀重建貼圖物件的遊戲（駐留統計行 `removed N` 每 300 幀數百次以上）；缺省關 | 未運行 | 未判 |
 | `DM_NVN_NOLOAD_DS` | 掛著深度卻不測試的遍很多、畫完才整張清深度的遊戲；缺省關。看 `depth / stencil not loaded` 的張數與 MB，有省才量時間 | 未運行（nxnative 一款遊戲 −9.8 MB/幀） | 未判 |
 | `DM_NVN_RT_DEFER` | 每幀遍數多、常常換目標又換回來的遊戲；缺省關。日誌先看有沒有 `held target switch`，再看每幀遍數 | 未運行 | 未判 |

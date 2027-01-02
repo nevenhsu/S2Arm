@@ -22,7 +22,7 @@ int main(void) {
     for (int i = 0; i < S2A_SW_N; i++) SETENV(s2a_port_sw_tab[i].env, "");
     SETENV("DM_NVN_MDI_ICB", "0"); SETENV("S2A_LOCK_SPIN", "50");
     char b[1024], s[24];
-    const char *want = "DM_NVN_POOL_MARK_SKIP=1 DM_NVN_PRIM_LATE=1 DM_NVN_MDI_ICB=0* DM_NVN_FDPOS=1 DM_NVN_DLSS_QUEUE=0 DM_NVN_RES_CB=0 DM_NVN_RES_TMP=0 DM_NVN_PKG_RECYCLE=0 DM_NVN_NOLOAD_DS=0 DM_NVN_RT_DEFER=0 DM_NVN_CLEAR_TEX_FOLD=0 S2A_YIELD_PRI=1 S2A_LOCK_SPIN=50* S2A_DSH_HALF2=1";
+    const char *want = "DM_NVN_POOL_MARK_SKIP=1 DM_NVN_PRIM_LATE=1 DM_NVN_MDI_ICB=0* DM_NVN_FDPOS=1 DM_NVN_DLSS_QUEUE=0 DM_NVN_RES_CB=0 DM_NVN_RES_TMP=0 DM_NVN_RES_TBUF=0 DM_NVN_PKG_RECYCLE=0 DM_NVN_NOLOAD_DS=0 DM_NVN_RT_DEFER=0 DM_NVN_CLEAR_TEX_FOLD=0 S2A_YIELD_PRI=1 S2A_LOCK_SPIN=50* S2A_DSH_HALF2=1";
     CHECK(!strcmp(s2a_port_sw_line(b, sizeof b), want), "日誌行：%s", b);
     SETENV("DM_NVN_MDI_ICB", "1"); CHECK(s2a_port_sw(S2A_SW_MDI_ICB) == 0, "局中改環境不該生效");
     s2a_port_sw_line(s, sizeof s); CHECK(strlen(s) == sizeof s - 1 && !strncmp(s, want, sizeof s - 1), "緩衝區太小時應截斷：%s", s);

@@ -614,12 +614,23 @@ static char g_sp_heap_key;   // Metal 稀疏贴图 → 它的稀疏堆（nvn_spa
 static char g_rh_owner_key;   // 回收堆里的贴图 → 它的堆主（NvRecycledHeap，rh_place）：驻留集收的是堆，贴图本身不进不出
 static void res_add_at_body(id<MTLResource> r, int line, const char *fn);
 static void res_add_at(id<MTLResource> r, int line, const char *fn) { uint64_t t0 = stl_now(); @autoreleasepool { res_add_at_body(r, line, fn); } stl_add(STL_RADD, t0); }
+static void pool_tview_note(id<MTLBuffer> b);
+static uint64_t g_rs_tbuf_skip;   // g_res_mu
+// 建在緩衝上的貼圖（texture buffer、線性貼圖）自己不佔記憶體，駐留跟著緩衝走（res_check 也只認緩衝）：緩衝已在集裡就不再登記這張視圖，省一次進出和 commit。
+//   緩衝不在集裡時照舊登記。記下緩衝上有視圖，pool_age 就不會把它移出（DM_NVN_RES_TBUF，缺省關；參考 nxnative fd263e30c，MIT）。呼叫方持 g_res_mu
+static int res_tbuf_covered(id<MTLResource> r) {
+    if (!s2a_port_sw(S2A_SW_RES_TBUF) || ![r conformsToProtocol:@protocol(MTLTexture)]) return 0;
+    id<MTLTexture> t = (id<MTLTexture>)r; while (t.parentTexture) t = t.parentTexture;
+    id<MTLBuffer> b = t.buffer; if (!b || ![g_res_objects containsObject:b]) return 0;
+    pool_tview_note(b); g_rs_tbuf_skip++; return 1;
+}
 static void res_add_at_body(id<MTLResource> r, int line, const char *fn) {
     if (!r) return;
     if (objc_getAssociatedObject(r, &g_rh_owner_key)) return;   // 回收堆里的贴图：堆从建起就常驻（rh_heap），到 rh_trim 才出
     hl_mutex_lock(&g_res_mu);
     if (!g_res_objects) g_res_objects = [NSHashTable weakObjectsHashTable];
     if ([g_res_objects containsObject:r]) { pthread_mutex_unlock(&g_res_mu); return; }   // already resident (a shared texture resolved again): marking the set dirty would cost a commit that changes nothing
+    if (res_tbuf_covered(r)) { pthread_mutex_unlock(&g_res_mu); return; }
     if (big_tex_on()) big_tex_res(r, line);   // first time into the residency set only
     { int k = 0; while (k < RS_SITES - 1 && g_rs_site[k].line && g_rs_site[k].line != line) k++; g_rs_site[k].line = line; g_rs_site[k].n++; g_rs_site[k].bytes += r.allocatedSize; }
     rs_live_bump(line, fn, 1, rs_own_bytes(r)); objc_setAssociatedObject(r, &g_rs_line_key, @(line), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -926,6 +937,7 @@ void nvn_be_res_stats(char *out, size_t n) {
       for (int i = 0; i < 4 && o < n; i++) { int best = -1; for (int k = 0; k < RS_SITES; k++) if (!used[k] && g_rs_live[k].line && g_rs_live[k].n > 0 && (best < 0 || g_rs_live[k].n > g_rs_live[best].n)) best = k;
           if (best < 0) break; used[best] = 1; o += snprintf(out + o, n - o, "%sline %d: %lld, %.1f MB", i ? ", " : "", g_rs_live[best].line, (long long)g_rs_live[best].n, g_rs_live[best].bytes / 1048576.0); } }
     if (o < n) o += snprintf(out + o, n - o, ")");
+    if (s2a_port_sw(S2A_SW_RES_TBUF) && o < n) { hl_mutex_lock(&g_res_mu); uint64_t k = g_rs_tbuf_skip; g_rs_tbuf_skip = 0; pthread_mutex_unlock(&g_res_mu); o += snprintf(out + o, n - o, ", buffer views left to their buffer %llu", (unsigned long long)k); }
     if (g_tmp_res && o < n) o += snprintf(out + o, n - o, ", set commits: long-lived %llu, upload %llu", (unsigned long long)atomic_exchange(&g_rs_big_commits, 0), (unsigned long long)atomic_exchange(&g_rs_tmp_commits, 0));
     uint64_t nn = atomic_exchange(&g_res_names, 0), ns = atomic_exchange(&g_res_name_ns, 0), nx = atomic_exchange(&g_res_name_max, 0);
     if (nn && o < n) snprintf(out + o, n - o, ", named on %llu command buffers in %.2f ms, longest %.3f ms", (unsigned long long)nn, ns / 1e6, nx / 1e6);

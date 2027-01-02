@@ -23,6 +23,7 @@
     X(DLSS_QUEUE,    "DM_NVN_DLSS_QUEUE",     0, 1,   host,  "Metal 4",     "MetalFX 時域放大編碼進主命令緩衝，由編碼執行緒提交") \
     X(RES_CB,        "DM_NVN_RES_CB",         0, 1,   host,  "Metal 4",     "駐留集掛在佇列上，不由每個命令緩衝指名") \
     X(RES_TMP,       "DM_NVN_RES_TMP",        0, 1,   host,  "Metal 4",     "上傳用的短命緩衝和長駐資源同一個駐留集") \
+    X(RES_TBUF,      "DM_NVN_RES_TBUF",       0, 1,   host,  "Metal",       "建在緩衝上的貼圖視圖各自進出駐留集") \
     X(PKG_RECYCLE,   "DM_NVN_PKG_RECYCLE",    0, 1,   host,  "Metal",       "反覆重建的小張隨包貼圖每次新分配、進出駐留集") \
     X(NOLOAD_DS,     "DM_NVN_NOLOAD_DS",      0, 1,   host,  "Metal",       "遍裡沒用到的深度、模板照樣載入；前瞻遇到深度清除一律停下") \
     X(RT_DEFER,      "DM_NVN_RT_DEFER",       0, 1,   host,  "Metal",       "換繪製目標立刻結束開著的遍，中間沒畫就換回來也要重開") \
