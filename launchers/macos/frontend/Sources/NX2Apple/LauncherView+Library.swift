@@ -580,7 +580,7 @@ struct UpdateMenuRowLabel: View {
     @State private var hovered = false
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: .center, spacing: LauncherTheme.Space.small) {
             Group {
                 switch icon {
                 case .symbol(let name, let color):
@@ -617,7 +617,7 @@ struct UpdateMenuRowLabel: View {
                     .font(LauncherTheme.TypeStyle.caption.weight(.medium))
                     .foregroundStyle(LauncherPalette.danger)
                     .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(LauncherPalette.danger.opacity(0.16), in: Capsule())
+                    .background(LauncherPalette.danger.opacity(0.16), in: Capsule(style: .circular))
                     .fixedSize()
             }
         }
