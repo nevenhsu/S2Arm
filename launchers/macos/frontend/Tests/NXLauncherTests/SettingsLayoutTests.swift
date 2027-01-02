@@ -295,6 +295,19 @@ import S2ArmAppleAdapter
         XCTAssertNotNil(model.playSession?.ended)
     }
 
+    /// 预先编译：开工前备宿主文件按字节报到 100%，按钮和任务只认编译自己的数，不先闪 100% 再回 0%
+    func testPrecompileIgnoresTheCopyBeforeIt() throws {
+        let fixture = try SettingsFixture(); defer { fixture.remove() }
+        let model = fixture.model
+        model.session = JobSession(kind: .precompile, gameID: "fixture", name: "Game")
+        func send(_ ev: String, _ fields: [String: Any]) { model.ingest(EngineEvent(ev: ev, t: 0, code: nil, severity: .info, fields: fields)) }
+        send("progress", ["stage": "", "done": 57_526_597, "total": 57_526_597, "unit": "B"])
+        XCTAssertNil(model.session?.progress.fraction)
+        send("stage", ["stage": "预先编译", "stageKey": "precompile", "stageIndex": 1, "stageCount": 1, "overall": 0.0])
+        send("progress", ["stage": "预先编译", "stageIndex": 1, "stageCount": 1, "done": 13_218, "total": 52_872, "unit": "项"])
+        XCTAssertEqual(model.session?.progress.fraction, 0.25)
+    }
+
     private func playStage(_ stage: String, key: String) -> EngineEvent {
         EngineEvent(ev: "stage", t: 0, code: nil, severity: .info, fields: ["stage": stage, "stageKey": key])
     }
@@ -1341,6 +1354,21 @@ import S2ArmAppleAdapter
                 try snapshot(host, "titlebar-alignment-\(language.code)-\(Int(width))")
             }
         }
+    }
+
+    /// 游戏页的滚动区会伸到标题栏底下：顶栏要叠在它上面，不然字标和致谢名单看得见、点不到（01-02 真机：提示出来了，点了没反应）
+    func testTopBarStaysClickableWhileAGameRuns() async throws {
+        let fixture = try SettingsFixture(); defer { fixture.remove() }
+        let m = fixture.model; m.playSession = JobSession(kind: .play, gameID: "fixture", name: "Game")
+        let host = NSHostingView(rootView: LauncherView(model: m, brand: "S2ARM").environmentObject(Localizer(.zh)).environment(\.padControls, fixture.navigation))
+        let window = NSWindow(contentRect: CGRect(x: 80, y: 80, width: 1440, height: 848), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.titlebarAppearsTransparent = true; window.titleVisibility = .hidden
+        window.isReleasedWhenClosed = false; window.contentView = host; UIStage.show(window); defer { window.close() }
+        func scrolls(at y: CGFloat) -> Bool {   // 这一点按下去归不归滚动区
+            var v = host.superview?.hitTest(CGPoint(x: 140, y: y)); while let x = v { if x is NSScrollView { return true }; v = x.superview }; return false
+        }
+        try await waitUntil { scrolls(at: 500) }   // 游戏页画出来了
+        XCTAssertFalse(scrolls(at: window.frame.height - 26), "字标那一点被游戏页的滚动区接走")
     }
 
     func testInlineTitlebarKeepsLongBrandAwayFromNativeActions() async throws {
