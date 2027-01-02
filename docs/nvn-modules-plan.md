@@ -2,6 +2,7 @@
 
 > 換機器時從這份開始讀。這裡的 1–8 段已在 2027-01-02 併入 `main`；接著做的第 9 段在分支 `dev/nvn-residency`。上游 S2Arm 已不再維護，一切以 `nevenhsu/S2Arm` 為準。
 > nxnative 移植項的來龍去脈在 [nxnative-port-plan.md](nxnative-port-plan.md)，這裡不重複。
+> 只支援蘋果平台的後續工作在分支 `apple/unify`，見 [apple-architecture.md](apple-architecture.md)。
 
 ## 進度
 
