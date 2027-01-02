@@ -2,14 +2,14 @@
 // 夹具同 t_nvn_pso_prebuild：兜底目录里一支顶点着色器（GL / near=0 两个入口），随包种子 3 行（只差一项状态）。每次都在子进程里跑（一个进程只建一次图形层）。
 //   ① 没记过深度模式、归档是空的：分不出，两种都编——6 条真现编，done = total = 6，modes 2
 //   ② 之后开一局（near=0）：全从归档取、0 条现编；state 改记成这一局的：done 3 / 3，depth zero
-//   ③ 随包种子多一行再预先编译：只编记着的那一种深度模式——4 行、真现编 1
+//   ③ 随包种子多一行（游戏更新，seed 对不上）再预先编译：仍只编记着的那一种深度模式——4 行、真现编 1
 //   ④ 一开始就收到停：回 2，phase paused，进度不倒退（同一份清单上次 4 / 4 → 仍是 4）
 //   ④b 停下时记着编到第几条、清单没变：从那条接着编，前面的不再碰（归档清空后仍只编剩下的 1 条）
 //   ⑥ 整张编完之后开一局（pc_ready）：清单一行都不跑；游戏登记到这支着色器才取它的行，全从归档取
 //   ⑦ 编完之后本机清单又录了新的一行：开局只编这一行，记下清单的新大小
 //   ⑧ 没有 fn 的旧记录（归档里没存特化函数）：不算编完，这一局照旧跑整张，跑完补上 fn
 //   ⑨ 特化函数、从源码现编的库：第一个进程编、存，第二个进程直接取；库内容换了、键没换：不取旧的
-//   ⑤ 系统 / 清单换了（seed 对不上）：从 0 数
+//   ⑤ 系统 / 清单换了（seed 对不上）：从 0 数，深度模式照旧记着
 #include "nvn_mtl_view.h"
 #include <spawn.h>
 #include <sys/wait.h>
@@ -112,10 +112,8 @@ int main(int argc, char **argv) { @autoreleasepool {
     rc = run(argv[0], root, "play"); s = state(root);
     VERIFY(rc == 0 && is(s, "done", 3, 3, 1, "zero"), "② 开局全从归档取，记下深度模式：真现编 %d，%s", rc, s.description.UTF8String);
     REQUIRE([seed_of(4) writeToFile:seed atomically:YES encoding:NSUTF8StringEncoding error:nil]);
-    NSMutableDictionary *m = [s mutableCopy]; { struct stat st; REQUIRE(!stat(seed.fileSystemRepresentation, &st)); m[@"seed"] = [NSString stringWithFormat:@"%lld:%ld", (long long)st.st_size, (long)st.st_mtimespec.tv_sec]; }
-    REQUIRE([[NSJSONSerialization dataWithJSONObject:m options:0 error:nil] writeToFile:[root stringByAppendingPathComponent:@"wire/G/precompile.json"] atomically:YES]);
     rc = run(argv[0], root, "compile"); s = state(root);
-    VERIFY(rc == 1 && is(s, "done", 4, 4, 1, "zero"), "③ 只编记着的深度模式、只编新的那条：回码 %d（期望 1），%s", rc, s.description.UTF8String);
+    VERIFY(rc == 1 && is(s, "done", 4, 4, 1, "zero"), "③ 清单换了（游戏更新）：只编记着的深度模式、只编新的那条：回码 %d（期望 1），%s", rc, s.description.UTF8String);
     NSString *user = [root stringByAppendingPathComponent:@"wire/G/pso_user.tsv"], *rec = [root stringByAppendingPathComponent:@"wire/G/precompile.json"];
     rc = run(argv[0], root, "ready0"); s = state(root);
     VERIFY(rc == 0 && is(s, "done", 4, 4, 1, "zero") && [s[@"fn"] intValue] == 1, "⑥ 编完之后开一局：清单不重跑、登记才取，回码 %d（期望 0），%s", rc, s.description.UTF8String);
@@ -123,7 +121,7 @@ int main(int argc, char **argv) { @autoreleasepool {
       REQUIRE([[NSString stringWithFormat:@"R\t%s\n", hx] writeToFile:user atomically:YES encoding:NSUTF8StringEncoding error:nil]); }
     rc = run(argv[0], root, "ready1"); s = state(root); { struct stat st; REQUIRE(!stat(user.fileSystemRepresentation, &st));
       VERIFY(rc == 0 && is(s, "done", 5, 5, 1, "zero") && [s[@"user"] longLongValue] == st.st_size, "⑦ 新录的一行：开局就编它、别的照旧登记才取，回码 %d（期望 0），%s", rc, s.description.UTF8String); }
-    m = [s mutableCopy]; [m removeObjectForKey:@"fn"]; REQUIRE([[NSJSONSerialization dataWithJSONObject:m options:0 error:nil] writeToFile:rec atomically:YES]);
+    NSMutableDictionary *m = [s mutableCopy]; [m removeObjectForKey:@"fn"]; REQUIRE([[NSJSONSerialization dataWithJSONObject:m options:0 error:nil] writeToFile:rec atomically:YES]);
     rc = run(argv[0], root, "ready0"); s = state(root);
     VERIFY((rc & 1) && is(s, "done", 5, 5, 1, "zero") && [s[@"fn"] intValue] == 1, "⑧ 没有 fn 的旧记录：照旧跑整张，跑完补上，回码 %d（最低位期望 1），%s", rc, s.description.UTF8String);
     rc = run(argv[0], root, "fn2"); VERIFY(rc == (2 | 8 | 16), "⑨ 第一个进程：现特化、现编库都存下，回码 %d（期望 26）", rc);
@@ -139,7 +137,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     VERIFY(rc == 1 && is(s, "done", 4, 4, 1, "zero") && !s[@"next"], "④b 从上次停的那条接着编：回码 %d（期望 1），%s", rc, s.description.UTF8String);
     REQUIRE([seed_of(2) writeToFile:seed atomically:YES encoding:NSUTF8StringEncoding error:nil]);
     rc = run(argv[0], root, "stop"); s = state(root);
-    VERIFY([s[@"done"] longValue] == 0 && [s[@"phase"] isEqual:@"paused"], "⑤ 清单换了从 0 数：回码 %d，%s", rc, s.description.UTF8String);
+    VERIFY([s[@"done"] longValue] == 0 && [s[@"phase"] isEqual:@"paused"] && [s[@"depth"] isEqual:@"zero"], "⑤ 清单换了从 0 数：回码 %d，%s", rc, s.description.UTF8String);
     printf("%s t_nvn_pso_precompile：%u 项，%u 项失败\n", fails ? "✗" : "✓", checks, fails);
     [fm removeItemAtPath:root error:nil];
     return fails ? 1 : 0;

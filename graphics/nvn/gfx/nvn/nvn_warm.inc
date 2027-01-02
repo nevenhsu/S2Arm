@@ -1365,9 +1365,10 @@ static void pc_state_begin(void) {
     g_pc_seed = seed; g_pc_seed_id = pc_file_id(seed); g_pc_user_size = user && !stat(user.fileSystemRepresentation, &st) ? (unsigned long long)st.st_size : 0;
     NSDictionary *o = pc_state_read(); g_pc_base = 0;
     NSString *ident = [user.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"pipelines/identity.json"];
-    if (!o || ![NSFileManager.defaultManager fileExistsAtPath:ident] || ![o[@"seed"] isEqual:g_pc_seed_id] || ![o[@"os"] isEqual:pc_os()] || ![o[@"chain"] isEqual:@DMSH_CHAIN]) return;
-    if ([o[@"fn"] intValue] != PC_FN) o = @{@"depth": o[@"depth"] ?: @""};   // 特化函数还没存过的旧归档：再过一遍清单（管线都在，只补函数）
+    // 深度模式是游戏自己的设置：清单、系统、翻译链换了照样算数（原先一起丢掉，游戏每更新一次就两种都编，多编一整套用不到的）。游戏真换了模式，开一局会改记（pc_watch_tick）
     NSString *dm = o[@"depth"]; if ([dm isEqual:@"zero"]) g_pc_depth = 1; else if ([dm isEqual:@"gl"]) g_pc_depth = 0;
+    if (!o || ![NSFileManager.defaultManager fileExistsAtPath:ident] || ![o[@"seed"] isEqual:g_pc_seed_id] || ![o[@"os"] isEqual:pc_os()] || ![o[@"chain"] isEqual:@DMSH_CHAIN]) return;
+    if ([o[@"fn"] intValue] != PC_FN) o = @{};   // 特化函数还没存过的旧归档：再过一遍清单（管线都在，只补函数）
     g_pc_modes = [o[@"modes"] intValue] == 2 ? 2 : 1; g_pc_base = MAX(0L, [o[@"done"] longValue]);
     if (g_pc_modes == 1 && [o[@"phase"] isEqual:@"paused"] && [o[@"user"] unsignedLongLongValue] == g_pc_user_size) g_pc_next = MAX(0L, [o[@"next"] longValue]);
     g_pc_user_prev = [o[@"user"] unsignedLongLongValue];
