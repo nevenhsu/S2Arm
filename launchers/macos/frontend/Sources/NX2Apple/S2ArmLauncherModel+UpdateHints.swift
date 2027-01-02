@@ -260,6 +260,8 @@ extension S2ArmLauncherModel {
             let item = QueuedPlatformUpdate(gameID: game.id, gameName: game.name, platform: platform)
             if !platformUpdateQueue.contains(item) { platformUpdateQueue.append(item) }
             savePersistedTasks()
+            // 這款正在預先編譯：更新會換掉清單，編到完也要再編一次。先停（編好的留著），更新先做，做完自動接著編
+            if platform == "mac", precompiling(game.id) { pauseTask(Self.precompileID(game.id)) }
             return
         }
 

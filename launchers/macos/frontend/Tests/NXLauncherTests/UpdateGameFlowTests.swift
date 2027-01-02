@@ -34,6 +34,8 @@ import S2ArmAppleAdapter
     }
     private func state(_ platform: String) -> PlatformUpdateRun.State? { model.platformUpdateRun(game, platform: platform)?.state }
     private func updates() -> [String] { fixture.runner.requests.filter { $0["operation"] as? String == "updateGame" }.compactMap { $0["platform"] as? String } }
+    /// 更新和预先编译，按开工的顺序
+    private func heavyJobs() -> [String] { fixture.runner.requests.compactMap { $0["operation"] as? String }.filter { ["precompile", "updateGame"].contains($0) } }
 
     func testOnePressStartsMacAndQueuesPhoneAndASecondPressAddsNothing() async throws {
         fixture.runner.overrides["updateGame"] = ["stayAt": 0.01]
@@ -59,6 +61,53 @@ import S2ArmAppleAdapter
         try await waitForUI { self.state("ios") == .running }
         XCTAssertEqual(model.pendingPlatforms(game), ["ios"], "Mac 那一列拿掉")
         try await waitForUI { self.updates() == ["mac", "ios"] }
+    }
+
+    /// 遊戲庫那排：「更新遊戲」會接著預先編譯，兩顆不同時出現
+    func testPrecompileButtonStepsAsideForMacUpdate() async throws {
+        XCTAssertEqual(model.precompileButton(game), .idle)
+        XCTAssertEqual(model.heroPrecompile(game), .hidden, "Mac 有更新")
+        updateLeaves([])
+        model.startUpdates(game)
+        XCTAssertEqual(model.heroPrecompile(game), .hidden, "Mac 更新中")
+        try await waitForUI { self.model.updatePrecompile(self.game) == .running(0.18) }
+        XCTAssertEqual(model.heroPrecompile(game), .hidden, "更新自動接著編")
+        model.pauseTask(S2ArmLauncherModel.precompileID(game.id))
+        try await waitForUI { if case .paused = self.model.heroPrecompile(self.game) { return true }; return false }
+    }
+
+    func testPrecompileButtonStaysForPhoneOnlyUpdateAndWhenThePlayerStartedIt() async throws {
+        hints(["ios"]); model.refreshUpdateHints()
+        try await waitForUI { self.model.pendingPlatforms(self.game) == ["ios"] }
+        XCTAssertEqual(model.heroPrecompile(game), .idle, "只有 iPhone 有更新")
+        model.startPrecompile(game)
+        try await waitForUI { self.model.heroPrecompile(self.game) == .running(0.18) }
+        hints(["mac", "ios"]); model.refreshUpdateHints()
+        try await waitForUI { self.model.pendingPlatforms(self.game) == ["mac", "ios"] }
+        XCTAssertEqual(model.heroPrecompile(game), .running(0.18), "自己按下的照樣顯示進度")
+    }
+
+    /// 預先編譯編到一半按更新：先停它，更新先做，做完再接著編
+    func testUpdateGoesBeforeARunningPrecompile() async throws {
+        updateLeaves([])
+        model.startPrecompile(game)
+        try await waitForUI { self.model.heroPrecompile(self.game) == .running(0.18) }
+        model.startUpdates(game)
+        try await waitForUI { self.updates() == ["mac"] }
+        try await waitForUI { self.model.updatePrecompile(self.game) == .running(0.18) }
+        XCTAssertEqual(heavyJobs(), ["precompile", "updateGame", "precompile"])
+        XCTAssertTrue(model.pausedTasks.isEmpty, "不留已暫停的卡")
+    }
+
+    /// 預先編譯還在排隊時按更新：更新排到它前面，只編一次
+    func testUpdateGoesBeforeAQueuedPrecompile() async throws {
+        updateLeaves([])
+        model.session = JobSession(kind: .export, gameID: "fixture-9", name: "Other")
+        model.startPrecompile(game); model.startUpdates(game)
+        XCTAssertEqual(model.heroPrecompile(game), .queued)
+        model.session = nil; model.pumpQueue()
+        try await waitForUI { self.model.updatePrecompile(self.game) == .running(0.18) }
+        XCTAssertEqual(heavyJobs(), ["updateGame", "precompile"])
     }
 
     func testFailedMacKeepsItsReasonAndPhoneGoesOn() async throws {
