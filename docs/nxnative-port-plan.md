@@ -10,7 +10,7 @@
 | 個人 `S2Arm` 倉庫（`origin`） | `https://github.com/nevenhsu/S2Arm` | 唯一的開發倉庫；新工作從 `origin/main` 開分支 |
 | 來源 `nxnative` 倉庫 | `https://github.com/seedds/nxnative` | 另一台電腦可自行 clone 到 `<NXNATIVE_DIR>` |
 | 本次掃描起點（同源分叉點） | `86d9ba123967cfe520e556e882dcd4e0ef7ba272`（2026-10-23） | 記載於 `graphics/nvn/SOURCE.sha256` |
-| 本次掃描終點（Watermark） | **`b70d5eefa`**（2027-01-01） | 已掃 10/23→11/27（2,166 筆）＋ 11/27→12/31（2,264 筆）＋ `28ae8bfb8`→`a6d34a0d8` 增量（4 筆相關，見 C 區末）＋至 `7e2b0d48e`（3 筆：崩潰紀錄、測試、OpenGL 混合，皆非效能項，未移）＋ `7e2b0d48e`→`155bc624b`（僅遊戲設定，無通用 Mac 優化）＋ `155bc624b`→`b70d5eefa`（11 筆，見第 5 節末列） |
+| 本次掃描終點（Watermark） | **`5cefc6342`**（2027-01-02） | 已掃 10/23→11/27（2,166 筆）＋ 11/27→12/31（2,264 筆）＋ `28ae8bfb8`→`a6d34a0d8` 增量（4 筆相關，見 C 區末）＋至 `7e2b0d48e`（3 筆：崩潰紀錄、測試、OpenGL 混合，皆非效能項，未移）＋ `7e2b0d48e`→`155bc624b`（僅遊戲設定，無通用 Mac 優化）＋ `155bc624b`→`b70d5eefa`（11 筆，見第 5 節）＋ `b70d5eefa`→`5cefc6342`（62 筆，逐筆判斷見 D7） |
 | `s2arm` 基準提交 | `origin/main` @ `0189f653b`（2027-01-02） | 已含 `dev/nvn-modules` 的全部移植項 |
 | 目前開發分支 | **`dev/nvn-residency`** | 從 `origin/main` @ `0189f653b` 開出；`dev/nvn-modules`、`self-pack/nxnative-opt` 都已併入 `main`，不再使用 |
 
@@ -18,7 +18,7 @@
 
 ```sh
 git -C <NXNATIVE_DIR> pull --ff-only
-git -C <NXNATIVE_DIR> log --oneline b70d5eefa..HEAD -- \
+git -C <NXNATIVE_DIR> log --oneline 5cefc6342..HEAD -- \
   dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/ \
   dm/gfx/nvn/ \
   dm/gfx/msl/ \
@@ -165,7 +165,7 @@ git -C <NXNATIVE_DIR> log --oneline b70d5eefa..HEAD -- \
 
 #### D6. 2027-01-02 新增：按「現在卡在哪」排的四項
 
-來自 `b70d5eefa` 之後的 55 筆新提交，**只讀了其中一部分，Watermark 不前移**，下次仍從 `b70d5eefa` 掃。表裡的讀數都是 nxnative 在別的機型、別的遊戲上量的，本倉庫還沒量。
+來源混合：`83a74d7dd`、`e238f9e64`、`02ecfc7be` 在先前掃過的範圍裡、這次重新判斷，其餘來自 `b70d5eefa` 之後；後者的逐筆判斷見 D7。表裡的讀數都是 nxnative 在別的機型、別的遊戲上量的，本倉庫還沒量。
 
 | 順序 | `nxnative` 提交 | 做什麼 | 來源讀數 | 狀態 | 本倉庫的情況與下一步 |
 | --- | --- | --- | --- | --- | --- |
@@ -184,7 +184,36 @@ git -C <NXNATIVE_DIR> log --oneline b70d5eefa..HEAD -- \
 
 還沒解釋的讀數：幀間隔約 19.6–19.8 ms，GPU p50 只有 15.55 ms，差的約 4 ms 不知道花在哪。這個差比上面任何單項都大，Mac 上錄一次 Metal System Trace 就能分出是等上屏、等提交，還是 CPU。
 
-還沒讀、下次掃描先看：`fd263e30c`、`b5bb344c9`（限時的替身著色器、閒置時鐘夾限）、`3a0739906`、`063621120`、`1aed85e06`、`a0ee91f5e`、`184fbe4c6` 的著色器部分（迴圈上界、池讀取外提）。
+還沒讀的只剩 `184fbe4c6` 的著色器部分（迴圈上界、池讀取外提），它在這次掃描範圍之前。
+
+#### D7. `b70d5eefa`→`5cefc6342` 逐筆判斷（2027-01-02）
+
+移植了的（都還沒用 Apple SDK 編譯、沒量效能）：
+
+| `nxnative` 提交 | 移了什麼 | 在本倉庫 |
+| --- | --- | --- |
+| `5a2455986` | 沒用到的深度不載入；小張貼圖重用回收堆（D6） | `DM_NVN_NOLOAD_DS`、`DM_NVN_PKG_RECYCLE`（都**缺省關**） |
+| `fd263e30c` | 只清一面的遍不載入另一面；緩衝貼圖視圖不單獨進駐留集 | 前者併入 `DM_NVN_NOLOAD_DS`，後者 `DM_NVN_RES_TBUF`（都**缺省關**） |
+| `ff26d9085` | 回讀替換表滿了之後不再靜默跳過 | 4 → 16 格，修正、無開關 |
+| `b9df67b9e` | 互鎖計數器的來源要每條路徑都成立才去掉訪問 | 翻譯器修正；預編產物待 Mac 重出 |
+| `ef1b0ec72` | 爭鎖自旋的兩道閘 | 修正。**先前移植的 `S2A_LOCK_SPIN` 缺省開，帶著同一個問題** |
+
+沒移的：
+
+| `nxnative` 提交 | 判斷 | 理由 |
+| --- | --- | --- |
+| `fd263e30c` 其餘、`5a2455986`（`ubd` 檢查）、`899eaa841`（回放 CPU） | `DEFER` | 加快的是 nxnative 自己的參數快取與衝突檢查快取，本倉庫沒有那套快取。要先在 Mac 取得本倉庫回放執行緒的熱點 |
+| `899eaa841`（間接資料屏障延後） | `DEFER` | 本倉庫只延後 `ORDER_PRIMITIVES`（`DM_NVN_PRIM_LATE`），那項也還沒判。先有它的讀數再決定 |
+| `a0ee91f5e` | `DEFER` | 熱邊界頁與跨提交合併是 nxnative 的機制；相對時間等待本倉庫已用單調鐘截止與 kqueue |
+| `3a0739906` | `DEFER` | 影像浮點原子加、間接命令緩衝編譯失敗的退路：本倉庫編譯失敗時已退回逐筆遮罩並記住結果；其餘要先有用到的遊戲 |
+| `b5bb344c9` | `SKIP` | 本倉庫的貼圖替身只在回收時由 GPU 拷貝，沒有每幀建替身的工作。閒置回收只在超過預算時做，從最久沒用的放起，放夠就停，不會在暫停回來時整批清掉 |
+| `917325c21` | `SKIP` | 修的是「有一條路徑追不到來源就多查一次整池表」，本倉庫有已知來源時不會加那次查表 |
+| `3156292fc`、`0e0260966` | `SKIP` | 分層遍的層數本來就取各附件剩餘層數的最小值，多層清除另開一遍（`pass_clears`）。`DM_NVN_CLEAR_TEX_FOLD` 在分層遍不接手單層清除，已加判斷 |
+| `063621120`、`8ebea782f`、`03dcd3bcd`、`faa81e33d` | `SKIP` | 修 nxnative 自己的池緩衝切分與延後釋放，本倉庫沒有 |
+| `1aed85e06`、`8edd7eef6`、`df603cbf9`、`033b68e00` | `SKIP` | 熱邊界頁輪詢；本倉庫靠寫入保護追蹤，沒有把頁降級 |
+| `302059748` | `SKIP` | 已有等效：管線歸檔的根目錄已排除備份 |
+| `b9f254d7f`、`8134a03b0`、`563c7f260`、`70f6f2b3f`、`f47832cff`、`5cefc6342`、`2616e52a8` | `SKIP` | 非效能項：結構瘦身、nxnative 的系統服務替身、手把、存檔大小、啟動器帳號、音訊輸出、測試埠號 |
+| 其餘 | `SKIP` | 拆檔與搬移、打包與重寫工具、遊戲設定、預熱清單、測試，沒有宿主行為改動 |
 
 ### E. 已排除項目（`s2arm` 已有等效或不適用，無需重查）
 
@@ -213,7 +242,7 @@ git -C <NXNATIVE_DIR> log --oneline b70d5eefa..HEAD -- \
    git -C <NXNATIVE_DIR> pull --ff-only
    git -C <NXNATIVE_DIR> log -n 3 --oneline
    ```
-   若 `nxnative` 已超過目前 Watermark（`b70d5eefa`），先用第 1 節指令補掃新增提交並更新本檔。
+   若 `nxnative` 已超過目前 Watermark（`5cefc6342`），先用第 1 節指令補掃新增提交並更新本檔。
 2. **依序實作待辦項目（先 D6，再依 D5 的建議順序，以及 `ad0445be2` 的上屏佇列）**：
    - 用 `git -C <NXNATIVE_DIR> show <sha>` 核對完整 diff，解決與 `s2arm` 的架構差異與衝突。
    - 每項一個乾淨的邏輯 commit（遵守不含遊戲名／商標字樣規範）。
@@ -252,3 +281,4 @@ git -C <NXNATIVE_DIR> log --oneline b70d5eefa..HEAD -- \
 | 2026-12-31 | 兩項開關預設開啟並驗證 | `S2A_DSH_HALF2=1` 補齊 `Dsh.cs` `IntOutputs` `half` 辨識，通過 `ampere_isa_test.sh` 336/336、M1 Pro GPU 針對 `HADD2`/`HMUL2`/`HFMA2`/`HMNMX2`（含 sat/max/zero/NaN）讀回逐位元一致（MSL -900 B），以及 205/205 真實著色器零錯翻譯。已將 `DM_NVN_POOL_MARK_SKIP`（Mac）與 `S2A_DSH_HALF2`（MSL）改為預設開啟（皆留 `=0` 退路，`eea01b1ac`），重出翻譯器鎖檔與受影響表（指紋 `958a48b11a7c6b11`，`cd2d770ec`），通過 `dmsh_pool_arrays_test` 12/12 與 `xlate_affected_test` 並推上 `origin/self-pack/nxnative-opt`。 | `cd2d770ec` | `155bc624b` |
 | 2027-01-01 | 增量掃描（Windows，**宿主改動未編譯**） | `155bc624b`→`b70d5eefa` 11 筆。移植 1 筆：`f89d14ef6` 裡 MetalFX 獨立佇列那一部分，重寫成兩個事件、整份駐留集，開關 `DM_NVN_DLSS_QUEUE` 缺省關；同一筆裡參數區塊與預掃描的加速未移（改的是 nxnative 自己的結構，要先在 Mac 取得本倉庫的熱點讀數）。不移 2 筆：`e6854355a`（空訊息佇列輪詢退避等，收益與本倉庫的讓步改動重疊）、`efd836dfc`（依賴 nxnative 的池緩衝生命週期）。遊戲設定 3 筆、`nvn_mtl.m` 拆檔 5 筆（`2b815c3ac`、`617dbe466`、`d2cddd60b`、`68b727879`、`b70d5eefa`）無行為改動；之後掃描要先把純搬移和行為改動分開看。**待 Mac 確認**：nxnative 記載「只有屏障、沒有工作的編碼器排不了次序」，本倉庫 `dlss_eval` 走原路時前側正是空的拷貝編碼器；單測 `nvn_dlss_queue` 在開關關著時若紅，就是這個問題。 | 分支 `dev/nvn-modules` | `b70d5eefa` |
 | 2027-01-02 | 研究與移植（Windows，**宿主改動未編譯、效能未量**） | 新增 D6 四項；做完第 1 項 `DM_NVN_RES_CB`（缺省關）。語法比對沒有新的實質錯誤；登記表單測、原文檢查、聲明視圖產生都過；Metal 4 直接使用處維持 245。**待 Mac**：編譯、`native-test-nvn_res_cb`、`avail_ratchet` | 分支 `dev/nvn-residency` | `b70d5eefa`（之後 55 筆只讀了一部分） |
+| 2027-01-02 | 其餘全部移植，一次交接（Windows，**宿主改動未編譯、效能未量**） | 做完 D6 第 2、3 項，第 4 項查明不適用；`b70d5eefa`→`5cefc6342` 全部判完（D7），另移 5 筆。修正 3 處：回讀替換表滿了靜默跳過、翻譯器誤刪互鎖著色器的寫入、爭鎖自旋餓住別人。`port_ab.py` 補上同局交替。Mac 步驟見 [nvn-modules-plan.md](nvn-modules-plan.md)「接手步驟」 | 分支 `dev/nvn-residency` | `5cefc6342` |

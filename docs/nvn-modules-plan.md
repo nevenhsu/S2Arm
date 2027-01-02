@@ -1,6 +1,6 @@
 # NVN Metal 後端整理計畫與 Mac 交接
 
-> 換機器時從這份開始讀。這裡的 1–8 段已在 2027-01-02 併入 `main`；接著做的第 9 段在分支 `dev/nvn-residency`。上游 S2Arm 已不再維護，一切以 `nevenhsu/S2Arm` 為準。
+> 換機器時從這份開始讀。這裡的 1–8 段已在 2027-01-02 併入 `main`；接著做的第 9–18 段在分支 `dev/nvn-residency`。上游 S2Arm 已不再維護，一切以 `nevenhsu/S2Arm` 為準。
 > nxnative 移植項的來龍去脈在 [nxnative-port-plan.md](nxnative-port-plan.md)，這裡不重複。
 
 ## 進度
@@ -22,28 +22,70 @@
 | 13 | 換繪製目標先扣住，中間沒畫就換回來時同一遍接著畫（`DM_NVN_RT_DEFER`，**缺省關**） | 寫完，**還沒編譯過** | 語法比對只剩替身的假差異。順帶修正：`DM_NVN_UNBIND_DEFER` 扣住空目標時，免載入前瞻不知道同一遍還會接著畫，會漏載入後面才寫的附件 | `make native-test-nvn_noload`；日誌不能出現 `lookahead wrong` |
 | 14 | 整張貼圖清除併進延後清除，下一遍掛上它時當載入動作（`DM_NVN_CLEAR_TEX_FOLD`，**缺省關**） | 寫完，**還沒編譯過** | 語法比對只剩替身的假差異 | `make native-test-nvn_lc_order native-test-nvn_clear_tex native-test-nvn_dispatch_clear` |
 | 15 | 建在緩衝上的貼圖視圖不再各自進出駐留集，駐留跟著緩衝走（`DM_NVN_RES_TBUF`，**缺省關**） | 寫完，**還沒編譯過** | 登記表單測；語法比對只剩替身的假差異 | `make native-test-nvn_res_tbuf`；開著跑一局加 `DM_RES_CHECK=1`，日誌不能出現 `missing residency` |
+| 16 | 同遍回讀的替換表 4 → 16 格：滿了之後後面的貼圖原先靜默跳過，連等著的清除都不落地（修正，無開關） | 寫完，**還沒編譯過** | 語法比對只剩替身的假差異 | `make native-test-nvn_fb_pin native-test-nvn_feedback_snapshot`（新增第 ⑧ 項） |
+| 17 | 翻譯器：去掉內嵌片元互鎖時不再誤刪真的寫入（修正，無開關） | 原始碼完成，**預編產物還沒重出** | 改前改後各編一份，156 支程式逐位元組比：153 支相同（其中 3 支兩邊都因比對作業缺網格資料而翻不了），3 支新例的寫入從「被刪」變「留著」 | 見下面第 1 步 |
+| 18 | 爭鎖短自旋加兩道閘：有人排隊、或連搶 3 次都輸，就去排隊（修正；`S2A_LOCK_SPIN` **缺省開**，原先會讓幾個核空轉、別的執行緒餓住） | 寫完，**還沒在 Apple 上編譯過** | `lock_gate` 單測 15 項；`thread.c` 以 aarch64 Linux 為目標過語法檢查 | `make native-test-lock_gate native-test-thread_plat`；實玩看偶發長幀有沒有變少 |
 
 ## 接手步驟（Mac）
 
+分支 `dev/nvn-residency`，從 `main` @ `0189f653b` 開出。第 9–18 段都在 Windows 上寫成，**沒有用 Apple SDK 編譯過、沒有在 Metal 上跑過、沒有量過效能**。按順序做：前一步沒過，不要做後一步。
+
+**1. 取分支，重出翻譯器。** 第 17 段改了翻譯器原始碼，預編產物還是舊的，所以要先做。
+
 ```sh
 git fetch origin && git checkout dev/nvn-residency && git pull --ff-only
-brew install bash coreutils          # 已有就跳過
-
-# 1. 基準：在重構前的提交上跑一次，記下哪些單測本來就紅
-git worktree add ../s2arm-base 655df3298
-cp tools/nvn_mac_tests.sh ../s2arm-base/tools/ && cp tests/nvn_mac_baseline.tsv ../s2arm-base/tests/
-(cd ../s2arm-base && bash tools/nvn_mac_tests.sh --base)
-cp ../s2arm-base/tests/nvn_mac_baseline.tsv tests/
-
-# 2. 這個分支：只有新紅才算退步
-bash tools/nvn_mac_tests.sh
-
-# 3. 兩個平台的正式產物
-make -C graphics/nvn mac ios
-make host
+bash compat/fetch_base.sh
+bash compat/patch_new.sh ampere-interlock-provenance '片元互鎖：只在每條走得到的路徑都是計數器時才去掉訪問，否則真的寫入被一起刪掉（nxnative b9df67b9e，MIT）'
+python3 translator/dmsh_chain.py --xfp          # 記下新指紋，與 xlate_affected.tsv 最後一行的舊指紋一起登記成一行 step
+bash translator/dmsh_xlate/publish.sh
+python3 translator/dmsh_chain.py --update-lock && python3 translator/dmsh_chain.py --header
+bash compat/verify.sh && bash tests/xlate_affected_test.sh && bash tests/ampere_isa_test.sh
 ```
 
-有新紅時按段往回找：每段是獨立提交，`git bisect start HEAD 655df3298` 配 `bash tools/nvn_mac_tests.sh <單測名>`。
+受影響的只有第二代主機、用內嵌片元互鎖的像素著色器。
+
+**2. 編譯。** 這一步最可能出錯，先修到過：
+
+```sh
+make host && make -C graphics/nvn mac ios
+bash tests/avail_ratchet_test.sh && bash tests/mtl4_ratchet_test.sh
+```
+
+**3. 單測。** 腳本會跑全部 NVN 單測，只有新紅才算退步（已知的紅在 `tests/nvn_mac_baseline.tsv`）：
+
+```sh
+bash tools/nvn_mac_tests.sh
+make native-test-port_sw native-test-lock_gate native-test-thread_plat
+```
+
+有新紅時先看這些，它們是這個分支新增或改過的：`nvn_res_cb`、`nvn_res_tmp`、`nvn_res_tbuf`、`nvn_up_tex_src`、`nvn_churn`、`nvn_pkg_recycle`、`nvn_noload`、`nvn_noload_geo`、`nvn_cover_core`、`nvn_lc_order`、`nvn_clear_tex`、`nvn_dispatch_clear`、`nvn_fb_pin`。每項是獨立提交，可以 `git bisect start HEAD 0189f653b`。
+
+**4. 全部開著玩一局，先看畫面再談快慢。** 七個新開關一起設成 1，加上 `DM_RES_CHECK=1`：
+
+```sh
+export DM_NVN_RES_CB=1 DM_NVN_RES_TMP=1 DM_NVN_RES_TBUF=1 DM_NVN_PKG_RECYCLE=1 DM_NVN_NOLOAD_DS=1 DM_NVN_RT_DEFER=1 DM_NVN_CLEAR_TEX_FOLD=1 DM_RES_CHECK=1
+```
+
+- 日誌不能出現 `lookahead wrong`、`missing residency`。
+- 畫面有錯就逐個關掉找是哪一個；找到的那個留著缺省關，其他照常往下做。
+- 順便看各開關有沒有作用到：`depth / stencil not loaded`、`held target switch`、`texture clear held`、`buffer views left to their buffer`。日誌裡沒有的，換這款遊戲量不出差別，不用量。
+
+**5. 錄一次 Metal System Trace，先於逐項 A/B。** 幀間隔約 19.7 ms，GPU p50 只有 15.55 ms，差的約 4 ms 不知道花在哪，比下面任何單項都大。看那段是在等上屏、等提交，還是 CPU。
+
+**6. 逐項量效能**，判法見「效能 A/B」：
+
+| 怎麼量 | 開關 |
+| --- | --- |
+| 同一局交替（約 1 ms 的差別也分得出） | `DM_NVN_NOLOAD_DS`、`DM_NVN_RT_DEFER`、`DM_NVN_CLEAR_TEX_FOLD`、`DM_NVN_FDPOS` |
+| 整局對整局 | `DM_NVN_RES_TMP`、`DM_NVN_RES_TBUF`、`DM_NVN_PKG_RECYCLE`、`DM_NVN_DLSS_QUEUE`、`DM_NVN_PRIM_LATE`、`DM_NVN_MDI_ICB`、`S2A_LOCK_SPIN`、`S2A_YIELD_PRI` |
+| 每次重開遊戲，關、開各至少 10 次，逐次看 | `DM_NVN_RES_CB` |
+
+```sh
+S2A_PORT_ALT=DM_NVN_RT_DEFER S2A_FRAMES_TSV=<局目錄>/frames.tsv <照常啟動遊戲>      # 宿主日誌存成 <局目錄>/host.log
+python3 tools/port_ab.py alt DM_NVN_RT_DEFER <局目錄>…
+```
+
+**7. 收尾。** 有收益的改成缺省開並刪開關，沒收益的連優化一起刪；結果填進「效能 A/B」的表，再併進 `main`。
 
 ## `nvn_mtl.m` 的分塊
 
