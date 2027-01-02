@@ -1,4 +1,4 @@
-// C side of tests/vp9_native_frame_test.sh: runs android/codecs/vpxbench/hdr.c (design_phase2_B.md §2-§3) over the job
+// C side of tests/vp9_native_frame_test.sh: runs tests/vp9_native_frame/hdr.c (design_phase2_B.md §2-§3) over the job
 // sequence the C# side generated, with the same native-active / fallback rules as Vp9NativePath, and writes per job:
 // u8 status (0 decoded natively, 1 fallback, 2 waiting for a key frame); on 0 also i32 target, u32 length, frame bytes.
 #include <stdint.h>

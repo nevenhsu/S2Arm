@@ -91,7 +91,7 @@ def main():
             assert actual == image, name
         # 复用仓库现有 NSO 容器，不另写 NSO 序列化器或人工编码指令。
         nso = case / 'module.nso'
-        run([sys.executable, str(ROOT / 'android/tools/selftest_nso.py'), str(nso)])
+        run([sys.executable, str(ROOT / 'tests/lib/selftest_nso.py'), str(nso)])
         container = nso.read_bytes()
         assert len(container) == 0x3100
         nso.write_bytes(container[:0x100] + image)

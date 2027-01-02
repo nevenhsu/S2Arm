@@ -3,7 +3,7 @@
 # Copyright 2026 S2Arm contributors
 # 门禁预算：900
 # 预算说明：全量 35 行之和实测约 610 秒（12-26），按行序号取模分 3 份并行（本文件第 0 份，tests/vk_modes{1,2}_test.sh 第 1、2 份），每份全量约 170–230 秒；入车只跑改动碰到的行
-# 门禁只看：android/native/nvn/backend_vulkan.c android/native/nvn/backend_vulkan_clear.inc android/native/nvn/backend_vulkan_deswizzle.inc android/native/nvn/backend_vulkan_easu.inc graphics/nvn/replay/rp_draw.c graphics/nvn/gfx/tex/nvn_deswizzle.c android/native/direct/gs_path.c android/tests/vk/t_backend_vk.c android/tests/vk/t_replay_dispatch_barrier.c android/tests/vk/t_fsr_upscale.c android/tests/vk/shaders/fsr_easu.comp android/tests/vk/run_compute_read.sh android/tests/vk/run_shared_spill.sh graphics/tools/direct/compiler/DirectSharedSpill.cs android/tests/vk/t_shared_spill.c android/tests/vk/t_replay_shared_spill.c android/tests/vk/shaders/shared_spill.comp android/tests/vk/shaders/shared_spill_unsupported.comp tests/vk_modes_test.sh
+# 门禁只看：android/native/nvn/backend_vulkan.c android/native/nvn/backend_vulkan_clear.inc android/native/nvn/backend_vulkan_deswizzle.inc android/native/nvn/backend_vulkan_easu.inc graphics/nvn/replay/rp_draw.c graphics/nvn/gfx/tex/nvn_deswizzle.c tests/vulkan_host/gs_path.c android/tests/vk/t_backend_vk.c android/tests/vk/t_replay_dispatch_barrier.c android/tests/vk/t_fsr_upscale.c android/tests/vk/shaders/fsr_easu.comp android/tests/vk/run_compute_read.sh android/tests/vk/run_shared_spill.sh graphics/tools/direct/compiler/DirectSharedSpill.cs android/tests/vk/t_shared_spill.c android/tests/vk/t_replay_shared_spill.c android/tests/vk/shaders/shared_spill.comp android/tests/vk/shaders/shared_spill_unsupported.comp tests/vk_modes_test.sh
 # 门禁本机：Linux 直接执行；macOS 用本机 colima 中已准备的公共 Vulkan 镜像（同 tests/android_vk_test.sh），gate-host 不具备此环境
 # 安卓 Vulkan 的负对照与默认档不覆盖的用例（12-26）：android/tests/vk/run.sh 的这些 --模式 原先没有门禁调用方，从没在门禁里跑过——
 #   9 个负对照的判据已失效（锚点随源码漂移、变异打在走不到的路径、夹具加臂后判据没跟上），一批正向用例只在模式里调得到。
@@ -44,8 +44,8 @@ neg android/tests/vk/run.sh --separate-neg-sampler -- graphics/nvn/replay/rp_dra
 pos android/tests/vk/run.sh --gpu-deswizzle -- android/native/nvn/backend_vulkan_deswizzle.inc graphics/nvn/gfx/tex/nvn_deswizzle.c $TB
 pos android/tests/vk/run.sh --msaa-only -- $BE $TB
 pos android/tests/vk/run.sh --gs-occ -- $BE $TB
-pos android/tests/vk/run.sh --gs-no-cap -- $BE android/native/direct/gs_path.c $TB
-pos android/tests/vk/run.sh --gs-compiler -- $BE android/native/direct/gs_path.c $TB
+pos android/tests/vk/run.sh --gs-no-cap -- $BE tests/vulkan_host/gs_path.c $TB
+pos android/tests/vk/run.sh --gs-compiler -- $BE tests/vulkan_host/gs_path.c $TB
 pos android/tests/vk/run.sh --high-binding -- $BE $TB
 pos android/tests/vk/run.sh --pipe-call-lifetime -- $BE $TB
 pos android/tests/vk/run.sh --land-readback -- $BE $TB

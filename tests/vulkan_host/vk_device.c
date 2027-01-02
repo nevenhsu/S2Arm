@@ -8,10 +8,10 @@
 #define VK_USE_PLATFORM_ANDROID_KHR 1
 #define S2A_VK_PLATFORM_SURFACE "VK_KHR_android_surface"
 #endif
-#include "../../../runtime/include/s2a_linux_host.h"   // S2A_LINUX_HOST
+#include "s2a_linux_host.h"   // S2A_LINUX_HOST
 #include "vk_device.h"
 #include "gs_path.h"
-#include "../capprobe/capprobe.h"
+#include "capprobe.h"
 
 #include <limits.h>
 #include <stdio.h>

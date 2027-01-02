@@ -461,7 +461,7 @@ def main():
         manifest.append({'id':c['id'],'stage':c['stage'],'binary':str(b),'spirv':str(stem.with_suffix('.spv'))})
     mf=temp/'manifest.json';mf.write_text(json.dumps(manifest))
     source_files=list((ROOT/'compat/tree/src/Ryujinx.Graphics.Shader').rglob('*.cs'))+list((ROOT/'compat/tree/src/Spv.Generator').rglob('*.cs'))+list(HERE.glob('*.cs'))+list(HERE.glob('*.py'))+list(HERE.glob('*/*.json'))
-    source_files += [HERE/'vulkan_runner.c',HERE/'harness.vert',HERE/'ShaderCases.csproj',HERE/'NuGet.Config',ROOT/'tests/shader_cases_test.sh',ROOT/'android/native/direct/vk_device.c',ROOT/'android/native/direct/gs_path.c',ROOT/'compat/tree/global.json']
+    source_files += [HERE/'vulkan_runner.c',HERE/'harness.vert',HERE/'ShaderCases.csproj',HERE/'NuGet.Config',ROOT/'tests/shader_cases_test.sh',ROOT/'tests/vulkan_host/vk_device.c',ROOT/'tests/vulkan_host/gs_path.c',ROOT/'compat/tree/global.json']
     head,head_origin=source_head()
     identity={'head':head,'head_source':head_origin,
               'sources':{str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(source_files) if 'obj' not in p.parts and 'bin' not in p.parts},
@@ -510,7 +510,7 @@ def main():
             (temp/sub).symlink_to(hdr/sub,target_is_directory=True)
         includes=['-I'+str(temp)]
     runner=temp/'vulkan-runner'
-    command([os.getenv('CC','cc'),'-std=c11','-O1',*includes,HERE/'vulkan_runner.c',ROOT/'android/native/direct/vk_device.c',ROOT/'android/native/direct/gs_path.c','-Wl,-l:libvulkan.so.1','-lm','-o',runner])
+    command([os.getenv('CC','cc'),'-std=c11','-O1',*includes,HERE/'vulkan_runner.c',ROOT/'tests/vulkan_host/vk_device.c',ROOT/'tests/vulkan_host/gs_path.c','-Wl,-l:libvulkan.so.1','-lm','-o',runner])
     def execute(c,m):
         check_device_capabilities(Path(m['spirv']).read_bytes())
         check_nan_minmax(c['id'],Path(m['spirv']).read_bytes())

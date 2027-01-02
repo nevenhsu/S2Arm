@@ -1,4 +1,4 @@
-// t_nvn2_codec.c 的 H.264 逐帧对拍常量：照抄 android/codecs/tests/vectors/<名>.json（FFmpeg 9 原生软件 H.264 解码器、单线程解同一条流的参考），不跑被测实现。
+// t_nvn2_codec.c 的 H.264 逐帧对拍常量：照抄 graphics/nvn/tests/vectors/avc/<名>.json（FFmpeg 9 原生软件 H.264 解码器、单线程解同一条流的参考），不跑被测实现。
 //   每条流：码流文件 SHA-256（json sha256，核夹具没被换）、编码 / 显示尺寸、每个访问单元（按解码次序）的偏移、长度、显示序号（frames[].presentation_index）、
 //   这一帧 Y / U / V 三平面 SHA-256（frames[].planes_sha256）；按显示序号排，就是 FFmpeg 的显示次序哈希
 typedef struct { uint32_t off, len, pi; const char *sha[3]; } avc_ref_frame;
@@ -28,6 +28,6 @@ static const avc_ref_frame avc_b_1080_crop_f[] = {
     {249269, 16952, 10, {"b4916455bd06f3d3ce9c9d0f1cd8ebbacbbb00317ff59b1c0cdbc9db321cc539", "7e218cbf14b53c457fda71ee04f094262d97bb84cd68c1b911e14fb79885dcd9", "a50173ef980bd6b5d5bf36b909169f9e59545e5a90e50b26ec361094f8a0bfc4"}},
 };
 static const avc_ref avc_refs[] = {
-    {"android/codecs/tests/vectors/cavlc.h264", "de3c84b5dc63e5fa6b54efa53129e55429730c5cd7eae7c758dfcadec81c0b17", 320, 240, 320, 240, 8, avc_cavlc_f},
-    {"android/codecs/tests/vectors/b-1080-crop.h264", "5b60a4998201615c68471d3ede76aaf27dbec054dc8a7ae7c9b7918fcce72644", 1920, 1088, 1920, 1080, 12, avc_b_1080_crop_f},
+    {"graphics/nvn/tests/vectors/avc/cavlc.h264", "de3c84b5dc63e5fa6b54efa53129e55429730c5cd7eae7c758dfcadec81c0b17", 320, 240, 320, 240, 8, avc_cavlc_f},
+    {"graphics/nvn/tests/vectors/avc/b-1080-crop.h264", "5b60a4998201615c68471d3ede76aaf27dbec054dc8a7ae7c9b7918fcce72644", 1920, 1088, 1920, 1080, 12, avc_b_1080_crop_f},
 };

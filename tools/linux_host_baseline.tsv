@@ -11,13 +11,13 @@ android/native/direct/compile_request.c	2	fbf41a2174ed91f0
 android/native/direct/compile_worker.c	4	1b2c5b1940c772ad
 android/native/direct/debug_prop.h	2	fbf41a2174ed91f0
 android/native/direct/dev_facts.c	3	73222107276e5991
-android/native/direct/gs_path.c	2	73222107276e5991
+tests/vulkan_host/gs_path.c	2	73222107276e5991
 android/native/direct/kind_check.h	1	73222107276e5991
 android/native/direct/libpack_vk.c	1	1b2c5b1940c772ad
 android/native/direct/selection.c	1	73222107276e5991
 android/native/direct/source_store.c	2	fbf41a2174ed91f0
-android/native/direct/vk_device.c	2	73222107276e5991
-android/native/direct/vk_device.c	5	fbf41a2174ed91f0
+tests/vulkan_host/vk_device.c	2	73222107276e5991
+tests/vulkan_host/vk_device.c	5	fbf41a2174ed91f0
 android/native/gfx_plat/direct_diag.c	5	73222107276e5991
 android/native/gfx_plat/nvk_gpl_warm.inc	1	6cf2f61f3f729577
 android/native/gfx_plat/nvk_longframe.inc	1	73222107276e5991

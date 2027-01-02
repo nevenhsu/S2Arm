@@ -3,7 +3,7 @@
 # Copyright 2026 S2Arm contributors
 """Same-value compare chain -> switch (StructuredIr/SwitchFormation.cs) on Vulkan: the Maxwell lookup chains of
 tests/ampere_isa/cases.py ("switch 查表链") go through the production translator to SPIR-V on every run (the
-shader_cases translator build, tests/shader_cases/run.py build), then android/tests/pipeprobe/pixprobe.c draws one
+shader_cases translator build, tests/shader_cases/run.py build), then pixprobe.c draws one
 pixel per case on lavapipe and reads 4 uint32 back.
 Checks, per chain:
   shape   spirv-val passes; exactly one OpSwitch with as many literal cases as distinct keys after the chain head
@@ -60,8 +60,8 @@ def main():
         env = {**os.environ, 'S2A_TEST_FADD32I_MUTATION': '0', 'S2A_TEST_IADD_PO_MUTATION': '0', sc.IADD_PO_CARRY_MUTATION: '0'}
         sc.command(['dotnet', dll, temp / 'manifest.json', temp / 'events.json'], env=env)
         probe = temp / 'pixprobe'
-        sc.command([os.getenv('CC', 'cc'), '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', '-I' + str(ROOT / 'android/tests/pipeprobe'),
-                    ROOT / 'android/tests/pipeprobe/pixprobe.c', '-Wl,-l:libvulkan.so.1', '-o', probe])
+        sc.command([os.getenv('CC', 'cc'), '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', '-I' + str(HERE),
+                    HERE / 'pixprobe.c', '-Wl,-l:libvulkan.so.1', '-o', probe])
         val, dis = sc.tool('spirv-val'), sc.tool('spirv-dis')
         bad = 0; total = 0; dev = None
         for tag, c in chains.items():

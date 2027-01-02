@@ -4,7 +4,7 @@
 // C3：native Vulkan 真 GPU 微例（clear / signed clear / draw / compute / copy / readback）。
 // 设备与命令都走生产 vk_device.c；shader 由 glslc 在主机生成后随探针推入设备。
 // 每个结果与手算值独立比较；不把“提交成功/管线创建”当画面通过。
-#include "../../android/native/direct/vk_device.h"
+#include "../vulkan_host/vk_device.h"
 
 #include <math.h>
 #include <stdint.h>

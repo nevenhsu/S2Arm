@@ -14,7 +14,7 @@ fi
 mkdir -p "$out/tmp" "$out/modules"
 export TMPDIR="$out/tmp" MSBUILDDISABLENODEREUSE=1
 printf '<configuration><packageSources><clear /></packageSources></configuration>\n' > "$out/NuGet.Config"
-dotnet run -c Release --project "$root/graphics/vulkan/runtime/varying-tests/Varying.Tests.csproj" --artifacts-path "$out/art" -p:NuGetAudit=false -p:RestoreConfigFile="$out/NuGet.Config" -- "$out/modules" spirv-layer
+dotnet run -c Release --project "$root/tests/varying/Varying.Tests.csproj" --artifacts-path "$out/art" -p:NuGetAudit=false -p:RestoreConfigFile="$out/NuGet.Config" -- "$out/modules" spirv-layer
 for n in 1 2 3; do
   spirv-val --target-env vulkan1.2 "$out/modules/core$n.spv"
   spirv-val --target-env vulkan1.1 "$out/modules/ext$n.spv"

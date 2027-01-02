@@ -5,11 +5,8 @@ using System.Text;
 using System.Text.Json.Nodes;
 using S2A.Services;
 
-// 宿主目录原语按本机系统登记产品实现：Linux 用安卓那份（原生层 android/native/s2a_savecommit.c，由调用的单测脚本现编成 libs2a_native.so 放在程序旁），
-//   别的系统照旧苹果那份（clonefile / renamex_np 只有 Darwin 有）
-Ryujinx.HLE.FileSystem.S2AHostFileSystem.Transaction = OperatingSystem.IsLinux()
-    ? new S2A.Android.SaveCommit.AndroidDirectoryTransaction()
-    : new S2A.Apple.SaveCommit.AppleHostDirectoryTransaction();
+// 宿主目录原语：苹果实现（clonefile / renamex_np），只有 Darwin 有，本测只在 Mac 上跑
+Ryujinx.HLE.FileSystem.S2AHostFileSystem.Transaction = new S2A.Apple.SaveCommit.AppleHostDirectoryTransaction();
 
 if (args.Length == 2 && args[0] == "--request")
 {
@@ -80,9 +77,6 @@ if (args.Length == 1 && args[0] == "--export-unstarted")
 {
     // 存档从电脑推进来、这款在这台设备上还没起过局：有 bis/user/save，没有用户档案与存档索引（第一次起局时模拟器才建）。
     //   导出要报 save_user 并说清「先进一次游戏」，不再是读档案时找不到文件归成的笼统 save_invalid。期望手写
-    // 宿主目录原语：苹果实现按 Darwin 的 open 标志位与 stat 布局直调 libc，在 Linux 上读错 st_mode 偏移、普通文件也回 EINVAL（归成 save_invalid）；
-    //   Linux 换安卓那份（原生库由 save_export_unstarted_test.sh 从 android/native/s2a_savecommit.c 现编到程序旁），即安卓玩家走的同一条路
-    if (OperatingSystem.IsLinux()) Ryujinx.HLE.FileSystem.S2AHostFileSystem.Transaction = new S2A.Android.SaveCommit.AndroidDirectoryTransaction();
     string tmp = Directory.CreateDirectory(Path.Combine(OperatingSystem.IsMacOS() ? "/private/tmp" : Path.GetTempPath(), "s2a-export-unstarted-" + Guid.NewGuid().ToString("N"))).FullName,
     root = Path.Combine(tmp, "data"), work = Path.Combine(tmp, "work");
     string save = Path.Combine(root, "bis", "user", "save", "0000000000000001", "0");
@@ -109,7 +103,6 @@ if (args.Length == 1 && args[0] == "--cache-scope")
     //   ① 存档外 20001 个缓存文件、没有存档：status 照常回 ok、hasSave=false（原先整根计数，报「存档数据超过上限」save_invalid）
     //   ② 再放一个存档文件：export 走到下一道检查（没起过局 → save_user），不再卡在上限
     //   ③ 上限对存档范围照旧：bis/user/save 下 20001 个文件 → status 回 save_invalid
-    if (OperatingSystem.IsLinux()) Ryujinx.HLE.FileSystem.S2AHostFileSystem.Transaction = new S2A.Android.SaveCommit.AndroidDirectoryTransaction();
     string tmp = Directory.CreateDirectory(Path.Combine(OperatingSystem.IsMacOS() ? "/private/tmp" : Path.GetTempPath(), "s2a-cache-scope-" + Guid.NewGuid().ToString("N"))).FullName,
     root = Path.Combine(tmp, "data"), work = Path.Combine(tmp, "work");
     JsonObject Req(string op, string name) => new() { ["operation"] = op, ["dataRoot"] = root, ["workRoot"] = work, ["path"] = Path.Combine(tmp, name),

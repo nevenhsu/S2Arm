@@ -2,16 +2,15 @@
 # vp9audit：宿主侧 VP9 可表示性审计（测量工具，不进产品）。解一段 IVF（编码器默认参数生成、
 # 无游戏资源），按 McVp9Backend+真压缩头 的同款判门把每帧重打包、送进第二个 libvpx 解码器，
 # 逐像素比对原解码输出；不可表示的帧归桶并按 Vp9NativePath.Fallback 语义终结本段到下一关键帧。
-# 用法：build.sh [out]   → 产出 <out>/vp9audit（缺省 build/vp9audit）；需要 sources 缓存里有
-# 钉住版 libvpx 源码包（android/codecs/build.sh --prepare-sources 或正常构建会自动取）。
+# 用法：build.sh [out]   → 产出 <out>/vp9audit（缺省 build/vp9audit）；钉住版
+# libvpx 源码包缓存里没有就自动取（tools/fetch_source.sh，版本与 sha256 同 services/vpx/build.sh）。
 set -euo pipefail
-repo_dir=$(cd "$(dirname "$0")/../../.." && pwd -P)
+repo_dir=$(cd "$(dirname "$0")/../.." && pwd -P)
 out=${1:-$repo_dir/build/vp9audit}
-cache_root=${S2A_BUILD_CACHE:-${HOME:?}/.cache/s2arm-build}
 line=$(grep -m1 -E '^VER=[0-9.]+; SHA=[0-9a-f]{64}$' "$repo_dir/services/vpx/build.sh") || { echo 'services/vpx/build.sh no VER/SHA'; exit 1; }
 eval "$line"
-src_tar=$cache_root/sources/$SHA/libvpx-$VER.tar.gz
-[ -f "$src_tar" ] || { echo "missing $src_tar — 先跑 android/codecs/build.sh --prepare-sources"; exit 1; }
+. "$repo_dir/tools/fetch_source.sh"   # 缓存命中不联网
+src_tar=$(s2a_source_fetch "libvpx-$VER.tar.gz" "https://github.com/webmproject/libvpx/archive/refs/tags/v$VER.tar.gz" "$SHA") || { echo "取不到钉住版 libvpx 源码包"; exit 1; }
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/src" "$work/obj" "$out"
 tar xzf "$src_tar" -C "$work/src"
@@ -24,6 +23,6 @@ host_target=${host_target:-generic-gnu}
   --disable-libyuv --enable-static --disable-shared > configure.log 2>&1 && make -j"$(sysctl -n hw.ncpu)" > make.log 2>&1) \
   || { echo "libvpx host build failed — 看 $work/obj/*.log"; exit 1; }
 cc -std=c11 -O2 -I"$work/src/libvpx" -I"$work/obj" -o "$out/vp9audit" \
-  "$repo_dir/android/codecs/vp9audit/vp9audit.c" "$repo_dir/android/codecs/vpxbench/hdr.c" \
+  "$repo_dir/tests/vp9audit/vp9audit.c" "$repo_dir/tests/vp9_native_frame/hdr.c" \
   "$work/obj/libvpx.a" -lm
 echo "$out/vp9audit"

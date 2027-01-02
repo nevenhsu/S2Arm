@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 门禁覆盖：compat/tree/src/Ryujinx.Graphics.Nvdec/Vp9NativeFrame.cs android/codecs/vpxbench/hdr.c android/codecs/vp9audit/vp9audit.c tests/data/vp9_synth/interp_lit*.ivf
+# 门禁覆盖：compat/tree/src/Ryujinx.Graphics.Nvdec/Vp9NativeFrame.cs tests/vp9_native_frame/hdr.c tests/vp9audit/vp9audit.c tests/data/vp9_synth/interp_lit*.ivf
 # VP9 重打包帧的 interp_filter 字面量回归：NVDEC pic[121]/Vp9NativeInput.InterpFilter 携带的是位流字面量
 # （托管 Decoder.cs 自己做 LiteralToFilter），写侧必须直通。曾把 enum→literal 的 {1,0,2,3} 重映射错用在
 # 字面量上（二重交换）：声明 lit=0(SMOOTH)/lit=1(EIGHTTAP) 的流首个 inter 帧像素失配、原生段崩。
@@ -8,10 +8,7 @@
 set -euo pipefail
 H=$(cd "$(dirname "$0")/.." && pwd -P)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-if ! bash "$H/android/codecs/vp9audit/build.sh" "$W" >/dev/null 2>&1; then
-  bash "$H/android/codecs/build.sh" --prepare-sources >/dev/null 2>&1 || true
-  bash "$H/android/codecs/vp9audit/build.sh" "$W" >/dev/null 2>&1 || { echo 'vp9_interp_literal：缺钉住版 libvpx 源码包，未测'; exit 75; }
-fi
+bash "$H/tests/vp9audit/build.sh" "$W" >/dev/null 2>&1 || { echo 'vp9_interp_literal：取不到钉住版 libvpx 源码包或编不出审计工具，未测'; exit 75; }
 rc=0
 for lit in 0 1; do
   out=$("$W/vp9audit" "$H/tests/data/vp9_synth/interp_lit$lit.ivf") || { echo "lit=${lit}：audit 运行失败"; rc=1; continue; }

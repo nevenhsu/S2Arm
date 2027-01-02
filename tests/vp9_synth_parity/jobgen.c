@@ -21,7 +21,7 @@
 extern void (*s2a_jobgen_header)(VP9Decoder *pbi, const uint8_t *tiles, const uint8_t *tiles_end);
 extern void (*s2a_jobgen_done)(VP9Decoder *pbi);
 
-// Ryujinx.Graphics.Nvdec.Types.Vp9.EntropyProbs (same layout as android/codecs/vpxbench/hdr.c)
+// Ryujinx.Graphics.Nvdec.Types.Vp9.EntropyProbs (same layout as tests/vp9_native_frame/hdr.c)
 typedef struct {
     uint8_t kf_y_e0_7[10][10][8], kf_y_e8[10][10], pad384[3], seg_tree[7], seg_pred[3], pad391[15];
     uint8_t kf_uv_e0_7[10][8], kf_uv_e8[10], pad3fa[6], inter_mode[7][4], intra_inter[4], uv_e0_7[10][8];

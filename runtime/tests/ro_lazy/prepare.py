@@ -56,7 +56,7 @@ if NOSIZE: FNSIZE[RESTORE] = 0
 ro = bytearray(0x1000)
 EH, EF, DYN, RELA, SYM = 0x100, 0x200, 0x300, 0x500, 0x600
 struct.pack_into('<4sIIIiii', ro, 0, b'MOD0', DYN, 0, 0, EH, EH + 0x20, OBJ - RO)
-# eh_frame_hdr + 一个 CIE + 一个 FDE 覆盖 0x100..0x600（同 android/tools/selftest_nso.py 的骨架）
+# eh_frame_hdr + 一个 CIE + 一个 FDE 覆盖 0x100..0x600（同 tests/lib/selftest_nso.py 的骨架）
 struct.pack_into('<BBBBiIii', ro, EH, 1, 0x1B, 0x03, 0x3B, (RO + EF) - (RO + EH + 4), 1, TARGET - (RO + EH), (RO + EF + 0x18) - (RO + EH))
 ro[EF:EF + 0x18] = struct.pack('<II', 0x14, 0) + bytes([1]) + b'zR\0' + bytes([4, 0x78, 30, 1, 0x1B]) + bytes(7)
 f = RO + EF + 0x18

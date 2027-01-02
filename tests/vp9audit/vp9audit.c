@@ -18,7 +18,7 @@
 #include "vp9/decoder/vp9_decoder.h"
 #include "vp9/decoder/vp9_dsubexp.h"
 #include "vp9/vp9_dx_iface.h"
-#include "../vpxbench/hdr.h"
+#include "../vp9_native_frame/hdr.h"
 
 static uint32_t rd32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 

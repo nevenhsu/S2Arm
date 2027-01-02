@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 S2Arm contributors
 # 门禁预算：1200
-# 门禁只看：tests/shader_cases/* tests/vulkan/* compat/tree/src/Ryujinx.Graphics.Shader/* compat/tree/src/Spv.Generator/* compat/patches/* android/native/direct/vk_device.c android/native/direct/vk_device.h android/native/direct/gs_path.c android/native/direct/gs_path.h tests/switch_chain_vk/* tests/ampere_isa/cases.py android/tests/pipeprobe/pixprobe.c android/tests/pipeprobe/pixprobe_vs.h android/tests/pipeprobe/pipeprobe_spv.h
+# 门禁只看：tests/shader_cases/* tests/vulkan/* compat/tree/src/Ryujinx.Graphics.Shader/* compat/tree/src/Spv.Generator/* compat/patches/* tests/vulkan_host/vk_device.c tests/vulkan_host/vk_device.h tests/vulkan_host/gs_path.c tests/vulkan_host/gs_path.h tests/switch_chain_vk/* tests/ampere_isa/cases.py android/tests/pipeprobe/pixprobe.c android/tests/pipeprobe/pixprobe_vs.h android/tests/pipeprobe/pipeprobe_spv.h
 # 门禁本机：Linux 直接执行；macOS 用本机 colima 中已准备的公共 Vulkan 镜像，gate-host 不具备此环境
 # 门禁输入：compat/tree/src/Ryujinx.Common/*
 set -euo pipefail

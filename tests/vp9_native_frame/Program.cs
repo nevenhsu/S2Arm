@@ -1,5 +1,5 @@
 // Native VP9 frame building, C# (Ryujinx.Graphics.Nvdec Vp9NativeFrame.cs: Vp9NativeHeader + Vp9SlotMap, what the game runs)
-// against C (android/codecs/vpxbench/hdr.c, which the phone benchmark and the libvpx hook were validated with): the same random
+// against C (tests/vp9_native_frame/hdr.c, which the phone benchmark and the libvpx hook were validated with): the same random
 // NVDEC job sequences, with the native-active / fallback rules of Vp9NativePath, must give the same fallback decisions, the same
 // refreshed slot and byte-identical frames (uncompressed header + stand-in byte + tile data).
 // Usage: Vp9NativeFrameCheck <hdrcheck binary> <work dir>

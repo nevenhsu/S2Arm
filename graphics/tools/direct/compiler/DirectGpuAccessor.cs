@@ -288,7 +288,7 @@ namespace S2A.DirectCompiler
         public bool QueryHostSupportsTextureSizeTable() => Record("QueryHostSupportsTextureSizeTable", "", false, "direct-v1:no-texture-size-table host contract");
         // 整池贴图已读标记（S2APoolReadMark，回放 rp_res.c 按它判贴图副本闲置 / 缺页）：本阶段能写存储缓冲才要（片元 fragmentStoresAndAtomics、
         //   顶点 / 细分 / 几何 vertexPipelineStoresAndAtomics、计算总能）；不能写的阶段答 (-1, -1)，整池读照旧、只是不记（宿主把这类贴图当一直在读，不放）。
-        //   片元：fragmentStoresAndAtomics 是安卓建设备的必需特性（android/native/direct/vk_device.c required），没有就不出设备，所以总能
+        //   片元：fragmentStoresAndAtomics 是安卓建设备的必需特性（tests/vulkan_host/vk_device.c required），没有就不出设备，所以总能
         public SetBindingPair CreateS2APoolMarkBinding(ShaderStage stage)
         {
             bool can = stage switch

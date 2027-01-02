@@ -156,8 +156,8 @@ elif ndk.is_dir():
     includes = ['-I', work]
 runner = work / 'hmma-vulkan-runner'
 run(os.environ.get('CC', 'cc'), '-std=c11', '-O1', *includes,
-    ROOT / 'tests/shader_cases/vulkan_runner.c', ROOT / 'android/native/direct/vk_device.c',
-    ROOT / 'android/native/direct/gs_path.c', '-Wl,-l:libvulkan.so.1', '-lm', '-o', runner)
+    ROOT / 'tests/shader_cases/vulkan_runner.c', ROOT / 'tests/vulkan_host/vk_device.c',
+    ROOT / 'tests/vulkan_host/gs_path.c', '-Wl,-l:libvulkan.so.1', '-lm', '-o', runner)
 
 def dispatch(module, case):
     source, output = work / 'hmma-input.bin', work / 'hmma-output.bin'

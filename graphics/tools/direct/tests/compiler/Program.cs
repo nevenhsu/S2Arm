@@ -41,7 +41,7 @@ internal static unsafe class Program
     }
 
     private const ulong Sched = 0x001F8000FC0007E0UL, Exit = 0xE30000000007000FUL;
-    // 合成 Maxwell 指令；布局/编解码沿用 graphics/vulkan/runtime/varying-tests 的受控生成器。
+    // 合成 Maxwell 指令；布局/编解码沿用 tests/varying 的受控生成器。
     // NVN 高级混合公式的两套运算（S2AAdvancedBlend 对运算泛型）：浮点求值（单测）与 MSL 语句（生成苹果端 nvn_advblend_gen.inc）。
     //   浮点那套与下面的用例照 S2Harmony #65（高级混合公式与单测）搬来；MSL 那套与 PINLIGHT / HSL 是 S2Arm 补的
     private sealed class S2ABlendFloat : IS2ABlendOps<float, bool>

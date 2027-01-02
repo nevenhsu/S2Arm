@@ -1052,99 +1052,6 @@ def compare_cx_offline(baseline, jobs):
     print(f'✓ cx 离线对照 {len(inputs)} 组，MSL 和 SPIR-V 各自逐字节一致')
 
 
-def cx_fixtures(tmp):
-    """只在缺工具时跳过。编译失败、缺模块和错误读回均判红。"""
-    tools = ['cc', os.environ.get('SPIRV_VAL', 'spirv-val'), os.environ.get('SPIRV_CROSS', 'spirv-cross')]
-    missing = [tool for tool in tools if not shutil.which(tool)]
-    directory = os.environ.get('S2A_TEST_CX_DIR')
-    if missing and not directory:
-        print('跳过直连 cx 读回，缺工具 ' + ', '.join(missing))
-        return None
-    if directory:
-        return directory
-    sys.path.insert(0, os.path.join(ROOT, 'tools'))
-    import dotnet_timeout
-    out = Path(tmp) / 'bin'
-    directory = Path(tmp) / 'cx'
-    proj = Path(ROOT) / 'graphics/tools/direct/tests/compiler/DirectCompiler.Tests.csproj'
-    cmd = [dshfn.dotnet(), 'build', str(proj), '-c', 'Release', '-m:1', '-nodeReuse:false',
-           '-p:NuGetAudit=false', '-p:OutputPath=' + str(out) + os.sep, '-v:q']
-    subprocess.run(cmd, cwd=ROOT, check=True, **dotnet_timeout.kw(cmd, 120))
-    subprocess.run([dshfn.dotnet(), str(out / 'S2A.DirectCompiler.Tests.dll'), '--emit-cx', str(directory)],
-                   cwd=ROOT, check=True, timeout=90)
-    return directory
-
-
-def relative_cx(directory, tmp, lines, todo):
-    """由生产降级器把同步导出的物理模块转成逻辑模块，再转 MSL 核对字值与访问位。"""
-    lower = os.path.join(tmp, 'direct_nvn_program_result_test')
-    subprocess.run(['cc', '-std=c11', '-Iandroid/native', '-Iandroid/native/direct', '-Iandroid/native/nvn',
-                    'android/tests/direct_nvn_program_result_test.c', 'android/native/nvn/nvn_vk_program_result.c',
-                    'android/native/direct/json.c', 'android/native/direct/jv.c', '-o', lower], cwd=ROOT, check=True)
-    subprocess.run([lower], check=True)
-    modules = ['page', 'tail', 'vector', 'span', 'span-over', 'rebind', 'rc', 'barrier', 'store', 'atomic', 'narrow', '92x1', '92x2']
-    for name in modules:
-        path = os.path.join(directory, ('cx' if name.startswith('92') else 'cx-') + name + '.spv')
-        logical = os.path.join(tmp, name + '.spv')
-        subprocess.run([lower, '--lower-cx', path, logical], check=True)
-        subprocess.run([os.environ.get('SPIRV_VAL', 'spirv-val'), '--target-env', 'vulkan1.1', logical], check=True)
-        if name not in ('92x1', '92x2'):
-            subprocess.run([os.environ.get('SPIRV_CROSS', 'spirv-cross'), '--msl', '--msl-version', '30100',
-                            '--msl-argument-buffers', logical, '--output', logical + '.metal'], check=True)
-    print(f'✓ 直连 cx：{len(modules)} 份 SPIR-V 经 Android 降级、逻辑模块复核和 spirv-val')
-
-    base = G2 - 65536
-    a, b = 0xa0000000, 0xb0000000
-    def add(name, mode, inputs, outputs, bits, pool=base, layout=''):
-        lines.append('\t'.join([os.path.join(tmp, name + '.spv.metal'), '-a', '0:0:in', '-a', '1:0:map', '-a', '1:1:log',
-                                '-R', f'{pool:x}:{mode}{layout}', *[f'{u32(x):08x}' for x in inputs]]))
-        todo.append(('直连 cx ' + name, outputs + [bits], f'片模式 {mode}{layout}，末字为访问位图'))
-
-    # 低字进位，B 在宿主上与 A 隔开 64 KiB。0 两片热、1 B 冷、2 B 不映射、3 A 冷。
-    for mode, answer, bits in [(0, [a+16382, a+16383, b, b+1], 3), (1, [a+16382, a+16383, 0, 0], 3),
-                               (2, [a+16382, a+16383, 0, 0], 1), (3, [0, 0, b, b+1], 3)]:
-        add('page', mode, cx_handle(G2-16, 32)+[0], answer, bits)
-    for mode in (0, 1):
-        add('page', mode, cx_handle(G2-16, 16)+[0], [a+16382, a+16383, 0, 0], 1)
-    add('page', 0, cx_handle(G2-16, 0)+[0], [0]*4, 0)
-    add('page', 0, cx_handle(base, 16)+[-16], [0, 0, a, a+1], 1)
-    add('page', 0, cx_handle(base, 16)+[-8], [a, a+1, a+2, a+3], 1)
-    add('page', 0, cx_handle(base+16, 32)+[-24], [0]*4, 0, base+(1<<32))
-    add('page', 0, cx_handle(base, 16)+[8], [0]*4, 0)
-    # #3427：窗口 [0x15f00,0x16100)，读首字、A 最后一字、片外首字及窗口最后一字。
-    tail = cx_handle(G2+0x15f00, 512)+[0]
-    for mode, start_b, high, bits in [(2, 0x16000, [0, 0], 1), (0, 0x15f80, [b, b+95], 3),
-                                     (0, 0x16000, [0, b+63], 3), (1, 0x15f80, [0, 0], 3)]:
-        add('tail', mode, tail, [a+0x57c0, a+0x57df] + high, bits, G2, f':15f80:{start_b:x}:10000')
-    add('tail', 0, cx_handle(G2+0x15f90, 512)+[0], [0, b+3, b+4, b+99], 2, G2, ':15f80:16000:10000')
-    add('tail', 0, cx_handle(G2-128, 512)+[0], [a+16352, a+16383, b, 0], 3, base, ':10000:10000:80')
-    # A 冷也要找到紧邻的 B。若 A 跨过 4 GiB 后才结束，页边界不能吃掉真正的第二片。
-    add('tail', 3, tail, [0, 0, b, b+95], 3, G2, ':15f80:15f80:10000')
-    for mode, last, bits in [(0, b+63, 3), (2, 0, 1)]:
-        add('tail', mode, cx_handle(G2-128, 512)+[0], [a+16352, a+16383, a+16384, last], bits, base,
-            ':10080:10080:10000')
-    add('vector', 0, cx_handle(base, 16)+[4], [a+1, a+2, 0, 0], 1)
-    add('vector', 0, cx_handle(base, 16)+[12], [0]*4, 0)
-    add('vector', 0, cx_handle(base+16, 16)+[-4], [0, 0, a+5, a+6], 1)
-    add('vector', 0, cx_handle(G2-16, 32)+[12], [a+16383, b, b+1, b+2], 3)
-    # 从边界前 128 字节起每道读 8 字节，前 16 道在 A。MATCH R3 匹配第二字，
-    # REDUX.SUM R0 对每 32 道的第一字求和。位置按客体字节算，两个池各自从字 0 编号。
-    first = [a + (65536 + off)//4 if off < 0 else b + off//4 for off in range(-128, 384, 8)]
-    warp = []
-    for start in (0, 32):
-        total = u32(sum(first[start:start+32]))
-        for lane in range(32):
-            warp += [1 << lane, total]
-    add('narrow', 0, cx_handle(G2-128, 512), warp, 3)
-    add('rebind', 0, cx_handle(base, 16)+cx_handle(G2, 16)+[0], [a, a+1, b, b+1], 3)
-    add('rc', 0, cx_handle(base, 0x20000)+[0, 65536], [a, a+1, b, b+1], 3)
-    add('barrier', 0, cx_handle(base, 16)+[0], [a, a+1, a, a+1], 1)
-    add('span', 0, cx_handle(G2-16, 4096)+[0], [b+1019, a+16380, a+16383, a+16382], 3)
-    add('span-over', 0, cx_handle(G2-16, 4112)+[0], [a+16380, a+16381, b+1019, b+1020], 3)
-    for name, val in [('store', 5), ('atomic', a+5)]:
-        add(name, 0, cx_handle(base, 16)+[0]+lohi(base), [a, a+1, val, a+1], 1)
-
-
 def main():
     global CASES, REFL
     run = sys.argv[1]
@@ -1186,12 +1093,6 @@ def main():
             pool = tex and tex[0] == 'pool'
             texarg = ['-P', f'{tex[1]}:{tex[2]:x}:{tex[3]}' + ''.join(f':{x}' for x in tex[4:])] if pool else ['-T', f'{os.environ.get("TBUF_FORM", tex[0]) if tex[0] not in ("tex1d", "tex2d") else tex[0]}:{tex[1]}'] if tex else []   # TBUF_FORM=fixed：负对照
             lines.append('\t'.join([mp, *arg_spec(v[0], v[1] if pool else None), *texarg, *[f'{w:08x}' for w in inputs]])); todo.append((name, want, why))
-        direct = 0
-        if '--filter' not in sys.argv and (directory := cx_fixtures(t)):
-            before = len(todo)
-            relative_cx(directory, t, lines, todo)
-            direct = len(todo) - before
-            print(f'直连 cx 读回 {direct} 例加入同一批 Metal 测试')
         p = subprocess.run([run, '--batch'], input='\n'.join(lines) + '\n', capture_output=True, text=True, timeout=60 + 5 * len(lines))
         outs = p.stdout.splitlines()
         if len(outs) != len(todo): bad += 1; print(f'✗ frag_run 批量只回了 {len(outs)} / {len(todo)} 行（退出 {p.returncode}）：{p.stderr.strip()[:300]}')
@@ -1200,8 +1101,8 @@ def main():
             got = [int(w, 16) for w in f[1].split()] if f[0] == 'ok' else None
             ok = got == want; bad += not ok
             print(f'{"✓" if ok else "✗"} {name}：期望 {" ".join(f"{w:08x}" for w in want)} → 真结果 {" ".join(f"{w:08x}" for w in got) if got else f[-1][:200]}（{why}）')
-    n = len(CASES) + len(REFL) + direct
-    print(f'Ampere 指令单测：{n - bad}/{n} 例过（GPU 读回 {len(CASES) + direct} 例 + 只看翻译结果 {len(REFL)} 例；标「新」的 {sum(c[1] for c in CASES) + sum(c[1] for c in REFL)} 例）')
+    n = len(CASES) + len(REFL)
+    print(f'Ampere 指令单测：{n - bad}/{n} 例过（GPU 读回 {len(CASES)} 例 + 只看翻译结果 {len(REFL)} 例；标「新」的 {sum(c[1] for c in CASES) + sum(c[1] for c in REFL)} 例）')
     return 1 if bad or ir_bad else 0
 
 

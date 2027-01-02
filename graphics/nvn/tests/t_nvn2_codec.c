@@ -848,7 +848,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    // ---------- H.264 逐帧对拍（android/codecs/tests/vectors，常量照抄夹具 json，见 t_nvn2_codec_avc.inc）----------
+    // ---------- H.264 逐帧对拍（graphics/nvn/tests/vectors/avc，常量照抄夹具 json，见 t_nvn2_codec_avc.inc）----------
     //   cavlc：320x240、8 帧、每帧 3 片、CAVLC、只有 I / P；b-1080-crop：编码 1920x1088、SPS 裁成 1080、带 B 帧、CABAC（裁剪由宿主取图时做）。
     //   每个访问单元走整条接管路径出 NV12（布局码 1），ReadDecoderOutputImageNv12 读回、色度拆成 U / V，逐平面 SHA-256 对 FFmpeg 参考（期望值来自另一个解码器，不跑被测实现）；
     //   帧属性宽高 = 显示尺寸（json display_width / display_height）。

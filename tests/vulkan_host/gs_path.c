@@ -3,8 +3,8 @@
 #include <stdbool.h>
 
 #include "gs_path.h"
-#include "../capprobe/capprobe.h"
-#include "../debug_gate.h"
+#include "capprobe.h"
+#include "debug_gate.h"
 
 #include <stdio.h>
 #include <stdlib.h>

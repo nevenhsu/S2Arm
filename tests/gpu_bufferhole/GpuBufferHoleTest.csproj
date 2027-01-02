@@ -18,6 +18,6 @@
   </ItemGroup>
   <ItemGroup>
     <!-- 空渲染器桩与 control-tests 共享同一实现：GAL 调用全空转，建缓冲只记尺寸 -->
-    <Compile Include="../../graphics/vulkan/runtime/control-tests/ControlledRenderer.cs" Link="NullRenderer.cs" />
+    <Compile Include="NullRenderer.cs" />
   </ItemGroup>
 </Project>
