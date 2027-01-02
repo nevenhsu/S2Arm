@@ -195,12 +195,18 @@ static int pairpre_lookup(NvShader *vs, NvShader *fs, int (*lookup)(const pso_ke
     pthread_mutex_unlock(&g_hyd_mu);
     return result;
 }
+#if TARGET_OS_OSX
+static int pc_ready_pair(NSString *vk, NSString *fk);
+#endif
 static void pairpre_run(NSArray<NSString *> *ks) {
     shmap_load();
     NSString *vk = nil, *fk = nil;
     for (NSString *k in ks) { NSString *st = shmap_stage(k); int s_ = st ? stage_of(st) : -1; if (s_ == 0 && !vk) vk = k; else if (s_ == 1 && !fk) fk = k; }
     if (!vk || !fk) return;
     NSString *vkb = [vk stringByAppendingString:@"_b"], *fkb = [fk stringByAppendingString:@"_b"];
+#if TARGET_OS_OSX
+    if (pc_ready_pair(vkb, fkb)) { atomic_fetch_add(&g_pairpre_ready, 1); return; }
+#endif
     if (!shader_loadable(vkb) || !shader_loadable(fkb)) return;
     NvShader *vs = shader_load(vkb, 0, 0), *fs = vs ? shader_load(fkb, 1, 0) : nil;
     int r = pairpre_lookup(vs, fs, hybrid_prefetch);
@@ -295,8 +301,14 @@ static NSArray<WarmTask *> *warm_parse_marks(NSArray<NSString *> *paths, long *l
     NSMutableSet<NSData *> *recent = marks && mark_n && !(env && !strcmp(env, "0")) ? [NSMutableSet set] : nil;
     NSMutableArray<WarmTask *> *tasks = [NSMutableArray array];
     NSMutableSet<NSString *> *seen = [NSMutableSet set], *stale = [NSMutableSet set]; long n = 0;
+#if TARGET_OS_OSX
+    // 本机清单里的行（F 行除外）。包里的清单先读，同一行在本机清单里再出现时按重复跳过：「这台机器用过」要在建那条任务时就按这张表记上，
+    //   不然包里也有的那些（01-02 M1 Pro：95 条网格行里 70 条）不算用过，整张编完的开局就不先取，读档进场时由提交线程一条一条等
+    NSMutableSet<NSString *> *used = [NSMutableSet set];
+    for (NSString *path in paths) if ([path isEqualToString:pso_user_path() ?: @""])
+        for (NSString *l in [[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] componentsSeparatedByString:@"\n"]) if (l.length && ![l hasPrefix:@"F\t"]) [used addObject:l];
+#endif
     for (NSString *path in paths) {
-        const int own = [path isEqualToString:pso_user_path() ?: @""];   // 本机清单：这台机器自己录的
         NSString *txt = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
         if (!txt) { MLOG("【红】 cannot read prewarm list: %s", path.UTF8String); continue; }
         { unsigned long nl = 0; for (NSString *l in [txt componentsSeparatedByString:@"\n"]) nl += l.length && ![l hasPrefix:@"#"] && ![l hasPrefix:@"F\t"];
@@ -349,7 +361,10 @@ static NSArray<WarmTask *> *warm_parse_marks(NSArray<NSString *> *paths, long *l
                 t = [WarmTask new]; t->kind = 4; t->vkey = mkey; t->fkey = fkey; t->tkey = tkey; t->pad = (uint32_t)strtoul(c[3].UTF8String, NULL, 16);
                 t->rs = [NSMutableArray arrayWithObject:[NSData dataWithBytes:&sk length:sizeof sk]]; [tasks addObject:t];
             } else continue;
-            t->mine = own && t->kind; n++;
+#if TARGET_OS_OSX
+            t->mine = t->kind && [used containsObject:line];
+#endif
+            n++;
         }
     }
     // 同一对网格 / 片元（同一 pso_skey、同一任务着色器）既有补齐行（pad ≠ 0）又有不补齐行（pad 0）：不补齐那行丢掉。不补齐的那条是被拒过的——网格没写片元读的
@@ -507,6 +522,13 @@ static void pc_ready_index(NSArray<WarmTask *> *tasks) {
     if (!ok) { warm_od_free(&o); return; }   // 内存不够：只有一个阶段的程序照首遇走
     hl_unfair_lock(&g_wu_lock); warm_od_free(&g_pc_od); g_pc_od = o; os_unfair_lock_unlock(&g_wu_lock);
 }
+// 这一对的精确管线上次就编完了，登记时直接从归档取（warm_bump）：不再替它取拉取基础管线。那一条在包里没特化，取一次就要把两个阶段重新特化一遍
+//   （01-02 M1 Pro：读档进场后四路一直在做，编译服务吃两个多核，提交线程要的着色器库排在它们后面等了 5 秒）
+static int pc_ready_pair(NSString *vk, NSString *fk) {
+    if (!atomic_load(&g_pc_ready)) return 0;
+    NSString *k = [NSString stringWithFormat:@"%@|%@", vk, fk];
+    hl_unfair_lock(&g_wu_lock); int in = g_wu_pairs[k] != nil; os_unfair_lock_unlock(&g_wu_lock); return in;
+}
 static void pc_indexed(NSArray<WarmTask *> *tasks) {   // warm_urgent_index 之后
     if (g_pc_sweep >= 0) { pc_ready_index(tasks); g_pc_tasks = tasks; atomic_store(&g_pc_ready, 1); }
     hl_unfair_lock(&g_wu_lock); g_pc_indexed = 1; NSArray<NSArray *> *e = g_pc_early; g_pc_early = nil; os_unfair_lock_unlock(&g_wu_lock);
@@ -647,6 +669,7 @@ static void fu_cls_report(uint64_t frame) {
     MLOG("first-use waits up to frame %llu by prewarm list: %s", (unsigned long long)frame, b);
 }
 static void warm_task_(WarmTask *t);
+static _Atomic uint32_t g_mtk_warm_miss[4];   // nvn_geometry.inc mtk_warm
 static uint64_t g_warm_mps;   // task / mesh pipelines the prewarm built (M lines)
 static id mtk_warm(const pso_skey *sk, NSString *mkey, NSString *fkey, NSString *tkey, uint32_t pad, NSData **key);   // nvn_geometry.inc
 static void mtk_warm_claim(NSData *key, id ps);
@@ -835,7 +858,7 @@ static void bf_start(void);   // 本机补随包计算管线（见 nvn_pso_prebu
 static void warm_finish(void) {
     shader_load_stats();
     sh_release_unused();
-    if (g_warm_mps) MLOG("pipeline prewarm: %llu task / mesh pipelines built (M lines)", (unsigned long long)g_warm_mps);
+    if (g_warm_mps) MLOG("pipeline prewarm: %llu task / mesh pipelines built (M lines); left to their first draw: shaders not loadable %u, padded variant not made yet %u, sampler-emulation variant %u, no fragment function %u", (unsigned long long)g_warm_mps, g_mtk_warm_miss[0], g_mtk_warm_miss[1], g_mtk_warm_miss[2], g_mtk_warm_miss[3]);
     if (atomic_load(&g_hy_q_n)) MLOG("pipeline prewarm: package pulling base lookups split: %llu lookups, opening (unpack + temp file + open) %.1f ms wall / %.1f ms CPU, getting the pipeline %.1f ms wall / %.1f ms CPU; true compiles in flight when a lookup started: mean %.1f, max %llu",
                                       (unsigned long long)atomic_load(&g_hy_q_n), atomic_load(&g_hy_q_open_ns) / 1e6, atomic_load(&g_hy_q_open_cpu) / 1e6, atomic_load(&g_hy_q_get_ns) / 1e6, atomic_load(&g_hy_q_get_cpu) / 1e6,
                                       (double)atomic_load(&g_hy_q_infl_sum) / (double)atomic_load(&g_hy_q_n), (unsigned long long)atomic_load(&g_hy_q_infl_max));
@@ -1360,13 +1383,15 @@ static NSSet *pc_new_rows(void) {
     return s;
 }
 // 上次整张编完：把要先取的行（带首帧标记的、这台机器以前用过的、编完之后新录的）排到最前，别的留给 warm_bump。*lines 改成先取的行数
+//   网格行全部先取（排在用过的之后）：游戏要画了才登记网格程序，warm_bump 来不及，提交线程只能一条一条等；包里已有的行不再录进本机清单，也认不出用过没有
+//   （01-02 M1 Pro：330 条里读档进场等了 21 条、1.7 秒）
 static NSArray<WarmTask *> *pc_ready_apply(NSArray<WarmTask *> *tasks, long *lines) {
     g_pc_lines = *lines;
     if (!g_pc_full) return tasks;   // 深度模式此刻可能还没定（游戏第一次提交之前才设），对不对在 pc_watch_tick 里判
-    NSSet *fresh = pc_new_rows(); NSMutableArray<WarmTask *> *a = [NSMutableArray array], *b = [NSMutableArray arrayWithCapacity:tasks.count]; long i = 0, nf = 0;
-    for (WarmTask *t in tasks) { int f = fresh.count && t->kind && [fresh containsObject:t->kind == 2 ? (id)t->key : (id)t->rs[0]]; nf += f; [(i++ < g_warm_mk || t->mine || f ? a : b) addObject:t]; }
-    g_pc_sweep = (long)a.count; [a addObjectsFromArray:b]; *lines = g_pc_sweep;
-    MLOG("pipeline prewarm: the whole list (%ld lines) was compiled before: %ld lines used on this Mac are loaded first (%ld new since), the others when the game registers their programs", g_pc_lines, g_pc_sweep, nf);
+    NSSet *fresh = pc_new_rows(); NSMutableArray<WarmTask *> *a = [NSMutableArray array], *mesh = [NSMutableArray array], *b = [NSMutableArray arrayWithCapacity:tasks.count]; long i = 0, nf = 0;
+    for (WarmTask *t in tasks) { int f = fresh.count && t->kind && [fresh containsObject:t->kind == 2 ? (id)t->key : (id)t->rs[0]]; nf += f; [(i++ < g_warm_mk || t->mine || f ? a : t->kind == 4 ? mesh : b) addObject:t]; }
+    [a addObjectsFromArray:mesh]; g_pc_sweep = (long)a.count; [a addObjectsFromArray:b]; *lines = g_pc_sweep;
+    MLOG("pipeline prewarm: the whole list (%ld lines) was compiled before: %ld lines are loaded first (used on this Mac, %ld new since, and the %ld other task / mesh lines), the others when the game registers their programs", g_pc_lines, g_pc_sweep, nf, (long)mesh.count);
     return a;
 }
 static void pc_state_write(const char *phase) {

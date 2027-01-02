@@ -24,23 +24,27 @@ namespace S2A.Dsh
         public int Threads, Payload;        // +0x58 每组线程数，+0x5a 载荷字节数
         public bool Task;                   // 网格：+0x5e 非 0 = 有任务着色器
         public int MaxV, MaxP;              // 网格：+0x60 / +0x62 最多顶点 / 图元
-        public List<(int? N, int C)> Vertex = new(), Primitive = new();   // 属性区的分量顺序：(null, c) 位置分量，(n, c) 通用属性 n 的分量 c
+        public int PrimV = 3;               // 网格：+0x5f 每个图元几个顶点（1 点、2 线、3 三角形），也是图元区里每图元几个索引字节
+        public List<(int? N, int C)> Vertex = new(), Primitive = new();   // 属性区的分量顺序：(null, POINT_SIZE) 点大小，(null, c) 位置分量，(n, c) 通用属性 n 的分量 c
 
         public JsonObject ToJson()
         {
             static JsonArray Comps(List<(int? N, int C)> l) => new(l.Select(x => (JsonNode)new JsonArray(x.N is int n ? JsonValue.Create(n) : null, JsonValue.Create(x.C))).ToArray());
-            return new JsonObject { ["kind"] = Kind, ["threads"] = Threads, ["payload"] = Payload, ["task"] = Task, ["max_v"] = MaxV, ["max_p"] = MaxP, ["vertex"] = Comps(Vertex), ["primitive"] = Comps(Primitive) };
+            var o = new JsonObject { ["kind"] = Kind, ["threads"] = Threads, ["payload"] = Payload, ["task"] = Task, ["max_v"] = MaxV, ["max_p"] = MaxP, ["vertex"] = Comps(Vertex), ["primitive"] = Comps(Primitive) };
+            if (PrimV != 3) o["prim_v"] = PrimV;
+            return o;
         }
         public static MeshInfo FromJson(JsonObject o)
         {
             static List<(int?, int)> Comps(JsonNode a) => a.AsArray().Select(x => (x[0] is JsonNode n ? (int?)(int)n : null, (int)x[1])).ToList();
-            return new MeshInfo { Kind = (string)o["kind"], Threads = (int)o["threads"], Payload = (int)o["payload"], Task = (bool)o["task"], MaxV = (int)o["max_v"], MaxP = (int)o["max_p"], Vertex = Comps(o["vertex"]), Primitive = Comps(o["primitive"]) };
+            return new MeshInfo { Kind = (string)o["kind"], Threads = (int)o["threads"], Payload = (int)o["payload"], Task = (bool)o["task"], MaxV = (int)o["max_v"], MaxP = (int)o["max_p"], PrimV = (int)(o["prim_v"] ?? 3), Vertex = Comps(o["vertex"]), Primitive = Comps(o["primitive"]) };
         }
     }
 
     internal static class MeshStage
     {
         public const int WORKGROUP = 0, INPUT = 0x10, BLOCK = 32;
+        public const int POINT_SIZE = -1;                                      // Vertex 里点大小那一项的分量号（SPH 字节 0x35 第 3 位，地址 0x6c，排在位置 0x70 之前）
         public const int METAL_MAX_VERTICES = 256, METAL_MAX_PRIMITIVES = 512;   // Metal 网格的上限
         public const int METAL_MAX_GRID = 1024;                                // 一个对象线程组能派生的网格线程组数
         public const int METAL_MAX_SHARED = 0x8000;                            // Metal 函数的线程组内存
@@ -60,11 +64,11 @@ namespace S2A.Dsh
         /// <summary>控制段阶段字节 → "ts" / "ms" / null</summary>
         public static string Kind(byte[] ctl) => ctl != null && ctl.Length > 0x56 ? ctl[0x56] switch { 6 => "ts", 7 => "ms", _ => null } : null;
 
-        /// <summary>SPH 的 OMAP 开的分量，按属性区顺序：先位置（字节 0x35 第 4..7 位），再通用属性 n（0x36 起每属性一个半字节，第 c 位 = 分量 c）</summary>
+        /// <summary>SPH 的 OMAP 开的分量，按属性区顺序（= 属性地址顺序）：先点大小（字节 0x35 第 3 位）、位置（第 4..7 位），再通用属性 n（0x36 起每属性一个半字节，第 c 位 = 分量 c）</summary>
         public static List<(int? N, int C)> SphOutputs(ReadOnlySpan<byte> sph)
         {
             var o = new List<(int?, int)>();
-            for (int c = 0; c < 4; c++) if ((sph[0x35] >> (4 + c) & 1) != 0) o.Add((null, c));
+            for (int c = POINT_SIZE; c < 4; c++) if ((sph[0x35] >> (4 + c) & 1) != 0) o.Add((null, c));
             for (int n = 0; n < 32; n++) for (int c = 0; c < 4; c++) if ((sph[0x36 + n / 2] >> (4 * (n % 2) + c) & 1) != 0) o.Add((n, c));
             return o;
         }
@@ -79,6 +83,7 @@ namespace S2A.Dsh
             {
                 if (area.Length < 0x80) throw new DshError("bad record", "网格代码区不足 0x80 字节的 SPH");
                 i.Task = ctl[0x5e] != 0; i.MaxV = BitConverter.ToUInt16(ctl, 0x60); i.MaxP = BitConverter.ToUInt16(ctl, 0x62);
+                i.PrimV = ctl[0x5f] is 1 or 2 ? ctl[0x5f] : 3;
                 uint at = (ctl[0x68] & 0x80) != 0 ? BitConverter.ToUInt32(ctl, 0x64) : 0;
                 if (at != 0 && at + 0x80L > area.Length) throw new DshError("bad record", $"逐图元 SPH 偏移 0x{at:x} 出了代码区");
                 i.Vertex = SphOutputs(area.AsSpan(0, 0x80));
@@ -268,17 +273,21 @@ namespace S2A.Dsh
             int pbase = (Math.Max(i.MaxV, 1) + BLOCK - 1) / BLOCK * vstride;              // 图元块从全部顶点块之后起
             string[] Word(int?[] comps) => Enumerable.Range(0, 4).Select(k => comps[k] is int c ? $"{mem}[b + {c * BLOCK}u]" : null).ToArray();
             var vm = Members(i.Vertex);
+            // 点图元（+0x5f = 1）：本体每个点写一个索引和点大小。原先一律当三角形、点大小又没进属性区的排法，位置整体错开一个分量，三个不相干的点连成一片（远处草的影子成了一闪一闪的大黑块）
+            int pv = i.PrimV, psize = i.Vertex.IndexOf((null, POINT_SIZE));
+            string psDecl = pv == 1 ? "    float psize [[point_size]];\n" : "";
+            string psSet = pv != 1 ? "" : "        v.psize = " + (psize >= 0 ? $"as_type<float>({mem}[b + {psize * BLOCK}u])" : "1.0") + ";\n";
             var pm = Members(i.Primitive);
             if (!vm.Any(x => x.N == null)) throw new DshError("mesh stage failed", "ms: SPH 没开位置分量");
             // 位置带 invariant（同顶点着色器 [[position, invariant]]、编译带 -fpreserve-invariance）：深度预通道与着色通道常是两支不同的网格着色器，
             //   一支只算位置、一支连材质一起算；不带 invariant 时编译器可以把两支的位置算法排得不同（乘加融合、运算次序），深度差一个最低位，
             //   着色通道的「等于」深度测试在三角形边上的像素失败，先画满整屏的天空色就从这些像素露出来（植被、浮在水面的叶子一闪一闪的白块）
-            head += "struct dm_vertex_t {\n    float4 position [[position, invariant]];\n" + string.Concat(vm.Where(x => x.N != null).Select(x => $"    float4 a{x.N} [[user(locn{x.N})]];\n")) + "};\n"
+            head += "struct dm_vertex_t {\n    float4 position [[position, invariant]];\n" + psDecl + string.Concat(vm.Where(x => x.N != null).Select(x => $"    float4 a{x.N} [[user(locn{x.N})]];\n")) + "};\n"
                   + (pm.Count > 0 ? "struct dm_prim_t {\n" + string.Concat(pm.Select(x => $"    float4 p{x.N} [[user(locn{x.N})]];\n")) + "};\n" : "")
-                  + $"using dm_mesh_t = metal::mesh<dm_vertex_t, {(pm.Count > 0 ? "dm_prim_t" : "void")}, {i.MaxV}, {i.MaxP}, metal::topology::triangle>;\n";
+                  + $"using dm_mesh_t = metal::mesh<dm_vertex_t, {(pm.Count > 0 ? "dm_prim_t" : "void")}, {i.MaxV}, {i.MaxP}, metal::topology::{(pv == 1 ? "point" : pv == 2 ? "line" : "triangle")}>;\n";
             string Block(string v) => $"{outw}u + ({v} / {BLOCK}u) * {vstride}u + {v} % {BLOCK}u";
             string PBlock(string p) => $"{outw + pbase}u + ({p} / {BLOCK}u) * {pstride}u + {p} % {BLOCK}u";
-            string sets = string.Concat(vm.Select(x => $"        v.{(x.N == null ? "position" : $"a{x.N}")} = {Component(Word(x.Idx))};\n"));
+            string sets = psSet + string.Concat(vm.Select(x => $"        v.{(x.N == null ? "position" : $"a{x.N}")} = {Component(Word(x.Idx))};\n"));
             string psets = string.Concat(pm.Select(x => $"        p.p{x.N} = {Component(Word(x.Idx))};\n"));
             // 宿主网格入口（S2A_MESH_EMU，main0_mc）里本组的「工作组号」是组内序号 dm_j，不是计算核的线程组号：本体参数里的线程组号换成它
             string tgParam = own.TryGetValue("threadgroup_position_in_grid", out var tgv) ? tgv : null;
@@ -300,7 +309,7 @@ namespace S2A.Dsh
                     + (gl ? "        v.position.z = fma(v.position.z, 0.5, v.position.w * 0.5);\n" : "")
                     + "        dm_out.set_vertex(n, v);\n    }\n"
                     + (pm.Count > 0 ? $"    for (uint n = {lid}; n < np; n += {thr}u)\n    {{\n        uint b = {PBlock("n")};\n        dm_prim_t p;\n{psets}        dm_out.set_primitive(n, p);\n    }}\n" : "")
-                    + $"    for (uint n = {lid}; n < np * 3u; n += {thr}u)\n    {{\n        uint at = {prim + 4}u + n;\n        dm_out.set_index(n, ({mem}[at >> 2] >> ((at & 3u) * 8u)) & 0xffu);\n    }}\n}}\n";
+                    + $"    for (uint n = {lid}; n < np * {pv}u; n += {thr}u)\n    {{\n        uint at = {prim + 4}u + n;\n        dm_out.set_index(n, ({mem}[at >> 2] >> ((at & 3u) * 8u)) & 0xffu);\n    }}\n}}\n";
             }
             // 网格阶段也由宿主跑（M1 上驱动跑带任务的网格本身也挂：11-17 宿主跑任务、网格交驱动照挂）：计算核 main0_mc 把本组顶点写进交换缓冲 [11] 起的顶点区（每组 MaxV 个
             //   dm_vertex_t）、索引写进 [12] 起的索引区（每组 MaxP × 3 个，不足的补成退化三角形），宿主用顶点函数 main0_mv 按顶点号读出、普通索引绘制画。
@@ -322,10 +331,10 @@ namespace S2A.Dsh
                     + (gl ? "        v.position.z = fma(v.position.z, 0.5, v.position.w * 0.5);\n" : "")
                     + "        dm_vb[n] = v;\n    }\n"
                     // 索引紧排：本组的三角形在索引区里占一段，起点由 [13]（绘制的索引数，排表核清 0）原子累加得出
-                    + $"    threadgroup uint dm_ibase;\n    if ({lid} == 0u) dm_ibase = atomic_fetch_add_explicit((device atomic_uint*)(dm_xo + 13), np * 3u, memory_order_relaxed);\n"
+                    + $"    threadgroup uint dm_ibase;\n    if ({lid} == 0u) dm_ibase = atomic_fetch_add_explicit((device atomic_uint*)(dm_xo + 13), np * {pv}u, memory_order_relaxed);\n"
                     + "    threadgroup_barrier(mem_flags::mem_threadgroup);\n"
                     + $"    device uint* dm_ib = dm_xo + dm_xo[12] + dm_ibase; uint dm_v0 = {tg} * {i.MaxV}u;\n"
-                    + $"    for (uint n = {lid}; n < np * 3u; n += {thr}u)\n    {{\n        uint at = {prim + 4}u + n;\n"
+                    + $"    for (uint n = {lid}; n < np * {pv}u; n += {thr}u)\n    {{\n        uint at = {prim + 4}u + n;\n"
                     + $"        dm_ib[n] = dm_v0 + min(({mem}[at >> 2] >> ((at & 3u) * 8u)) & 0xffu, {i.MaxV - 1}u);\n    }}\n}}\n";
             }
             string xsets = string.Concat(pm.Select(x => $"        v.p{x.N} = {Component(Word(x.Idx))};\n"));
@@ -339,17 +348,17 @@ namespace S2A.Dsh
                 return $"kernel void {name}({sigK}, device uint* dm_xo [[buffer({EMU_SLOT})]]" + (i.Task ? "" : $", {first}") + $")\n{{\n{preK}{startEmu}{fill}"
                     + $"{bar}    {callEmu}\n{bar}"
                     + $"    uint np = min({mem}[{prim >> 2}] >> 24, {i.MaxP}u);\n"
-                    + $"    device dm_xvertex_t* dm_vb = (device dm_xvertex_t*)(dm_xo + dm_xo[11]) + {tg} * {i.MaxP * 3}u;\n"
-                    + $"    threadgroup uint dm_ibase;\n    if ({lid} == 0u) dm_ibase = atomic_fetch_add_explicit((device atomic_uint*)(dm_xo + 13), np * 3u, memory_order_relaxed);\n"
+                    + $"    device dm_xvertex_t* dm_vb = (device dm_xvertex_t*)(dm_xo + dm_xo[11]) + {tg} * {i.MaxP * pv}u;\n"
+                    + $"    threadgroup uint dm_ibase;\n    if ({lid} == 0u) dm_ibase = atomic_fetch_add_explicit((device atomic_uint*)(dm_xo + 13), np * {pv}u, memory_order_relaxed);\n"
                     + "    threadgroup_barrier(mem_flags::mem_threadgroup);\n"
-                    + $"    device uint* dm_ib = dm_xo + dm_xo[12] + dm_ibase; uint dm_v0 = {tg} * {i.MaxP * 3}u;\n"
-                    + $"    for (uint n = {lid}; n < np * 3u; n += {thr}u)\n    {{\n        uint at = {prim + 4}u + n, dm_c = min(({mem}[at >> 2] >> ((at & 3u) * 8u)) & 0xffu, {i.MaxV - 1}u), dm_p = n / 3u;\n"
+                    + $"    device uint* dm_ib = dm_xo + dm_xo[12] + dm_ibase; uint dm_v0 = {tg} * {i.MaxP * pv}u;\n"
+                    + $"    for (uint n = {lid}; n < np * {pv}u; n += {thr}u)\n    {{\n        uint at = {prim + 4}u + n, dm_c = min(({mem}[at >> 2] >> ((at & 3u) * 8u)) & 0xffu, {i.MaxV - 1}u), dm_p = n / {pv}u;\n"
                     + $"        dm_xvertex_t v;\n        uint b = {Block("dm_c")};\n{sets}"
                     + (gl ? "        v.position.z = fma(v.position.z, 0.5, v.position.w * 0.5);\n" : "")
                     + $"        b = {PBlock("dm_p")};\n{xsets}"
                     + "        dm_vb[n] = v;\n        dm_ib[n] = dm_v0 + n;\n    }\n}\n";
             }
-            string xhead = "struct dm_xvertex_t {\n    float4 position [[position, invariant]];\n" + string.Concat(vm.Where(x => x.N != null).Select(x => $"    float4 a{x.N} [[user(locn{x.N})]];\n"))
+            string xhead = "struct dm_xvertex_t {\n    float4 position [[position, invariant]];\n" + psDecl + string.Concat(vm.Where(x => x.N != null).Select(x => $"    float4 a{x.N} [[user(locn{x.N})]];\n"))
                          + string.Concat(pm.Select(x => $"    float4 p{x.N} [[user(locn{x.N})]];\n")) + "};\n";   // 位置 invariant：同 dm_vertex_t
             string emuMc = pm.Count == 0
                 ? EntryMc("main0_mc", true) + "\n" + EntryMc("main0_mc_z", false) + "\nvertex dm_vertex_t main0_mv(const device dm_vertex_t* dm_vb [[buffer(" + EMU_SLOT + ")]], uint dm_vid [[vertex_id]]) { return dm_vb[dm_vid]; }\n"

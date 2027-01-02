@@ -39,12 +39,14 @@ static void env_for(NSString *root) {
     setenv("S2A_PROGRESS", [root stringByAppendingPathComponent:@"progress"].fileSystemRepresentation, 1);
     setenv("DM_PSO_PREPARE_MAX_MS", "0", 1); unsetenv("DM_PSO_MANIFEST"); unsetenv("DM_PSO_ARCHIVE"); unsetenv("DM_SAVE");
 }
-// ⑥⑦：回码 1 = 没走 pc_ready；2 = 开局那段多建了；4 = 登记之后没取齐；8 = 有真现编以外的；其余低位见用处
+// ⑥⑦：回码 1 = 没走 pc_ready；2 = 开局那段多建了；4 = 登记之后没取齐；8 = 有真现编以外的；16 = 拉取基础管线该不该取判错；其余低位见用处
 static int child_ready(int fresh) {
     mtl_init(); nvn_be_set_depth_zero(1); shmap_load(); int bad = 0;
     for (int i = 0; i < 3000 && atomic_load(&g_warm_running); i++) usleep(10000);
     if (!atomic_load(&g_pc_ready) || g_pc_sweep != fresh) bad |= 1;
     if ((int)g_warm_rps != fresh) bad |= 2;
+    NSArray *pair = [g_wu_pairs.allKeys.firstObject componentsSeparatedByString:@"|"];   // 清单里有的一对不再另取拉取基础管线；没有的照旧
+    if (pair.count != 2 || !pc_ready_pair(pair[0], pair[1]) || pc_ready_pair(pair[0], @"0123456789abcdef_b")) bad |= 16;
     warm_bump_stage([F stringByAppendingString:@"_b"].UTF8String);
     for (int i = 0; i < 500 && (int)g_warm_rps < 4 + fresh; i++) usleep(10000);
     if ((int)g_warm_rps != 4 + fresh) bad |= 4;

@@ -7,6 +7,7 @@
 //   ⑤ Metal：未补的网格配读 locn5 的片元 → 拒建，原话同作者日志「user(locn5) mismatching mesh shader output …」；补齐后 → 建成（负对照与正结果）
 #import <Metal/Metal.h>
 #include "mesh_pad.h"
+#include "mesh_out.h"
 static int bad, checks;
 #define CHECK(c, ...) do { checks++; int ok_ = !!(c); bad += !ok_; printf("%s ", ok_ ? "✓" : "✗"); printf(__VA_ARGS__); printf("\n"); } while (0)
 static int count(const char *s, const char *needle) { int n = 0; for (const char *q = s; (q = strstr(q, needle)); q += strlen(needle)) n++; return n; }
@@ -52,13 +53,22 @@ int main(void) { @autoreleasepool {
     CHECK(rc == 3 && !o2, "② 掩码 locn3 + locn7（逐顶点、逐图元都已写）：没什么可补，回 3（实得 %d）", rc);
     char *o3 = NULL; rc = dm_mesh_pad_src(MESH, (1u << 3) | (1u << 5) | (1u << 7), &o3);
     CHECK(rc == 0 && o3 && count(o3, "dm_pad5") == 3 && count(o3, "dm_pad3") == 0 && count(o3, "dm_pad7") == 0 && !strncmp(o3, "// s2a:vs-pad 1 a8\n", 19), "③ 掩码 3 + 5 + 7：只补 5、头里掩码 a8");
+    {   // ⑥ 客体 SPH 认出网格写了哪些 user(locn)：0x36 低半字节 = 属性 0、0x38 高半字节 = 属性 5（只写一个分量也算）；逐图元 SPH 在 +0x100、写属性 7
+        uint8_t ctl[0x6c] = {0}, code[0x200] = {0}; uint32_t m = 0, at = 0x100; code[0x35] = 0xf8; code[0x36] = 0x0f; code[0x38] = 0x10; code[0x100 + 0x39] = 0x80;
+        CHECK(dm_mesh_user_out(ctl, sizeof ctl, code, sizeof code, &m) && m == (1u << 0 | 1u << 5), "⑥ 逐顶点：locn 0、5（实得 %#x）", m);
+        memcpy(ctl + 0x64, &at, 4); ctl[0x68] = 0x80;
+        CHECK(dm_mesh_user_out(ctl, sizeof ctl, code, sizeof code, &m) && m == (1u << 0 | 1u << 5 | 1u << 7), "⑥ 并上逐图元：locn 0、5、7（实得 %#x）", m);
+        at = 0x190; memcpy(ctl + 0x64, &at, 4);
+        CHECK(!dm_mesh_user_out(ctl, sizeof ctl, code, sizeof code, &m) && !dm_mesh_user_out(ctl, 0x60, code, sizeof code, &m), "⑥ 逐图元 SPH 出了代码区、控制段太短：认不出");
+    }
     char *o4 = NULL; rc = dm_mesh_pad_src("[[mesh]] void main0() {}\n", 1u << 5, &o4);
     CHECK(rc == 1 && !o4, "④ 没有 dm_vertex_t 的源码：回 1（实得 %d）", rc);
     id<MTLDevice> d = MTLCreateSystemDefaultDevice();
     if (![d supportsFamily:MTLGPUFamilyApple7] && ![d supportsFamily:MTLGPUFamilyMac2]) printf("－ 这台 GPU 没有网格管线，⑤ 不跑\n");
     else {
         NSString *why = nil; id p0 = build(d, MESH, &why);
-        CHECK(!p0 && [why containsString:@"user(locn5)"] && [why containsString:@"not written by mesh shader"], "⑤ 未补：拒建，原话「%s」", why.UTF8String);
+        // 有些 macOS 不是拒建，是编译服务当场崩（01-02 M1 Pro）：宿主因此在送编译前就查（mtk_user_miss），两种都算建不成
+        CHECK(!p0 && (([why containsString:@"user(locn5)"] && [why containsString:@"not written by mesh shader"]) || [why containsString:@"XPC_ERROR_CONNECTION_INTERRUPTED"]), "⑤ 未补：拒建，原话「%s」", why.UTF8String);
         id p1 = o ? build(d, o, &why) : nil;
         CHECK(p1 != nil, "⑤ 补齐后：建成%s%s", p1 ? "" : "失败：", p1 ? "" : why.UTF8String);
     }
