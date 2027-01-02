@@ -163,5 +163,42 @@ int main(void) { @autoreleasepool {
     CHECK(g_wd_side_on==0,"⑤ 前置：起页清条带走到了（g_wd_side_on 被清回 0）");
     CHECK(n==1 && g_noload_wrong==w0,"⑤ [清 A 两侧条带][P0][结束]：B 不读入（+%llu，期望 +1）、「lookahead wrong」+%llu（期望 +0）",(unsigned long long)n,(unsigned long long)(g_noload_wrong-w0));
     CHECK(all(b,0,8,0.25f) && all(a,0,8,0.5f),"⑤ 读回 B 全 0.25（%.2f … %.2f）、A 全 0.5（%.2f … %.2f）：B 没被当成写过而写回垃圾",b[0],b[7],a[0],a[7]);
+    // ⑥ 深度 / 模板（DM_NVN_NOLOAD_DS，缺省關）。整遍沒有繪製測試或寫入 → 不載入、不寫回，記憶體裡的內容原樣；整張清除結束這一遍，所以它後面的繪製不算在內
+    //   期望按語義手寫；關著時深度、模板位永遠是 0，顏色的答案和原來一樣
+    {
+        const char *sw=getenv("DM_NVN_NOLOAD_DS"); const int on=sw&&!strcmp(sw,"1"); const uint32_t DS=NL_DEPTH|NL_STENCIL;
+        static tex_t D; memset(&D,0,sizeof D); D.magic=MAGIC('T','E','X',0); D.serial=nvn_new_serial();
+        D.d=(nvn_texdesc){.target=NVN_TEXTURE_TARGET_2D,.format=NVN_FORMAT_DEPTH32F_STENCIL8,.flags=NVN_TEXTURE_FLAGS_COMPRESSIBLE,.width=8,.height=1,.depth=1,.levels=1};
+        D.pool=pool; D.off=131072; D.mem=memory+131072; nvn_tex_layout(&D.d,&D.L); nvn_be_tex_init(&D); REQUIRE(tex_mtl(&D));
+        p_bind_state ds_on={.kind=5}, ds_off={.kind=5}; ds_st v={.dt=1,.dw=1,.df=NVN_DEPTH_FUNC_LESS}; memcpy(ds_on.bytes,&v,sizeof v); v=(ds_st){0}; memcpy(ds_off.bytes,&v,sizeof v);
+        const p_clear_ds full={.depth=0.25f,.depth_mask=1,.stencil=0,.stencil_mask=0xff}, part={.depth=0.25f,.depth_mask=1,.stencil=0,.stencil_mask=0x0f};
+        const p_scissor half={0,0,4,1}, whole={0,0,8,1}; const p_render_cond may={.mode=0,.addr=0}, yes={.mode=2};
+        struct { const char *why; int cond, sciss, clear, want_b; uint32_t ds; } c[]={   // 清除之後那筆測試深度、又寫 B。want_b：B 該不該免載入；ds：深度模板的期望位
+            {"整張清：遍到此為止",0,0,1,1,DS}, {"裁剪蓋滿整張",0,2,1,1,DS}, {"裁剪只蓋一半",0,1,1,0,0}, {"模板遮罩只有一部分",0,0,2,0,0},
+            {"條件繪製可能跳過清除",1,0,1,0,0}, {"條件繪製設成一定畫",2,0,1,1,DS}, {"沒有清除，後面那筆要用",0,0,0,0,0}};
+        for (size_t k=0;k<sizeof c/sizeof *c;k++) {
+            state_reset(); S.prog=bind_stages(&p0,0x1f); g_rc_skip=0;
+            memset(&R.rt,0,sizeof R.rt); R.rt.n=2; R.rt.color[0]=&A; R.rt.color[1]=&B; R.rt.depth=&D; R.has_rt=1; R.has_sc=0; g_udc_lmap=NULL; g_udc_fsfn=0;
+            g_on=0; if (c[k].sciss) put(OP_SCISSOR,c[k].sciss==1?&half:&whole,sizeof half);
+            if (c[k].cond) put(OP_RENDER_COND,c[k].cond==1?&may:&yes,sizeof may);
+            if (c[k].clear) put(OP_CLEAR_DS,c[k].clear==1?&full:&part,sizeof full);
+            put(OP_BIND_STATE,&ds_on,sizeof ds_on); put(OP_BIND_PROGRAM,&b1,sizeof b1); put(OP_DRAW,&d,sizeof d); put(OP_END,NULL,0);
+            const uint8_t *next=g_exec_next; g_exec_next=g_ops; g0->noload_misses=0; uint32_t m=pass_color_unwritten(g0); g_exec_next=next;
+            uint32_t want=on?(c[k].want_b?2u:0u)|c[k].ds:0u;
+            CHECK(m==want && !S.ds.dt,"⑥ %s：免載入 %#x（期望 %#x），深度狀態還原",c[k].why,m,want);
+        }
+        // 真的回放：先把深度清成 0.5，再開一遍完全不用深度的，讀回深度要還是 0.5
+        uint64_t n0=g_noload_ds_n, wrong=g_noload_wrong; p_clear_ds cl=full; cl.depth=0.5f;
+        nvn_be_sub_begin(); state_reset(); S.prog=&p0; rp_flush(); memset(&R.rt,0,sizeof R.rt); R.rt.n=1; R.rt.color[0]=&A; R.rt.depth=&D; R.has_rt=1; R.has_sc=0; g_pso_dirty=1; args_dirty_all();
+        g_on=0; put(OP_CLEAR_DS,&cl,sizeof cl); put(OP_BIND_STATE,&ds_off,sizeof ds_off); put(OP_DRAW,&d,sizeof d); put(OP_END,NULL,0); nvn_be_exec(g_ops); rp_flush();
+        g_on=0; put(OP_DRAW,&d,sizeof d); put(OP_END,NULL,0); nvn_be_exec(g_ops); rp_flush();
+        uint64_t fe=nvn_be_sub_commit(); REQUIRE(nvn_be_wait(fe,10000000000ull)); REQUIRE(!mtl_last_commit_error());
+        id<MTLCommandQueue> q=[g_dev newCommandQueue]; id<MTLCommandBuffer> cb=[q commandBuffer]; id<MTLBlitCommandEncoder> e=[cb blitCommandEncoder];
+        [e copyFromTexture:tex_mtl(&D) sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0) sourceSize:MTLSizeMake(8,1,1) toBuffer:buf destinationOffset:0 destinationBytesPerRow:256 destinationBytesPerImage:256 options:MTLBlitOptionDepthFromDepthStencil];
+        [e endEncoding]; [cb commit]; [cb waitUntilCompleted]; REQUIRE(cb.status==MTLCommandBufferStatusCompleted);
+        const float *z=buf.contents;
+        CHECK(all(z,0,8,0.5f),"⑥ 沒用到深度的遍之後，深度仍全 0.5（%.2f … %.2f）",z[0],z[7]);
+        CHECK(g_noload_ds_n-n0==(on?1u:0u) && g_noload_wrong==wrong,"⑥ 免載入的遍 +%llu（期望 +%d），前瞻判錯 +%llu（期望 +0）",(unsigned long long)(g_noload_ds_n-n0),on,(unsigned long long)(g_noload_wrong-wrong));
+    }
     unlink(map); unlink(user);
 } printf("%s t_nvn_noload：%u 项，失败 %u\n",failures?"✗":"✓",checks,failures); return failures?1:0; }

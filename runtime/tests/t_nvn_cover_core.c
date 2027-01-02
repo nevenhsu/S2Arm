@@ -67,6 +67,15 @@ int main(void) {
     const float strip[4][4] = {{1, 1, 0, 1}, {-1, 3, 0, 1}, {-1, -1, 0, 1}, {3, -1, 0, 1}};
     eq_i("strip 奇偶绕序", cover(strip, 4, NVN_COVER_TRIANGLE_STRIP, NVN_COVER_CULL_FRONT, 1), 1);
 
+    {   // 深度清除會不會結束開著的遍：期望照回放規則手寫（附件 64×32）
+        static const int full[4] = {0, 0, 64, 32}, big[4] = {-4, -4, 100, 100}, left[4] = {0, 0, 32, 32}, low[4] = {0, 1, 64, 32}, huge[4] = {1, 0, 0x7fffffff, 32};
+        static const struct { const char *name; int run, ds; unsigned sm; const int *sc; int want; } t[] = {
+            {"沒有裁剪、整個模板", 1, 1, 0xff, NULL, 1}, {"沒有裁剪、不清模板", 1, 1, 0, NULL, 1}, {"高位不算模板位", 1, 1, 0x100, NULL, 1}, {"模板只清一部分", 1, 1, 0x0f, NULL, 0},
+            {"裁剪剛好蓋滿", 1, 1, 0xff, full, 1}, {"裁剪超出附件", 1, 1, 0xff, big, 1}, {"裁剪只蓋左半", 1, 1, 0xff, left, 0}, {"裁剪往下移一行", 1, 1, 0xff, low, 0}, {"很寬但從第 1 欄起", 1, 1, 0xff, huge, 0},
+            {"可能被條件繪製跳過", 0, 1, 0xff, NULL, 0}, {"沒有深度附件", 1, 0, 0x0f, left, 1}};
+        for (size_t i = 0; i < sizeof t / sizeof *t; i++) { int r = nvn_ds_clear_ends(t[i].run, t[i].ds, t[i].sm, t[i].sc != NULL, t[i].sc ? t[i].sc : full, 64, 32);
+            checks++; if (r != t[i].want) { fails++; printf("✗ 深度清除結束遍：%s：%d，應 %d\n", t[i].name, r, t[i].want); } }
+    }
     if (fails) printf("✗ t_nvn_cover_core：%d / %d 项不符\n", fails, checks);
     else printf("✓ t_nvn_cover_core：首绘全覆盖 %d 项全过（0 处不符）\n", checks);
     return fails ? 1 : 0;

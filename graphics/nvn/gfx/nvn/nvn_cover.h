@@ -44,6 +44,15 @@ static inline int nvn_cover_pair(double p[3][2], double q[3][2]) {
     return 1;
 }
 // Whether the scissor and the viewport take the whole block (the part of the proof that needs no vertex)
+// 整張深度 / 模板清除會不會結束開著的繪製遍、改由下一遍的載入動作做（回放 OP_CLEAR_DS 的規則；前瞻用，答 0 = 說不準）：
+//   clears_run 0 = 條件繪製可能跳過它；has_ds 0 = 目前目標沒有深度附件，遍照樣結束；模板遮罩只蓋一部分、或裁剪沒蓋滿附件 → 在遍裡畫三角形，不結束
+static inline int nvn_ds_clear_ends(int clears_run, int has_ds, unsigned stencil_mask, int has_sc, const int sc[4], long W, long H) {
+    unsigned sm = stencil_mask & 0xff;
+    if (!clears_run) return 0;
+    if (!has_ds) return 1;
+    if (sm && sm != 0xff) return 0;
+    return !has_sc || (sc[0] <= 0 && sc[1] <= 0 && (long long)sc[0] + sc[2] >= W && (long long)sc[1] + sc[3] >= H);
+}
 static inline int nvn_cover_area(int has_vp, const float vp[4], int has_sc, const int sc[4], long W, long H) {
     if (W <= 0 || H <= 0) return 0;
     if (has_sc && !(sc[0] <= 0 && sc[1] <= 0 && (long)sc[0] + sc[2] >= W && (long)sc[1] + sc[3] >= H)) return 0;

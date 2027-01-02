@@ -3706,7 +3706,8 @@ void ms_after(void);
 typedef struct { uint64_t ser, bytes; uint32_t lv, sl; int idx; uint8_t depth, state, ridx, drawn, why, load, wrote, wwhy, lskip; const char *wkey; int wslot; } sd_att;   // depth: 0 color 1 depth 2 stencil (the two parts of a combined depth-stencil texture are decided separately)   // state 0 undecided 1 needed 2 redundant; idx: color attachment index, -1 for depth
 // S2Arm 11-05 能耗线（金刚 Switch 2）：本遍开遍时证明「到遍结束都不写」的颜色附件（位 i = 第 i 张；pass_color_unwritten）。这几张不读入（DontCare）、遍末不写回：
 //   内存里的原内容不动，等于没挂。金刚一帧 790 个几何绘制遍各读入两张 960×540 颜色却一笔不写（每帧读入 4590 MB）。只在 TBDR 关时用（开时有自己的读入省略与同目标续接）
-static uint32_t g_noload_mask; static uint64_t g_noload_n, g_noload_bytes;
+enum { NL_DEPTH = 1 << 8, NL_STENCIL = 1 << 9 };   // want / need / g_noload_mask：0–7 顏色，8 深度，9 模板（後兩位要 DM_NVN_NOLOAD_DS）
+static uint32_t g_noload_mask; static uint64_t g_noload_n, g_noload_bytes, g_noload_ds_n, g_noload_ds_bytes;
 enum { SD_MAX = 8 + 2 };   // Entries per pass: up to 8 colour attachments (the recording loop's bound) + depth + stencil (a combined format records both planes)
 static sd_att g_sd[SD_MAX]; static int g_nsd;
 // S2Arm 11-07：免加载附件（lskip）第一次被记写的现场（g_nlw[i] 对 g_sd[i]），「lookahead wrong」红行带出来定因——满屏线 t0100670014482000（没有几何绘制、开满屏）也出这行，
@@ -4501,6 +4502,20 @@ static void wd_pclr_apply(const tex_t *t) {   // no pass is open (wd_widen_rts):
 static void ixc_prefetch(void);
 #include "nvn_px_split.inc"   // 颜色目标超像素存储上限：拆两遍（D-R6AZ）
 static int px_split_pending(void) { return g_px_pend.on; }
+// 前瞻證明這一遍沒有任何繪製測試或寫入的深度 / 模板面：不載入，遍末也不寫回（sd_finish 的 lskip）。用不上的位清掉，帳本才對得上
+static void noload_ds(MTLRenderPassDepthAttachmentDescriptor *da, MTLRenderPassStencilAttachmentDescriptor *sa) {
+    if (!(g_noload_mask & (NL_DEPTH | NL_STENCIL))) return;
+    id<MTLTexture> dt = da.texture, st = sa.texture;
+    uint64_t whole = att_bytes(dt, da.level), sb = !st ? 0 : dt.pixelFormat == MTLPixelFormatDepth32Float_Stencil8 ? whole / 5 : whole;
+    if (R.clear_d || dt.pixelFormat == MTLPixelFormatStencil8) g_noload_mask &= ~NL_DEPTH;
+    if (R.clear_s || !st) g_noload_mask &= ~NL_STENCIL;
+    if (g_noload_mask & NL_DEPTH) { da.loadAction = MTLLoadActionDontCare; g_noload_ds_bytes += whole - sb; }
+    if (g_noload_mask & NL_STENCIL) { sa.loadAction = MTLLoadActionDontCare; g_noload_ds_bytes += sb; }
+    if (!(g_noload_mask & (NL_DEPTH | NL_STENCIL))) return;
+    g_noload_ds_n++;
+    if (!(g_noload_ds_n & (g_noload_ds_n - 1))) MLOG("depth / stencil not loaded (proven unused to the pass end): %llu passes so far, %.1f MB", (unsigned long long)g_noload_ds_n, g_noload_ds_bytes / 1048576.0);
+    PD("Q %llu depth-stencil not loaded:%s%s", g_stat_pass + 1, g_noload_mask & NL_DEPTH ? " depth" : "", g_noload_mask & NL_STENCIL ? " stencil" : "");
+}
 static id<MTL4RenderCommandEncoder> rp_begin_ex_(int clear_only) {
     if (g_enc) return g_enc;
     // Clears still waiting (lc_push) land before any pass opens: they are older than whatever this pass writes. Only a draw used to collect them (lc_take), so a pass opened
@@ -4620,6 +4635,7 @@ static id<MTL4RenderCommandEncoder> rp_begin_ex_(int clear_only) {
                 pd.stencilAttachment.loadAction = R.clear_s ? MTLLoadActionClear : MTLLoadActionLoad;
                 pd.stencilAttachment.clearStencil = R.cs; pd.stencilAttachment.storeAction = MTLStoreActionStore;
             }
+            noload_ds(pd.depthAttachment, pd.stencilAttachment);   // 證明整遍沒用到的深度 / 模板不載入
             // S2Arm first-use skip: fresh only when every attached plane is cleared (a cleared stencil over a loaded depth keeps last frame's depth; direct line 10-26)
             if (R.clear_d && (!pd.stencilAttachment.texture || R.clear_s)) rt_fresh_mark(R.rt.depth);
         }
@@ -4704,9 +4720,9 @@ static id<MTL4RenderCommandEncoder> rp_begin_ex_(int clear_only) {
         id<MTLTexture> dt = pd.depthAttachment.texture, stt = pd.stencilAttachment.texture;
         uint64_t db = att_bytes(dt, pd.depthAttachment.level), sb = 0;
         if (stt) { int comb = stt.pixelFormat == MTLPixelFormatDepth32Float_Stencil8; sb = att_bytes(stt, pd.stencilAttachment.level) / (comb ? 5 : 1); if (stt == dt) db -= sb; }   // Combined format 5 bytes = depth 4 + stencil 1 (when only stencil is attached, only 1 is counted)
-        if (dt) { g_sd[g_nsd] = (sd_att){0}; g_sd[g_nsd].ser = R.rt.depth->serial; g_sd[g_nsd].bytes = db; g_sd[g_nsd].lv = (uint32_t)pd.depthAttachment.level; g_sd[g_nsd].sl = (uint32_t)pd.depthAttachment.slice; g_sd[g_nsd].idx = -1; g_sd[g_nsd].depth = 1; g_sd[g_nsd].load = pd.depthAttachment.loadAction == MTLLoadActionLoad; g_sd[g_nsd].wrote = R.clear_d != 0; g_nsd++;
+        if (dt) { g_sd[g_nsd] = (sd_att){0}; g_sd[g_nsd].ser = R.rt.depth->serial; g_sd[g_nsd].bytes = db; g_sd[g_nsd].lv = (uint32_t)pd.depthAttachment.level; g_sd[g_nsd].sl = (uint32_t)pd.depthAttachment.slice; g_sd[g_nsd].idx = -1; g_sd[g_nsd].depth = 1; g_sd[g_nsd].load = pd.depthAttachment.loadAction == MTLLoadActionLoad; g_sd[g_nsd].wrote = R.clear_d != 0; g_sd[g_nsd].lskip = (g_noload_mask & NL_DEPTH) != 0; g_nsd++;
                   pd.depthAttachment.storeAction = MTLStoreActionUnknown; }
-        if (stt) { g_sd[g_nsd] = (sd_att){0}; g_sd[g_nsd].ser = R.rt.depth->serial; g_sd[g_nsd].bytes = sb; g_sd[g_nsd].lv = (uint32_t)pd.stencilAttachment.level; g_sd[g_nsd].sl = (uint32_t)pd.stencilAttachment.slice; g_sd[g_nsd].idx = -1; g_sd[g_nsd].depth = 2; g_sd[g_nsd].load = pd.stencilAttachment.loadAction == MTLLoadActionLoad; g_sd[g_nsd].wrote = R.clear_s != 0; g_nsd++;
+        if (stt) { g_sd[g_nsd] = (sd_att){0}; g_sd[g_nsd].ser = R.rt.depth->serial; g_sd[g_nsd].bytes = sb; g_sd[g_nsd].lv = (uint32_t)pd.stencilAttachment.level; g_sd[g_nsd].sl = (uint32_t)pd.stencilAttachment.slice; g_sd[g_nsd].idx = -1; g_sd[g_nsd].depth = 2; g_sd[g_nsd].load = pd.stencilAttachment.loadAction == MTLLoadActionLoad; g_sd[g_nsd].wrote = R.clear_s != 0; g_sd[g_nsd].lskip = (g_noload_mask & NL_STENCIL) != 0; g_nsd++;
                    pd.stencilAttachment.storeAction = MTLStoreActionUnknown; }
     }
     memset(R.clear_c, 0, sizeof R.clear_c); R.clear_d = R.clear_s = 0;
@@ -6834,7 +6850,10 @@ static void udc_encode(void) {
     if (g_udc_precise) { g_udc_precise = 0; return; }
     // 挂了影子的重复槽：不知道着色器写哪些，按通道掩码记，但只记槽 j 写不了的通道——多记一个 j 也写的通道，并回时会拿开遍时的旧值盖掉 j 写的
     if (g_rtdup_n) for (int i = 1; i < 8; i++) if (g_rtdup[i].on) { uint32_t mi = (S.chmask.mask >> (4 * i)) & 0xf, mj = (S.chmask.mask >> (4 * g_rtdup[i].j)) & 0xf; rtdup_note(i, mi & ~mj, mj); }
-    for (int i = 0; i < g_nsd; i++) if (!g_sd[i].wrote) { if (g_sd[i].lskip) noload_witness(i, 6, 0); g_sd[i].wrote = 1; g_sd[i].wwhy = 6; }
+    for (int i = 0; i < g_nsd; i++) if (!g_sd[i].wrote) {
+        // 沒載入的深度 / 模板（DM_NVN_NOLOAD_DS）：同一筆的第二次編碼也照目前的狀態記，不能籠統記成寫過，否則遍末把未定義的內容寫回去
+        if (g_sd[i].lskip && g_sd[i].depth && !(g_sd[i].depth == 1 ? nvn_depth_writes(S.ds) : nvn_stencil_writes(S.ds, S.st_vmask, S.st_wmask))) continue;
+        if (g_sd[i].lskip) noload_witness(i, 6, 0); g_sd[i].wrote = 1; g_sd[i].wwhy = 6; }
 }
 static void udc_note_draw(NvProg *pr) {
     g_udc_precise = 1;

@@ -22,6 +22,7 @@
     X(RES_CB,        "DM_NVN_RES_CB",         0, 1,   host,  "Metal 4",     "駐留集掛在佇列上，不由每個命令緩衝指名") \
     X(RES_TMP,       "DM_NVN_RES_TMP",        0, 1,   host,  "Metal 4",     "上傳用的短命緩衝和長駐資源同一個駐留集") \
     X(PKG_RECYCLE,   "DM_NVN_PKG_RECYCLE",    0, 1,   host,  "Metal",       "反覆重建的小張隨包貼圖每次新分配、進出駐留集") \
+    X(NOLOAD_DS,     "DM_NVN_NOLOAD_DS",      0, 1,   host,  "Metal",       "遍裡沒用到的深度、模板照樣載入；前瞻遇到深度清除一律停下") \
     X(YIELD_PRI,      "S2A_YIELD_PRI",         1, 1,   host,  "Apple",       "遊戲讓步走 sched_yield，會被臨時壓到最低優先權") \
     X(LOCK_SPIN,      "S2A_LOCK_SPIN",         20, 200, host, "全平台",      "爭鎖不自旋，直接睡（數值 = 自旋微秒）") \
     X(DSH_HALF2,      "S2A_DSH_HALF2",         1, 1,   xlate, "Metal 著色器", "half2 運算拆成 fp32")

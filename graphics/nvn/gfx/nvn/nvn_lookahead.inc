@@ -178,6 +178,22 @@ static void defer_clear_all(void) { for (int i = 0; i < 4; i++) defer_release_on
 static int hoist_take(const uint8_t *p) { for (int i = 0; i < g_hoist_n; i++) if (g_hoist_skip[i] == p) { g_hoist_skip[i] = g_hoist_skip[--g_hoist_n]; return 1; } return 0; }
 enum { DS_FREE = 0, DS_USED = 1, DS_RET = 2 };
 static int g_ds_why; static int g_ds_scanned; static int g_ds_need;   // g_ds_need: need accumulated during the scan, 1 depth 2 stencil   // Diagnostics: the opcode that triggered the 'used' verdict (for a draw, records 1000 + dt*100 + dw*10 + st), and the number of ops scanned
+// 前瞻裡跟著走的裁剪和條件繪製：判斷掃到的深度清除會不會結束這一遍（DM_NVN_NOLOAD_DS，缺省關；參考 nxnative 5a2455986，MIT）
+static int noload_ds_on(void) { return s2a_port_sw(S2A_SW_NOLOAD_DS); }
+typedef struct { p_scissor sc; int has_sc, run; } clr_trk;   // run：清除一定會執行（條件繪製沒開、或明確設成一定畫）
+static clr_trk g_ds_clr;   // ds_scan 用
+static clr_trk clr_trk_now(void) { return (clr_trk){R.sc, R.has_sc, !g_rc_skip}; }
+static void clr_track(clr_trk *t, uint32_t op, const void *a) {
+    if (op == OP_SCISSOR) { t->sc = *(const p_scissor *)a; t->has_sc = 1; }
+    else if (op == OP_RENDER_COND) t->run = ((const p_render_cond *)a)->mode == 2;   // 3 = 跳過；0 / 1 看 GPU 寫的值，前瞻不知道
+}
+static int ds_clear_ends(const clr_trk *t, const p_clear_ds *c) {
+    if (!noload_ds_on()) return 0;
+    const tex_t *d = R.rt.depth; NSUInteger lv = d && R.rt.has_dview && R.rt.dview.set_levels ? R.rt.dview.base_level : 0;
+    const int sc[4] = {t->sc.x, t->sc.y, t->sc.w, t->sc.h};
+    return nvn_ds_clear_ends(t->run, d != NULL, (unsigned)c->stencil_mask, t->has_sc, sc, d ? (long)mip_extent(d->d.width, lv) : 0,
+                             d ? (long)mip_extent(d->d.target == 0 || d->d.target == 3 ? 1 : d->d.height, lv) : 0);   // 大小的算法同 scissor_full
+}
 static int ds_scan(const uint8_t *p, ds_st *ds, int depth) {
     for (int guard = 0; guard < 1000000; guard++) {
         op_hdr h; memcpy(&h, p, sizeof h);
@@ -191,7 +207,9 @@ static int ds_scan(const uint8_t *p, ds_st *ds, int depth) {
                 int r = ds_scan((const uint8_t *)t, ds, depth + 1); if (r != DS_RET) return r; break; }
             case OP_UPDATE_UB: if (ubd_on()) break; return DS_FREE;   // deferred in-pass updates (ubd_on) no longer end the pass: keep scanning, or a later draw in this pass that needs depth would find it unattached
             case OP_SET_RT: case OP_COPY_B2B: case OP_CLEAR_BUF: case OP_COPY_B2T: case OP_COPY_T2B: case OP_COPY_T2T: case OP_CLEAR_TEX: case OP_DISPATCH: case OP_DLSS: return DS_FREE;
-            case OP_CLEAR_COLOR: case OP_CLEAR_DS: case OP_DRAW_TEX: g_ds_why = h.op; return DS_USED;   // DrawTexture: not analysed, the pass keeps its depth / stencil
+            case OP_SCISSOR: case OP_RENDER_COND: clr_track(&g_ds_clr, h.op, a); break;
+            case OP_CLEAR_DS: if (ds_clear_ends(&g_ds_clr, a)) return DS_FREE; g_ds_why = h.op; return DS_USED;   // 整張清：這一遍到此為止，之前累計的需要就是全部
+            case OP_CLEAR_COLOR: case OP_DRAW_TEX: g_ds_why = h.op; return DS_USED;   // DrawTexture: not analysed, the pass keeps its depth / stencil
             case OP_BIND_STATE: { const p_bind_state *b = a; if (b->kind == 5) memcpy(ds, b->bytes, sizeof *ds); break; }
             case OP_DRAW: case OP_DRAW_IDX: case OP_MULTI_DRAW:   // Depth test / write → depth needed; stencil test → stencil needed; can stop once both are needed
                 g_ds_need |= (ds->dt || ds->dw ? 1 : 0) | (ds->st ? 2 : 0);
@@ -981,7 +999,8 @@ static int noload_writes(NvProg *pr, uint32_t want, uint32_t *need) {   // → 1
     if (!pr) return 1;
     // A draw writing all remaining candidates already rules out every saving.
     // No need to inspect its image bindings or resolve all its sampled textures.
-    uint32_t left = want & ~*need;
+    *need |= want & ((S.ds.dt || S.ds.dw ? NL_DEPTH : 0) | (S.ds.st ? NL_STENCIL : 0));   // 測試也要讀：不能只看寫
+    uint32_t left = want & ~*need & 0xff;
     for (uint32_t bits = left; bits; bits &= bits - 1) {
         int i = __builtin_ctz(bits);
         if (udc_slot_writes(i, pr->sh[1])) *need |= 1u << i;
@@ -997,7 +1016,7 @@ static int noload_writes(NvProg *pr, uint32_t want, uint32_t *need) {   // → 1
         // masked shadows as candidates; later draws must still prove
         // they never write them, using the normal pass lookahead.
         uint32_t keep = 0;
-        for (uint32_t m = want & ~*need & ~g_fb_want_load & ~1u; m; m &= m - 1) {
+        for (uint32_t m = want & ~*need & ~g_fb_want_load & 0xfe; m; m &= m - 1) {
             int i = __builtin_ctz(m);
             if (!((S.chmask.mask >> (4 * i)) & 15) && rt_dup_slot(&R.rt, i)) keep |= 1u << i;
         }
@@ -1017,7 +1036,9 @@ static uint32_t pass_color_unwritten(NvProg *pr0) {
     if (!noload_on() || tbdr_on() || !R.has_rt || !g_exec_next) return 0;
     if (geo_run_active()) return 0;   // ① opened by a geometry run's main-pass draw: the run's later geometry draws keep drawing into this pass (see above)
     uint32_t want = 0; for (int i = 0; i < R.rt.n && i < 8; i++) if (R.rt.color[i] && !R.clear_c[i]) want |= 1u << i;
+    if (noload_ds_on() && R.rt.depth && !g_fb_want_load) want |= (R.clear_d ? 0 : NL_DEPTH) | (R.clear_s ? 0 : NL_STENCIL);
     if (!want) return 0;
+    clr_trk clr = clr_trk_now();
     uint32_t need = 0;
     if (!S.rast_discard && noload_writes(pr0, want, &need)) return 0;   // the opening draw itself
     // This proof observes only program bindings, channel mask, rasterizer discard
@@ -1026,7 +1047,7 @@ static uint32_t pass_color_unwritten(NvProg *pr0) {
     static typeof(S) saved;
     saved.prog = S.prog; saved.cprog = S.cprog;
     memcpy(saved.bst, S.bst, sizeof S.bst); memcpy(saved.bser, S.bser, sizeof S.bser);
-    saved.chmask = S.chmask; saved.rast_discard = S.rast_discard;
+    saved.chmask = S.chmask; saved.ds = S.ds; saved.rast_discard = S.rast_discard;
     int pso_dirty = g_pso_dirty;
     unsigned touched = 0;
     fz_cursor cur = fz_cursor_from_exec(); int proven = 0;
@@ -1045,7 +1066,9 @@ static uint32_t pass_color_unwritten(NvProg *pr0) {
             case OP_SET_RT: { p_set_rt rb; if (rt_same(&R.rt, set_rt_rec(aq, hq.size, &rb))) break; proven = 1; stop = 1; break; }   // the same targets continue the pass (OP_SET_RT in nvn_be_exec)
             case OP_COPY_B2B: case OP_CLEAR_BUF: case OP_COPY_B2T: case OP_COPY_T2B: case OP_COPY_T2T: case OP_CLEAR_TEX: case OP_DISPATCH: case OP_DLSS: proven = 1; stop = 1; break;
             case OP_UPDATE_UB: if (!ubd_on()) { proven = 1; stop = 1; } break;   // an inline update ends the pass; a deferred one (ubd_on) does not and changes no attachment
-            case OP_CLEAR_COLOR: case OP_CLEAR_DS: case OP_DRAW_TEX: stop = 1; break;
+            case OP_CLEAR_DS: proven = ds_clear_ends(&clr, aq); stop = 1; break;   // 整張清結束這一遍（清除由下一遍做），其餘畫在遍裡
+            case OP_SCISSOR: case OP_RENDER_COND: clr_track(&clr, hq.op, aq); break;
+            case OP_CLEAR_COLOR: case OP_DRAW_TEX: stop = 1; break;
             case OP_DRAW: case OP_DRAW_IDX: {
                 __unsafe_unretained NvProg *pr = prog_peek(S.prog);
                 if (!pr) { stop = 1; break; }
@@ -1066,6 +1089,7 @@ static uint32_t pass_color_unwritten(NvProg *pr0) {
             case OP_BIND_STATE: {
                 const p_bind_state *b = aq;
                 if (b->kind == 2) memcpy(&S.chmask, b->bytes, sizeof S.chmask);
+                else if (b->kind == 5) memcpy(&S.ds, b->bytes, sizeof S.ds);
                 break;
             }
             case OP_RAST_DISCARD: S.rast_discard = ((const p_rast_discard *)aq)->on; break;
@@ -1091,7 +1115,7 @@ static uint32_t pass_color_unwritten(NvProg *pr0) {
     }
     S.prog = saved.prog; S.cprog = saved.cprog;
     memcpy(S.bst, saved.bst, sizeof S.bst); memcpy(S.bser, saved.bser, sizeof S.bser);
-    S.chmask = saved.chmask; S.rast_discard = saved.rast_discard;
+    S.chmask = saved.chmask; S.ds = saved.ds; S.rast_discard = saved.rast_discard;
     args_dirty_all(); g_pso_dirty = pso_dirty; prog_resolve();
     uint32_t skip = proven ? want & ~need : 0;
     if (pr0 && n >= SHORT_SCAN)
@@ -1106,7 +1130,7 @@ static int pass_ds_need(void) {
         PD("S %llu no lookahead depth=%d clear_d=%d clear_s=%d dt=%d dw=%d st=%d next=%d ret=%d", g_stat_pass + 1, R.rt.depth != NULL, R.clear_d, R.clear_s, (int)S.ds.dt, (int)S.ds.dw, (int)S.ds.st, g_exec_next != NULL, g_ret_n);
         return 3;
     }
-    ds_st ds = S.ds; g_ds_why = -1; g_ds_scanned = 0; g_ds_need = need;
+    ds_st ds = S.ds; g_ds_why = -1; g_ds_scanned = 0; g_ds_need = need; g_ds_clr = clr_trk_now();
     int r = ds_scan(g_exec_next, &ds, 0);
     for (int k = g_ret_n - 1; r == DS_RET && k >= 0; k--) r = ds_scan(g_ret[k], &ds, 0);
     for (int k = 0; r == DS_RET && k < g_nrest; k++) r = ds_scan((const uint8_t *)g_rest[k], &ds, 0);

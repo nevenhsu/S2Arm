@@ -18,6 +18,7 @@
 | 9 | 駐留集由命令緩衝指名（`DM_NVN_RES_CB`，**缺省關**） | 寫完，**還沒編譯過** | 登記表單測 66 項；`nvn_src_test` 查沒有路徑繞過；語法比對只剩替身的假差異；Metal 4 直接使用處維持 245 | `make native-test-nvn_res_cb`（5 組）、`avail_ratchet`；再量效能，判法見 [移植計畫 D6](nxnative-port-plan.md) |
 | 10 | 上傳用的短命緩衝改進自己的小駐留集（`DM_NVN_RES_TMP`，**缺省關**） | 寫完，**還沒編譯過** | 登記表單測、`nvn_src_test`；語法比對只剩替身的假差異 | `make native-test-nvn_res_tmp native-test-nvn_up_tex_src`；駐留統計行看 `set commits: long-lived N, upload M` |
 | 11 | 反覆重建的小張隨包貼圖重用回收堆（`DM_NVN_PKG_RECYCLE`，**缺省關**） | 寫完，**還沒編譯過** | 形狀表單測 8 項；語法比對只剩替身的假差異 | `make native-test-nvn_churn native-test-nvn_pkg_recycle native-test-nvn_rt_recycle`；記憶體讀數行看 `recycled texture heaps` 的新建數不再一直漲 |
+| 12 | 整遍沒用到的深度、模板不載入也不寫回；整張深度清除當成這一遍的結尾（`DM_NVN_NOLOAD_DS`，**缺省關**） | 寫完，**還沒編譯過** | `nvn_cover_core` 的清除規則 11 項；語法比對只剩替身的假差異 | `make native-test-nvn_noload native-test-nvn_noload_geo native-test-nvn_cover_core`；日誌不能出現 `lookahead wrong` |
 
 ## 接手步驟（Mac）
 
@@ -86,6 +87,7 @@ python3 tools/port_ab.py judge DM_NVN_PRIM_LATE --off off1 off2 off3 off4 --on o
 | `DM_NVN_RES_CB` | 16 GB 以下的機器、記憶體吃緊的遊戲；缺省關，「開」組是 1。每次都重開遊戲，各至少 10 次，逐次看，不只比平均 | 未運行（nxnative 在 M4 16 GB：慢啟動 10/20 → 0/20） | 未判 |
 | `DM_NVN_RES_TMP` | 邊跑邊載入貼圖、會卡一下的路線；缺省關。先用 `DM_NVN_RC_LOG=1` 看卡頓幀有沒有對上 1 ms 以上的 commit | 未運行 | 未判 |
 | `DM_NVN_PKG_RECYCLE` | 每幀重建貼圖物件的遊戲（駐留統計行 `removed N` 每 300 幀數百次以上）；缺省關 | 未運行 | 未判 |
+| `DM_NVN_NOLOAD_DS` | 掛著深度卻不測試的遍很多、畫完才整張清深度的遊戲；缺省關。看 `depth / stencil not loaded` 的張數與 MB，有省才量時間 | 未運行（nxnative 一款遊戲 −9.8 MB/幀） | 未判 |
 | `S2A_YIELD_PRI` | 整機 CPU 被其他程式占滿 | 未運行 | 未判 |
 | `S2A_LOCK_SPIN` | 多執行緒爭鎖；數值 0 / 20 | 未運行 | 未判 |
 | `S2A_DSH_HALF2` | 改值後要重譯著色器；只能用 `judge` | 未運行 | 未判 |
