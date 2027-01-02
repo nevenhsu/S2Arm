@@ -11,8 +11,8 @@
 | 來源 `nxnative` 倉庫 | `https://github.com/seedds/nxnative` | 另一台電腦可自行 clone 到 `<NXNATIVE_DIR>` |
 | 本次掃描起點（同源分叉點） | `86d9ba123967cfe520e556e882dcd4e0ef7ba272`（2026-10-23） | 記載於 `graphics/nvn/SOURCE.sha256` |
 | 本次掃描終點（Watermark） | **`5cefc6342`**（2027-01-02） | 已掃 10/23→11/27（2,166 筆）＋ 11/27→12/31（2,264 筆）＋ `28ae8bfb8`→`a6d34a0d8` 增量（4 筆相關，見 C 區末）＋至 `7e2b0d48e`（3 筆：崩潰紀錄、測試、OpenGL 混合，皆非效能項，未移）＋ `7e2b0d48e`→`155bc624b`（僅遊戲設定，無通用 Mac 優化）＋ `155bc624b`→`b70d5eefa`（11 筆，見第 5 節）＋ `b70d5eefa`→`5cefc6342`（62 筆，逐筆判斷見 D7） |
-| `s2arm` 基準提交 | `origin/main` @ `0189f653b`（2027-01-02） | 已含 `dev/nvn-modules` 的全部移植項 |
-| 目前開發分支 | **`dev/nvn-residency`** | 從 `origin/main` @ `0189f653b` 開出；`dev/nvn-modules`、`self-pack/nxnative-opt` 都已併入 `main`，不再使用 |
+| `s2arm` 基準提交 | `origin/main` @ `6d823e7a4`（2027-01-02） | 已含 `dev/nvn-modules` 的全部移植項 |
+| 目前開發分支 | **`dev/nvn-residency`** | 從 `origin/main` @ `6d823e7a4` 開出；`dev/nvn-modules`、`self-pack/nxnative-opt` 都已併入 `main`，不再使用 |
 
 **下次增量掃描指令**（不必從頭掃，只看 Watermark 之後的新提交）：
 

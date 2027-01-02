@@ -28,7 +28,7 @@
 
 ## 接手步驟（Mac）
 
-分支 `dev/nvn-residency`，從 `main` @ `0189f653b` 開出。第 9–18 段都在 Windows 上寫成，**沒有用 Apple SDK 編譯過、沒有在 Metal 上跑過、沒有量過效能**。按順序做：前一步沒過，不要做後一步。
+分支 `dev/nvn-residency`，從 `main` @ `6d823e7a4` 開出。第 9–18 段都在 Windows 上寫成，**沒有用 Apple SDK 編譯過、沒有在 Metal 上跑過、沒有量過效能**。按順序做：前一步沒過，不要做後一步。
 
 **1. 取分支，重出翻譯器。** 第 17 段改了翻譯器原始碼，預編產物還是舊的，所以要先做。
 
@@ -58,7 +58,7 @@ bash tools/nvn_mac_tests.sh
 make native-test-port_sw native-test-lock_gate native-test-thread_plat
 ```
 
-有新紅時先看這些，它們是這個分支新增或改過的：`nvn_res_cb`、`nvn_res_tmp`、`nvn_res_tbuf`、`nvn_up_tex_src`、`nvn_churn`、`nvn_pkg_recycle`、`nvn_noload`、`nvn_noload_geo`、`nvn_cover_core`、`nvn_lc_order`、`nvn_clear_tex`、`nvn_dispatch_clear`、`nvn_fb_pin`。每項是獨立提交，可以 `git bisect start HEAD 0189f653b`。
+有新紅時先看這些，它們是這個分支新增或改過的：`nvn_res_cb`、`nvn_res_tmp`、`nvn_res_tbuf`、`nvn_up_tex_src`、`nvn_churn`、`nvn_pkg_recycle`、`nvn_noload`、`nvn_noload_geo`、`nvn_cover_core`、`nvn_lc_order`、`nvn_clear_tex`、`nvn_dispatch_clear`、`nvn_fb_pin`。每項是獨立提交，可以 `git bisect start HEAD 6d823e7a4`。
 
 **4. 全部開著玩一局，先看畫面再談快慢。** 七個新開關一起設成 1，加上 `DM_RES_CHECK=1`：
 
