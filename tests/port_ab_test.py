@@ -44,14 +44,17 @@ class T(unittest.TestCase):
     def test_faster_is_kept(self):
         self.assertEqual(self.judge((20, 15), (19, 14))['verdict'], '保留')
 
-    def test_same_is_removed(self):
-        self.assertEqual(self.judge((20, 15), (20, 15))['verdict'], '刪除')
+    def test_same_is_kept(self):
+        self.assertEqual(self.judge((20, 15), (20, 15))['verdict'], '保留')
 
     def test_gpu_better_frame_worse_is_removed(self):
-        self.assertEqual(self.judge((20, 15), (21, 14))['verdict'], '刪除')
+        self.assertEqual(self.judge((20, 15), (22, 14))['verdict'], '刪除')
 
-    def test_too_few_runs(self):
-        self.assertEqual(self.judge((20, 15), (19, 14), n=2)['verdict'], '不判')
+    def test_one_pair(self):
+        self.assertEqual(self.judge((20, 15), (20.5, 15), n=1)['verdict'], '保留')
+
+    def test_one_slow_pair_asks_for_another(self):
+        self.assertEqual(self.judge((20, 15), (22, 15), n=1)['verdict'], '再跑一對')
 
     def test_second_variable_is_refused(self):
         r = self.judge((20, 15), (19, 14), on_vals={'DM_NVN_FDPOS': '0'})
@@ -117,13 +120,13 @@ class Alt(unittest.TestCase):
     def test_gpu_better_frame_worse_is_removed(self):
         self.assertEqual(self.run_dir(wall=300)['verdict'], '刪除')
 
-    def test_no_effect_is_removed(self):
-        self.assertEqual(self.run_dir(d=0, drift=0)['verdict'], '刪除')
+    def test_no_effect_is_kept(self):
+        self.assertEqual(self.run_dir(d=0, drift=0)['verdict'], '保留')
 
     def test_scene_mismatch_short_run_and_other_switch(self):
         self.assertIn('繪製數', self.run_dir(draws=(900, 1000))['why'])
         self.assertIn('至少要', self.run_dir(n=2000)['why'])
-        self.assertIn('DM_NVN_RES_CB=1', self.run_dir(vals={'DM_NVN_RES_CB': '1'})['why'])
+        self.assertIn('DM_NVN_RES_CB=0', self.run_dir(vals={'DM_NVN_RES_CB': '0'})['why'])
 
     def test_power_and_lasting_switches_are_refused(self):
         self.assertEqual(port_ab.alt_ok(), {'DM_NVN_FDPOS', 'DM_NVN_NOLOAD_DS', 'DM_NVN_RT_DEFER', 'DM_NVN_CLEAR_TEX_FOLD'})

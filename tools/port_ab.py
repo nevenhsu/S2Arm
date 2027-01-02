@@ -3,7 +3,7 @@
 
   port_ab.py list
         列出登記的開關。
-  port_ab.py run <款> <快照目錄> <手柄錄像.tsv@起始幀> [開關…] [--rounds 4] [--out <目錄>]
+  port_ab.py run <款> <快照目錄> <手柄錄像.tsv@起始幀> [開關…] [--rounds 1] [--out <目錄>]
         逐個開關跑 tools/ab_fixed.sh perf（同一即時存檔起點、同一段輸入、A B B A 交替）再判。不給開關 = 全部 host 範圍的。
         要 S2A_PRIVATE_TOOLS（entry_check 所在目錄）；沒有就手動跑局，用下面的 judge。
   port_ab.py judge <開關> --off <局目錄>… --on <局目錄>… [--frames 起-止]
@@ -12,12 +12,12 @@
 
   port_ab.py alt <開關> <局目錄>… [--frames 起-止]
         判同局交替的局（只適用只改每幀工作量、而且在可交替名單裡的開關）。起局帶 S2A_PORT_ALT=<開關>[:段長] 和
-        S2A_FRAMES_TSV=<局目錄>/frames.tsv，其他開關全部缺省，同一場景跑 200 秒左右。
+        S2A_FRAMES_TSV=<局目錄>/frames.tsv，其他開關全部缺省，同一場景跑 60 秒以上。
         每個「開」段和前後兩個「關」段的平均比（場景慢慢變的影響抵消），每段丟掉首尾各 15 幀。
 
-run / judge 的判法：看幀間隔 p50 / p95 和 GPU 均值。兩組範圍不重疊才算有差別；有變好、沒有變差 = 保留，其餘 = 刪除。
-每組至少 4 局才下結論：每組 2 局時，兩組其實相同也有三分之一的機會「範圍不重疊」；每組 4 局降到 35 分之 1。
-alt 的判法：至少 20 對；每段 GPU 時間中位數的成對差做符號檢定，p < 0.05 才算有差別。GPU 變好而幀間隔沒變差 = 保留，其餘 = 刪除；兩臂每幀繪製數差 5% 以上不判。
+run / judge 的判法：判據是「沒變差」（AGENTS.md「验证要省」）。看幀間隔 p50 / p95 和 GPU 均值，兩組範圍不重疊而且慢 5% 以上才算變差。
+沒變差 = 保留。變差：每組只有 1 局時 = 再跑一對（局間波動可以到幾毫秒，一局不夠定罪），2 局以上 = 刪除。「保留」不等於「變快」，回報時照實寫。
+alt 的判法：至少 10 對；每段時間中位數的成對差做符號檢定，GPU 或幀間隔變慢而且 p < 0.05 = 刪除，其餘 = 保留；兩臂每幀繪製數差 5% 以上不判。
 先核起局日誌「移植開關：」行：A 組這個開關是 0，B 組是開，其他開關全部缺省；對不上就不判。
 退出碼：0 判完；2 不判；3 有局沒跑成。
 """
@@ -38,9 +38,9 @@ from ab_fixed_perf import compare, one  # noqa: E402
 ROW = re.compile(r'^\s*X\((\w+),\s*"(\w+)",\s*(\d+),\s*(\d+),\s*(host|xlate),\s*"([^"]*)",\s*"([^"]*)"\)', re.M)
 LINE = re.compile(r'移植開關：(.*)')
 KEYS = ('帧间隔p50_ms', '帧间隔p95_ms', 'GPU均值_ms')
-MIN_RUNS = 4
+SLOWER = 1.05
 ALT = re.compile(r'同局交替：(\w+)=(\d+) 幀 (\d+)')
-TRIM, MIN_PAIRS = 15, 20
+TRIM, MIN_PAIRS = 15, 10
 
 
 def table(path=ROOT / 'runtime/include/s2a_port_sw.h'):
@@ -78,12 +78,10 @@ def judge(sw, off, on, seg=None):
     if max(n) > min(n) * 1.01:
         return {'switch': sw, 'verdict': '不判', 'why': f'回放段幀數不一致：{n}'}
     m = compare([r for _, r in a], [r for _, r in b])
-    if min(len(a), len(b)) < MIN_RUNS:
-        return {'switch': sw, 'verdict': '不判', 'why': f'每組至少要 {MIN_RUNS} 局（關 {len(a)}、開 {len(b)}）'}
     seen = [(k, m[k]) for k in KEYS if m.get(k) and m[k]['beyond']]
     better = [k for k, v in seen if v['b'] < v['a']]
-    worse = [k for k, v in seen if v['b'] > v['a']]
-    return {'switch': sw, 'verdict': '保留' if better and not worse else '刪除', 'why': f"變好 {better or '無'}、變差 {worse or '無'}"}
+    worse = [k for k, v in seen if v['b'] > v['a'] * SLOWER]
+    return {'switch': sw, 'verdict': '保留' if not worse else '再跑一對' if min(len(a), len(b)) < 2 else '刪除', 'why': f"變好 {better or '無'}、變差 {worse or '無'}"}
 
 
 def alt_ok(path=ROOT / 'runtime/include/s2a_port_sw.h'):
@@ -156,7 +154,7 @@ def judge_alt(sw, dirs, seg=None):
         d = [(p[k][0] - p[k][1]) / 1000 for p in pairs]
         r[k] = {'中位差_ms': round(statistics.median(d), 3), '開更低': f'{sum(x < 0 for x in d)}/{len(d)}', 'p': round(sign_p(d), 4)}
     sure = lambda k: r[k]['p'] < 0.05 and r[k]['中位差_ms']
-    good = (sure('gpu') or 0) < 0 and not (sure('wall') or 0) > 0
+    good = (sure('gpu') or 0) <= 0 and (sure('wall') or 0) <= 0
     return {'switch': sw, 'verdict': '保留' if good else '刪除', 'gpu': r['gpu'], '幀間隔': r['wall'],
             '每幀遍數差': round(statistics.median(p['passes'][0] - p['passes'][1] for p in pairs), 1)}
 
@@ -169,7 +167,7 @@ def main():
     for x in ('game', 'snap', 'pad'):
         r.add_argument(x)
     r.add_argument('switches', nargs='*')
-    r.add_argument('--rounds', type=int, default=MIN_RUNS)
+    r.add_argument('--rounds', type=int, default=1)
     r.add_argument('--out', default=str(Path.home() / '.s2arm/run/s2arm/ab_fixed/port'))
     j = sp.add_parser('judge')
     j.add_argument('switch')
