@@ -18,7 +18,7 @@
 | 9 | 駐留集由命令緩衝指名（`DM_NVN_RES_CB`，**缺省關**） | 寫完，**還沒編譯過** | 登記表單測 66 項；`nvn_src_test` 查沒有路徑繞過；語法比對只剩替身的假差異；Metal 4 直接使用處維持 245 | `make native-test-nvn_res_cb`（5 組）、`avail_ratchet`；再量效能，判法見 [移植計畫 D6](nxnative-port-plan.md) |
 | 10 | 上傳用的短命緩衝改進自己的小駐留集（`DM_NVN_RES_TMP`，**缺省關**） | 寫完，**還沒編譯過** | 登記表單測、`nvn_src_test`；語法比對只剩替身的假差異 | `make native-test-nvn_res_tmp native-test-nvn_up_tex_src`；駐留統計行看 `set commits: long-lived N, upload M` |
 | 11 | 反覆重建的小張隨包貼圖重用回收堆（`DM_NVN_PKG_RECYCLE`，**缺省關**） | 寫完，**還沒編譯過** | 形狀表單測 8 項；語法比對只剩替身的假差異 | `make native-test-nvn_churn native-test-nvn_pkg_recycle native-test-nvn_rt_recycle`；記憶體讀數行看 `recycled texture heaps` 的新建數不再一直漲 |
-| 12 | 整遍沒用到的深度、模板不載入也不寫回；整張深度清除當成這一遍的結尾（`DM_NVN_NOLOAD_DS`，**缺省關**） | 寫完，**還沒編譯過** | `nvn_cover_core` 的清除規則 11 項；語法比對只剩替身的假差異 | `make native-test-nvn_noload native-test-nvn_noload_geo native-test-nvn_cover_core`；日誌不能出現 `lookahead wrong` |
+| 12 | 整遍沒用到的深度、模板不載入也不寫回；整張深度清除當成這一遍的結尾；只清模板（或只清深度）的遍不載入另一面（`DM_NVN_NOLOAD_DS`，**缺省關**） | 寫完，**還沒編譯過** | `nvn_cover_core` 的清除規則 11 項；語法比對只剩替身的假差異 | `make native-test-nvn_noload native-test-nvn_noload_geo native-test-nvn_cover_core`；日誌不能出現 `lookahead wrong` |
 | 13 | 換繪製目標先扣住，中間沒畫就換回來時同一遍接著畫（`DM_NVN_RT_DEFER`，**缺省關**） | 寫完，**還沒編譯過** | 語法比對只剩替身的假差異。順帶修正：`DM_NVN_UNBIND_DEFER` 扣住空目標時，免載入前瞻不知道同一遍還會接著畫，會漏載入後面才寫的附件 | `make native-test-nvn_noload`；日誌不能出現 `lookahead wrong` |
 | 14 | 整張貼圖清除併進延後清除，下一遍掛上它時當載入動作（`DM_NVN_CLEAR_TEX_FOLD`，**缺省關**） | 寫完，**還沒編譯過** | 語法比對只剩替身的假差異 | `make native-test-nvn_lc_order native-test-nvn_clear_tex native-test-nvn_dispatch_clear` |
 

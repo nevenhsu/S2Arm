@@ -4413,7 +4413,12 @@ static int rpa_on(void) { static int v = -1; if (v < 0) { const char *e = getenv
 static void rt_dims(NSUInteger *tw, NSUInteger *th);
 static id<MTL4RenderCommandEncoder> rp_begin(void) { if (g_enc && g_rp_aw) rp_end(); g_rp_whole = 1; id<MTL4RenderCommandEncoder> e = rp_begin_ex(0); g_rp_whole = 0; return e; }   // the callers draw anywhere in the target
 static id<MTL4RenderCommandEncoder> rp_begin_ex_(int clear_only);
-static id<MTL4RenderCommandEncoder> rp_begin_ex(int clear_only) { AP_B; id<MTL4RenderCommandEncoder> e = rp_begin_ex_(clear_only); AP_E(1); return e; }
+// 只做清除的遍（1）沒有繪製：深度模板合一的格式只清其中一面時，另一面不用載入也不用寫回（DM_NVN_NOLOAD_DS；參考 nxnative fd263e30c，MIT）。
+//   可能巢在別的開遍裡（lc_land），外層算好的 g_noload_mask 先收起來
+static id<MTL4RenderCommandEncoder> rp_begin_ex(int clear_only) { AP_B;
+    const uint32_t keep = g_noload_mask; const int co = clear_only == 1 && !tbdr_on() && s2a_port_sw(S2A_SW_NOLOAD_DS);   // TBDR 那套的結算不認 lskip，會把沒載入的面寫回去
+    if (co) g_noload_mask = NL_DEPTH | NL_STENCIL;
+    id<MTL4RenderCommandEncoder> e = rp_begin_ex_(clear_only); if (co) g_noload_mask = keep; AP_E(1); return e; }
 static void bare_dims(NSUInteger *w, NSUInteger *h);
 // 渲染目标历史（本帧清过 / 近两帧画过）：skip_safe 用（DM_NVN_SKIP_SAFE_AT 诊断、首遇等待诊断行）。12-12 起首遇一律不跳（只等当前这一条，
 //   单条封顶 DM_NVN_PSO_UNSAFE_WAIT_MS），原首遇跳过开关 DM_NVN_FIRST_SKIP 与每帧等待预算 DM_NVN_PSO_FRAME_MS 已删
@@ -9760,8 +9765,9 @@ static int lc_sampled(NvProg *pr) {
 // The draw about to open a pass: its attachments take the waiting clears of the same subresources (the newest one; the pass's own pending clear is newer still), the rest land first
 static void lc_take(NvProg *pr) {
     if (lc_sampled(pr)) { lc_land(); return; }
+    const int layered = pr && pr->sh[0] && pr->sh[0]->layer_out;   // 分層遍的載入清除會清到附件之後的每一層，單層的貼圖清除（g->tex）不能交給它
     for (int gi = g_nlc - 1; gi >= 0; gi--) { lc_group *g = &g_lc[gi];
-        for (int i = 0; i < 8; i++) if (g->clear_c[i])
+        for (int i = 0; i < 8; i++) if (g->clear_c[i] && !(layered && g->tex))
             for (int j = 0; j < R.rt.n && j < 8; j++) if (R.rt.color[j] && !rt_dup_slot(&R.rt, j) && !nvn_fmt_bc(R.rt.color[j]->d.format) && lc_same_g(g, i, &R.rt, j)) {
                 if (!R.clear_c[j]) { R.clear_c[j] = 1; R.cc[j] = g->cc[i]; }
                 g->clear_c[i] = 0; g_lc_taken++; break; }

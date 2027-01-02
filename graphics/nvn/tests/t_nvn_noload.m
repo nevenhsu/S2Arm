@@ -200,6 +200,24 @@ int main(void) { @autoreleasepool {
         CHECK(all(z,0,8,0.5f),"⑥ 沒用到深度的遍之後，深度仍全 0.5（%.2f … %.2f）",z[0],z[7]);
         CHECK(g_noload_ds_n-n0==(on?1u:0u) && g_noload_wrong==wrong,"⑥ 免載入的遍 +%llu（期望 +%d），前瞻判錯 +%llu（期望 +0）",(unsigned long long)(g_noload_ds_n-n0),on,(unsigned long long)(g_noload_wrong-wrong));
     }
+    // ⑥ 之二：只清模板的遍。深度面沒有人碰，開著時不載入、不寫回，深度內容原樣
+    {
+        const char *sw=getenv("DM_NVN_NOLOAD_DS"); const int on=sw&&!strcmp(sw,"1");
+        static tex_t D; memset(&D,0,sizeof D); D.magic=MAGIC('T','E','X',0); D.serial=nvn_new_serial();
+        D.d=(nvn_texdesc){.target=NVN_TEXTURE_TARGET_2D,.format=NVN_FORMAT_DEPTH32F_STENCIL8,.flags=NVN_TEXTURE_FLAGS_COMPRESSIBLE,.width=8,.height=1,.depth=1,.levels=1};
+        D.pool=pool; D.off=262144; D.mem=memory+262144; nvn_tex_layout(&D.d,&D.L); nvn_be_tex_init(&D); REQUIRE(tex_mtl(&D));
+        const p_clear_ds both={.depth=0.5f,.depth_mask=1,.stencil=0,.stencil_mask=0xff}, only_s={.depth=0.9f,.depth_mask=0,.stencil=7,.stencil_mask=0xff};
+        nvn_be_sub_begin(); state_reset(); S.prog=&p0; rp_flush(); memset(&R.rt,0,sizeof R.rt); R.rt.depth=&D; R.has_rt=1; R.has_sc=0; g_pso_dirty=1; args_dirty_all();
+        g_on=0; put(OP_CLEAR_DS,&both,sizeof both); put(OP_END,NULL,0); nvn_be_exec(g_ops); rp_flush();
+        uint64_t n0=g_noload_ds_n; uint32_t m0=g_noload_mask;
+        g_on=0; put(OP_CLEAR_DS,&only_s,sizeof only_s); put(OP_END,NULL,0); nvn_be_exec(g_ops); rp_flush();
+        uint64_t got=g_noload_ds_n-n0, fe=nvn_be_sub_commit(); REQUIRE(nvn_be_wait(fe,10000000000ull)); REQUIRE(!mtl_last_commit_error());
+        id<MTLCommandQueue> q=[g_dev newCommandQueue]; id<MTLCommandBuffer> cb=[q commandBuffer]; id<MTLBlitCommandEncoder> e=[cb blitCommandEncoder];
+        [e copyFromTexture:tex_mtl(&D) sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0) sourceSize:MTLSizeMake(8,1,1) toBuffer:buf destinationOffset:0 destinationBytesPerRow:256 destinationBytesPerImage:256 options:MTLBlitOptionDepthFromDepthStencil];
+        [e endEncoding]; [cb commit]; [cb waitUntilCompleted]; REQUIRE(cb.status==MTLCommandBufferStatusCompleted);
+        const float *z=buf.contents;
+        CHECK(all(z,0,8,0.5f) && got==(on?1u:0u) && g_noload_mask==m0,"⑥ 只清模板：深度仍全 0.5（%.2f … %.2f），免載入 +%llu（期望 +%d）",z[0],z[7],(unsigned long long)got,on);
+    }
     // ⑦ 延後換目標（DM_NVN_RT_DEFER）與空解綁延後（DM_NVN_UNBIND_DEFER），都缺省關。扣住之後設回原目標 → 同一遍接著畫；前瞻必須知道這件事，
     //   否則第一筆開遍時判「B 沒人寫」不載入，後面接著畫的 P1 寫了 B 左半，右半就是未定義內容。遍數與免載入數按語義手寫：
     //   分成兩遍時，第一遍不寫 B、第二遍不寫 A，各免載入一張；合成一遍時兩張都要載入
