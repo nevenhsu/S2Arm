@@ -427,6 +427,18 @@ def check_ilk(ordered):
 refl('片元互锁：计数协议翻成光栅顺序组', True, [ILK_TICKET, ILK_LOW, ILK_HIGH, ILK_WAIT, *ILK_BODY, ILK_ADD], check_ilk(True), 'SR_ORDERING_TICKET 的计数器只为排序，Metal 用光栅顺序组')
 refl('片元互锁：等待循环折掉', True, [ILK_TICKET, ILK_LOW, ILK_HIGH, ILK_WAIT, *ILK_LOOP, *ILK_BODY, ILK_ADD], check_ilk(True), '票号和计数都读 0，循环条件恒假')
 refl('没有取票号的片元存储不加顺序组', False, ILK_BODY, check_ilk(False), '反例')
+# 计数器地址的寄存器后来改放真的存储缓冲地址：只在「每条走得到的路径都是计数器」时才去掉访问，否则真的写入被一起删掉（上游参考实现（MIT）b9df67b9e 及其测试的指令编码）
+_p = lambda op, p: op & ~0xf000 | p << 12   # @P<p>
+ILK_R2, ILK_P1 = _w(0x000fe20000000f00, 0x00c0000000027a02), _w(0x000fe20003f25070, 0x000000ff0200720c)   # R2 = c[3][0]；P1 = R2 != 0
+ILK_SB = [_w(0x000fe20000000f00, 0x00c0040000067a02), _w(0x000fe20000000f00, 0x00c0050000077a02)]   # R6:R7 = c[3][0x10]
+ILK_R4, ILK_ST = _w(0x000fe20000000f00, 0x0000007b00047802), _w(0x0001e8000010e904, 0x0000000006007385)   # R4 = 123；ST [R6.64], R4
+ILK_SEL = [_w(0x000fe20000000f00, 0x00c0040000027a02), _w(0x000fe20000000f00, 0x00c0050000037a02), _w(0x000fe20000800000, 0x0000000602067207), _w(0x000fe20000800000, 0x0000000703077207)]   # R2:R3 = c[3][0x10]；R6:R7 = P1 ? R2:R3 : R6:R7
+ILK_HEAD = [ILK_TICKET, ILK_LOW, ILK_HIGH, ILK_WAIT, ILK_ADD]
+def check_ilk_store(msl, j): return 'RED.ADD 还在' if 'atomic_fetch_add' in msl else None if re.search(r'\b123u?\b', msl) else '写 123 的真存储被删了'
+refl('片元互锁：寄存器改放真缓冲地址，写入留着', True, [*ILK_HEAD, ILK_R2, ILK_P1, *[_p(i, 1) for i in ILK_SB], ILK_R4, _p(ILK_ST, 1)], check_ilk_store, 'P1 成立时 R6:R7 是 c[3][0x10] 的缓冲')
+refl('片元互锁：SEL 选真缓冲或计数器，写入留着（同条件）', True, [*ILK_HEAD, ILK_R2, ILK_P1, *ILK_SEL, ILK_R4, _p(ILK_ST, 1)], check_ilk_store, 'P1 成立时选的是真缓冲')
+refl('片元互锁：SEL 选真缓冲或计数器，写入留着（无条件）', True, [*ILK_HEAD, ILK_R2, ILK_P1, *ILK_SEL, ILK_R4, ILK_ST], check_ilk_store, '有一条路径是真缓冲')
+refl('片元互锁：同条件下只会是计数器，照样去掉', False, [ILK_R2, ILK_P1, *ILK_SB, *[_p(i, 1) for i in (ILK_TICKET, ILK_LOW, ILK_HIGH, ILK_WAIT)], *ILK_BODY, _p(ILK_ADD, 1)], check_ilk(True), 'P1 成立时 R6:R7 必是计数器')
 # 分离纹理字在 c[2] 0x168 + 8r（槽 128 + r），分离采样器字在 0x568 + 8r（槽 r）：nvn_mtl.m C2_SEPTEX / C2_SAMP、nvn_obj.h NVN_SEPTEX_SLOT0
 refl('句柄两字先采样器后纹理（67f1d0055）', True,
      [MOVC(4, 0), MOVC(5, 0), ULDC2(4, 0x568 + 8), ULDC2(5, 0x168 + 16), ULOP3_OR(6, 4, 5), TEXU(0xf60, 6, lod=(87, 1)), MOVI(1, 0), MOVI(2, 0), MOVI(3, 0)],

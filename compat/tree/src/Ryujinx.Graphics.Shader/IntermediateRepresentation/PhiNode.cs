@@ -15,6 +15,9 @@ namespace Ryujinx.Graphics.Shader.IntermediateRepresentation
 
         public int DestsCount => _dest != null ? 1 : 0;
 
+        // S2Arm：φ 所在的区块（AmpereInterlock 按路径判地址来源要用）
+        public BasicBlock Block { get; }
+
         private readonly HashSet<BasicBlock> _blocks;
 
         private class PhiSource
@@ -33,8 +36,9 @@ namespace Ryujinx.Graphics.Shader.IntermediateRepresentation
 
         public int SourcesCount => _sources.Count;
 
-        public PhiNode(Operand dest)
+        public PhiNode(BasicBlock block, Operand dest)
         {
+            Block = block;
             _blocks = [];
 
             _sources = [];
