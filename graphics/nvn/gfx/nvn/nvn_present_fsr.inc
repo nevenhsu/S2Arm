@@ -39,20 +39,12 @@
 //   补帧对象重建时旧的一代的图延后释放，见 NvPresentFSR 的 dealloc）；补帧路径本来就不做抗锯齿，这里也不做。
 // 做不了（着色器 / 管线建不出、图 / 缓冲 / 参数表分配失败）：报红一次（206 / 207），这一帧起照旧双线性。
 #include "../../host/dm_hl.h"   // 宿主阻塞原语走 hl_*（D-E2KY：游戏线程真阻塞时放核）
-#include <math.h>
+#include "nvn_present_fsr_plan.h"   // 級別換算、裁剪與視口、走哪條路、各遍常數（純 C）
 
 static float g_present_fsr_level = 80;   // Ryujinx ScalingFilterLevel
 static float g_present_fsr_con;          // FsrRcasCon：exp2(−档数)
 enum { FSR_SLOT_FI_MID = 4, FSR_SLOT_FI_REAL = 5, FSR_SLOTS = 6 };   // 0–2 出图槽；3 抓图（不过 FSR，不建）；4 / 5 出图补帧的补出帧 / 真帧
 
-// S2A_SCALING_FILTER_LEVEL：0…100 的整数；返回 -1 = 非法
-static int present_fsr_level_parse(const char *e) {
-    if (!e || !*e) return -1;
-    int v = 0;
-    for (const char *p = e; *p; p++) { if (*p < '0' || *p > '9' || p - e >= 3) return -1; v = v * 10 + (*p - '0'); }
-    return v <= 100 ? v : -1;
-}
-static float present_fsr_stops(float level) { if (level < 0.01f) level = 0.01f; return 1.5f - (level * 0.01f * 1.5f); }   // FsrScalingFilter.cs：Level 下限 0.01；1.5f - (Level * 0.01f * 1.5f)
 // 起局（mtl_init）就核：滤镜选了 Fsr、级别又非法，不等第一次上屏。滤镜值本身的合法性照旧由 present_options 在首次上屏编码时核（上游行为，不动）
 static void present_fsr_env_check(void) {
     const char *f = getenv("S2A_SCALING_FILTER"), *e = getenv("S2A_SCALING_FILTER_LEVEL");
@@ -363,34 +355,15 @@ static int present_fsr_pass4(id cb, id<MTLRenderPipelineState> pso, id<MTLTextur
     enc_end_on(en, YES);
     return 1;
 }
-typedef struct { float con0[4]; int32_t src[4]; int32_t flip[4]; } fsr_easu_con;
-typedef struct { float rect[4], edge[4], tap[4]; } fsr_down_con;
-typedef struct { float con[4]; } fsr_rcas_con;
-// FsrEasuCon 的 con0：输入视口 iw×ih（= 输入图大小），输出 ow×oh
-static void present_fsr_easu_con0(float con0[4], NSUInteger iw, NSUInteger ih, NSUInteger ow, NSUInteger oh) {
-    con0[0] = (float)iw * (1.0f / (float)ow);
-    con0[1] = (float)ih * (1.0f / (float)oh);
-    con0[2] = 0.5f * (float)iw * (1.0f / (float)ow) - 0.5f;
-    con0[3] = 0.5f * (float)ih * (1.0f / (float)oh) - 0.5f;
-}
-// 来源比视口大出 1.25 倍以上（两轴都不小于视口、任一轴超过）：走面积缩小，不走 EASU（文件头第 4 条）
-static int present_fsr_down(NSUInteger cw, NSUInteger ch, NSUInteger ow, NSUInteger oh) { return cw >= ow && ch >= oh && (cw * 4 > ow * 5 || ch * 4 > oh * 5); }
-
 // src（裁剪 crop、可上下颠倒）过 FSR 画进 dst。返回 1 = 编好了；0 = 编码失败（这一帧不上屏，同原路径的 0）；-1 = FSR 做不了（已报红，或裁剪非法：调用方照原路径走）。
 //   aa：这条路上要不要先做抗锯齿（出图补帧的两个槽传 0）。uvb / table：Metal 4 最后那次 1:1 上屏拷贝用的裁剪参数缓冲与参数表（Metal 3 传 nil）。
 //   owner：出图补帧的两个槽传这一代的补帧对象（槽挂在它上面，present_fsr_slot_get）；出图槽传 nil
 static int present_fsr_encode(id cb, id<MTLTexture> src, id<MTLTexture> dst, const int crop[4], int slot, BOOL flip, BOOL m4, int aa, id<MTLBuffer> uvb, id table, id owner) {
-    NSUInteger cx = 0, cy = 0, cw = src.width, ch = src.height;
-    if (crop && (crop[2] || crop[3])) {
-        if (crop[0] < 0 || crop[1] < 0 || crop[2] <= 0 || crop[3] <= 0 || (uint64_t)crop[0] + crop[2] > src.width || (uint64_t)crop[1] + crop[3] > src.height) return -1;   // present_blit 照旧报红
-        cx = crop[0]; cy = crop[1]; cw = crop[2]; ch = crop[3];
-    }
+    fsr_plan p;   // 视口按来源画幅；自适应画幅补丁开着时按当前画幅拉满（同 present_blit / present_fx_for）
+    if (!present_fsr_plan_make(&p, src.width, src.height, crop, dst.width, dst.height, s2a_cpatch_present_aspect(), flip, aa)) return -1;   // 裁剪非法：present_blit 照旧报红
     if (m4) { if (@available(macOS 26.0, iOS 26.0, *)) {} else return -1; }
-    double ca = s2a_cpatch_present_aspect();   // 自适应画幅补丁开着：视口按当前画幅拉满（同 present_blit / present_fx_for）
-    pf_vp pv = ca > 0 ? pf_viewport(dst.width, dst.height, ca, 1) : pf_viewport(dst.width, dst.height, cw, ch);
-    NSUInteger ow = (NSUInteger)pv.w, oh = (NSUInteger)pv.h;
-    if (!ow || !oh || !present_fsr_pipelines()) return -1;
-    BOOL down = present_fsr_down(cw, ch, ow, oh) != 0;
+    if (!present_fsr_pipelines()) return -1;
+    const NSUInteger cx = p.cx, cy = p.cy, cw = p.cw, ch = p.ch, ow = p.ow, oh = p.oh; const pf_vp pv = p.vp; const BOOL down = p.down != 0;
     if ((owner != nil) != (slot >= FSR_SLOT_FI_MID)) return -1;   // 补帧的槽必须带它那一代的对象，出图槽不带
     NvPresentFSR *f = present_fsr_prepare(slot, owner, ow, oh, m4, !(down && aa));
     if (!f) return -1;
@@ -402,24 +375,18 @@ static int present_fsr_encode(id cb, id<MTLTexture> src, id<MTLTexture> dst, con
     #define FSR_PASS(k, pso, tex, to, c) (m4 ? ({ int r_ = 0; if (@available(macOS 26.0, iOS 26.0, *)) r_ = present_fsr_pass4(cb, pso, tex, to, &(c), sizeof(c), f->con[k], f->tab[k], NULL); r_; }) : present_fsr_pass3(cb, pso, tex, to, &(c), sizeof(c), NULL))
     if (down) {
         // 面积缩小：来源 → 视口尺寸（开着抗锯齿就落在抗锯齿的输入图上，抗锯齿在视口尺寸做）
-        fsr_down_con d = {{(float)cx / src.width, (float)cy / src.height, (float)cw / src.width, (float)ch / src.height},
-                          {(cx + 0.5f) / src.width, (cy + 0.5f) / src.height, (cx + cw - 0.5f) / src.width, (cy + ch - 0.5f) / src.height},
-                          {0.25f * (float)cw / ((float)src.width * (float)ow), 0.25f * (float)ch / ((float)src.height * (float)oh), 0, 0}};
-        if (flip) { d.rect[1] += d.rect[3]; d.rect[3] = -d.rect[3]; }
         id<MTLTexture> to = s ? s->input : f->mid;
-        if (!FSR_PASS(0, g_fsr_pso[0], raw, to, d)) return 0;
+        if (!FSR_PASS(0, g_fsr_pso[0], raw, to, p.area)) return 0;
         if (s && !present_aa_encode(cb, s, m4)) return 0;
         img = s ? s->output : to;
     } else {
-        fsr_easu_con e = {{0}, {(int32_t)cx, (int32_t)cy, (int32_t)cw, (int32_t)ch}, {flip ? 1 : 0, 0, 0, 0}};
-        present_fsr_easu_con0(e.con0, cw, ch, ow, oh);
         id<MTLTexture> from = raw;
         if (s) {   // 先抗锯齿（来源尺寸）：裁剪 / 翻转由抗锯齿的输入拷贝做掉，EASU 读它的输出
             int ok = m4 ? present_blit_m4(cb, src, s->input, crop, s->cropUV, s->cropTable, flip, 0) : present_blit(cb, src, s->input, crop, flip, 0);
             if (!ok || !present_aa_encode(cb, s, m4)) return 0;
-            from = s->output; e.src[0] = e.src[1] = 0; e.flip[0] = 0;
+            from = s->output;
         }
-        if (!FSR_PASS(0, g_fsr_pso[1], from, f->mid, e)) return 0;
+        if (!FSR_PASS(0, g_fsr_pso[1], from, f->mid, p.easu)) return 0;
         img = f->mid;
     }
     fsr_rcas_con r = {{g_present_fsr_con, 0, 0, 0}};

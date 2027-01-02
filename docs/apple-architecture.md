@@ -20,9 +20,10 @@
 | --- | --- | --- | --- | --- |
 | A1 | 本文、化簡工具 `tools/apple_only.py` | 完成 | 見 A2 | — |
 | A2 | 共用原始碼拿掉非蘋果分支；守門 `tests/apple_only_test.sh` 接進門禁與 CI | 完成 | 見「A2 的讀數」 | 接手步驟 1–3 |
-| B | 刪掉安卓、鴻蒙、Vulkan 目錄與只服務它們的工具 | **等倉庫主人點頭** | 清單見下 | 刪完重跑接手步驟 |
-| C1 | 以 `nvn_present_fsr.inc` 練手，從 `nvn_mtl.m` 的單一編譯單元拆出第一個獨立模組 | 未開始 | | |
-| C2 | Metal 裝置 / 佇列 / 駐留集收成一個模組 | 未開始，等第 9 段在 Mac 編過 | | |
+| B0 | 把蘋果還在用的檔案搬出 `android/`、`graphics/vulkan/` | 未開始，B 的前提 | 清單見「刪之前要先搬的」 | 搬完重編 |
+| B | 刪掉安卓、鴻蒙、Vulkan 目錄與只服務它們的工具 | **等倉庫主人點頭** | 清單見「待刪清單」 | 刪完重跑接手步驟 |
+| C1 | FSR 的規劃（裁剪、視口、走哪條路、各遍常數）收成純 C 模組 `nvn_present_fsr_plan.h` | 完成 | 見「C1 的讀數」 | `make native-test-present_fsr_plan native-test-present_fsr` |
+| C2 | Metal 裝置 / 佇列 / 駐留集收成一個模組，再把 FSR 的編碼部分拆成獨立編譯單元 | 未開始，等第 9 段在 Mac 編過 | | |
 | D | 手機存檔邏輯移出 `pack/jobs/install.py`；工具失敗標記結構化；訊息改成編號加參數 | 未開始 | | |
 
 ## A2 的讀數
@@ -42,6 +43,14 @@
 - `tests/android_screen_host_test.sh`：安卓螢幕尺寸。
 - `runtime/tests/mk/thread_wait_diag.mk` 後半：安卓的執行緒暫停協定。前半（`t_thread_wait_diag`）照跑。
 
+## C1 的讀數
+
+- FSR 的編碼部分要用裝置、駐留集、參數表、抗鋸齒等約 20 個 `nvn_mtl.m` 內部函式。C2 之前把它拆成獨立編譯單元，只會多出一份很寬的介面，所以這一段只拿出不碰 Metal 的部分。
+- 呼叫方只剩一個入口 `present_fsr_plan_make`：回 0 就照原路徑走，回 1 時結構裡有這一幀的全部數字。
+- 新舊算式比對：300 萬組隨機輸入（來源、畫布、裁剪、畫幅、翻轉、抗鋸齒），其中 176 萬組成立，101 萬組走面積縮小，逐位元組 0 處不同。
+- 單測 `t_present_fsr_plan.c` 31 項全過，期望是手算的；改錯 8 處，8 處都變紅。
+- `nvn_mtl.m` 用替身標頭做語法比對，沒有新增診斷。像素結果要在 Mac 跑 `native-test-present_fsr`。
+
 ## 接手步驟（Mac）
 
 ```sh
@@ -57,10 +66,28 @@ bash tests/apple_only_test.sh
 bash tools/nvn_mac_tests.sh
 
 # 3. 重點單測：這幾個檔拿掉的行最多
-make native-test-thread_wait_diag native-test-nvn2_codec
+make native-test-thread_wait_diag native-test-nvn2_codec native-test-present_fsr_plan native-test-present_fsr
 ```
 
-基準編得過而本分支編不過，就是 A2 的問題，請把第一個錯誤記在本文。兩邊一樣紅，看 `nvn-modules-plan.md` 第 9 段。
+倉庫的 GitHub Actions 目前是關閉的，所以沒有雲端 Mac 的編譯結果，以上都要在本機跑。
+
+基準編得過而本分支編不過，問題在 A2 或 C1（各是一筆提交，可逐筆檢查），請把第一個錯誤記在本文。兩邊一樣紅，看 `nvn-modules-plan.md` 第 9 段。
+
+## B0：刪之前要先搬的
+
+這些不是測試，蘋果的建置或打包現在就在用。直接刪目錄會弄壞 iPhone / Mac 版：
+
+| 使用方 | 用到的檔 |
+| --- | --- |
+| `services/dav1d/build.sh`、`services/opus/build.sh`、`services/vpx/build.sh` | `android/tools/fetch_source.sh` |
+| `services/nxaot.sh` | `graphics/vulkan/cache/ComputeTranslationProfile.cs` |
+| `pack/stage_caps.sh`、`pack/orch/stages.py`、`tools/caps_policy.py`、`graphics/nvn/tools/gfx_api.py` | `android/tools/make_pack.py` |
+| `launchers/macos/bundle_engine.py`、`pack/jobs/android_export.py` | `android/tools/engine_template.py` |
+| `launchers/macos/gui_jobs/main.py` | `android/` 裡 4 個檔（匯出安卓安裝檔的入口） |
+| `tests/nvn_src_test.sh` | `android/tools/nvn_cover_table.py`、`android/contracts/direct/nvn-cover-v1.json` |
+| `graphics/gate.sh`、`graphics/tools/direct/`、`tools/` 的數個檢查 | 安卓測試與原始碼 |
+
+清單來自掃描程式碼裡寫死的路徑，拼接出來的路徑掃不到；另有約 100 支測試引用這些目錄，刪的時候逐支判斷。
 
 ## B：待刪清單
 
