@@ -873,6 +873,23 @@ static const p_set_rt *set_rt_op(const uint8_t *op, p_set_rt *t) { op_hdr h; mem
 //   ② rt_same compares views by the fields their flags set (the rest and _rsv hold whatever the game left in its stack slot) and ignores trailing empty colour slots.
 //   Off: exactly as before (memcmp of whole views, slot counts compared as recorded)
 static int unb_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_NVN_UNBIND_DEFER"); v = e && atoi(e) > 0; MLOG("pass continuity across redundant unbinds: %s (DM_NVN_UNBIND_DEFER)", v ? "on" : "off"); } return v; }
+// 延後換目標（DM_NVN_RT_DEFER，缺省關；參考 nxnative 02ecfc7be，MIT）：同一套扣住的做法也用在非空的目標。遍開著時設了別的目標，先扣住（g_unb），
+//   中間只有狀態和不需要斷遍的屏障就設回原目標 → 同一遍接著畫，省一次全部附件的寫回加載入；真的要畫、清、拷貝之前先結束舊的遍再換過去。
+//   只在 TBDR 組關著（缺省）時用：那一組的寫回前瞻按目標序號推理，不認得扣住的切換
+static int rtd_on(void) { return s2a_port_sw(S2A_SW_RT_DEFER) && !tbdr_on(); }
+static int unb_holds(const p_set_rt *r) {   // 遍開著時遇到這次設目標會不會扣住。回放和前瞻用同一條
+    if (rtd_on()) return 1;
+    if (r->depth || !unb_on()) return 0;
+    for (int k = 0; k < r->n && k < 8; k++) if (r->color[k]) return 0;
+    return 1;
+}
+static int unb_keeps(uint32_t op);
+static int unb_keeps_op(uint32_t op, const void *a) {   // 扣住期間可以跨過的操作：純狀態；延後換目標開著時再加上只管片元順序、貼圖、描述符、ZCULL 的屏障（遍裡有著色器寫入時回放不跨，見 nvn_be_exec）
+    if (op != OP_BARRIER) return unb_keeps(op);
+    int32_t bits; memcpy(&bits, a, 4);
+    return rtd_on() && !(bits & ~(NVN_BARRIER_ORDER_FRAGMENTS_BIT | NVN_BARRIER_ORDER_FRAGMENTS_TILED_BIT | NVN_BARRIER_INVALIDATE_TEXTURE_BIT |
+                                  NVN_BARRIER_INVALIDATE_TEXTURE_DESCRIPTOR_BIT | NVN_BARRIER_INVALIDATE_ZCULL_BIT));
+}
 static int view_same(const view_t *x, const view_t *y) {
     if (x->set_levels != y->set_levels || x->set_layers != y->set_layers || x->set_format != y->set_format || x->set_target != y->set_target || x->set_swizzle != y->set_swizzle || x->set_dsmode != y->set_dsmode) return 0;
     if (x->set_levels && (x->base_level != y->base_level || x->nlevels != y->nlevels)) return 0;
@@ -1057,13 +1074,16 @@ static uint32_t pass_color_unwritten(NvProg *pr0) {
     enum { SHORT_SCAN = 256, FULL_SCAN = 4096, MISSES = 3, RECHECK = MISSES + 31 };
     unsigned misses = pr0 ? pr0->noload_misses : 0;
     int limit = misses >= MISSES && misses < RECHECK ? SHORT_SCAN : FULL_SCAN;
-    int n = 0;
+    int n = 0, held = 0;
     for (; n < limit; n++) {
         const uint8_t *q; op_hdr hq; const void *aq;
         if (!fz_next(&cur, &q, &hq, &aq)) { proven = !cur.bad; break; }   // the submission ends: the pass ends with it (rp_flush before commit)
         int stop = 0;
+        if (held && !unb_keeps_op(hq.op, aq)) { proven = 1; break; }   // 扣住的目標在這裡生效，這一遍到此為止
         switch (hq.op) {
-            case OP_SET_RT: { p_set_rt rb; if (rt_same(&R.rt, set_rt_rec(aq, hq.size, &rb))) break; proven = 1; stop = 1; break; }   // the same targets continue the pass (OP_SET_RT in nvn_be_exec)
+            case OP_SET_RT: { p_set_rt rb; const p_set_rt *r = set_rt_rec(aq, hq.size, &rb); held = 0; if (rt_same(&R.rt, r)) break;
+                if (unb_holds(r)) { held = 1; break; }   // 先扣住：之後設回同一組目標，這一遍就接著畫，還不能下結論
+                proven = 1; stop = 1; break; }   // the same targets continue the pass (OP_SET_RT in nvn_be_exec)
             case OP_COPY_B2B: case OP_CLEAR_BUF: case OP_COPY_B2T: case OP_COPY_T2B: case OP_COPY_T2T: case OP_CLEAR_TEX: case OP_DISPATCH: case OP_DLSS: proven = 1; stop = 1; break;
             case OP_UPDATE_UB: if (!ubd_on()) { proven = 1; stop = 1; } break;   // an inline update ends the pass; a deferred one (ubd_on) does not and changes no attachment
             case OP_CLEAR_DS: proven = ds_clear_ends(&clr, aq); stop = 1; break;   // 整張清結束這一遍（清除由下一遍做），其餘畫在遍裡

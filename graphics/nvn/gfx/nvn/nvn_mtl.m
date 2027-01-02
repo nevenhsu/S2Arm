@@ -12373,7 +12373,7 @@ void nvn_be_exec(const uint8_t *p) {
         if (g_allocprof) { static uint64_t last; static int prev = -1; uint64_t now = g_dev.currentAllocatedSize; if (prev >= 0 && prev < 64 && now > last) g_ap_bytes[prev] += now - last; last = now; prev = h.op; }
         if (g_hoist_n && hoist_take(p)) { if (g_fz.active && p == g_fz.rt2_op) { g_fz.phase = 2; g_rt_merged = 0; PD("F %llu merged pass enters the later pass's draws", g_stat_pass); } p += h.size; continue; }   // A pure-clear render pass already executed early / the start of a later pass already merged in   // Entering the later pass: the same-target continuation of the earlier pass ends here; the later pass reading the earlier pass's attachment is proven to be same-pixel by fz_p2_draw, and is no longer split by the continuation rule
         const void *a = p + 8;
-        if (g_unb && !unb_keeps(h.op) && !(h.op == OP_END && g_ret_n)) { g_unb_land++; PD("M %llu held unbind lands before op %u", g_stat_pass, (unsigned)h.op); rp_flush(); }   // see unb_on
+        if (g_unb && !(unb_keeps_op(h.op, a) && !(h.op == OP_BARRIER && g_pass_swrite)) && !(h.op == OP_END && g_ret_n)) { g_unb_land++; PD("M %llu held unbind lands before op %u", g_stat_pass, (unsigned)h.op); rp_flush(); if (rtd_on()) sub_cut(); }   // see unb_on
         if (g_nlc && !lc_keeps(h.op) && !(h.op == OP_END && g_ret_n)) lc_land();   // see lc_keeps (a sub-list's end returns to its caller)
         // An occlusion-query report (SAMPLES_PASSED) stays inside the run as well: it encodes nothing, it notes the visibility slots counted so far (vis_snapshot, read once the
         //   submission completes) and gives the next draw a new slot, which that draw sets on the main pass's encoder in lane 2, in the original order. 0100B8E016F76000 (#1449)
@@ -12477,9 +12477,9 @@ void nvn_be_exec(const uint8_t *p) {
                 if (dsnap_any_valid()) for (int i = 0; i < r->n && i < 8; i++) if (r->color[i]) dsnap_stale_tex(r->color[i]);
                 if (defer_begin_q(p)) break;
                 int pend = R.clear_d || R.clear_s; for (int i = 0; i < 8; i++) pend |= R.clear_c[i];
-                { int empty = !r->depth; for (int k = 0; k < r->n && k < 8; k++) if (r->color[k]) empty = 0;   // an empty binding: held while the pass stays open (see unb_on)
-                  if (empty && g_enc && g_enc_mode != 1 && !pend && R.has_rt && unb_on()) { g_unb = 1; g_unb_rt = *r;
-                      if (!g_unb_n++) MLOG("held unbind: first case pass %llu", g_stat_pass); PD("M %llu empty binding held", g_stat_pass); break; }
+                {   // an empty binding, or with DM_NVN_RT_DEFER any other set: held while the pass stays open (see unb_holds)
+                  if (g_enc && g_enc_mode != 1 && !pend && R.has_rt && unb_holds(r) && !(rtd_on() && rt_same(&R.rt, r))) { g_unb = 1; g_unb_rt = *r;
+                      if (!g_unb_n++) MLOG("held target switch: first case pass %llu", g_stat_pass); PD("M %llu target switch held", g_stat_pass); break; }
                   g_unb = 0; }   // targets again: compared with the open pass's below (a different set ends it as before)
                 if (g_enc && !pend && R.has_rt && tbdr_on() && rt_range_same(&R.rt,r)) {
                     g_rt_merged = g_rt_range_active = g_rt_range_pending = 1; R.rt = *r; break; }

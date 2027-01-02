@@ -200,5 +200,28 @@ int main(void) { @autoreleasepool {
         CHECK(all(z,0,8,0.5f),"⑥ 沒用到深度的遍之後，深度仍全 0.5（%.2f … %.2f）",z[0],z[7]);
         CHECK(g_noload_ds_n-n0==(on?1u:0u) && g_noload_wrong==wrong,"⑥ 免載入的遍 +%llu（期望 +%d），前瞻判錯 +%llu（期望 +0）",(unsigned long long)(g_noload_ds_n-n0),on,(unsigned long long)(g_noload_wrong-wrong));
     }
+    // ⑦ 延後換目標（DM_NVN_RT_DEFER）與空解綁延後（DM_NVN_UNBIND_DEFER），都缺省關。扣住之後設回原目標 → 同一遍接著畫；前瞻必須知道這件事，
+    //   否則第一筆開遍時判「B 沒人寫」不載入，後面接著畫的 P1 寫了 B 左半，右半就是未定義內容。遍數與免載入數按語義手寫：
+    //   分成兩遍時，第一遍不寫 B、第二遍不寫 A，各免載入一張；合成一遍時兩張都要載入
+    {
+        const char *e1=getenv("DM_NVN_RT_DEFER"),*e2=getenv("DM_NVN_UNBIND_DEFER"); const int rtd=e1&&!strcmp(e1,"1"), unb=rtd||(e2&&!strcmp(e2,"1"));
+        static tex_t C; texture(&C,pool,196608);
+        p_set_rt ab={.n=2,.color={&A,&B}}, only_c={.n=1,.color={&C}}, none={0};
+        static uint8_t rab[1024],rc[1024],rn[256]; REQUIRE(set_rt_size(&ab)<=sizeof rab && set_rt_size(&only_c)<=sizeof rc && set_rt_size(&none)<=sizeof rn); set_rt_put(rab,&ab); set_rt_put(rc,&only_c); set_rt_put(rn,&none);
+        const uint64_t soft=NVN_BARRIER_ORDER_FRAGMENTS_BIT|NVN_BARRIER_INVALIDATE_TEXTURE_BIT, hard=NVN_BARRIER_ORDER_PRIMITIVES_BIT;
+        struct { const char *why; int empty, draw; uint64_t bar; int one; } c[]={   // one：該不該合成一遍
+            {"換到 C 又換回來",0,0,0,rtd}, {"中間有片元、貼圖屏障",0,0,soft,rtd}, {"中間有圖元屏障",0,0,hard,0}, {"中間在 C 上畫了",0,1,0,0}, {"空解綁又設回來",1,0,0,unb}};
+        for (size_t k=0;k<sizeof c/sizeof *c;k++) {
+            g_on=0; put(OP_DRAW,&d,sizeof d);
+            if (c[k].empty) put(OP_SET_RT,rn,(uint32_t)set_rt_size(&none)); else put(OP_SET_RT,rc,(uint32_t)set_rt_size(&only_c));
+            if (c[k].bar) put(OP_BARRIER,&c[k].bar,8);
+            if (c[k].draw) put(OP_DRAW,&d,sizeof d);
+            put(OP_SET_RT,rab,(uint32_t)set_rt_size(&ab)); put(OP_BIND_PROGRAM,&b1,sizeof b1); put(OP_DRAW,&d,sizeof d); put(OP_END,NULL,0);
+            g0->noload_misses=g1->noload_misses=0; uint64_t ps=g_stat_pass, wrong=g_noload_wrong; n=run(a,b);
+            unsigned want=c[k].one?1u:c[k].draw?3u:2u;
+            CHECK(g_stat_pass-ps==want && n==(c[k].one?0u:2u),"⑦ %s：%llu 遍（期望 %u），免載入 %llu（期望 %d）",c[k].why,(unsigned long long)(g_stat_pass-ps),want,(unsigned long long)n,c[k].one?0:2);
+            CHECK(g_noload_wrong==wrong && all(a,0,8,0.5f) && all(b,0,4,0.75f) && all(b,4,8,0.25f),"⑦ %s：A 全 0.5、B 左 0.75 右 0.25（%.2f %.2f），前瞻沒判錯",c[k].why,b[0],b[7]);
+        }
+    }
     unlink(map); unlink(user);
 } printf("%s t_nvn_noload：%u 项，失败 %u\n",failures?"✗":"✓",checks,failures); return failures?1:0; }
