@@ -470,7 +470,17 @@ static void pool_age(void);   // below (with gmem_scan)
 static int g_dsp_game_bar;
 static uint32_t g_game_barrier;   // pending NVN barrier bits issued since the last draw pass began (enc_r_begin_pass)
 static void gpu_land_eager(void);   // below (with gpu_land)
+// 同局交替（S2A_PORT_ALT，見 s2a_port_sw.h）：提交開始時按當前幀號決定這一段是關還是開，換段時記一行，tools/port_ab.py alt 按這些行分段
+static void port_alt_tick(void) {
+    static int id = -2, seg, last = -1;
+    if (id == -2) { const char *e = getenv("S2A_PORT_ALT"); id = e && *e ? s2a_port_alt_parse(e, &seg) : -1;
+        if (e && *e && id < 0) MLOG("【紅】同局交替：S2A_PORT_ALT=%s 不能用（名字不在可交替的名單，或段長不在 60–3600）", e); }
+    if (id < 0) return;
+    unsigned long long f = atomic_load(&g_cur_frame); int v = s2a_port_alt_value(id, seg, f);
+    if (v != last) { s2a_port_sw_set(id, v); last = v; MLOG("同局交替：%s=%d 幀 %llu", s2a_port_sw_tab[id].env, v, f); }
+}
 void nvn_be_sub_begin(void) {
+    port_alt_tick();
     adhoc_drop();   // 上一次提交里地址兜底登记的池（addr_adhoc）
     dsnap_stale();   // #387: depth may change between submissions (CPU writes, other queues)
     mtl_init(); g_sub_serial++; hl_mutex_lock(&g_mu); pool_reap(0, 0); pool_age(); pthread_mutex_unlock(&g_mu); big_retire_flush(); g_pkg_epoch++;   // pool_reap：游戏已释放、回放用完的池；pool_age：久不取址的池出驻留集

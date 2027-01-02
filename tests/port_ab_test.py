@@ -2,6 +2,7 @@
 """移植開關登記表與 A/B 判法（tools/port_ab.py、runtime/include/s2a_port_sw.h）單測。局目錄全部合成，期望按構造手寫。"""
 import io
 import json
+import random
 import re
 import subprocess
 import sys
@@ -81,6 +82,57 @@ class T(unittest.TestCase):
         used = {re.search(r'S2A_SW_(\w+)', x)[1] for x in grep(r's2a_port_sw\(S2A_SW_[A-Z0-9_]+')}
         self.assertEqual([re.search(r'"(\w+)"', x)[1] for x in direct], [k for k, v in tab.items() if v['scope'] == 'xlate'], '只有翻譯器的開關可以自己讀環境，而且恰好一處')
         self.assertEqual(used, {v['id'] for v in tab.values() if v['scope'] == 'host'}, '登記的宿主開關要恰好都有人用')
+
+
+class Alt(unittest.TestCase):
+    """同局交替：段長 120，場景負載隨時間線性變重，開的效應 d 微秒；gpu_us 晚一行記。"""
+    SW = 'DM_NVN_NOLOAD_DS'
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.d = Path(t.name)
+
+    def run_dir(self, d=-500, n=6000, drift=1, draws=(900, 900), sw=None, vals=None, wall=0):
+        sw = sw or self.SW
+        on = lambda f: f // 120 & 1
+        noise = random.Random(1)
+        gpu = lambda f: 12000 + drift * f + (d if on(f) else 0) + noise.randrange(400)
+        got = {k: v['def'] for k, v in port_ab.table().items()} | (vals or {})
+        marks = ''.join(f'[dm] [nvn-mtl] 同局交替：{sw}={on(f)} 幀 {f}\n' for f in range(0, n, 120))
+        (self.d / 'host.log').write_text('移植開關：' + ' '.join(f'{k}={v}' for k, v in got.items()) + '\n' + marks, encoding='utf-8')
+        rows = [f'{f}\t{16667 + (wall if on(f) else 0)}\t\t{gpu(f - 1)}\t{draws[on(f)]}\t{100 - 10 * on(f)}' for f in range(1, n)]
+        (self.d / 'frames.tsv').write_text('frame\twall_us\tdisp_us\tgpu_us\tdraw_n\tpass_n\n' + '\n'.join(rows) + '\n', encoding='utf-8')
+        return port_ab.judge_alt(sw, [self.d])
+
+    def test_small_gain_under_drift(self):
+        r = self.run_dir()
+        self.assertEqual(r['verdict'], '保留', r)
+        self.assertAlmostEqual(r['gpu']['中位差_ms'], -0.5, delta=0.03)
+        self.assertEqual(r['每幀遍數差'], -10)
+
+    def test_slower_is_removed(self):
+        self.assertEqual(self.run_dir(d=500)['verdict'], '刪除')
+
+    def test_gpu_better_frame_worse_is_removed(self):
+        self.assertEqual(self.run_dir(wall=300)['verdict'], '刪除')
+
+    def test_no_effect_is_removed(self):
+        self.assertEqual(self.run_dir(d=0, drift=0)['verdict'], '刪除')
+
+    def test_scene_mismatch_short_run_and_other_switch(self):
+        self.assertIn('繪製數', self.run_dir(draws=(900, 1000))['why'])
+        self.assertIn('至少要', self.run_dir(n=2000)['why'])
+        self.assertIn('DM_NVN_RES_CB=1', self.run_dir(vals={'DM_NVN_RES_CB': '1'})['why'])
+
+    def test_power_and_lasting_switches_are_refused(self):
+        self.assertEqual(port_ab.alt_ok(), {'DM_NVN_FDPOS', 'DM_NVN_NOLOAD_DS', 'DM_NVN_RT_DEFER', 'DM_NVN_CLEAR_TEX_FOLD'})
+        for sw in ('S2A_YIELD_PRI', 'DM_NVN_RES_CB'):
+            self.assertIn('不能同局交替', self.run_dir(sw=sw)['why'])
+
+    def test_sign_test(self):
+        self.assertAlmostEqual(port_ab.sign_p([-1] * 9 + [1]), 22 / 1024)   # 2 × (C(10,0) + C(10,1)) / 2^10
+        self.assertEqual(port_ab.sign_p([0, 0]), 1.0)
 
 
 if __name__ == '__main__':

@@ -416,7 +416,7 @@ static int host_run(int argc, char **argv) {
     // 诊断钩子（diag_brk.c，S2A_DIAG_DELAY / S2A_DIAG_STAMP / S2A_DIAG_DUMP 设了才装，只 Mac）
     { void s2a_diag_brk_arm(void); s2a_diag_brk_arm(); }
     LOG("主程序构建号 %s", s2a_main_build_id());
-    { char sw[512]; LOG("移植開關：%s", s2a_port_sw_line(sw, sizeof sw)); }
+    { char sw[1024]; LOG("移植開關：%s", s2a_port_sw_line(sw, sizeof sw)); }
     // 即时存档恢复（S2A_SNAP_RESTORE=<快照目录>）：布局已定、服务层还没起、没碰存档目录——先核清单，不符当场拒绝退出
     { const char *s2a_snap_path(const char *); const char *sr = s2a_snap_path(getenv("S2A_SNAP_RESTORE")); if (sr && *sr) { int s2a_snap_restore_check(const char *);
         void s2a_snap_result_note(int); if (s2a_snap_restore_check(sr)) { s2a_snap_result_note(0);

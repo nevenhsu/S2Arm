@@ -4,6 +4,8 @@
 // 上限 1 = 開關：只有 "0" 是關，其餘（含未設、空字串）是缺省值或開。上限大於 1 = 數值：十進位，超界夾住，讀不出當 0。
 // 範圍：host = 宿主，改完重開就生效；xlate = 翻譯器（C# 自己讀），已譯好的著色器要重譯才會變。
 // 缺省 0 的開關：移植了但還沒在實機跑過，要設 1 才生效；A/B 的「開」組是 1。
+// 同局交替：S2A_PORT_ALT=名字[:段長]，一局裡按上屏幀數分段輪流關、開（偶數段關、奇數段開，段長缺省 120 幀），tools/port_ab.py alt 判。
+//   只有逐遍決定、不跨提交留狀態的開關可以這樣量（S2A_PORT_ALT_OK）；換段在提交開始時做，同一次提交裡不變。影響功率、調度的改動不能用（docs/性能测量口径.md）。
 // 刪除規則：A/B 有收益 → 刪開關、留優化；沒有收益或變慢 → 開關和優化一起刪。
 #pragma once
 #include <stdatomic.h>
@@ -43,13 +45,27 @@ static inline int s2a_port_sw_parse(const s2a_port_sw_row *r, const char *e) {
     long long v = strtoll(e, NULL, 10);
     return v < 0 ? 0 : v > r->max ? r->max : (int)v;
 }
-// 首次用到時讀，之後每次是一次原子讀；各編譯單元各有一份快取，值相同
+// 首次用到時讀，之後每次是一次原子讀；各編譯單元各有一份快取，值相同（同局交替只改 nvn_mtl.m 那一份，能交替的開關也只在那裡讀）
+static _Atomic int s2a_port_sw_cache[S2A_SW_N];   // 值 + 1；0 = 還沒讀
+static inline void s2a_port_sw_set(int id, int v) { atomic_store_explicit(&s2a_port_sw_cache[id], v + 1, memory_order_relaxed); }
 static inline int s2a_port_sw(int id) {
-    static _Atomic int cache[S2A_SW_N];   // 值 + 1；0 = 還沒讀
-    int v = atomic_load_explicit(&cache[id], memory_order_relaxed);
-    if (!v) { v = s2a_port_sw_parse(&s2a_port_sw_tab[id], getenv(s2a_port_sw_tab[id].env)) + 1; atomic_store_explicit(&cache[id], v, memory_order_relaxed); }
+    int v = atomic_load_explicit(&s2a_port_sw_cache[id], memory_order_relaxed);
+    if (!v) { v = s2a_port_sw_parse(&s2a_port_sw_tab[id], getenv(s2a_port_sw_tab[id].env)) + 1; s2a_port_sw_set(id, v - 1); }
     return v - 1;
 }
+#define S2A_PORT_ALT_OK(X) X(FDPOS) X(NOLOAD_DS) X(RT_DEFER) X(CLEAR_TEX_FOLD)
+// 解析 S2A_PORT_ALT：返回開關的識別字、段長寫進 *seg；名字不能交替、段長不在 60–3600 都返回 -1
+static inline int s2a_port_alt_parse(const char *e, int *seg) {
+#define S2A_PORT_ALT_ID(id) S2A_SW_##id,
+    static const int ok[] = {S2A_PORT_ALT_OK(S2A_PORT_ALT_ID)};
+#undef S2A_PORT_ALT_ID
+    const char *c = strchr(e, ':'); size_t n = c ? (size_t)(c - e) : strlen(e); char *end = NULL;
+    long s = c ? strtol(c + 1, &end, 10) : 120;
+    if (s < 60 || s > 3600 || (c && (end == c + 1 || *end))) return -1;
+    for (size_t i = 0; i < sizeof ok / sizeof *ok; i++) { const char *v = s2a_port_sw_tab[ok[i]].env; if (strlen(v) == n && !strncmp(v, e, n)) { *seg = (int)s; return ok[i]; } }
+    return -1;
+}
+static inline int s2a_port_alt_value(int id, int seg, unsigned long long frame) { return !(frame / (unsigned)seg & 1) ? 0 : s2a_port_sw_tab[id].def ? s2a_port_sw_tab[id].def : 1; }
 // 「名字=值」以空格相連，非缺省值後面加 *。返回 buf
 static inline const char *s2a_port_sw_line(char *buf, size_t n) {
     size_t w = 0; if (n) buf[0] = 0;
