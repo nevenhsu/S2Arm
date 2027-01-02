@@ -32,7 +32,7 @@ struct HeroPrecompileButton: View {
     }
 
     var body: some View {
-        let s = model.precompileButton(game)
+        let s = model.heroPrecompile(game)
         if s != .hidden {
             Button { model.pressPrecompile(game) } label: {
                 ViewThatFits(in: .horizontal) {

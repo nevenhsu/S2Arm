@@ -63,7 +63,7 @@ extension S2ArmLauncherModel {
     func precompileRecord(_ gameID: String) -> PrecompileRecord? { PrecompileRecord(folder: precompileFolder(gameID)) }
 
     /// 主槽正在编的是这款
-    private func precompiling(_ gameID: String) -> Bool { mainBusy && session?.kind == .precompile && session?.gameID == gameID }
+    func precompiling(_ gameID: String) -> Bool { mainBusy && session?.kind == .precompile && session?.gameID == gameID }
     private func card(_ gameID: String) -> Int? { pausedTasks.firstIndex { $0.id == Self.precompileID(gameID) } }
 
     func precompileButton(_ game: GameSummary) -> PrecompileButton {
@@ -74,6 +74,15 @@ extension S2ArmLauncherModel {
         if let i = card(game.id) { return .paused(pausedTasks[i].fraction) }
         if justPrecompiled.contains(game.id) { return .done }
         return precompiled.contains(game.id) ? .hidden : .idle
+    }
+    /// 遊戲庫那排要不要放「預先編譯」：Mac 有更新（含更新完自動接著編的）就不放，做完更新會自己接著編，先編是白做；玩家自己按下的（在編或排著）照樣顯示
+    func heroPrecompile(_ game: GameSummary) -> PrecompileButton {
+        let state = precompileButton(game)
+        guard pendingPlatforms(game).contains("mac") else { return state }
+        switch state {
+        case .running, .queued: return updatePrecompile(game) == nil ? state : .hidden
+        default: return .hidden
+        }
     }
     func pressPrecompile(_ game: GameSummary) {
         switch precompileButton(game) {
