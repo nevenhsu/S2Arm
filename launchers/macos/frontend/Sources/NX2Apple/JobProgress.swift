@@ -66,7 +66,7 @@ struct JobProgress: Equatable {
         if let o = number("overall") { overall = max(overall ?? 0, min(1, o)) }
         guard let d = number("done"), let t = number("total"), t > 0 else { return }
         readingFiles = Self.readsFiles(e.message)
-        let clockT = e.t > 0 ? e.t : now.timeIntervalSince1970
+        let clockT = e.t
         let newUnit = e.fields["unit"] as? String ?? ""
         // 换了一个计数器（总量 / 单位变了或从头数起）：速率与窗口从这一次读数重算
         if t != total || newUnit != unit || d < (done ?? 0) || origin == nil {
