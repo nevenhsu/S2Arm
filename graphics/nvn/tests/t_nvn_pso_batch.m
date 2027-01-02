@@ -84,6 +84,33 @@ int main(int argc, char **argv) { @autoreleasepool {
         MTLComputePipelineDescriptor *d = [descs[i] copy]; d.binaryArchives = @[a]; NSError *e = nil;
         if ([g_dev newComputePipelineStateWithDescriptor:d options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:&e]) got++; }
     VERIFY(got == N, "② 只准命中归档地建管线 %d/%d", got, N);
+    {   // ②b 开归档文件不占归档表的锁。用「开着这个文件的人」的锁代替一次很慢的打开（确定，不靠时间窗）。期望手写：
+        //   甲文件正在开 → 乙文件的键照样取到、查表不等；甲文件的键进入等待，放行后取到；8 个线程同时要同一文件 → 同一个对象；在开登记清空
+        NSString *ka = keys[0], *kb = nil, *fa = g_par_bmap[ka]; for (NSString *k in keys) if (![g_par_bmap[k] isEqualToString:fa]) { kb = k; break; } REQUIRE(kb);
+        pthread_mutex_lock(&g_par_mu); [g_par_open removeAllObjects]; NSLock *slow = [NSLock new]; if (!g_par_opening) g_par_opening = [NSMutableDictionary dictionary];
+        NSString *fk = [@"f/" stringByAppendingString:fa]; g_par_opening[fk] = slow; pthread_mutex_unlock(&g_par_mu); [slow lock];
+        dispatch_queue_t q = dispatch_queue_create("t.open", DISPATCH_QUEUE_CONCURRENT); dispatch_group_t ga = dispatch_group_create(), gb = dispatch_group_create();
+        __block id other = nil; __block BOOL listed = NO; NSMutableArray *same = [NSMutableArray array];
+        for (int i = 0; i < 8; i++) dispatch_group_async(ga, q, ^{ id x = par_archive_for(ka); @synchronized (same) { [same addObject:x ?: NSNull.null]; } });
+        dispatch_group_async(gb, q, ^{ other = par_archive_for(kb); listed = par_has_key(ka); });
+        long b_done = dispatch_group_wait(gb, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC));
+        NSUInteger early_a; @synchronized (same) { early_a = same.count; }
+        [slow unlock]; long a_done = dispatch_group_wait(ga, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC)); REQUIRE(!b_done && !a_done);
+        VERIFY(other && listed && early_a == 0, "②b 一个文件正在开：另一文件的键取到（%s）、查表不等（%s）、同一文件的键先返回 %lu 个（期望 0）", other ? "是" : "否", listed ? "是" : "否", (unsigned long)early_a);
+        NSSet *uniq = [NSSet setWithArray:same]; VERIFY(same.count == 8 && uniq.count == 1 && ![uniq containsObject:NSNull.null] && g_par_opening.count == 0, "②b 同一文件 8 个线程拿到 %lu 个对象（期望 1）、在开登记剩 %lu（期望 0）", (unsigned long)uniq.count, (unsigned long)g_par_opening.count);
+        // 自己一个文件的键：丢掉后重写，取到的是新文件，不是丢掉前打开的那份
+        NSString *own = @"t-own"; MTLBinaryArchiveDescriptor *nd = [MTLBinaryArchiveDescriptor new]; id<MTLBinaryArchive> w = [g_dev newBinaryArchiveWithDescriptor:nd error:nil]; MTLComputePipelineDescriptor *cd = [descs[0] copy];
+        REQUIRE(w && [w addComputePipelineFunctionsWithDescriptor:cd error:nil] && par_serialize(w, par_file(own)) && [NSFileManager.defaultManager fileExistsAtPath:par_file(own)]);
+        NSString *copy = [g_par_dir stringByAppendingPathComponent:@"t-own.copy"]; REQUIRE([NSFileManager.defaultManager copyItemAtPath:par_file(own) toPath:copy error:nil]);
+        pthread_mutex_lock(&g_par_mu); [g_par_have addObject:own]; pthread_mutex_unlock(&g_par_mu);
+        id o1 = par_archive_for(own), o2 = par_archive_for(own); par_drop(own); id gone = par_archive_for(own);
+        REQUIRE([NSFileManager.defaultManager moveItemAtPath:copy toPath:par_file(own) error:nil]); pthread_mutex_lock(&g_par_mu); [g_par_have addObject:own]; pthread_mutex_unlock(&g_par_mu);
+        id o3 = par_archive_for(own); VERIFY(o1 && o1 == o2 && !gone && o3 && o3 != o1, "②b 单独文件的键：再取同一份、丢掉后取不到、重写后是新打开的");
+        // 坏文件：取不到、从表里去掉、文件删掉
+        [@"bad" writeToFile:par_file(@"t-bad") atomically:YES encoding:NSUTF8StringEncoding error:nil]; pthread_mutex_lock(&g_par_mu); [g_par_have addObject:@"t-bad"]; pthread_mutex_unlock(&g_par_mu);
+        id bad = par_archive_for(@"t-bad"); VERIFY(!bad && !par_has_key(@"t-bad") && ![NSFileManager.defaultManager fileExistsAtPath:par_file(@"t-bad")] && g_par_opening.count == 0, "②b 打不开的文件：取不到、不再登记、文件已删");
+        par_drop(own); atomic_fetch_sub(&g_par_stale, 2);
+    }
     VERIFY(atomic_load(&g_par_written) - w0 == N && atomic_load(&g_par_write_failed) == f0 && !atomic_load(&g_par_kept_miss), "③ 写成 +%llu（期望 70）、写失败 +%llu（期望 0）、装进批却取不出 %llu（期望 0）",
            (unsigned long long)(atomic_load(&g_par_written) - w0), (unsigned long long)(atomic_load(&g_par_write_failed) - f0), (unsigned long long)atomic_load(&g_par_kept_miss));
     {   // ③b Metal 不收进归档的管线不算写盘失败（12-05：iPhone 上片元写深度、没有深度附件的管线归档拒收，原先报成红行「写不进这一批」）：

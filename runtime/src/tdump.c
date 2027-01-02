@@ -148,11 +148,14 @@ int s2a_dump_threads(const char *why) {
     mach_msg_type_number_t m = n < TD_MAX ? n : TD_MAX;
     memset(g_td, 0, sizeof g_td);
     for (mach_msg_type_number_t i = 0; i < m; i++) { g_td[i].th = th[i]; g_td[i].self = th[i] == self; }
+    uint64_t held = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     for (mach_msg_type_number_t i = 0; i < m; i++) if (!g_td[i].self) thread_suspend(th[i]);
     for (mach_msg_type_number_t i = 0; i < m; i++) collect(&g_td[i]);
     for (mach_msg_type_number_t i = 0; i < m; i++) if (!g_td[i].self) thread_resume(th[i]);
+    held = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - held;
     // 以下全部线程已放行：符号化（dladdr）、取 QoS（pthread）、写日志都安全
     g_nimg = 0;
+    out("全部线程挂起 %.1f ms", held / 1e6);   // 现场本身让游戏停了多久
     if (n > m) out("线程 %u 条，只记前 %u 条", n, m);
     for (mach_msg_type_number_t i = 0; i < m; i++) {
         td_ent *e = &g_td[i];

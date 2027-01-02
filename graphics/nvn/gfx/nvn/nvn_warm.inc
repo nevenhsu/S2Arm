@@ -449,12 +449,15 @@ static void warm_urgent_end(void) {
 #endif
     hl_unfair_lock(&g_wu_lock); g_wu_pairs = nil; [g_wu_q removeAllObjects]; os_unfair_lock_unlock(&g_wu_lock); }   // 标记数组留给还没退出的工人读（随下一次索引换掉）
 // 工人领下一行：先急件，再按清单顺序；已领的跳过。→ 下标，-1 = 没有了
-static void warm_yield(void) {
+static void warm_fu_yield(void) {
     if (fu_yield_on() && atomic_load(&g_fu_waiting)) {   // 首遇让路：提交线程在等首遇管线时不领新行
         uint64_t t0 = bp_now(); atomic_fetch_add(&g_fu_yield_in, 1);
         while (atomic_load(&g_fu_waiting) && (bp_now() - t0) < FU_YIELD_MAX_MS * 1000000ull && !dm_gfx_session_stopping()) hl_usleep(500);
         atomic_fetch_add(&g_fu_yield_n, 1); atomic_fetch_add(&g_fu_yield_ns, bp_now() - t0); atomic_fetch_sub(&g_fu_yield_in, 1);
     }
+}
+static void warm_yield(void) {
+    warm_fu_yield();
 #if TARGET_OS_OSX
     while (atomic_load_explicit(&g_pc_hold, memory_order_relaxed) && !dm_gfx_session_stopping()) {   // 玩家暂停了：只有急件（场景马上要画的）照编
         hl_unfair_lock(&g_wu_lock); NSUInteger urgent = g_wu_q.count; os_unfair_lock_unlock(&g_wu_lock);
@@ -605,14 +608,15 @@ static void ffrec_commit(void) { @autoreleasepool {
     }
     qsort(items, n, sizeof *items, ffrec_order);
     long listed = 0; hl_unfair_lock(&g_wu_lock); NSDictionary *rows = g_wu_rows; os_unfair_lock_unlock(&g_wu_lock);
-    FILE *file = pso_user_file();
+    __block long listed_ = 0;
+    dispatch_sync(pso_rec_queue(), ^{
+    int wrote = 0; FILE *file = pso_user_file();
     if (file) pso_user_seen_load();
-    int wrote = 0;
     for (unsigned j = 0; j < n; j++) {
         const pso_skey *sk = items[j].sk;
         if (rows.count) {
             NSData *d = [[NSData alloc] initWithBytesNoCopy:(void *)sk length:sizeof *sk freeWhenDone:NO];
-            listed += rows[d] != nil;
+            listed_ += rows[d] != nil;
         }
         if (!file) continue;
         enum { prefix = 2 + PSO_MARK_HEX };
@@ -625,6 +629,8 @@ static void ffrec_commit(void) { @autoreleasepool {
         wrote = 1;
     }
     if (wrote) fflush(file);
+    });
+    listed = listed_;
     static const unsigned long long at[] = {30, 60, 120, 300, 600, 900, 1200, FFREC_FRAMES}; char cv[256]; int o = 0;
     unsigned used = 0;
     for (size_t i = 0; i < sizeof at / sizeof *at; i++) {
@@ -733,6 +739,7 @@ static void warm_task_(WarmTask *t) {
         NvShader *vs = warm_shader(t->vkey, sk.vs_stage), *fs = t->fkey.length ? warm_shader(t->fkey, sk.fs_stage) : nil;
         for (NSData *row in t->rs) {
             if (g_pb_only && atomic_load_explicit(&g_pc_stop, memory_order_relaxed)) return;
+            if (row != t->rs[0]) warm_fu_yield();   // a pair can hold many rows: between two of them too, not only before the next pair (one first use waited 1.0 s beside 9 such builds)
             [row getBytes:&sk length:sizeof sk];
             if (!vs || (t->fkey.length && !fs) || !pso_pair_ok(vs, fs, 0)) { g_warm_done++; continue; }
             id<MTLFunction> fsfn = nil;
@@ -1398,15 +1405,16 @@ static NSSet *pc_new_rows(void) {
     return s;
 }
 // 上次整张编完：把要先取的行（带首帧标记的、这台机器以前用过的、编完之后新录的）排到最前，别的留给 warm_bump。*lines 改成先取的行数
-//   网格行全部先取（排在用过的之后）：游戏要画了才登记网格程序，warm_bump 来不及，提交线程只能一条一条等；包里已有的行不再录进本机清单，也认不出用过没有
+//   网格行全部先取，紧跟首帧标记、排在用过的普通行之前：没赶上的一条要提交线程等 100–300 毫秒，普通的约 1 毫秒（开机 25 秒就读档的一局：4 条网格共等 1 秒）；都是从归档取，不现编。
+//   不看用过没有：游戏要画了才登记网格程序，warm_bump 来不及，提交线程只能一条一条等；包里已有的行不再录进本机清单，也认不出用过没有
 //   （01-02 M1 Pro：330 条里读档进场等了 21 条、1.7 秒）
 static NSArray<WarmTask *> *pc_ready_apply(NSArray<WarmTask *> *tasks, long *lines) {
     g_pc_lines = *lines;
     if (!g_pc_full) return tasks;   // 深度模式此刻可能还没定（游戏第一次提交之前才设），对不对在 pc_watch_tick 里判
-    NSSet *fresh = pc_new_rows(); NSMutableArray<WarmTask *> *a = [NSMutableArray array], *mesh = [NSMutableArray array], *b = [NSMutableArray arrayWithCapacity:tasks.count]; long i = 0, nf = 0;
-    for (WarmTask *t in tasks) { int f = fresh.count && t->kind && [fresh containsObject:t->kind == 2 ? (id)t->key : (id)t->rs[0]]; nf += f; [(i++ < g_warm_mk || t->mine || f ? a : t->kind == 4 ? mesh : b) addObject:t]; }
-    [a addObjectsFromArray:mesh]; g_pc_sweep = (long)a.count; [a addObjectsFromArray:b]; *lines = g_pc_sweep;
-    MLOG("pipeline prewarm: the whole list (%ld lines) was compiled before: %ld lines are loaded first (used on this Mac, %ld new since, and the %ld other task / mesh lines), the others when the game registers their programs", g_pc_lines, g_pc_sweep, nf, (long)mesh.count);
+    NSSet *fresh = pc_new_rows(); NSMutableArray<WarmTask *> *first = [NSMutableArray array], *a = [NSMutableArray array], *mesh = [NSMutableArray array], *b = [NSMutableArray arrayWithCapacity:tasks.count]; long i = 0, nf = 0;
+    for (WarmTask *t in tasks) { int f = fresh.count && t->kind && [fresh containsObject:t->kind == 2 ? (id)t->key : (id)t->rs[0]]; nf += f; [(i++ < g_warm_mk ? first : t->kind == 4 ? mesh : t->mine || f ? a : b) addObject:t]; }
+    [first addObjectsFromArray:mesh]; [first addObjectsFromArray:a]; a = first; g_pc_sweep = (long)a.count; [a addObjectsFromArray:b]; *lines = g_pc_sweep;
+    MLOG("pipeline prewarm: the whole list (%ld lines) was compiled before: %ld lines are loaded first (used on this Mac, %ld new since, and the %ld task / mesh lines, ahead of the others), the others when the game registers their programs", g_pc_lines, g_pc_sweep, nf, (long)mesh.count);
     return a;
 }
 static void pc_state_write(const char *phase) {

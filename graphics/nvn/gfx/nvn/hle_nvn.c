@@ -3575,30 +3575,82 @@ NVN(nvnVertexAttribStateGetFormat, void, const NVNvertexAttribState *s, NVNforma
 NVN(nvnVertexAttribStateGetStreamIndex, int, const NVNvertexAttribState *s) { return ((const va_st *)s)->stream; }
 
 // 一次提交卡住时的现场（D-MRKW 12-28：iPhone 一局 4 帧提交墙钟 1.0–2.1 s、本线程 CPU 只 11–16 ms，长帧行各阶段加起来不到 20 ms——提交线程在等什么，
-//   日志里看不出）：提交开始时刻记在 g_sub_open_ns（0 = 没在提交），看门线程每 100 ms 看一次，同一次提交满 SUB_WATCH_MS 还没返回就打一次全线程现场
-//   （runtime/src/tdump.c，同出图停住看门），一局至多 SUB_WATCH_MAX 次。只记、不改行为
-enum { SUB_WATCH_MS = 700, SUB_WATCH_MAX = 3 };
+//   日志里看不出）：提交开始时刻记在 g_sub_open_ns（0 = 没在提交），看门线程每 100 ms 看一次，同一次提交满 SUB_WATCH_MS 还没返回就记下它停在哪，
+//   满 SUB_WATCH_ALL_MS 打一次全线程现场（runtime/src/tdump.c，同出图停住看门），一局至多 SUB_WATCH_MAX 次。只记、不改行为
+//   全线程现场改到满 SUB_WATCH_ALL_MS 才打：它把整个游戏挂起（Mac 实测 113 ms），之后符号化、写 4,700 行日志再占 2–6 秒，正好落在最长的那次停顿里，
+//   把 1.5 秒的场景载入拖得更长。满 SUB_WATCH_MS 只取提交线程自己的栈，记一行
+enum { SUB_WATCH_MS = 700, SUB_WATCH_ALL_MS = 4000, SUB_WATCH_MAX = 3, SUB_WATCH_LINES = 40 };
 static _Atomic uint64_t g_sub_open_ns;
 #if defined(__APPLE__)
+// DM_NVN_STALL_PROF=1 (diagnostic): a submission open for 60 ms or more is sampled every 5 ms (the submit thread's stack, suspended for the read only); one that took 200 ms prints where
+//   it stood, most samples first. For waits no stage counter covers: the long-frame line's "not split" also contains the residency commits, and page faults on the game's memory anywhere
+enum { SP_DEPTH = 24, SP_KEY = 6, SP_MAX = 1024 };
+static _Atomic uint32_t g_sub_port;   // the submitting thread's mach port
+static int sp_rd(uint64_t a, uint64_t v[2]) { vm_size_t got = 0; return vm_read_overwrite(mach_task_self(), (vm_address_t)a, 16, (vm_address_t)v, &got) == KERN_SUCCESS && got == 16; }
+static int sp_stack(uint64_t open, uint64_t pc[SP_DEPTH]) {   // the submit thread's stack while the submission begun at open is still on; suspended for the read only
+    thread_t th = atomic_load(&g_sub_port); int d = 0;
+    if (thread_suspend(th) != KERN_SUCCESS) return 0;
+    arm_thread_state64_t st; mach_msg_type_number_t c = ARM_THREAD_STATE64_COUNT;
+    if (atomic_load(&g_sub_open_ns) == open && thread_get_state(th, ARM_THREAD_STATE64, (thread_state_t)&st, &c) == KERN_SUCCESS) {
+        pc[d++] = arm_thread_state64_get_pc(st) & 0x7fffffffffffull; uint64_t fp = arm_thread_state64_get_fp(st), v[2];
+        while (d < SP_DEPTH && fp && sp_rd(fp, v) && (v[1] &= 0x7fffffffffffull)) { pc[d++] = v[1]; if (v[0] <= fp) break; fp = v[0]; } }
+    thread_resume(th); return d;
+}
+typedef struct { uint64_t leaf, k[SP_KEY]; int n; } sp_row;
+static void sp_report(sp_row *r, int nr, int tot, double ms) {
+    LOG("[stall prof] submission %.0f ms, %d samples", ms, tot);
+    for (int o = 0; o < 10; o++) { int b = -1; for (int i = 0; i < nr; i++) if (r[i].n && (b < 0 || r[i].n > r[b].n)) b = i;
+        if (b < 0) break;
+        char s[700]; size_t p = 0; Dl_info di;
+        p += (size_t)snprintf(s, sizeof s, "%s", dladdr((void *)r[b].leaf, &di) && di.dli_sname ? di.dli_sname : "?");
+        for (int k = 0; k < SP_KEY && r[b].k[k] && p < sizeof s; k++) { int ok = dladdr((void *)r[b].k[k], &di) && di.dli_sname; p += (size_t)snprintf(s + p, sizeof s - p, " < %s+%#llx", ok ? di.dli_sname : "?", (unsigned long long)(r[b].k[k] - (ok ? (uintptr_t)di.dli_saddr : 0))); }
+        LOG("[stall prof]   %4.1f%% %s", 100.0 * r[b].n / tot, s); r[b].n = 0; }
+}
+static void *sub_prof(void *u) {
+    (void)u; pthread_setname_np("s2a.stall_prof"); pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    Dl_info me; if (!dladdr((void *)sub_prof, &me)) return NULL;
+    sp_row *rows = calloc(SP_MAX, sizeof *rows); if (!rows) return NULL;
+    uint64_t cur = 0, last = 0; int nr = 0, tot = 0, lines = 0;
+    for (;;) {
+        usleep(5000);   // hl:raw 自起的診斷執行緒
+        uint64_t t = atomic_load(&g_sub_open_ns), now = now_ns();
+        if (cur && t != cur) { if (last - cur >= 200000000ull && tot && lines++ < 60) sp_report(rows, nr, tot, (last - cur) / 1e6); cur = 0; nr = tot = 0; }
+        if (!t || now < t + 60000000ull) continue;
+        cur = t; last = now; uint64_t pc[SP_DEPTH]; int d = sp_stack(t, pc);
+        if (!d) continue;
+        sp_row x = {.leaf = 0}; int m = 0; Dl_info di;
+        for (int i = 0; i < d && m < SP_KEY; i++) if (dladdr((void *)pc[i], &di) && di.dli_fbase == me.dli_fbase) x.k[m++] = pc[i];
+        x.leaf = dladdr((void *)pc[0], &di) && di.dli_saddr ? (uint64_t)di.dli_saddr : pc[0];
+        int i = 0; while (i < nr && (rows[i].leaf != x.leaf || memcmp(rows[i].k, x.k, sizeof x.k))) i++;
+        if (i == nr) { if (nr == SP_MAX) continue; rows[nr++] = x; }
+        rows[i].n++; tot++;
+    }
+}
 static void *sub_watch(void *u) {
     (void)u; pthread_setname_np("s2a.sub_watch");
-    uint64_t seen = 0; int n = 0;
+    uint64_t seen = 0, full = 0; int n = 0, nl = 0;
     for (;;) {
         usleep(100000);   // hl:raw 自起的看门线程，不是游戏线程、不持核
         uint64_t t = atomic_load(&g_sub_open_ns), now = now_ns();
-        if (!t || t == seen || now - t < (uint64_t)SUB_WATCH_MS * 1000000ull) continue;
+        if (!t || now - t < (uint64_t)SUB_WATCH_MS * 1000000ull) continue;
+        if (t != seen && nl < SUB_WATCH_LINES) { nl++;   // 先只看提交线程自己：只挂起它一个、只记一行
+            uint64_t pc[SP_DEPTH]; int d = sp_stack(t, pc); char s[700]; size_t p = 0; Dl_info di;
+            for (int i = 0; i < d && i < 12 && p < sizeof s; i++) { int ok = dladdr((void *)pc[i], &di) && di.dli_sname; p += (size_t)snprintf(s + p, sizeof s - p, "%s%s+%#llx", i ? " < " : "", ok ? di.dli_sname : "?", (unsigned long long)(pc[i] - (ok ? (uintptr_t)di.dli_saddr : 0))); }
+            LOG("[卡顿·提交] 提交线程一次提交已 %.0f ms 没返回，停在：%s", (now - t) / 1e6, d ? s : "（已返回或取不到）"); }
         seen = t;
+        if (t == full || n >= SUB_WATCH_MAX || now - t < (uint64_t)SUB_WATCH_ALL_MS * 1000000ull) continue;
+        full = t; n++;
         int (*hd)(const char *) = (int (*)(const char *))dlsym(RTLD_DEFAULT, "s2a_dump_threads");
-        if (!hd) return NULL;
-        char w[128]; snprintf(w, sizeof w, "提交线程一次提交已 %.0f ms 没返回（第 %d 次，每局至多 %d 次）", (now - t) / 1e6, n + 1, SUB_WATCH_MAX);
+        if (!hd) continue;
+        char w[128]; snprintf(w, sizeof w, "提交线程一次提交已 %.0f ms 没返回（第 %d 次，每局至多 %d 次）", (now - t) / 1e6, n, SUB_WATCH_MAX);
         LOG("[卡顿·提交] %s，全线程现场：", w);
-        const uint64_t d0 = now_ns(); hd(w);   // 挂起全部线程取栈的耗时记下来：现场不能反过来造成卡顿（一局至多 3 次）
+        const uint64_t d0 = now_ns(); hd(w);   // 挂起全部线程取栈的耗时记下来：现场不能反过来造成卡顿
         LOG("[卡顿·提交] 现场取完，挂起取栈与写日志共 %.1f ms；这次提交%s", (now_ns() - d0) / 1e6, atomic_load(&g_sub_open_ns) == t ? "还没返回" : "已在取栈期间返回");
-        if (++n >= SUB_WATCH_MAX) return NULL;
     }
 }
-static void sub_watch_spawn(void) { pthread_t th; if (!pthread_create(&th, NULL, sub_watch, NULL)) pthread_detach(th); }
-static void sub_watch_start(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, sub_watch_spawn); }
+static void sub_watch_spawn(void) { { pthread_t p; if (getenv("DM_NVN_STALL_PROF") && !pthread_create(&p, NULL, sub_prof, NULL)) pthread_detach(p); }
+    pthread_t th; if (!pthread_create(&th, NULL, sub_watch, NULL)) pthread_detach(th); }
+static void sub_watch_start(void) { atomic_store(&g_sub_port, pthread_mach_thread_np(pthread_self())); static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, sub_watch_spawn); }
 #else
 static void sub_watch_start(void) {}
 #endif

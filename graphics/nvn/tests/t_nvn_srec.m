@@ -7,7 +7,7 @@
 static unsigned failures, checks;
 #define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "FAIL setup %s:%d: %s\n", __FILE__, __LINE__, #c); exit(2); } } while (0)
 #define VERIFY(c, ...) do { checks++; int ok_ = !!(c); if (!ok_) failures++; printf("%s ", ok_ ? "PASS" : "FAIL"); printf(__VA_ARGS__); putchar('\n'); fflush(stdout); } while (0)
-static int s_rows(const char *path) {
+static int s_rows(const char *path) { pso_rec_flush();
     FILE *f = fopen(path, "r"); if (!f) return 0; char l[256]; int n = 0;
     while (fgets(l, sizeof l, f)) n += !strcmp(l, "S\taaaaaaaaaaaaaaaa_b\t5\n");
     fclose(f); return n;

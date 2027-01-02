@@ -148,8 +148,8 @@ int main(void) { @autoreleasepool {
         long count = 0; NSArray<WarmTask *> *ts = warm_parse(@[pkg, user], &count); int full = g_pc_full; long mk = g_warm_mk; g_pc_full = 1; g_warm_mk = 0;
         NSArray<WarmTask *> *first = pc_ready_apply(ts, &count); g_pc_full = full; g_warm_mk = mk; g_pc_sweep = -1;
         if (was) setenv("DM_PSO_USER", was.fileSystemRepresentation, 1); else unsetenv("DM_PSO_USER"); unlink(sp.fileSystemRepresentation);
-        VERIFY(first.count == 5 && count == 3 && [first[0]->vkey hasPrefix:F] && first[1]->kind == 2 && [first[1]->key hasPrefix:F] && first[2]->kind == 4 && [first[2]->vkey hasPrefix:G] && [first[3]->key hasPrefix:O] && [first[4]->vkey hasPrefix:O],
-               "ready launch: the used graphics and compute lines, then every mesh line, are loaded first (%ld of %lu)", count, (unsigned long)first.count);
+        VERIFY(first.count == 5 && count == 3 && first[0]->kind == 4 && [first[0]->vkey hasPrefix:G] && [first[1]->vkey hasPrefix:F] && first[2]->kind == 2 && [first[2]->key hasPrefix:F] && [first[3]->key hasPrefix:O] && [first[4]->vkey hasPrefix:O],
+               "ready launch: every mesh line, then the used graphics and compute lines, are loaded first (%ld of %lu)", count, (unsigned long)first.count);
     }
 #endif
 

@@ -117,6 +117,13 @@ int main(void) {
         REQUIRE(get_addr(&left) == page && get_addr(&right) == page + 2048);
         CHECK(addr_meets(page + 1023, page + 1024) && !addr_meets(page + 1024, page + 2048),
               "⑫ 同槽换回较大池只补记新增区间");
+        // ⑬ 首次使用清单：同一张（键 + 内容）留「一帧里同时要的最多张数」，不按帧累加
+        { tp_kf a = {.fmt = 1, .w = 64, .bytes = TP_BIG, .fp = 11}, b = a; b.fp = 22;
+          hl_unfair_lock(&g_tp_lk); g_tp_loaded = 1; g_tp_fr = malloc(8 * sizeof *g_tp_fr); g_tp_frcap = 8;
+          #define DEMAND(...) ({ tp_kf k_[] = {__VA_ARGS__}; memcpy(g_tp_fr, k_, sizeof k_); g_tp_nfr = sizeof k_ / sizeof *k_; g_tp_fr_b = TP_BIG; uint32_t n_ = tp_keep(); g_tp_nfr = 0; g_tp_fr_b = 0; n_; })
+          uint32_t n1 = DEMAND(a, a, b), n2 = DEMAND(a, b), n3 = DEMAND(a, a, a), n4 = DEMAND(b, a, a, a);
+          os_unfair_lock_unlock(&g_tp_lk);
+          CHECK(n1 == 3 && n2 == 0 && n3 == 1 && n4 == 0 && g_tp_nrun == 4, "⑬ 清单新增 %u %u %u %u，共 %u（期望 3 0 1 0，4）", n1, n2, n3, n4, g_tp_nrun); }
         unlink(map);
     }
     printf("%s t_nvn_pool_age：%u 项，%u 项失败\n", failures ? "✗" : "✓", checks, failures);

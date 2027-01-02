@@ -112,7 +112,6 @@ static id<MTLRenderPipelineState> geo_capture_pso(NvShader *vs) {
 enum { MESH_FIRST_SLOT = 29 };
 _Static_assert(VB_SLOT(13) == MESH_FIRST_SLOT, "slot 29 of the vertex table is vertex stream 13's: a mesh draw writes it through enc_r_vbuf so the next vertex draw rebinds the stream (see above)");
 static struct { int on, miss; NvShader *ts, *ms; uint32_t first, count; uint64_t ind, emu; __unsafe_unretained id<MTLFunction> emu_fn; uint32_t emu_vbo, emu_ibo, emu_iblen; } g_mtk;   // emu: #770 the exchange buffer of a draw whose task / mesh stages the host ran (mtk_emu_run), the vertex function that draws its records   // the draw being encoded (on: draw() is drawing it)
-typedef struct { pso_key k; const void *ts; uint32_t pad, emu; } mtk_key;   // pso_key with the mesh shader in its vertex place, the task shader (the pipeline's third function), and the user(locn) mask of the padded mesh variant used (0 = none)
 static nvn_hmap g_pso_mtk = {.klen = sizeof(mtk_key)}; static os_unfair_lock g_pso_mtk_lock = OS_UNFAIR_LOCK_INIT;
 static NSObject *g_pso_mtk_building; static dispatch_queue_t g_mtk_q; static dispatch_group_t g_mtk_group;
 // 管线额度（nvn_pso_budget.inc ⑦，D-EH7W）：网格管线也是活着的管线。g_pb_mtk = 表里真管线的条数（不含在建占位、拒建的 NSNull）；
@@ -1334,7 +1333,7 @@ static void mtk_opt_upgrade(id m, pso_key pk_copy, NvShader *ts, NvShader *ms, N
         os_unfair_lock_unlock(&g_mopt_lock);
     } });
 }
-static void mtk_kick(id m, const pso_key *pk, NvShader *ts, NvShader *ms, NvShader *fs, int merged, int has_fsfn, NSString *names, const mtk_key *key, int urgent) {   // m: a mesh pipeline descriptor, or (#770 host stages) an ordinary one
+static void mtk_kick(id m_, const pso_key *pk, NvShader *ts, NvShader *ms, NvShader *fs, int merged, int has_fsfn, NSString *names, const mtk_key *key, int urgent) {   // m_: a mesh pipeline descriptor, or (#770 host stages) an ordinary one; nil (the lookahead): described in the background, a fragment variant made for it does not hold the submit thread
     mtk_key kk = *key; pso_key pk_copy = *pk;
     atomic_fetch_add(&g_mtk_inflight, 1);
     if (!g_mtk_q) {
@@ -1346,8 +1345,9 @@ static void mtk_kick(id m, const pso_key *pk, NvShader *ts, NvShader *ms, NvShad
     }
     dispatch_group_async(g_mtk_group, g_mtk_q, ^{ @autoreleasepool {
         hl_sem_wait(g_mtk_sem, DISPATCH_TIME_FOREVER);
-        NSError *e = nil; uint64_t t0 = bp_now(); BOOL need_up = NO;
-        id<MTLRenderPipelineState> p = [m isKindOfClass:[MTLMeshRenderPipelineDescriptor class]] ? mtk_build_with_opt((MTLMeshRenderPipelineDescriptor *)m, &pk_copy, ts, ms, fs, kk.pad, merged, has_fsfn, urgent, &need_up, &e)
+        NSError *e = nil; uint64_t t0 = bp_now(); BOOL need_up = NO; pso_key dk = pk_copy;
+        id m = m_ ?: mtk_desc(&dk, ts, ms, fs, kk.pad ? vp_fn(ms, kk.pad) : nil, merged, nil);
+        id<MTLRenderPipelineState> p = !m ? nil : [m isKindOfClass:[MTLMeshRenderPipelineDescriptor class]] ? mtk_build_with_opt((MTLMeshRenderPipelineDescriptor *)m, &pk_copy, ts, ms, fs, kk.pad, merged, has_fsfn, urgent, &need_up, &e)
                                                                                                  : [g_dev newRenderPipelineStateWithDescriptor:m error:&e];
         dispatch_semaphore_signal(g_mtk_sem);
         int left = atomic_fetch_sub(&g_mtk_inflight, 1) - 1;
@@ -1369,7 +1369,7 @@ static void mtk_kick(id m, const pso_key *pk, NvShader *ts, NvShader *ms, NvShad
 static uint64_t g_mtk_waits, g_mtk_wait_ns, g_mtk_wait_max, g_mtk_wait_over;
 static id mtk_wait(const mtk_key *mk, const char *why, int *first) {
     uint64_t cap = (uint64_t)pso_unsafe_wait_ms() * 1000000ull, t0 = bp_now(); id p = nil; int done = 0;
-    *first = 0;
+    *first = 0; atomic_fetch_add(&g_fu_waiting, 1);   // the prewarm takes no new line meanwhile, as for an ordinary pipeline
     while (!mtk_pace()) {
         hl_unfair_lock(&g_pso_mtk_lock);
         __unsafe_unretained id cur = hm_get_id(&g_pso_mtk, mk);
@@ -1383,10 +1383,11 @@ static id mtk_wait(const mtk_key *mk, const char *why, int *first) {
         if (cap && bp_now() - t0 >= cap) break;
         hl_usleep(200);
     }
+    atomic_fetch_sub(&g_fu_waiting, 1);
     uint64_t dt = bp_now() - t0; g_mtk_waits++; g_mtk_wait_ns += dt; if (dt > g_mtk_wait_max) g_mtk_wait_max = dt;
     if (!done) g_mtk_wait_over++;
     fuw_note(FUW_MESH, dt);   // (g)（诊断）
-    if (!(g_mtk_waits & (g_mtk_waits - 1)) || !done) MLOG("%stask / mesh first use (%s) waited for its background pipeline %.1f ms (%s); %llu waits so far, %.1f ms in all, longest %.1f ms, %llu not ready in time (skipped; stuck-compiler cap DM_NVN_PSO_UNSAFE_WAIT_MS %d ms)",
+    if (!(g_mtk_waits & (g_mtk_waits - 1)) || !done || dt >= 100000000ull) MLOG("%stask / mesh first use (%s) waited for its background pipeline %.1f ms (%s); %llu waits so far, %.1f ms in all, longest %.1f ms, %llu not ready in time (skipped; stuck-compiler cap DM_NVN_PSO_UNSAFE_WAIT_MS %d ms)",
         done ? "" : "【红】 ", why, dt / 1e6, done ? "ready" : "not ready: skipped this frame", (unsigned long long)g_mtk_waits, g_mtk_wait_ns / 1e6, g_mtk_wait_max / 1e6, (unsigned long long)g_mtk_wait_over,
         pso_unsafe_wait_ms());
     return p;
@@ -1409,6 +1410,31 @@ static void mtk_first_drawn(id p, const mtk_key *mk, NvShader *ts, NvShader *ms,
     quar_built(ms, fs);
     MLOG("task / mesh pipeline first drawn at frame %llu: %s; still building %d", (unsigned long long)atomic_load_explicit(&g_cur_frame, memory_order_relaxed),
          mtk_name(p), atomic_load(&g_mtk_inflight));
+}
+// The lookahead's mesh draws (pso_predict_rest_): the key mtk_pso will look up for a draw outside a merged pass, with the attachments of the pass it is in. 0 = left to the draw: the stages the host
+//   runs (#770), an emulated sampler (its variant is picked from what the draw binds), an advanced blend whose variant is not made, a pair waiting for its padded variant, a quarantined pair
+static int mtk_ahead_key(NvProg *pr, const uint32_t cf[8], uint32_t df, uint32_t sf, uint32_t samples, mtk_want *w) {
+    __unsafe_unretained NvShader *ms = pr->sh[4], *ts = pr->sh[3], *fs = pr->sh[1]; int fold;
+    if (!g_mesh_ok || mtk_emu_on() || !ms || ms->mesh_kind != 2 || !ms->fn || (fs && !fs->fn)) return 0;
+    if (!ms->mesh_task) ts = nil; else if (!ts || ts->mesh_kind != 1 || !ts->fn) return 0;
+    if (quar_has(ms, fs) || (fs && se_need_(fs, 1, &fold))) return 0;
+    for (int i = 0; i < 8; i++) if (cf[i] && (S.color.blend_en >> i & 1) && S.blend[i].adv_mode) return 0;
+    memset(w, 0, sizeof *w); pso_key_fill(&w->mk.k, ms, fs, cf, df, sf, samples, 0);
+    memset(w->mk.k.attr, 0, sizeof w->mk.k.attr); memset(w->mk.k.stream, 0, sizeof w->mk.k.stream);
+    w->mk.k.fc |= fc_pm_now(ts, ms, fs); w->mk.ts = (__bridge void *)ts;
+    uint32_t want = fs && (fs->rf.has_user & 2) ? fs->rf.user_in : 0;
+    if (want) { if (vp_fn(ms, want)) w->mk.pad = want; else if (mtk_user_miss(ms, fs)) return 0; }
+    w->ts = (__bridge void *)ts; w->ms = (__bridge void *)ms; w->fs = (__bridge void *)fs; return 1;
+}
+static void mtk_ahead_kick(const mtk_want *w) {   // submit thread; nothing when the pipeline is there, being built or refused before
+    hl_unfair_lock(&g_pso_mtk_lock);
+    int have = hm_get_id(&g_pso_mtk, &w->mk) != nil;
+    if (!have) { if (!g_pso_mtk_building) g_pso_mtk_building = [NSObject new]; mtk_put_locked(&w->mk, g_pso_mtk_building); }
+    os_unfair_lock_unlock(&g_pso_mtk_lock);
+    if (have) return;
+    NvShader *ts = (__bridge NvShader *)w->ts, *ms = (__bridge NvShader *)w->ms, *fs = (__bridge NvShader *)w->fs;
+    NSString *names = [NSString stringWithFormat:@"task %s mesh %s%s fragment %s", ts ? ts->key : "-", ms->key, w->mk.pad ? " (padded)" : "", fs ? fs->key : "-"];
+    g_mtk_ahead++; mtk_kick(nil, &w->mk.k, ts, ms, fs, 0, 0, names, &w->mk, 1);
 }
 static id<MTLRenderPipelineState> mtk_pso(NvProg *raster) {
     NvShader *ts = g_mtk.ts, *ms = g_mtk.ms, *fs = raster->sh[1]; int merged = g_pso_lmap != NULL;
@@ -1468,6 +1494,8 @@ static id<MTLRenderPipelineState> mtk_pso(NvProg *raster) {
         os_unfair_lock_unlock(&g_pso_mtk_lock);
         if (ok) { if (first) mtk_first_drawn(b, &on, ts, ms, fs, merged); return b; }
     }
+    // This one is queued first; now the later first uses of the submission, mesh and ordinary, go out beside it (pso_predict_rest), so the submission waits for the slowest and not for the sum
+    if (g_pp_submit_mark != g_sub_serial) { g_pp_submit_mark = g_sub_serial; pso_predict_rest(); }
     id p = mtk_wait(&mk, why, &first);
     if (first) mtk_first_drawn(p, &mk, ts, ms, fs, merged);
     return p;

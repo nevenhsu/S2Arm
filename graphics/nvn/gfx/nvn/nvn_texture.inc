@@ -1416,7 +1416,13 @@ static _Atomic uint64_t g_upload_ns;   // Cumulative time of deswizzle + upload 
 static _Atomic uint64_t g_upload_gpu_ns;
 static id g_up_cb;   // MTL4CommandBuffer on Metal 4, MTLCommandBuffer on Metal 3
 static id g_up_ce;   // its open encoder: Metal 4 compute (deswizzles, then the copies), Metal 3 copy encoder (the copies only)
-static _Atomic int g_up_alloc_busy[3];
+// Upload slots: a batch holds one until the GPU has run it. The first UP_SLOTS_BASE are taken in turn and keep their staging block; a scene load hands over batches faster than the GPU runs them, and the
+//   submit thread then slept until the oldest was done (140-240 ms in one frame). On the Mac such a batch takes a spare slot instead, as long as the bytes in flight stay within what the base slots
+//   could already hold (up_slot_take): more command allocators, no more staging at once
+enum { UP_SLOTS_BASE = 3, UP_SLOTS = TARGET_OS_OSX ? 8 : UP_SLOTS_BASE };
+_Static_assert(UP_SLOTS <= sizeof g_up_alloc4 / sizeof *g_up_alloc4, "one command allocator per upload slot");
+static _Atomic int g_up_alloc_busy[UP_SLOTS];
+static uint64_t g_up_spare_n;   // batches that took a spare slot
 // Waiting for upload batches to finish (g_up_pending, g_up_alloc_busy): the batches' completion handler broadcasts after it updates them, so waiters sleep until then (they used to poll every 0.2–1 ms;
 // Three Houses' loader calls QueueFinish after each resource, each one waited up to a millisecond late). The 10 ms timeout is only a safety net
 static pthread_mutex_t g_up_wmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_up_wcv = PTHREAD_COND_INITIALIZER;
@@ -1434,13 +1440,13 @@ static unsigned g_up_seq;
 // a frame, about 3 GB/s of GPU memory allocated, made resident and freed, and 2.4 residency commits a frame. A slot's block grows to fit the first texture of a batch (up to UP_BLOCK_SIZE); what does
 // not fit after that continues in fresh blocks of UP_BLOCK_SIZE as before
 #define UP_SLOT_BLOCK (4u * 1024u * 1024u)
-static __strong id<MTLBuffer> g_up_slot_blk[3]; static unsigned g_up_cur_slot;
+static __strong id<MTLBuffer> g_up_slot_blk[UP_SLOTS]; static unsigned g_up_cur_slot;
 // Deswizzle parameter cells (Metal 4 has no setBytes): 64 bytes each, cut from a 64 KB shared block. Read only by the upload batch that recorded them, so they live like that batch's staging:
 //   each slot has its own block, reused once up_begin has waited for the slot's previous batch; a block filled within a batch goes to g_up_keep and is retired when the batch has run (up_flush).
 //   It used to be one block for all batches, replaced when full and released by defer_obj_release, i.e. after the next replay submission: that says nothing about the upload batches still
 //   reading it (Metal 4 orders neither their completion against it nor a block shared by several batches), and a released block leaves the residency set — two player reports (Mac and iPad,
 //   both GPU address faults right after a run of first texture uploads) match it
-static __strong id<MTLBuffer> g_up_slot_pblk[3]; static id<MTLBuffer> g_up_pblock; static size_t g_up_pblock_off;
+static __strong id<MTLBuffer> g_up_slot_pblk[UP_SLOTS]; static id<MTLBuffer> g_up_pblock; static size_t g_up_pblock_off;
 typedef struct {
     __unsafe_unretained id<MTLBuffer> src;
     size_t off, row, image;
@@ -1579,7 +1585,7 @@ static void up_flush(void) {
     }
     if (b) { m4_end(b); g_up_ce = nil; }   // Metal 3: m4_end updates the fence
     id cb = g_up_cb;
-    unsigned slot = (g_up_seq - 1) % 3;
+    unsigned slot = g_up_cur_slot;
     NSMutableArray *dsts = [NSMutableArray arrayWithCapacity:(NSUInteger)g_nup_blits]; for (int i = 0; i < g_nup_blits; i++) if (g_up_blits[i].dst) [dsts addObject:g_up_blits[i].dst];
     for (int i = 0; i < g_nup_decs; i++) if (g_up_decs[i].base) [dsts addObject:g_up_decs[i].base];   // a dropped batch re-uploads its GPU-decoded textures too
     static int lost_at = -2; static uint64_t batch_n; if (lost_at == -2) { const char *e = getenv("DM_TEST_UP_LOST"); lost_at = e ? atoi(e) : -1; } int fake_lost = dsts.count && lost_at > 0 && (int)++batch_n == lost_at;
@@ -1624,11 +1630,20 @@ static void up_flush(void) {
     stl_add(STL_FLUSH, stl0);
 }
 
+// The slot of the batch being opened: its turn among the base slots, or a spare one while that is still on the GPU. A spare slot keeps no staging block of its own (up_alloc)
+static unsigned up_slot_take(void) {
+    static unsigned turn; unsigned slot = turn % UP_SLOTS_BASE;
+    if (atomic_load(&g_up_alloc_busy[slot]) && atomic_load(&g_ma_inf_priv) + atomic_load(&g_ma_inf_src) < (UP_SLOTS_BASE - 1) * UP_KEEP_CAP)
+        for (unsigned i = UP_SLOTS_BASE; i < UP_SLOTS; i++) if (!atomic_load(&g_up_alloc_busy[i])) {
+            if (!g_m3 && !g_up_alloc4[i]) { NSError *e = nil; if (!(g_up_alloc4[i] = m4_alloc_new([NSString stringWithFormat:@"nvn-mtl upload allocator %u", i], &e))) break; }   // refused: wait for the base slot
+            g_up_spare_n++; return i; }
+    turn++; return slot;
+}
 static void up_begin(void) {
     up_owner_check("up_begin");
     if (g_up_cb && g_up_keep_bytes < UP_KEEP_CAP) return;
     if (g_up_cb) { up_flush(); g_up_cap_flushes++; }
-    unsigned slot = g_up_seq++ % 3;
+    unsigned slot = up_slot_take(); g_up_seq++;
     // With deferred encoding (nvn_rec.h, on by default on iPhone) the batch that last used this slot may still be a commit record in this thread's open block: the GPU has not seen it,
     // so waiting for it to finish never ends. Hand everything recorded to the encode thread first, as every other wait for the GPU does. Textures deswizzled on the CPU (a sparse
     // virtual pool's, read through its page table) are one batch each, so four in a row within one submission got here: Monster Hunter Rise stopped at frame 721 for 45 s
@@ -1710,7 +1725,7 @@ static id<MTLBuffer> up_buf_new(const char *what, size_t sz, size_t need, MTLRes
 static id<MTLBuffer> up_block_new(size_t sz, size_t need) { return up_buf_new("上传暂存块", sz, need, MTLResourceStorageModePrivate); }
 static id<MTLBuffer> up_alloc(size_t n, size_t *off) {
     size_t need = (n + 255u) & ~((size_t)255u);
-    if (!g_up_block && need <= UP_BLOCK_SIZE) {   // first allocation of the batch: the slot's own block, grown to the next power of two that holds it (a movie frame re-uploaded every frame, 8 MB in Link's Awakening)
+    if (!g_up_block && need <= UP_BLOCK_SIZE && g_up_cur_slot < UP_SLOTS_BASE) {   // a spare slot keeps none: its blocks come from the pool and go back with the batch. First allocation of the batch: the slot's own block, grown to the next power of two that holds it (a movie frame re-uploaded every frame, 8 MB)
         __strong id<MTLBuffer> *sb = &g_up_slot_blk[g_up_cur_slot];
         size_t want = UP_SLOT_BLOCK; while (want < need) want <<= 1;
         if (*sb && (*sb).length < want) { defer_obj_release(*sb); *sb = nil; }   // the slot's previous batch has finished (up_begin waited for it)
@@ -1941,18 +1956,25 @@ static uint64_t tp_fp(const tex_t *t) { return tp_fp_u(t, NULL); }
 //   A scene switch makes its textures in one frame: on entering a menu, ~900 MB first uploaded at once (540-800 ms), from storage the game wrote ~30 s before, which the system
 //   had compressed by then; the hashes and the residency commit wait for those pages. The content is the same from run to run, so:
 //   Record: a frame whose first-use demand (first uploads, and first uses of textures uploaded ahead) reaches TP_BIG is kept, each texture as its description and size (the key) and the
-//   fingerprint of its first and last 4 KB (tp_fp); the list is written whenever one is kept, merged with the last run's (an entry this run did not see again is kept for 3 runs).
+//   fingerprint of its first and last 4 KB (tp_fp); the list is written whenever one is kept, merged with the last run's (an entry this run did not see again is kept for TP_AGE_RUNS runs).
 //   Candidates: a texture registered with a listed key (tp_reg). Each frame some are fingerprinted (TP_POLL); one whose fingerprint equals a listed entry's on two looks is ready, and the
 //   entry's count goes down (several textures with the same key and content pair up by count).
 //   Upload: at the end of a submission (nvn_be_sub_commit), on the submit thread, through tex_mtl itself, so the texture is made, protected, hashed and stamped as at its real first use;
 //   a later CPU write re-uploads it as usual, and a texture needed before it is ready is uploaded then, as before. At most TP_MS / TP_MB per frame, none while the frame is long against the
 //   recent ones, while this frame already uploaded TP_SYNC_MB on its own, or while the system compressed more than TP_CMP pages since the last frame.
-//   Wrong guesses cost memory only: the total uploaded ahead is capped at the list's total, and once TP_AGE has passed for TP_JUDGE MB uploaded ahead, under 60% of it used stops it (logged)
+//   A used one gives its entry and its bytes back: the scene's next load finds them again (the list names each texture once, see tp_keep).
+//   Wrong guesses cost memory only: what is uploaded ahead and not used yet is capped at the list's total, and once TP_AGE has passed for TP_JUDGE MB uploaded ahead, under 60% of it used stops it (logged)
 typedef struct { uint32_t fmt, w, h, dep, lv, tgt, fl, pad; uint64_t bytes, fp; } tp_kf;   // key + fingerprint (hash key: zero padding)
 typedef struct { tp_kf k; int age; } tp_ent;
 typedef struct { tex_t t; uint64_t ser, last; int seen; } tp_cand;
 typedef struct { uint64_t ser, ns, bytes; int hit, judged; } tp_up;
+#if TARGET_OS_OSX
+#define TP_BIG (32ull << 20)   // a smaller scene change also uploads from storage the system has compressed since. Not lower: steady play has 100-190 frames of 16-32 MB a run, which are not scene changes
+#define TP_AGE_RUNS 8          // a scene not visited for a few runs keeps its entries
+#else
 #define TP_BIG (64ull << 20)
+#define TP_AGE_RUNS 3
+#endif
 #define TP_POLL 48
 #define TP_MS 3.0
 #define TP_MB (32ull << 20)
@@ -1962,7 +1984,7 @@ typedef struct { uint64_t ser, ns, bytes; int hit, judged; } tp_up;
 #define TP_JUDGE (256ull << 20)
 static int g_tp_loaded, g_tp_on, g_tp_stopped; static int g_tp_active;   // g_tp_active: inside an upload ahead (submit thread)
 static nvn_hmap g_tp_want = {.klen = sizeof(tp_kf)}, g_tp_keys = {.klen = sizeof(tp_kf)};   // listed key+fingerprint → count left; listed key (fp 0) → 1
-static tp_ent *g_tp_prev; static uint32_t g_tp_nprev; static uint64_t g_tp_cap, g_tp_done_b;   // last run's list; the total uploaded ahead may not exceed its bytes
+static tp_ent *g_tp_prev; static uint32_t g_tp_nprev; static uint64_t g_tp_cap, g_tp_done_b;   // last run's list; what is uploaded ahead and not used yet may not exceed its bytes
 static tp_cand *g_tp_c; static uint32_t g_tp_nc, g_tp_ccap, g_tp_cur;   // candidates (under g_tp_lk)
 static tex_t *g_tp_r; static uint32_t g_tp_nr, g_tp_rcap;   // ready (submit thread)
 static uint64_t g_tp_jb, g_tp_jh;   // judged bytes uploaded ahead (TP_AGE ago or more), of them used
@@ -1993,17 +2015,16 @@ static void tp_load(void) {   // g_tp_lk held (first registration)
     const char *e = getenv("DM_TEX_PRE"); g_tp_on = g_tp_nprev && !(e && !strcmp(e, "0"));
     MLOG("[texpre] first-use list %s: %u textures, %.0f MB%s", p.UTF8String, g_tp_nprev, tot / 1048576.0, g_tp_on ? ", uploading ahead" : g_tp_nprev ? " (DM_TEX_PRE=0: record only)" : "");
 }
-static void tp_save(void) {   // g_tp_lk held: this run's kept frames + the last run's entries not seen again (age + 1, up to 3), written to a temporary file and renamed in the background
+static void tp_save(void) {   // g_tp_lk held: this run's kept entries + the last run's whose key and content this run did not keep (age + 1, up to TP_AGE_RUNS), written to a temporary file and renamed in the background
     NSString *p = tp_path(); if (!p) return;
     nvn_hmap seen = {.klen = sizeof(tp_kf)};
     size_t cap = (size_t)(g_tp_nrun + g_tp_nprev) * 96 + 64; char *buf = malloc(cap); if (!buf) return; size_t o = 0;
     o += snprintf(buf + o, cap - o, "# tex_pre v2: format w h depth levels target flags bytes fingerprint age\n");
-    for (uint32_t i = 0; i < g_tp_nrun; i++) { const tp_kf *k = &g_tp_run[i]; nvn_hm_put(&seen, k, (void *)((uintptr_t)nvn_hm_get(&seen, k) + 1));
+    for (uint32_t i = 0; i < g_tp_nrun; i++) { const tp_kf *k = &g_tp_run[i]; nvn_hm_put(&seen, k, (void *)1);
         o += snprintf(buf + o, cap - o, "%x %u %u %u %u %u %x %llu %016llx 0\n", k->fmt, k->w, k->h, k->dep, k->lv, k->tgt, k->fl, (unsigned long long)k->bytes, (unsigned long long)k->fp); }
     uint32_t kept = 0;
-    for (uint32_t i = 0; i < g_tp_nprev; i++) { const tp_ent *e = &g_tp_prev[i]; uintptr_t c = (uintptr_t)nvn_hm_get(&seen, &e->k);
-        if (c) { nvn_hm_put(&seen, &e->k, (void *)(c - 1)); if (c == 1) nvn_hm_del(&seen, &e->k); continue; }
-        if (e->age + 1 >= 3) continue; kept++;
+    for (uint32_t i = 0; i < g_tp_nprev; i++) { const tp_ent *e = &g_tp_prev[i]; if (nvn_hm_get(&seen, &e->k)) continue;
+        if (e->age + 1 >= TP_AGE_RUNS) continue; kept++;
         o += snprintf(buf + o, cap - o, "%x %u %u %u %u %u %x %llu %016llx %d\n", e->k.fmt, e->k.w, e->k.h, e->k.dep, e->k.lv, e->k.tgt, e->k.fl, (unsigned long long)e->k.bytes, (unsigned long long)e->k.fp, e->age + 1); }
     nvn_hm_clear(&seen, NULL); free(seen.slots);
     NSData *d = [NSData dataWithBytesNoCopy:buf length:o freeWhenDone:YES]; uint32_t nrun = g_tp_nrun;
@@ -2031,11 +2052,20 @@ static void tp_demand(const tex_t *t, uint64_t fp) {   // submit thread: a first
     os_unfair_lock_unlock(&g_tp_lk);
 }
 static void tp_hit(const tex_t *t, NvPkg *pk);
+// The run keeps of one key and content as many entries as the frame that needed the most of them at once. Each frame's were added to the list before: a scene that makes its textures again
+//   and again listed the same 23 textures five times in 250 frames, and the list's total, which bounds what is uploaded ahead, grew with it
+static nvn_hmap g_tp_runq = {.klen = sizeof(tp_kf)};   // kept key+fingerprint → entries in g_tp_run (g_tp_lk)
+static uint32_t tp_keep(void) {   // g_tp_lk held: this frame's demand into g_tp_run; how many were new
+    nvn_hmap fq = {.klen = sizeof(tp_kf)}; uint32_t add = 0;
+    if (g_tp_nrun + g_tp_nfr > g_tp_runcap) { uint32_t c = g_tp_runcap ? g_tp_runcap : 4096; while (c < g_tp_nrun + g_tp_nfr) c *= 2; tp_kf *q = realloc(g_tp_run, c * sizeof *q); if (!q) return 0; g_tp_run = q; g_tp_runcap = c; }
+    for (uint32_t i = 0; i < g_tp_nfr; i++) { const tp_kf *k = &g_tp_fr[i]; uintptr_t n = (uintptr_t)nvn_hm_get(&fq, k) + 1; nvn_hm_put(&fq, k, (void *)n);
+        if (n > (uintptr_t)nvn_hm_get(&g_tp_runq, k)) { nvn_hm_put(&g_tp_runq, k, (void *)n); g_tp_run[g_tp_nrun++] = *k; add++; } }
+    nvn_hm_clear(&fq, NULL); free(fq.slots); return add;
+}
 static void tp_frame_end(void) {   // g_tp_lk held (tp_take): keep this frame's demand if it was large
     if (g_tp_fr_b >= TP_BIG && g_tp_nfr) {
-        if (g_tp_nrun + g_tp_nfr > g_tp_runcap) { uint32_t c = g_tp_runcap ? g_tp_runcap : 4096; while (c < g_tp_nrun + g_tp_nfr) c *= 2; tp_kf *q = realloc(g_tp_run, c * sizeof *q); if (q) { g_tp_run = q; g_tp_runcap = c; } }
-        if (g_tp_nrun + g_tp_nfr <= g_tp_runcap) { memcpy(g_tp_run + g_tp_nrun, g_tp_fr, g_tp_nfr * sizeof *g_tp_fr); g_tp_nrun += g_tp_nfr;
-            MLOG("[texpre] frame %llu: first-use demand %.0f MB in %u textures, kept for the next run", (unsigned long long)atomic_load(&g_cur_frame), g_tp_fr_b / 1048576.0, g_tp_nfr); tp_save(); }
+        uint32_t add = tp_keep();
+        if (add) { MLOG("[texpre] frame %llu: first-use demand %.0f MB in %u textures, %u of them new to the list for the next run", (unsigned long long)atomic_load(&g_cur_frame), g_tp_fr_b / 1048576.0, g_tp_nfr, add); tp_save(); }
     }
     g_tp_nfr = 0; g_tp_fr_b = 0;
 }
@@ -2094,13 +2124,14 @@ static void tp_tick(void) {   // submit thread, end of a submission (nvn_be_sub_
     memmove(g_tp_r, g_tp_r + i, (g_tp_nr - i) * sizeof *g_tp_r); g_tp_nr -= i;
     uint64_t dcmp = 0; if (made && host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&hs, &(mach_msg_type_number_t){HOST_VM_INFO64_COUNT}) == KERN_SUCCESS) dcmp = hs.decompressions - dcmp0;
     hl_unfair_lock(&g_tp_lk); g_tp_f_b += b; g_tp_f_n += made; g_tp_f_ns += clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t0; g_tp_f_dcmp += dcmp; g_tp_w_b += b; os_unfair_lock_unlock(&g_tp_lk);
-    if (g_tp_done_b >= g_tp_cap) { static int once; if (!once++) MLOG("[texpre] the list's %.0f MB uploaded ahead: no more this run", g_tp_cap / 1048576.0); }
+    if (g_tp_done_b >= g_tp_cap) { static int once; if (!once++) MLOG("[texpre] %.0f MB uploaded ahead and not used yet, the list's total: no more until some are used", g_tp_cap / 1048576.0); }
 }
 static void tp_hit(const tex_t *t, NvPkg *pk) {   // submit thread (tex_mtl_): first real use of a texture uploaded ahead
     pk->pre = 2; tp_demand(t, pk->pre_fp);
     uintptr_t ix = (uintptr_t)nvn_hm_get(&g_tp_uix, &t->serial); uint64_t by = 0;
     if (ix) { tp_up *u = &g_tp_u[ix - 1]; if (!u->hit) { u->hit = 1; by = u->bytes; if (u->judged) g_tp_jh += by; } }
-    hl_unfair_lock(&g_tp_lk); g_tp_f_hit += by; g_tp_w_hit += by; os_unfair_lock_unlock(&g_tp_lk);
+    g_tp_done_b -= MIN(by, g_tp_done_b); tp_kf k; tp_key(t, &k, pk->pre_fp);
+    hl_unfair_lock(&g_tp_lk); g_tp_f_hit += by; g_tp_w_hit += by; if (by) nvn_hm_put(&g_tp_want, &k, (void *)((uintptr_t)nvn_hm_get(&g_tp_want, &k) + 1)); os_unfair_lock_unlock(&g_tp_lk);
 }
 static void tp_reg(const tex_t *t) { hl_unfair_lock(&g_tp_lk); tp_cand_add(t); os_unfair_lock_unlock(&g_tp_lk); }   // nvn_be_tex_init (the game's threads)
 static void tp_first_upload(const tex_t *t) {   // submit thread (tex_mtl_): a packaged texture's first upload, before it is made
@@ -2119,7 +2150,7 @@ static size_t tp_take(char *out, size_t n) {   // nvn_be_stall_take (present thr
         if (g_tp_w_mem_n || pskip) snprintf(mem, sizeof mem, "; for memory headroom: held %llu frames (%.0f MB waiting), staging not kept in the pool %.0f MB",
                                             (unsigned long long)g_tp_w_mem_n, g_tp_w_mem_b / 1048576.0, pskip / 1048576.0);
         if (g_tp_on && (g_tp_w_b || g_tp_w_hit || g_tp_nc || mem[0]))
-            snprintf(line, sizeof line, "[texpre] last 10 s (frame %llu): uploaded ahead %.1f MB, first used %.1f MB; so far %.0f of %.0f MB; candidates %u, ready %u, refused at the cap %llu; looks %llu, not listed %llu (with untouched pages %llu)%s%s",
+            snprintf(line, sizeof line, "[texpre] last 10 s (frame %llu): uploaded ahead %.1f MB, first used %.1f MB; not used yet %.0f of at most %.0f MB; candidates %u, ready %u, refused at the cap %llu; looks %llu, not listed %llu (with untouched pages %llu)%s%s",
                      (unsigned long long)atomic_load(&g_cur_frame), g_tp_w_b / 1048576.0, g_tp_w_hit / 1048576.0, g_tp_done_b / 1048576.0, g_tp_cap / 1048576.0, g_tp_nc, g_tp_nr,
                      (unsigned long long)g_tp_rej, (unsigned long long)g_tp_polls, (unsigned long long)g_tp_miss, (unsigned long long)g_tp_zero, g_tp_stopped ? " (stopped)" : "", mem);
         else if (mem[0]) snprintf(line, sizeof line, "[texpre] last 10 s (frame %llu)%s", (unsigned long long)atomic_load(&g_cur_frame), mem);

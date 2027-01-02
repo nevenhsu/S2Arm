@@ -24,7 +24,7 @@ static NvShader *shader(id<MTLLibrary> lib, NSString *fn, const char *key, int s
     if (known) { s->rf.has_user = stage == 0 ? 1 : 2; if (stage == 0) s->rf.user_out = locs; else s->rf.user_in = locs; }
     return s;
 }
-static int p_rows(const char *path) {
+static int p_rows(const char *path) { pso_rec_flush();
     FILE *f = fopen(path, "r"); if (!f) return 0; char l[256]; int n = 0;
     while (fgets(l, sizeof l, f)) n += !strncmp(l, "P\taaaaaaaaaaaaaaaa\tbbbbbbbbbbbbbbbb\n", 36);
     fclose(f); return n;
