@@ -1,5 +1,5 @@
 #!/bin/bash
-# 门禁覆盖：graphics/tools/direct/direct_lib.py translator/dsh_batch.py graphics/tools/direct/vklib/dsh_vklib.py tools/redact.py tests/direct_lib_fail_why_test.sh
+# 门禁覆盖：graphics/tools/direct/direct_lib.py translator/dsh_batch.py tools/redact.py tests/direct_lib_fail_why_test.sh
 # 出库失败红行带原因（direct_lib.py fail_why，约 1 秒）：bash tests/direct_lib_fail_why_test.sh
 #   诊断#3d03f4：玩家诊断只收到「出库失败 rc=134（[PRIVATE_PATH]」，异常原文只在 build.log 末尾。直接调 direct_lib.fail_why。期望手写：
 #   ① .NET 未处理异常（后面还有调用栈、Python 包装层的 CalledProcessError）→ 取「Unhandled exception…」那行

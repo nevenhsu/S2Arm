@@ -3,7 +3,7 @@
   v1 = sha256(ctl[:n] ‖ code)[:16]；v2 = 同上，但 ctl 的 [0x790,0x798)、[0x7d0,0x7e8) 落在 n 内的字节先置 0；n = +0x20 自报长度 ∈ [0x760,0x880) 时取它，否则 0x880
   夹具：ctl[i] = (i*7+3) & 0xff（0x880 字节），+0x20 = own，+0x704 = 0x40；code[i] = (i*13+5) & 0xff（0x40 字节），前 4 字节 78 56 34 12
 ① nvn_key.skey 第 2 / 1 代 = HAND；A 与 B（只差两段）v2 同、v1 不同；C（差在 +0x100）v2 不同；D（own 0x7e0：第二段只置零到 0x7e0）、E（只差 nctl 内两段）、F（差在 nctl 外）同 v2
-② 出包各处同口径：shader_split.skey、merge_extract.nx_key、nxsh_extract.key_of、android/tools/direct_prepare.extraction_key 对 A / D 都 = HAND 的 v2
+② 出包各处同口径：shader_split.skey、merge_extract.nx_key、nxsh_extract.key_of 对 A / D 都 = HAND 的 v2
 ③ nxsh_extract.key_of 对整段控制段（含自报 0x88c、长于 0x880 的）：sha256(整段、两段置零 ‖ code)（S2Arm 抽取口径，整段）
 ④ Switch 2 控制段（魔数 98761234、版本 c9）键不变：= d84a694ffca1c9c9（ns2_shaders 规则，与第 2 代无关）
 ⑤ rt_dump_merge：按第 1 代键命名的 Switch 1 顶点转储照收，按第 2 代键进库；同内容第 1、2 代各一份只进一次
@@ -12,7 +12,7 @@
 import hashlib, os, shutil, struct, subprocess, sys, tempfile
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
-for d in ('translator', 'graphics/tools/direct', 'graphics/tools/shbake', 'android/tools'): sys.path.insert(0, str(ROOT / d))
+for d in ('translator', 'graphics/tools/direct', 'graphics/tools/shbake'): sys.path.insert(0, str(ROOT / d))
 bad = 0
 def ck(name, want, got):
     global bad
@@ -38,12 +38,11 @@ with tempfile.TemporaryDirectory(prefix='s2a-keyv2-') as d:
     prof = Path(d) / 'profile'; prof.mkdir()
     shutil.copyfile(ROOT / 'tests/fixtures/shader_split_reuse/shader_split_reuse_profile.tsv', prof / 'game.tsv')
     os.environ['DM_GAME'] = str(prof)
-    import shader_split, merge_extract, nxsh_extract, direct_prepare
+    import shader_split, merge_extract, nxsh_extract
     for n, c in (('A', A), ('D', D)):
         want = HAND[n][1]
         ck(f"② shader_split.skey {n}", want, shader_split.skey(bytes(c), code))
         ck(f"② merge_extract.nx_key {n}", want, merge_extract.nx_key(bytes(c), code))
-        ck(f"② direct_prepare.extraction_key {n}", want, direct_prepare.extraction_key(code, bytes(c)))
     # nxsh_extract.key_of 只认带控制段魔数 34127698、+0x20 = 整段长的控制段：夹具换上魔数，期望照规则另算
     for n, own in (('0x880', 0x880), ('0x7e0', 0x7e0), ('0x88c（长于 0x880，整段进键）', 0x88c)):
         L = bytearray((i * 7 + 3) & 0xff for i in range(own)); L[:4] = bytes.fromhex('34127698'); struct.pack_into('<I', L, 0x20, own); struct.pack_into('<I', L, 0x704, 0x40)

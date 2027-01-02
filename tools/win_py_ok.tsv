@@ -1,7 +1,4 @@
 # tools/win_py_lint.py 的整文件豁免：<仓库相对路径><TAB><理由（必填：为什么这个文件不在 Windows 上跑）>。没有命中的条目算过期，同样报红
-android/tools/direct_prepare.py	W2 解包审计开发工具：只由 android/test.sh 与门禁调用，出包流程不调
-android/tools/direct_qa_compare.py	程序对拍开发工具：只由 android/test.sh 与门禁调用，出包流程不调
-android/tools/frozen_input.py	W7 冻结边界开发工具：仓库里没有调用方，出包流程不调
 pack/jobs/save_previous.py	「回到上一份存档」只在 Mac 启动器（renamex_np / F_FULLFSYNC）；Windows 启动器不发 savePrevious / saveRestorePrevious
 pack/jobs/tvos.py	Apple TV 装机与存档：只在 Mac（devicectl）
 pack/jobs/usbmuxd.py	随包 usbmuxd：只在 Linux 装 iPhone 时起

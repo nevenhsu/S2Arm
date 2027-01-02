@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# 门禁覆盖：graphics/tools/direct/dsh/batch/ProgressAppend.cs graphics/tools/direct/dsh/batch/Build.cs graphics/tools/direct/vklib/VkProgress.cs pack/nx_unpack/RomfsExtraction.cs pack/nx_unpack/nx_unpack.csproj graphics/tools/direct/vklib/S2A.DshVkLib.csproj pack/onphone/nx_unpack_lib/nx_unpack_lib.csproj tests/progress_append/*
+# 门禁覆盖：graphics/tools/direct/dsh/batch/ProgressAppend.cs graphics/tools/direct/dsh/batch/Build.cs pack/nx_unpack/RomfsExtraction.cs pack/nx_unpack/nx_unpack.csproj pack/onphone/nx_unpack_lib/nx_unpack_lib.csproj tests/progress_append/*
 # 出包进度文件（S2A_PROGRESS）跨进程追加（12-16 门禁 dmsh_reuse 时红时绿的根因：.NET FileMode.Append 在 Unix 不带 O_APPEND，几个进程同时追加互相覆盖出半行）：
 #   ① 编生产的 ProgressAppend.cs，3 个进程同时往一个还不存在的文件各追加 2 万行：60000 行、每行恰好一次、坏行 0、新建权限 = 0666 & ~umask
 #   ③ 负对照：同一程序换成 main 上的旧写法 FileStream(FileMode.Append)（-p:AppendSrc），必须判 FAIL（丢行 / 半行），否则 ① 的通过不作数
-#   ② 三处写端（dsh_batch Ticker、Vulkan 库出包 VkProgress、解包 ProgressLine）都经 ProgressAppend.Line，不再自己 FileMode.Append
+#   ② 两处写端（dsh_batch Ticker、解包 ProgressLine）都经 ProgressAppend.Line，不再自己 FileMode.Append
 set -u; H=$(cd "$(dirname "$0")/.." && pwd); . "$H/tests/lib/verdict.sh"
 fail=0
-for f in graphics/tools/direct/dsh/batch/Build.cs graphics/tools/direct/vklib/VkProgress.cs pack/nx_unpack/RomfsExtraction.cs; do
+for f in graphics/tools/direct/dsh/batch/Build.cs pack/nx_unpack/RomfsExtraction.cs; do
   if grep -q 'ProgressAppend\.Line(' "$H/$f" && ! grep -q 'FileMode\.Append' "$H/$f"; then echo "通 ② ${f} 经 ProgressAppend.Line 追加、没有自己的 FileMode.Append"
   else echo "不通 ② ${f}：没走 ProgressAppend.Line 或还有 FileMode.Append"; fail=1; fi
 done
-# 编 nx_unpack / vklib 源码的工程都要带上它（直接编 pack/nx_unpack/*.cs 的测试工程与手机出包库也算；漏一个就编不过）
-for p in graphics/tools/direct/vklib/S2A.DshVkLib.csproj pack/nx_unpack/nx_unpack.csproj pack/onphone/nx_unpack_lib/nx_unpack_lib.csproj tests/nx_unpack_romfs/RomfsTest.csproj tests/crosshost_stage/Producer.csproj; do
+# 编 nx_unpack 源码的工程都要带上它（直接编 pack/nx_unpack/*.cs 的测试工程与手机出包库也算；漏一个就编不过）
+for p in pack/nx_unpack/nx_unpack.csproj pack/onphone/nx_unpack_lib/nx_unpack_lib.csproj tests/nx_unpack_romfs/RomfsTest.csproj tests/crosshost_stage/Producer.csproj; do
   grep -q 'dsh/batch/ProgressAppend.cs' "$H/$p" && echo "通 ② ${p} 链接 ProgressAppend.cs" || { echo "不通 ② ${p} 没链接 ProgressAppend.cs"; fail=1; }
 done
 DN=${DOTNET:-$HOME/.dotnet/dotnet}; [ -x "$DN" ] || DN=$(command -v dotnet || true)

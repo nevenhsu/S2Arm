@@ -1,7 +1,7 @@
 #!/bin/bash
 # 出包·共享·选包 / 解包阶段（J07 #183）：pack/stages/unpack.sh
 # 与目标无关：把「按内容认包 → 选中本款的包 → nx_unpack 解包」抽成共享阶段。产物只有游戏原始输入，
-#   路径里不含 ios / android / ohos；目标插件只决定解出来的根之后怎么用（rewrite / bundle / …）。
+#   路径里不含平台名；目标插件只决定解出来的根之后怎么用（rewrite / bundle / …）。
 #
 #   pack/stages/unpack.sh inspect --src <目录> [--ids <缓存>] [--nx-unpack <程序>] [--keys <prod.keys>]
 #       → stdout 每行「路径<TAB>字节<TAB>修改时间<TAB>程序号」；读不出程序号的更新 / DLC 包记「-」

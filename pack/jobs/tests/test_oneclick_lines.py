@@ -1,9 +1,8 @@
-"""一键出包逐行输出 → 里程碑（pack/jobs/milestones.py OneclickLines：打 iPhone 包、出安卓包共用，最后一段 id 是参数）。
+"""一键出包逐行输出 → 里程碑（pack/jobs/milestones.py OneclickLines：打 iPhone 包）。
 样例行照 pack/oneclick/oneclick.sh 的 t() 格式（「[时刻] 文本」）与 pack/orch/oneclick_win.py 的步开头 / 收尾行手写；
 期望段序按「Mac：④ 刷新 → 准备资源，直连临时版本 → 编译着色器库，最后一段标志行 → 最后一段；Windows：按步名表」手写，不跑被测逻辑推。"""
 import os
 from pathlib import Path
-import re
 import tempfile
 import threading
 import time
@@ -26,35 +25,12 @@ MAC_HEAD = [
     "[12:00:02] ▶ 刷新各阶段开始",
     "[12:00:02] ④ 刷新各阶段（改写 / 系统数据 / 宽屏界面布局 / 追加内容 / RomFS 索引 / 直连配置推导 / 抽取 / 直连库；首次几分钟到十几分钟）…",
 ]
-MAC_ANDROID_TAIL = [
-    "[12:05:00]    🟢 合成款 Android 共享资源已刷新：合成款@r-2",
-    "[12:05:00] ④ 安卓出包（改写模块、资源包）…",
-    "[12:05:00]    刷新各阶段完成，用时 4 分 58 秒",
-    "[12:05:00] ▶ 安卓出包开始",
-    "[12:06:00] 🟢 完成：程序 /out/android-delivery/program + 资源包 /out/android-delivery/pack",
-]
 MAC_IOS_TAIL = [
     "[12:05:00]    🟢 合成款 直连库已刷新",
     "[12:05:00] ▶ 出包开始",
     "[12:05:00] ④ 出包（编 App、adhoc 签名、资源包）…",
     "[12:09:00] 🟢 完成：合成款.ipa",
 ]
-
-
-def win_android_lines(direct_profile_rc=0, direct_rc=0, chain=True):
-    """oneclick_win --target android 的步序（每步开头行 + 收尾行）；rc 非 0 的收尾行带「（rc=N）」；chain=False：直连链整段没跑"""
-    steps = [("编 nx_unpack", 0), ("认游戏", 0), ("解包", 0), ("直连版本旁注", 0), ("判游戏解码器", 0), ("判运行时 GLSLC", 0),
-             ("播种", 0), ("安卓轻阶段", 0)]
-    if chain:
-        steps.append(("安卓 direct_profile", direct_profile_rc))
-        if direct_profile_rc == 0:
-            steps.append(("抽取 + 直连库", direct_rc))
-    steps += [("组工作根", 0), ("安卓出包", 0)]
-    out = []
-    for name, rc in steps:
-        out.append(f"[10:00:00] 开始：{name}")
-        out.append(f"[10:00:09] {name}：9.0 秒" + (f"（rc={rc}）" if rc else ""))
-    return out
 
 
 class Recorder:
@@ -81,57 +57,33 @@ def wait_for(c, mid, seconds=60):   # 防挂死上限，不是判据（12-07：�
     return getattr(c, "milestone", None)
 
 
-class MacAndroidTests(unittest.TestCase):
+class MacDirectLibTests(unittest.TestCase):
     def roots_with_direct_lib(self, base):
-        """产物根：安卓刷新已开工配置推导那一组（.refresh/<款>.<进程号>/direct_profile.out）、直连临时版本已出现"""
+        """产物根：追加内容与界面布局都收尾（.refresh/<款>.<进程号>/{aoc,uilayout}.rc）、直连临时版本已出现"""
         roots = base / "roots"
         (roots / ".refresh" / "合成款.42").mkdir(parents=True)
-        (roots / ".refresh" / "合成款.42" / "direct_profile.out").write_text("")
+        for rc in ("aoc.rc", "uilayout.rc"):
+            (roots / ".refresh" / "合成款.42" / rc).write_text("0")
         (roots / "合成款@dl-1.tmp").mkdir()
         return roots
 
     def test_full_sequence_with_direct_lib(self):
-        r = Recorder(self, "android_dual")
-        lines = ms.OneclickLines(r.c, self.roots_with_direct_lib(r.base), "android")
+        r = Recorder(self, "ipa_dual")
+        lines = ms.OneclickLines(r.c, self.roots_with_direct_lib(r.base), "ipa")
         try:
             for t in MAC_HEAD:
                 lines(t)
             self.assertEqual(lines.kuan, "合成款")
             self.assertEqual(wait_for(r.c, "direct"), "direct")   # 观察者每秒看一次产物根
-            for t in MAC_ANDROID_TAIL:
+            for t in MAC_IOS_TAIL:
                 lines(t)
         finally:
             lines.close()
-        self.assertEqual(r.entered(), ["refresh", *ANALYZE, "direct", "android"])
+        self.assertEqual(r.entered(), ["refresh", *ANALYZE, "direct", "ipa"])
 
-    def test_no_direct_lib_goes_straight_to_android(self):
-        # 没有直连库的款（直连链没出库）：准备资源之后直接到打安卓包，不卡在前面、不倒退
-        r = Recorder(self, "android_dual")
-        lines = ms.OneclickLines(r.c, r.base / "roots", "android")
-        try:
-            for t in MAC_HEAD + MAC_ANDROID_TAIL:
-                lines(t)
-        finally:
-            lines.close()
-        self.assertEqual(r.entered(), ["refresh", "android"])
-        self.assertFalse(lines.watcher.t.is_alive(), "最后一段开始时观察者要收掉")
-
-    def test_ios_final_mark_ignored_in_android_mode(self):
-        r = Recorder(self, "android_dual")
-        lines = ms.OneclickLines(r.c, r.base / "roots", "android")
-        try:
-            for t in MAC_HEAD + MAC_IOS_TAIL:
-                lines(t)
-        finally:
-            lines.close()
-        self.assertEqual(r.entered(), ["refresh"])
-
-    def test_oneclick_sh_prints_android_mark(self):
-        """oneclick.sh 安卓分支在安卓出包开工前打这一行开头标志（t "…"），作业层按它进打安卓包；iPhone 的「④ 出包」照旧"""
+    def test_oneclick_sh_prints_final_mark(self):
+        """oneclick.sh 出 iPhone 包开工前打这一行开头标志（t "…"），作业层按它进最后一段"""
         src = ONECLICK_SH.read_text(encoding="utf-8")
-        android = src[src.index('if [ "$TGT" = android ]; then\n  # 刷新那行'):src.index("lap 安卓出包")]
-        said = re.findall(r'\bt "([^"]*)"', android)
-        self.assertTrue(any(s.startswith(ms.MAC_FINAL_MARKS["android"]) for s in said), said)
         self.assertIn('t "' + ms.MAC_FINAL_MARKS["ipa"] + "（", src)
 
 
@@ -153,23 +105,9 @@ class ShadersPartialTests(unittest.TestCase):
             log.write_text(self.LOG, encoding="utf-8")
             self.assertEqual(ow.built_lib(run, lib), lib)   # 照常交库，不拦出包
             said = run.say.call_args.args[0]
-        for kind in ("ipa", "android"):   # iPhone 包、安卓包共用
-            c = mock.Mock(); lines = ms.OneclickLines(c, Path("/none"), kind)
-            lines(said); lines(said); lines("[10:00:09] 组工作根：9.0 秒".replace("组工作根", "别的"))
-            c.diagnostic.assert_called_once_with("有一部分着色器没能提前编好，原因：" + self.WHY, code="direct_partial", severity="warning")
-
-
-    def test_no_library_tells_the_truth(self):
-        """12-23 D-784W：安卓直连链一段失败、包照出不带库 → 完成页一条黄字 direct_none：写个数、写「可能黑屏」、要诊断，不写「运行时现编」安抚话；
-        Windows 黄行（oneclick_win）与 Mac 刷新末行（refresh.sh，一键出包转打两次）同一原因只报一次。期望文案手写"""
-        from pack.orch import oneclick_win as ow
-        why = "安卓直连库没出（extract：direct_lib.log：rc=1；dsh_vklib (vkfp 8f5f40ad9806d29f): 10723 keys, ok 0, skipped 0 (), failed 10723），接着出包"
-        for line in ("🟡 " + ow.SHADERS_NONE + why, "   🟡 1 项：" + ow.SHADERS_NONE + why):
-            c = mock.Mock(); lines = ms.OneclickLines(c, Path("/none"), "android")
-            lines(line); lines(line)
-            c.diagnostic.assert_called_once_with("这款游戏的着色器没能编出来（10723 个），包照常生成，但装上后画面可能是黑屏；已记日志，诊断时请附上。原因：" + why,
-                                                 code="direct_none", severity="warning")
-        self.assertEqual(ms.SHADERS_NONE, ow.SHADERS_NONE)   # 两端同一句标记
+        c = mock.Mock(); lines = ms.OneclickLines(c, Path("/none"), "ipa")
+        lines(said); lines(said); lines("[10:00:09] 组工作根：9.0 秒".replace("组工作根", "别的"))
+        c.diagnostic.assert_called_once_with("有一部分着色器没能提前编好，原因：" + self.WHY, code="direct_partial", severity="warning")
 
 
 class MacIosUnchangedTests(unittest.TestCase):
@@ -184,7 +122,7 @@ class MacIosUnchangedTests(unittest.TestCase):
         self.assertEqual(r.entered(), ["refresh", "ipa"])
 
     def test_ios_watcher_needs_ui_layout_and_aoc(self):
-        # iPhone 刷新：追加内容 ‖ 界面布局都收尾才进分析画面；只有追加内容收尾不算（安卓那条 direct_profile.out 的路不改变这一点）
+        # iPhone 刷新：追加内容 ‖ 界面布局都收尾才进分析画面；只有追加内容收尾不算
         with tempfile.TemporaryDirectory() as d:
             roots = Path(d)
             run = roots / ".refresh" / "合成款.7"
@@ -198,8 +136,8 @@ class MacIosUnchangedTests(unittest.TestCase):
             self.assertFalse(other.assets_done())
 
 
-class WinAndroidTests(unittest.TestCase):
-    def feed(self, kind, texts, final="android"):
+class WinSequenceTests(unittest.TestCase):
+    def feed(self, kind, texts, final="ipa"):
         r = Recorder(self, kind)
         lines = ms.OneclickLines(r.c, r.base / "roots", final)
         seen = []
@@ -208,24 +146,6 @@ class WinAndroidTests(unittest.TestCase):
             seen.append((t, r.c.milestone))
         lines.close()
         return r.entered(), dict(seen)
-
-    def test_full_sequence(self):
-        entered, _ = self.feed("android_dual", win_android_lines())
-        self.assertEqual(entered, ["refresh", "direct", "android"])
-
-    def test_failed_step_does_not_advance(self):
-        texts = win_android_lines(direct_rc=12)
-        entered, at = self.feed("android_dual", texts)
-        self.assertEqual(at["[10:00:09] 抽取 + 直连库：9.0 秒（rc=12）"], "direct")   # 收尾行失败：停在编译着色器库
-        self.assertEqual(entered, ["refresh", "direct", "android"])                    # 黄口径照常出包：组工作根开头才进打安卓包
-        texts = win_android_lines(direct_profile_rc=3)
-        entered, at = self.feed("android_dual", texts)
-        self.assertEqual(at["[10:00:09] 安卓 direct_profile：9.0 秒（rc=3）"], "refresh")
-        self.assertEqual(entered, ["refresh", "android"])
-
-    def test_no_direct_chain(self):
-        entered, _ = self.feed("android_dual", win_android_lines(chain=False))
-        self.assertEqual(entered, ["refresh", "android"])
 
     def test_ios_windows_sequence_unchanged(self):
         texts = []

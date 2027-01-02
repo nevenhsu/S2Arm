@@ -8,8 +8,6 @@
 #      shader_facts.tsv / shader_pairs.tsv 在、只有注释行（宿主兜底现编载表要它们，空表 = 全部按缺省答；11-06 疯狂兔子缺表「no answer table」整支失败）
 #   ② 输出目录里原有的旧库文件（b-old/old.pak）被换走（原子换进，不留旧链产物）
 #   ⑤ 12-10 桩退 4（直连用的工具自己出错）、出 iOS 库 → 同退 3：退 0、🟡 离线 0 支、出空库（11-05 维护者定 Apple 目标照出包）
-#   ⑥ 桩退 4、出安卓库（S2A_DIRECT_TARGETS=android）→ 同 Apple 退 0、出空库，留一行 🔴「直连抽取工具出错…不拦出包」（#2584：原先整单失败，Unreal + Oodle 款安卓出包全失败）；
-#      桩退 3 出安卓库 🟡 空库、没有红行（合法缺口与工具出错分得开）
 #   ③ 反证：桩退 1（基础设施错）→ 照旧退 1、🔴 抽取失败、输出目录不动（旧文件还在）
 set -u; H=$(cd "$(dirname "$0")/.." && pwd); T=$(mktemp -d); bad=0; trap 'rm -rf "$T"' EXIT
 ck() { if eval "$2"; then echo "通 $1"; else echo "不通 $1"; bad=1; fi; }
@@ -31,8 +29,6 @@ ck "① 退 0（真 ${rc}）、🟡 运行时首遇现编带原因、空容器�
 ck "② 旧库文件被换走" '[ ! -e $D/b-old ]'
 rc=$(dl 4); ck "⑤ 工具出错出 iOS 库 → 退 0（真 ${rc}）、🟡 空库、旧文件换走" '[ "$rc" = 0 ] && tail -1 $T/log | grep -q "🟡.*离线 0 支" && [ -f $D/b-v1/lib.idx ] && [ ! -e $D/b-old ]'
 ck "⑤ 工具出错 → 产物根 degrade.direct.tsv 记 tool_error 1、玩家提示「包已出好，可以玩…」、说明「直连库工具出错：<原因>」（12-21：出包入口见它整单退 5；实得 $(grep -v '^#' $G/degrade.direct.tsv 2> /dev/null | cut -f2-5 | tr '\t' ' ' | cut -c1-140)）" '[ "$(grep -v "^#" $G/degrade.direct.tsv | cut -f2,3 | tr "\n\t" "; ")" = "tool_error 1;" ] && [ "$(grep -v "^#" $G/degrade.direct.tsv | cut -f4)" = "包已出好，可以玩；部分画面首次出现时可能卡一下，已自动记进诊断" ] && grep -v "^#" $G/degrade.direct.tsv | cut -f5 | grep -q "^直连库工具出错：直连抽取 0 支着色器（缺口：桩）"'
-rc=$(dl 4 android); ck "⑥ 工具出错出安卓库 → 包照出：退 0（真 ${rc}）、红行在（🔴 直连抽取工具出错…不拦出包）、🟡 离线 0 支、出空库" '[ "$rc" = 0 ] && grep -q "🔴.*直连抽取工具出错.*不拦出包" $T/log && tail -1 $T/log | grep -q "🟡.*直连抽取工具出错.*离线 0 支" && [ -f $D/b-v1/lib.idx ]'
-rc=$(dl 3 android); ck "⑥ 合法缺口出安卓库 → 退 0（真 ${rc}）、🟡 离线 0 支、没有红行、不带「工具出错」" '[ "$rc" = 0 ] && tail -1 $T/log | grep -q "🟡.*离线 0 支" && ! grep -q "🔴" $T/log && ! grep -q "工具出错" $T/log'
 ck "⑥ 合法缺口不记 tool_error（保持黄，出包入口不退 5）" '! grep -qs "	tool_error	" $G/degrade.direct.tsv'
 rc=$(dl 1); ck "③ 反证：桩退 1 → 退 1（真 ${rc}）、🔴 抽取失败、旧文件还在" '[ "$rc" = 1 ] && grep -q "🔴 抽取失败" $T/log && [ -f $D/b-old/old.pak ]'
 # ④ 兜底不靠再起子进程（v0.3.0 Windows 8 GB 机：抽取 MemoryError 后兜底里 bash 起 rm 时 cygwin fork 失败 Win32 299，兜底一起倒）：

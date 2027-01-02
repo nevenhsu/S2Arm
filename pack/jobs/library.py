@@ -2274,7 +2274,7 @@ DIAG_JOBS = 50   # 诊断包只带最近这么多个任务（记录 + 各自的�
 #   （至多 DIAG_PACK_GAMES 款）不跟最近 50 个抢名额，一律收（记录 + 各自的日志；整包预算照旧由 DIAGNOSTIC_ZIP_BUDGET 管）
 DIAG_FAILED = 20
 DIAG_PACK_GAMES = 20
-DIAG_PACK_OPS = ("ipa", "updateGame", "install", "pushSelected", "sgradeUpgradeGame", "sgradeMac", "android", "tvInstall", "tvExport")
+DIAG_PACK_OPS = ("ipa", "updateGame", "install", "pushSelected", "sgradeUpgradeGame", "sgradeMac", "tvInstall", "tvExport")
 # 游戏局（launch 作业，日志 <任务>-game.log）：导出带了所选游戏（gameId，「故障报修」从选中的那款传进来）时，只收这款的局、最近 DIAG_GAME_SESSIONS 局
 #   不跟最近 50 个抢名额；别款的局一局不收（11-29 #2354 D-3W2B：最近 50 个里 45 个是 phoneKeptPull，选的塞尔达无双那几局被挤掉，
 #   包里只剩最近一局逆转裁判 123，定因拿别款的红行顶了）。manifest.gameSessions 逐局写明属于哪款、哪一局；所选这款一局没有就写明「无本款日志」
@@ -2398,11 +2398,6 @@ def catalog(c):
     import install
     import sgrade
     sq = sgrade.queue_status(c)   # S 级升级队列（排队只在作业层一套）：每款 sgradeState / sgradeProgress，顶层 sgradeBatch
-    import android_export
-    try:
-        android_shared = android_export.shared_inputs(c)   # 安卓状态各款共用的出包版本 / 引擎身份：读一次
-    except Exception:
-        android_shared = None
     for game in cat["games"]:
         errors = requirement_errors(c, game)
         game["missing"] = [str(error) for error in errors]
@@ -2421,8 +2416,6 @@ def catalog(c):
         game["needsPreparation"] = not game["ready"] or manifest.get("inputIdentity") != input_identity(game)
         game["iphoneReady"] = iphone_ready(c, game["id"])
         game["iphoneExportable"] = game["iphoneReady"] and iphone_img(c, game["id"])   # 「导出自签包」能直接导出（单一 IMG 资源包）；旧格式要先重出
-        game["android"] = android_export.catalog_status(c, game, android_shared)   # 出过的安卓两件套（<库>/Android/<程序号>/）与要不要重出（update 原因码）
-        game["androidReady"] = game["android"] is not None
         import sgrade
         st = sgrade.upgrade_state(c, game["id"])   # S 级优化单款升级（11-17 起玩家手动点）：在跑 → 界面画进度、禁开始；标记在但作业不在 → 「升级未完成，点 S 级优化继续」
         game["sgradeUpgrading"], game["sgradeIncomplete"] = st == "upgrading", st == "incomplete"
@@ -3068,7 +3061,7 @@ def _keep_stage_logs(c, gid):
 
 def copy_stage_logs(roots, dest):
     """各目录下的 *.log 拷进 dest（诊断包按任务收 logs/<任务>-stages/）：只拷文件，单份 8 MB 以内，最多 64 份。
-    iPhone 失败收尾（_keep_stage_logs）与安卓出包失败（pack/targets/android/adapter.py：一键出包写在 <游戏库>/Android/<款>/，不在私有日志目录下）同用"""
+    iPhone 失败收尾（_keep_stage_logs）用"""
     count = 0
     for root in roots:
         for log in sorted(p for p in root.glob("*.log") if not layout.os_junk(p.name)):
@@ -3429,14 +3422,12 @@ def _purge_here(c, trashed):
 # 私有目录里作业建的临时目录：TemporaryDirectory(dir=c.private) 的缺省名 tmp + 8 位，装机 / 下游装机的 mkdtemp 前缀。只认这几种名字（我们自己建的）
 PRIVATE_TMP = re.compile(r"(tmp|s2a-install-|s2a-ds-install-)[a-z0-9_]{8}")
 PRIVATE_TMP_AGE_S = 24 * 3600
-ANDROID_TMP = re.compile(r"\.android-(roots|delivery)-[a-z0-9_]{8}")   # 安卓出包在交付文件夹 <库>/Android/<程序号>/ 里建的临时根与临时交付目录
 
 
 def sweep_private_tmp(c, now=None):
     """作业被打断后留在私有目录的临时目录（#1471：S 级优化给 Mac 补着色器的临时产物根 tmp*/roots 被打断就留下，玩家看到几十 GB）。
     启动器开局时清：只清我们自己建的名字（PRIVATE_TMP）、真目录（不跟软链）、本库没有任务在跑（执行锁与自动重活锁都拿得到）、
-    且它和第一层内容超过一天没动过（防另一份游戏库 / 另一个启动器实例的任务还在用）。删不掉的下次再试；→ 删了几个。
-    安卓出包的临时目录建在 <库>/Android/<程序号>/ 里（ANDROID_TMP；强杀 / 断电后留着一整份游戏镜像，#3141），同一条规矩一起清"""
+    且它和第一层内容超过一天没动过（防另一份游戏库 / 另一个启动器实例的任务还在用）。删不掉的下次再试；→ 删了几个。"""
     now = time.time() if now is None else now
     def named(folder, pattern):
         try:
@@ -3444,8 +3435,6 @@ def sweep_private_tmp(c, now=None):
         except OSError:
             return []
     cands = [(c.private, p) for p in named(c.private, PRIVATE_TMP)]
-    for game in named(c.library / "Android", re.compile(r"[0-9A-Fa-f]{16}")):
-        cands += [(c.library, p) for p in named(game, ANDROID_TMP)]
     if not cands:
         return 0
     n, old = 0, []
@@ -3535,10 +3524,9 @@ SPACE_PARTS = (
     ("mac", "Mac 运行版本", "下次在 Mac 上玩之前会重新准备"),
     ("ipa", "已出好的 iPhone 包", "只删资源包：手机上已装的不受影响，以后更新 S2Arm 也照样带上这款；要装到别的手机或重新推资源时再出一次包"),
     ("selfsign", "自签导出的游戏文件", "「S2Arm 自签导出」文件夹里这款的 .img：手机上已导入的不受影响；要再装到手机时重新「导出自签包」"),
-    ("android", "已出好的安卓包", "游戏库 Android 文件夹里这款的两个文件：手机上已导入的不受影响；要再装到手机时重新出安卓包"),
     ("temp", "其他临时文件", "游戏运行时留下的，删除不影响游戏"),
 )
-SPACE_OPTIONAL = ("legacy", "precompile", "selfsign", "android", "temp")   # 没有就不列
+SPACE_OPTIONAL = ("legacy", "precompile", "selfsign", "temp")   # 没有就不列
 SPACE_KEPT = ("saves", "logs")
 
 
@@ -3585,7 +3573,6 @@ def space_parts(c, gid):
         "saves": layout.save_entries(gdir) if gdir else [],   # 只报不删（SPACE_KEPT）；存档类唯一来源 layout.save_entries
         "logs": [out / "logs"],
         "selfsign": selfsign_imgs(c, gid),
-        "android": [c.library / "Android" / gid],   # 安卓两件套的交付文件夹（android_export：<游戏库>/Android/<程序号>/，含 .android_export.json）
     }
     return {k: [p for p in v if p.exists() or p.is_symlink()] for k, v in parts.items()}
 
@@ -3722,7 +3709,7 @@ def space_survey(c):
 def _part_root(c, gid, part, p):
     """部件里这一条归哪个托管目录（_rm / _to_trash 的检查用）"""
     tool = c.tool_root(gid)
-    return tool if p.is_relative_to(tool) else c.library if part in ("selfsign", "android", "precompile", "temp") or p == wire_shaders(c, gid) else layout.root_of(c, gid)
+    return tool if p.is_relative_to(tool) else c.library if part in ("selfsign", "precompile", "temp") or p == wire_shaders(c, gid) else layout.root_of(c, gid)
 
 
 def _trash_leftovers(c, gid):
@@ -4009,14 +3996,12 @@ def signing_status():
 PHONE_APP_FIELDS = ("appVersion", "shellId", "bundleId", "externalBundleId", "externalAppVersion")
 
 
-def phone_apps(c, adb_timeout=5):
+def phone_apps(c):
     """诊断包 manifest.json 的 phone_apps：每台手机上 S2Arm App 的版本（12-05 D-TK48：Windows 推完马力欧惊奇黑屏，包里只有电脑这一侧，
     看不出手机上 App 是 0.7.0 还是 0.7.1，定不了因）。
       ios：这台电脑的设备记录（layout.devices，装 App / 推游戏时写），按序号列，不写设备键（UDID）、不写手机名：
            appVersion = 这台电脑装上的 S2Arm 版本（install_shell 记）；别的工具装的记 externalBundleId / externalAppVersion（推送时列出的）；
-           installedAt = 签名装机时刻、kind = iPhone / iPad。旧记录没有 appVersion 就没有这一项，只剩壳号
-      android：现查连着的手机（只用已有的 adb，不下载；安卓出包关着就不查）：机型、状态，已授权的读通用 App 的 versionName / versionCode 原值
-               （android_export.app_version）。列设备、每台读版本各限 adb_timeout 秒（诊断上传总时限 90 秒）。没有 adb / 列不出 → {"error": …}，不挡诊断包"""
+           installedAt = 签名装机时刻、kind = iPhone / iPad。旧记录没有 appVersion 就没有这一项，只剩壳号"""
     ios = []
     for i, (_, rec) in enumerate(layout.devices(c), 1):
         if not isinstance(rec, dict):
@@ -4028,27 +4013,7 @@ def phone_apps(c, adb_timeout=5):
         if signed.get("deviceKind"):
             row["kind"] = signed["deviceKind"]
         ios.append(row)
-    try:
-        import android_export
-        # S2A_DIAG_PHONES=0 不查安卓手机：作业层单测缺省关（tests/jobcase.py），诊断打包不碰门禁机真的 adb / 手机（12-05：门禁机 adb 现查拖过上传时限单测的 1.5 秒）
-        probe = android_export.enabled() and os.environ.get("S2A_DIAG_PHONES", "1") != "0"
-        adb = android_export.find_adb() if probe else None
-        if not android_export.enabled():
-            android = {"error": "安卓出包关着"}  # 非玩家句
-        elif not probe:
-            android = {"error": "S2A_DIAG_PHONES=0，不查"}  # 非玩家句
-        elif adb is None:
-            android = {"error": "这台电脑上没有 adb"}  # 非玩家句
-        else:
-            android = []
-            for i, d in enumerate(android_export.list_devices(adb, timeout=adb_timeout), 1):
-                row = dict(index=i, state=d.get("state"), model=d.get("model") or None)
-                if d.get("state") == "device":
-                    row["versionName"], row["versionCode"] = android_export.app_version(adb, d["serial"], timeout=adb_timeout)
-                android.append(row)
-    except (Failure, OSError, ValueError, subprocess.SubprocessError) as e:
-        android = {"error": f"列不出安卓手机（{type(e).__name__}）"}  # 非玩家句
-    return dict(ios=ios, android=android)
+    return dict(ios=ios)
 
 
 IMPACTOR_LOGIN_TAIL = 64 << 10   # 诊断包收 Impactor 登录日志的尾部（每份）：几十次登录的记录，不占打包时间

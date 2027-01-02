@@ -1,6 +1,6 @@
 #!/bin/bash
 # 出包·共享·元数据阶段（J07 #183）：pack/stages/nacp.sh <款> <xci / nsp 文件…>
-# 与目标无关：产物是产物根里的 ctl/control.nacp 与过程日志 nacp.log，相对路径不含 ios / android / ohos；
+# 与目标无关：产物是产物根里的 ctl/control.nacp 与过程日志 nacp.log；
 #   元数据由游戏包本身决定，跟出到哪个平台无关，各目标插件只是把它带上。
 # 实现搬自 pack/stage_nacp.sh（对外命令行与行为不变，旧入口只剩一层转发）：从游戏原始包（卡带 / 安装包 + 更新）
 # 抽 ctl/control.nacp 进新版本产物根 <款>@nacp-<main 构建号前 8 位> 并切现行（pack/nx_unpack --nacp-only，

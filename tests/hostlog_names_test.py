@@ -2,9 +2,9 @@
 # Copyright 2026 S2Arm contributors
 """宿主日志里不是密钥的键（着色器键、管线键、缓存键……）不叫 key= / *_key=：诊断脱敏的密钥名规则会把它们的值一律抹成 [REDACTED]。
 
-安卓诊断（android/.../DiagnosticRedactor.java）没有 tools/redact.py 的「按确切名字放行 key」，D-M2E6 的 setshaders 行着色器键就这样丢了。
+严格口径的脱敏没有 tools/redact.py 的「按确切名字放行 key」，D-M2E6 的 setshaders 行着色器键就这样丢了。
 根修在源头改名，不放宽密钥名规则。这里从源码里取出每一处日志格式串原文，按格式占位填上合成值，
-用关掉放行名单的共用脱敏（与安卓同一套名字规则）过一遍：整行原样保留才算过；改回 key= 就会被抹、本测试变红。
+用关掉放行名单的共用脱敏过一遍：整行原样保留才算过；改回 key= 就会被抹、本测试变红。
 真密钥（key= / token= / *_key= / titlekey=）照抹。期望值都按这里写的规则手算，不跑被测的日志代码。
 """
 from pathlib import Path
@@ -21,26 +21,14 @@ import redact  # noqa: E402
 SITES = [
     ('graphics/nvn/gfx/nvn/nvn_mtl.m', 'PD("K %llu st%d', 'shader'),
     ('graphics/nvn/gfx/nvn/nvn_mtl.m', 'xv reader seen during probation', 'tag'),
-    ('android/native/gfx_plat/nvk_shader.c', '"sep_fact_reject reason=', 'shader'),
-    ('android/native/gfx_plat/nvk_shader.c', '"combo_fact_reject reason=', 'shader'),
-    ('android/native/gfx_plat/nvk_shader.c', '"texture_pool_reject_program reason=', 'shader'),
-    ('android/native/gfx_plat/nvk_shader.c', '"image_fact_reject reason=', 'shader'),
-    ('android/native/direct/selection.c', '"[s2a] direct attempt finish:', 'impl'),
-    ('android/native/direct/selection.c', '"direct attempt: cleared', 'impl'),
-    ('android/native/direct/selection.c', '"direct attempt: pending check', 'impl'),
-    ('android/native/nvn/backend_vulkan.c', '"%s#%d spv=%016llx', 'shader'),
-    ('android/native/nvn/backend_vulkan.c', '"PSO 首用未命中', 'program'),
     ('compat/tree/src/Ryujinx.Graphics.Vulkan/S2APipelineDiagnostics.cs', '【红】建图形管线失败 #{n}', 'pipe'),
     ('compat/tree/src/Ryujinx.Graphics.Vulkan/S2APipelineDiagnostics.cs', '【红】程序未链接跳过 #{n}', 'pipe'),
-    ('android/cs/video/McVp9Backend.cs', '"mc-vp9 outcome:', 'kf'),
     ('platform/apple/cs/video/VideoToolboxVp9Backend.cs', '"vt-vp9 outcome:', 'kf'),
     ('graphics/tools/direct/compiler/DirectShaderCompiler.cs', 'string.IsNullOrEmpty(key) ? "-"', 'req'),
     ('compat/tree/src/ARMeilleure/Translation/PTC/Ptc.cs', "'{cacheInfo.CacheKey}'", 'hash'),
     ('compat/tree/src/ARMeilleure/Translation/PTC/Ptc.cs', "'{CacheInfo.CacheKey}'", 'hash'),   # 两行
     ('compat/tree/src/ARMeilleure/Translation/PTC/PtcProfiler.cs', "'{_ptc.CacheInfo.CacheKey}'", 'hash'),   # 两行
     ('ios/cert_import.m', '[seen appendFormat:@"[%@', 'keywindow'),
-    ('android/native/nvn/backend_vulkan_device_lost.inc', '"device-lost candidate role=', 'shader'),
-    ('android/native/gfx_plat/nvk_gfx_canon_warm.inc', '"libpack_gfx_canon warm candidates=', 'skipped_bad_rows'),
     ('runtime/src/thread_wait_diag.inc', 'LOG("[等待诊断v1账]', 'objtab_overflow'),
 ]
 LIT = re.compile(r'"((?:[^"\\\n]|\\.)*)"')

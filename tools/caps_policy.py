@@ -111,27 +111,17 @@ def engine_l1(root):
 
 
 # 实现这项能力的宿主代码（维护者 10-29：能力内容哈希要把实现也算进去——宿主这些文件一改，对应能力就重验；没改就复用验证结论）
-#   按出包平台分（#1574 F7，#996 防重演）：apple = iOS / Mac 同一套实现；android = 安卓宿主那一套。两个平台的实现分开算哈希——
-#   苹果验过的行不会放行安卓包，安卓宿主的改动也不会误伤苹果的验证结论（impl 缺文件记「缺」：F2 将新增的安卓宽屏层还没落库）
+#   键是平台族：apple = iOS / Mac / Apple TV 同一套实现（本分支只有这一族）
 IMPL = {'apple': {'widen': ('runtime/src/widen.c', 'graphics/metal/gal_present.m', 'graphics/metal/fit_judge.h', 'graphics/nvn/gfx/nvn/nvn_mtl.m', 'runtime/src/caps.c',
                           'graphics/nvn/widen_glue.inc', 'graphics/widen/WidenFrame.cs', 'graphics/widen/WidenSession.cs', 'graphics/widen/export/s2a_widen.h'),   # 保留原苹果哈希；GAL 包装层是否纳入另由 owner 定
-                  'fps60': ('runtime/src/fps.c', 'runtime/src/cpatch.c', 'runtime/src/caps.c')},   # 帧率表装载与限帧 / 社区帧率补丁运行时 / 开关
-        'android': {'widen': ('runtime/src/widen.c', 'runtime/src/caps.c', 'graphics/widen/WidenFrame.cs', 'graphics/widen/WidenSession.cs',
-                            'graphics/widen/gal/WidenRenderer.cs', 'android/native/screen_metrics.c',
-                            'graphics/vulkan/wsi/AndroidPresentFit.cs',
-                            'graphics/vulkan/runtime/AndroidWidenComposition.cs', 'graphics/vulkan/runtime/AndroidWidenProgramCache.cs'),   # 后两个由 F2 落库
-                    'fps60': ('android/native/fps_provider.c', 'runtime/src/cpatch.c', 'runtime/src/caps.c')}}   # 安卓编译面（Runtime.cmake）：fps_provider + 补丁运行时 + 开关；runtime/src/fps.c 不在安卓链接清单里
+                  'fps60': ('runtime/src/fps.c', 'runtime/src/cpatch.c', 'runtime/src/caps.c')}}   # 帧率表装载与限帧 / 社区帧率补丁运行时 / 开关
 
 
 # 强信号失效键（10-29 维护者：强信号随修复自动失效，能力卡与包里清单要一致）：只取仓库里就有的文件——能力的宿主实现 + 决定包里数据的选择 / 生成代码。
 #   出包（caps_policy 读工作树）与能力卡（compatibility_report 读固定提交）算同一份，判「过时」结果一致；不含包里数据（能力卡没有产物根）。
 #   不放改写器全文：它天天改，崩溃类强信号会被频繁解除、把崩的配置放回发布包
-#   安卓（F7）：宽屏数据（已验证标记 + 随包宽屏表）由 stage_caps.sh / make_pack.py 按平台选——它们是安卓的「选择代码」，进失效键；
-#   安卓没有逐款帧率表 / 社区补丁打包流程，fps60 就是实现集本身
 SIGNAL_IMPL = {'apple': {'widen': IMPL['apple']['widen'] + ('tools/widen_accept.py',),
-                         'fps60': IMPL['apple']['fps60'] + ('pack/cpatch.py', 'tools/fps_generic.py', 'tools/ue_cvar_loc.py', 'tools/fps_warehouse.py', 'tools/fps_relocate.py')},
-               'android': {'widen': IMPL['android']['widen'] + ('pack/stage_caps.sh', 'android/tools/make_pack.py'),
-                           'fps60': IMPL['android']['fps60']}}
+                         'fps60': IMPL['apple']['fps60'] + ('pack/cpatch.py', 'tools/fps_generic.py', 'tools/ue_cvar_loc.py', 'tools/fps_warehouse.py', 'tools/fps_relocate.py')}}
 
 
 # 日志调用（10-30 维护者：只剔已知日志函数调用实参里的字符串，其余字符串一律计入——MSL 模板、命令行 / 输出格式串含空格也直接决定画面）。
@@ -280,11 +270,10 @@ def impl_bytes(name, read):
 
 def signal_hashes(read, target='apple'):
     """→ {'widen': 16 位, 'fps60': 16 位}；read(相对路径) → bytes 或 None（缺文件记「缺」）。强信号表「内容哈希」列登记的就是它。
-    target ∈ IMPL 的键（apple / android）：安卓平台盐 + 该平台的实现文件集，苹果保留原算法，登记哈希按平台分（F7）"""
+    target = IMPL 的键"""
     out = {}
     for cap, names in SIGNAL_IMPL[target].items():
         d = hashlib.sha256()
-        if target == 'android': d.update(b'plat:' + target.encode() + b'\0')
         for n in names: b = impl_text(n, impl_bytes(n, read)); d.update(b'impl:' + n.encode() + b'\0' + (b if b is not None else '缺'.encode()) + b'\0')
         out[cap] = d.hexdigest()[:16]
     return out
@@ -301,15 +290,13 @@ def cap_hashes(root, repo=None, target='apple'):
     """这项能力的内容哈希（验证账的键之一，tools/caps_ledger.py；10-29 维护者「验证只做一次」）：包里的数据 + 实现它的宿主代码，
     逐个「名字 + 内容」喂 SHA-256，取前 16 位。包里：widen = widen_enable* / widen_full* / widen_verified / 非空 <模块>.widen.tsv / cpatch.tsv 的
     widescreen: 行；fps60 = fps.tsv / cpatch.tsv 的 fps: 行。宿主：IMPL[target] 里的文件（repo 缺省本仓库，读工作树；缺文件记「缺」）。
-    target 是 IMPL 的键（apple / android）：仅安卓在摘要前加平台盐 plat:android，苹果保留原摘要——同一组包里文件名，安卓哈希与苹果哈希不同（F7），
-    苹果「过」的账行不会放行安卓包。两样都没变 = 哈希不变 = 不用重验。验证账只管能力验证类局；崩溃 / 冷启 / 收局这类稳定性复验不走账，
+    target = IMPL 的键。两样都没变 = 哈希不变 = 不用重验。验证账只管能力验证类局；崩溃 / 冷启 / 收局这类稳定性复验不走账，
     宿主或运行时一改就照常上真机"""
     repo = repo or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     fs = sorted(os.listdir(root)) if os.path.isdir(root) else []
     cp = [l for l in (open(os.path.join(root, 'cpatch.tsv'), encoding='utf-8', errors='replace').read().splitlines() if 'cpatch.tsv' in fs else [])]
     def h(names, prefix, impl):
         d = hashlib.sha256()
-        if target == 'android': d.update(b'plat:' + target.encode() + b'\0')
         for n in names: d.update(n.encode() + b'\0' + open(os.path.join(root, n), 'rb').read() + b'\0')
         for n in impl:
             b = impl_text(n, impl_bytes(n, repo_reader(repo))); d.update(b'impl:' + n.encode() + b'\0' + (b if b is not None else '缺'.encode()) + b'\0')
@@ -418,7 +405,7 @@ def patch_ab(repo, pid, bid, want):   # 本款本构建号最新一条同局 A/B
 
 
 def decide(repo, root, all_caps=False, target='apple', cpatch=None):
-    """target ∈ IMPL 的键（apple / android）：强信号失效键、验证账内容哈希、已实测行全部按该平台口径查（F7：苹果验过的行不放行安卓包）；cpatch 见 sources"""
+    """target = IMPL 的键；cpatch 见 sources"""
     pid, bid = ident(root); src = sources(root, cpatch)
     if patch_only():
         fps = '社区帧率补丁' in src['fps60']
@@ -458,7 +445,6 @@ def decide(repo, root, all_caps=False, target='apple', cpatch=None):
     if not (all_caps or st['widen']) and pid and bid and src['widen']: st['widen'] = widen_measured(repo, root, pid, bid, target)   # 宽屏同理：开 / 关实测对照
     # 满屏发布缺省关（维护者 11-02 19:0x：保持 16:9 两侧黑边，有补丁的款由补丁打开——补丁 [caps] widen 1 在宿主压过本清单，runtime/src/caps.c）：
     #   --all-caps（实验 / 调试包）照旧有来源即开；本包带 widen_verified.tsv（真机验过的逐款表）照旧开；玩家在设置里手动开照旧生效；
-    #   安卓同口径（F7：标记只由 stage_caps.sh 按平台列写进产物根，apple 行验过的款不会冒出安卓标记）
     if not all_caps and not st['widen'] and 'widen_verified.tsv' not in src['widen']:
         st['widen'] = '发布缺省关（维护者 11-02：满屏默认关、16:9 两侧黑边，有补丁或真机验过的款才开）'
     out = {}
@@ -472,7 +458,7 @@ def decide(repo, root, all_caps=False, target='apple', cpatch=None):
 
 if __name__ == '__main__':
     a = sys.argv[1:]
-    # --target <apple|android>（F7：所有命令通用；缺省 apple = 原 iOS / Mac 口径，位置参数照旧）
+    # --target apple（缺省就是它；位置参数照旧）
     target = 'apple'
     if '--target' in a:
         i = a.index('--target'); target = a[i + 1] if i + 1 < len(a) else ''; del a[i:i + 2]

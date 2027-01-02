@@ -39,7 +39,7 @@ PACK = "pack/orch/oneclick_win.py:env_items"   # 出包件自检的唯一来源�
 PACK_OWN = {"python", "metal"}
 # 只有签名装机才用：不是导入和出包的前提，缺了或认不出都只提示，装机时真失败再说具体原因
 SIGNING_ONLY = {"impactor", "anisette", "apple_driver", "apple_usb"}
-# 只有 iPhone / iPad 包才用：不是导入、出安卓包的前提，缺了在欢迎页只提示「出 iPhone / iPad 包时需要」，不挡第一步（不许堵门）；
+# 只有 iPhone / iPad 包才用：不是导入的前提，缺了在欢迎页只提示「出 iPhone / iPad 包时需要」，不挡第一步（不许堵门）；
 #   点出 iPhone / iPad 包时才拦：启动器提示去装、装好接着出，作业层开工前同一判据再核（oneclick_win.metal_gate，12-15 #3235）
 IPA_ONLY = {"metal"}
 METAL_NAME = "Metal 编译器（出 iPhone / iPad 包用）"   # 检查项名（玩家看得到）：Metal 只是 iPhone / iPad 包的着色器预编工具

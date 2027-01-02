@@ -52,7 +52,7 @@ export S2A_ROMFS_SEAL=1   # 门禁出包把 RomFS 共享存储设只读：阶段
 GPF=$(git rev-parse --absolute-git-dir 2> /dev/null)/s2a_gate.pid; echo $$ > "$GPF" 2> /dev/null || GPF=/dev/null
 # 统一工具链（tools/toolchain.env）：各步编译 / 单测都用这一套。只有带这份文件的仓库才引入（列车 / 门禁单测的假仓库只拷了 gate.sh，没有工具链，也不编东西）
 # 多宿主（10-30 维护者 / 维护者：自检要证明的是「这台宿主能证明的那部分」，剩下的交列车在 gate-host 上证）：
-#   没有苹果工具链的宿主（Linux、WSL 等非 macOS）照样跑门禁——平台无关的步和本宿主平台的钩子（android、launchers/linux …）本机跑、照判红绿；
+#   没有苹果工具链的宿主（Linux、WSL 等非 macOS）照样跑门禁——平台无关的步和本宿主平台的钩子（launchers/linux …）本机跑、照判红绿；
 #   需要苹果工具链的步（tools/contrib_tools.tsv 里依赖 Xcode 的）不跑、不算红，逐条列为「交 Mac 门禁」，结论分「本机已证 / 待 Mac 证」两段，退出码只看本机跑的步。
 #   仍加载工具链的公共 PATH（timeout 垫片等），容忍 Apple 探测失败。远端计划（GATE_PLAN）与派 gate-host（GATE_HOST=gate-host）只在 macOS 上成立，照旧要工具链。
 LINUX_LOCAL=
@@ -536,7 +536,7 @@ gl_put() {   # gl_put <结果文件> <显示名> <退出码> <秒数>：台账�
   return 0; }
 red_view() {   # red_view <日志>：红步摘要的取材（11-23 维护者：反证输出混进红行摘要，误导两轮定位）——
   #   ① 「【负对照开始】」到「【负对照结束】」之间的行是反证按设计打出的红，一律不算；② 日志里有「【失败子项摘要开始】…【失败子项摘要结束】」
-  #   （聚合钩子在结尾给出失败子项自己的红行，见 android/tools/gate_step.sh）就只取最后那段——通过的子项打的红字不进摘要
+  #   （聚合钩子在结尾给出失败子项自己的红行）就只取最后那段——通过的子项打的红字不进摘要
   #   ③（12-15）按字节读（LC_ALL=C）：macOS awk 在 UTF-8 区域设置下碰到日志里半个汉字报「towc: multibyte conversion failure」整个退出，
   #   原先 2>/dev/null 吞掉报错、摘要取材成空，红步只剩一句没有红因的结论；解析失败不再静默：报一行【红】带原因（red_pick 第二档会取到它）
   local err

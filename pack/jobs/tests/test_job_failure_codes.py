@@ -92,8 +92,7 @@ class PackageFailures(JobCase):
     def test_oneclick_failures_keep_reason_exit_code_and_one_diagnostic(self):
         # 独立手写预期，不从被测分类表生成；调用真实 c.run / bash / JSONL 读取。
         expected = {"认游戏": "package_failed", "解包": "content_invalid", "播种": "resource_preparation_failed",
-                    "刷新各阶段": "package_failed", "出包": "package_failed", "交付": "package_failed",
-                    "安卓出包": "package_failed"}
+                    "刷新各阶段": "package_failed", "出包": "package_failed", "交付": "package_failed"}
         for phase in REAL_ONECLICK_STAGES:
             code = expected[phase]
             with self.subTest(phase=phase):

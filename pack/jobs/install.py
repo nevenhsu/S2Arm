@@ -1619,7 +1619,7 @@ def link_resource(src, dst):
 
 
 def pack_files(pack):
-    """.s2arm 的 pack/ 条目：资源包目录里除 game.img 以外的派生件（资源本体 game.img 另作 .img 交）→ [(条目名, 文件)]，iOS / 安卓同一取法"""
+    """.s2arm 的 pack/ 条目：资源包目录里除 game.img 以外的派生件（资源本体 game.img 另作 .img 交）→ [(条目名, 文件)]"""
     # 虚拟 game.img（pack/img.py VIRTUAL：收资源包只写描述 game.img.v，源文件在 .imgsrc/）同样是资源本体：描述与源文件都不进 .s2arm（源镜像几十 GB）
     return [("pack/" + p.relative_to(pack).as_posix(), p) for p in sorted(Path(pack).rglob("*"))
             if p.is_file() and p.relative_to(pack).as_posix() not in ("game.img", "game.img.v") and not p.relative_to(pack).as_posix().startswith(".imgsrc/")]
@@ -1634,7 +1634,7 @@ def require_shaders(entries, pack):
 
 
 def write_s2arm(out, gid, cat, files, *, source_sha, pack_id, signer):
-    """.s2arm 容器（iOS 与安卓同一份格式，《文件与程序管理体系》B 项）边打边压、原子写到 out（同目录临时名再改名，半路断了不留半个文件）→ out。
+    """.s2arm 容器（《文件与程序管理体系》B 项）边打边压、原子写到 out（同目录临时名再改名，半路断了不留半个文件）→ out。
     12-11 D-G3K5：原先整份 tar 先拼进内存、再整块多线程压（programs._compress），资源包里的派生件（含着色器库）几个 GB，
     内存紧的电脑上「ZstdError: cannot compress: Allocation error : not enough memory」；改成 tar 流式写进 programs.zstd_writer（同级别、同内容校验）。
     格式不变：tar（只用 ustar、只有普通文件条目；路径放不进 ustar 就报错）
@@ -1649,7 +1649,7 @@ def write_s2arm(out, gid, cat, files, *, source_sha, pack_id, signer):
     head = dict(format=S2ARM_FORMAT, schema=1, title_id=gid, name=cat["name"], display_version=cat["display_version"],
                 host_abi=cat["host_abi"], chain=cat["chain"], rewriter_id=cat["rewriter_id"], image=cat["image"],
                 image_sha256=cat["image_sha256"], source_sha256=source_sha, pack=pack_id, bytes=nbytes, signer=signer,
-                **({"rewrite_gen": cat["rewrite_gen"]} if cat.get("rewrite_gen") else {}),   # 安卓：改写语义代数（导入核不比 App 新）
+                **({"rewrite_gen": cat["rewrite_gen"]} if cat.get("rewrite_gen") else {}),   # 改写语义代数（导入核不比 App 新）
                 **{k: cat[k] for k in program_pack.PACKED_BY if cat.get(k)})   # 出包版本（同程序包清单）
     tmp = out.with_name(f".{out.name}.{os.getpid()}.partial")
     try:

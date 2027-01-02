@@ -114,10 +114,9 @@ class PatchesTests(unittest.TestCase):
             return sorted((r.split("\t")[2].split("/")[-1], r.split("\t")[col]) for r in rows[1:])
         self.assertEqual(gfx_rows("mac"), [("4k.pchtxt", "quality"), ("lod.pchtxt", ""), ("nodof.pchtxt", "load")])
         self.assertEqual(gfx_rows("ios"), [("nodof.pchtxt", "load")])
-        self.assertEqual(gfx_rows("android"), [("nodof.pchtxt", "load")])   # 安卓包同 iPhone 口径（手机包同一过滤）
 
-    def test_maintainer_lane_filters_android_like_ios(self):
-        # 期望手写：维护方出包机道（pack/orch/community_env.py --patches）给安卓包取补丁也按手机口径——没写方向的 gfx 不收，同 iPhone；Mac 道照收
+    def test_maintainer_lane_filters_phone_packs(self):
+        # 期望手写：维护方出包机道（pack/orch/community_env.py --patches）给手机包取补丁也按手机口径——没写方向的 gfx 不收；Mac 道照收
         self.bundles[f"g/{GID}"].append(it(b"lod", "pchtxt", "gfx", "lod.pchtxt", [GID], []))
         self.publish()
         sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "orch"))
@@ -126,7 +125,6 @@ class PatchesTests(unittest.TestCase):
         def kinds(target):
             out, _ = community_env.fetch(str(ex), GID, target, str(self.t / ("lane-" + target)), env={})
             return sorted(Path(d).name for d in out.get("S2A_CPATCH_DIRS", "").split(os.pathsep) if d)
-        self.assertEqual(kinds("android"), ["fps", "widescreen"])
         self.assertEqual(kinds("ios"), ["fps", "widescreen"])
         self.assertEqual(kinds("mac"), ["fps", "gfx", "widescreen"])
 

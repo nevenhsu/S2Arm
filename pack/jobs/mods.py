@@ -147,7 +147,7 @@ def import_paths(c, game, paths):
 
 def import_into(home, gid, paths, scratch, code=True, names=None):
     """import_paths 的本体，直接给这款的 mods/（home）与同盘临时目录的父目录（scratch）：不经桌面作业的游戏文件夹约定，
-    别的出包端（鸿蒙 App 内，pack/targets/ohos/cli.py mods）用同一份。code=False：这一端出包不编 mod 里的代码补丁，exefs 不收、报一句。
+    code=False：这一端出包不编 mod 里的代码补丁，exefs 不收、报一句。
     names：与 paths 一一对应的玩家看到的文件 / 文件夹名（App 经文件描述符交来的路径是 /proc/self/fd/<n>，起名和报错都按它）"""
     gid = gid.upper()
     home = Path(home)

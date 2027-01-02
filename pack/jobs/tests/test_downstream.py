@@ -6,10 +6,8 @@ import json
 import os
 from pathlib import Path
 import plistlib
-import shlex
 import sys
 import tempfile
-import time
 import unittest
 import unittest.mock
 import zipfile
@@ -573,7 +571,6 @@ class ExportTest(unittest.TestCase):
             self.assertEqual(e.exception.code, "job_failed")
 
 
-
 class OldPackageTest(unittest.TestCase):
     """12-01 换包件 v2.3.4 → v2.3.6（iOS 壳和导入包新旧不通用）：旧包件出的包装机 / 导出不悄悄用，停在确认页 downstream_old_package；
     玩家点「仍装旧版」（acceptOldPackage）照装那套旧包，点「去导出新版」走导出页。当前包件出的照用；没出过照旧说先导出。期望按构造手写"""
@@ -699,17 +696,16 @@ class HostTest(unittest.TestCase):
         self.assertEqual(ds.eligibility(s, game(), host="windows"), (True, ""))
 
     def test_linux_is_its_own_host(self):
-        # 期望手写：方案 iPhone 只登记 mac / windows、安卓登记了 linux。Linux 上能出的只有安卓；确认页按安卓判；记下的选择只管得了安卓，出 iPhone 照原版并说一句
-        s = scheme(targets=dict(ios=dict(tool="t.py", hosts=["mac", "windows"]), android=dict(tool="a.py", hosts=["mac", "linux"])))
+        # 期望手写：方案只登记 mac / windows：Linux 上出不了，记下的选择按原版出并说一句
+        s = scheme(targets=dict(ios=dict(tool="t.py", hosts=["mac", "windows"])))
         c = unittest.mock.Mock(r=dict(scheme=s["id"]))
         with unittest.mock.patch.object(ds, "match", lambda g, schemes=None, c=None: s):
-            for host, here, ios in (("linux", ["android"], False), ("windows", ["ios"], True), ("mac", ["android", "ios"], True)):
+            for host, here, ios in (("linux", [], False), ("windows", ["ios"], True), ("mac", ["ios"], True)):
                 with self.subTest(host), unittest.mock.patch.object(ds, "HOST", host):
                     c.emit.reset_mock()
                     self.assertEqual(ds.here(s), here)
                     self.assertEqual(ds.requested(c, game(), "ios") is s, ios)
                     self.assertEqual(c.emit.call_count, 0 if ios else 1)
-                    self.assertEqual(ds.requested(c, game(), "android") is s, "android" in here)
                     self.assertIs(ds.requested(c, game()), s)
         self.assertEqual(ds.eligibility(s, game(), host="linux"), (False, "Demo 目前只能在 Mac / Windows 上出包：用 Mac / Windows 版 S2Arm 才能选它"))
 
@@ -752,40 +748,9 @@ class DownstreamInput(unittest.TestCase):
         self.assertEqual(ds._downstream_input(self.c, self.ex, self.d / "work"), (self.ex, None))
 
 
-
-
-class AndroidRegistryTest(unittest.TestCase):
-    """安卓 target 的登记：做包工具、包名、APK 的 tag / 网址 / sha256；载荷写坏了 load() 当下报具名错（作业层直接拿它装 APK，不能带病进局）"""
-    def test_real_registry_registers_android(self):
-        s = ds.load()["d2r-mobile"]
-        t = s["targets"]["android"]
-        self.assertEqual(t["tool"], "dm/tools/d2rm_android.py")
-        self.assertEqual(t["hosts"], ["mac"])            # Windows 启动器至今没有下游界面（iOS 也一样），先只登记 mac
-        self.assertEqual(t["package"], "com.xiaoboluo.d2r")
-        self.assertEqual(t["apk"]["tag"], "v2.3.8")      # v2.3.9 只有包件；下游发布说明写「安卓装 2.3.8 的 APK」
-        self.assertEqual(t["apk"]["sha256"], "6d12bd88746486b2af718efd8914b5116b98467910b0e677e078c7a5a0d46fd8")
-        self.assertEqual(ds.hosts(s, "android"), ["mac"])
-        self.assertEqual(ds.hosts(s, "ios"), ["mac", "windows"])   # 两个平台各按自己的 hosts 判
-
-    def test_bad_android_entries_are_registry_errors(self):
-        bad = [
-            (dict(tool="t.py", package="p", apk=dict(urls=["https://x/y.apk"], sha256="abc", tag="v1")), "64 位"),
-            (dict(tool="t.py", package="", apk=dict(urls=["https://x/y.apk"], sha256="a" * 64, tag="v1")), "package 不能为空"),
-            (dict(tool="", hosts=["mac"]), "要写 tool"),
-            (dict(tool="t.py", hosts=["bsd"]), "mac / windows / linux"),
-            (dict(tool="t.py", package="p", apk=dict(urls=[], sha256="a" * 64, tag="v1")), "urls 不能为空"),
-            (dict(tool="t.py", package="p", apk=dict(urls=["https://x/y.apk"], sha256="a" * 64, tag="2.3.8")), "形如 v2.3.8"),
-            (dict(tool="t.py", apk=dict(urls=["https://x/y.apk"], sha256="a" * 64, tag="v1")), "要写 package"),
-        ]
-        for t, why in bad:
-            with self.subTest(why=why), tempfile.TemporaryDirectory() as d:
-                with self.assertRaisesRegex(ds.SchemeError, why):
-                    ds.load(write_registry(d, [scheme(targets={"android": t})]))
-
-
-class AndroidCopyTest(unittest.TestCase):
-    """确认页文案：6 语言；points = 共用几条，targetPoints.ios / .android = 各平台专属；
-    正文与要点都不写「原版方案会报错 / 验证失败」这类没有实测依据的话（安卓原版路线跑不跑得起来，没验过）"""
+class CopyTest(unittest.TestCase):
+    """确认页文案：6 语言；points = 共用几条，targetPoints.ios = 平台专属；
+    正文与要点都不写「原版方案会报错 / 验证失败」这类没有实测依据的话"""
     LANGS = ("zh", "en", "ja", "es", "fr", "zh-Hant")
 
     def setUp(self):
@@ -797,7 +762,7 @@ class AndroidCopyTest(unittest.TestCase):
             for key in ("title", "body", "recommend", "original"):
                 self.assertTrue(c.get(key), (lang, key))
             self.assertTrue(c.get("points"), lang)
-            self.assertEqual(sorted(c.get("targetPoints") or {}), ["android", "ios"], lang)
+            self.assertEqual(sorted(c.get("targetPoints") or {}), ["ios"], lang)
 
     def test_common_points_are_version_support_only(self):
         for lang in self.LANGS:
@@ -807,18 +772,10 @@ class AndroidCopyTest(unittest.TestCase):
             self.assertIn("1.0.35.0", pts[0], lang)
 
     def test_platform_points_do_not_mention_the_other_phone(self):
-        ios_words = ("iOS", "iPhone", "iPad", "Apple ID")
         android_words = ("安卓", "Android", "Vulkan", "显卡", "顯示卡", "GPU", "tarjeta", "carte graphique")
         for lang in self.LANGS:
             for p in self.copy[lang]["targetPoints"]["ios"]:
                 self.assertFalse(any(w in p for w in android_words), (lang, p))
-            for p in self.copy[lang]["targetPoints"]["android"]:
-                self.assertFalse(any(w in p for w in ios_words), (lang, p))
-
-    def test_android_points_say_what_the_player_must_do(self):
-        joined = "".join(self.copy["zh"]["targetPoints"]["android"])
-        for want in ("安卓 12", "Vulkan 1.1", "所有文件访问", "5.6 GB"):
-            self.assertIn(want, joined)
 
     def test_no_unverified_failure_claims(self):
         banned = ("验证失败", "驗證失敗", "verification failed", "fail verification", "verificación",
@@ -827,301 +784,6 @@ class AndroidCopyTest(unittest.TestCase):
             text = json.dumps(c, ensure_ascii=False)
             for w in banned:
                 self.assertNotIn(w, text, (lang, w))
-
-
-def android_scheme(**over):
-    """带安卓登记的假方案（ios 也登记：两个平台各有自己的 hosts / 产物）"""
-    return scheme(targets=dict(ios=dict(tool="dm/tools/d2rm_pack.py", hosts=["mac", "windows"]),
-                               android=dict(tool="dm/tools/d2rm_android.py", hosts=["mac"], package="com.xiaoboluo.d2r",
-                                            apk=dict(urls=["https://x/y.apk"], sha256="a" * 64, tag="v2.3.8"))), **over)
-
-
-class AndroidContext:
-    """跑 build_android / install_android 要的作业上下文：run 记命令（可选在出包时假造产物），begin / 里程碑只记"""
-    def __init__(self, d, request=None):
-        import threading
-        self.private, self.r, self.task = Path(d) / "priv", request or {}, "t1"
-        self.private.mkdir(parents=True)
-        self.engine, self.library = JOBS.parents[1], Path(d) / "lib"
-        self.guard, self.steps, self.runs, self.envs = threading.RLock(), [], [], []
-        self.catalog = lambda: dict(games=[game((2293760, "1.0.35.0"))])
-
-    def begin(self, name, i=0, n=0): self.steps.append(name)
-    def emit(self, *a, **k): pass
-    def progress(self, *a, **k): pass
-    def check(self): pass
-    def env(self): return {"PATH": "/usr/bin:/bin"}
-
-    def run(self, cmd, log=None, env=None, cwd=None, **kw):
-        self.runs.append([str(x) for x in cmd]); self.envs.append(env or {})
-        return 0
-
-
-class AndroidBuildTest(unittest.TestCase):
-    """命中安卓方案的安卓单：只跑下游做包工具（--shell bundle/shell.zip 游戏目录 输出目录），不跑 adapter.build；
-    APK 另下并核 sha256；记录成对产物（tag / commit / product / 构建号 / androidDir / dataDir）"""
-    def setUp(self):
-        self.d = tempfile.TemporaryDirectory(); d = Path(self.d.name)
-        self.c = AndroidContext(d)
-        self.ex = d / "extract"; (self.ex / "exefs").mkdir(parents=True)
-        (self.ex / "exefs" / "main").write_bytes(b"NSO0" + b"\0" * 0x3c + bytes.fromhex("721f42ea94fe5f6f1af00ba3836032a8") + b"\0" * 16 + b"code")
-        (self.ex / "romfs" / "data").mkdir(parents=True)
-        for n in ("a.data", "b.data", ".build.config", "build_manifest.psv"):
-            (self.ex / "romfs" / "data" / n).write_bytes(b"x" * 5)
-        self.bundle = d / "bundle"; (self.bundle / "src/dm/tools").mkdir(parents=True)
-        (self.bundle / "bundle.json").write_text(json.dumps(dict(tag="v2.3.9", commit=COMMIT, product="3.3.94012-r46")))
-        (self.bundle / "shell.zip").write_bytes(b"PK")
-        (self.bundle / "src/dm/tools/d2rm_android.py").write_text("print(1)\n")
-        self.apk = d / "D2RMobile-android.apk"; self.apk.write_bytes(b"APK" * 100)
-        self.out = d / "lib" / "downstream" / "demo"
-
-    def tearDown(self): self.d.cleanup()
-
-    def go(self, s=None, **kw):
-        import build
-        import milestones as ms
-        s = s or android_scheme()
-        def fake_run(cmd, log=None, env=None, cwd=None, **k):
-            self.c.runs.append([str(x) for x in cmd]); self.c.envs.append(env or {})
-            out = Path(cmd[-1]) / "android"   # 下游工具写出的导入包
-            out.mkdir(parents=True, exist_ok=True)
-            (out / "pack_info.txt").write_text("PRODUCT=3.3.94012-r46\n")
-            (out / "derived.tsv").write_text("x\n")
-            return 0
-        with unittest.mock.patch.object(ds, "fetch_bundle", lambda c, s: self.bundle), \
-             unittest.mock.patch.object(ds, "apk_cache", lambda c, s: self.apk), \
-             unittest.mock.patch.object(build, "ensure_extract", lambda *a, **k: self.ex), \
-             unittest.mock.patch.object(ds, "_selected", lambda g: []), \
-             unittest.mock.patch.object(ms, "plan", lambda c, *a, **k: None), \
-             unittest.mock.patch.object(ms, "enter", lambda c, mid: self.c.steps.append("enter:" + mid)), \
-             unittest.mock.patch.object(ds, "out_dir", lambda c, gid, s: self.out), \
-             unittest.mock.patch.object(self.c, "run", fake_run):
-            return ds.build_android(self.c, game((2293760, "1.0.35.0")), s, **kw)
-
-    def test_runs_downstream_tool_and_records_the_pair(self):
-        r = self.go()
-        self.assertEqual(len(self.c.runs), 1)
-        cmd = self.c.runs[0]
-        self.assertTrue(cmd[1].endswith("src/dm/tools/d2rm_android.py"), cmd)
-        self.assertEqual(cmd[2], "--shell")
-        self.assertTrue(cmd[3].endswith("shell.zip"))
-        self.assertEqual(cmd[4], str(self.ex)); self.assertEqual(cmd[5], str(self.out))
-        self.assertIn("DM_ROOT", self.c.envs[0])   # 工具的缓存与中间产物落在这款的下游工作目录
-        rec = json.loads((self.out / "record-android.json").read_text())
-        self.assertEqual((rec["tag"], rec["product"]), ("v2.3.9", "3.3.94012-r46"))
-        self.assertEqual(rec["apkSha256"], "a" * 64)
-        self.assertEqual(rec["package"], "com.xiaoboluo.d2r")
-        self.assertEqual(rec["mainBuildId"], "721f42ea94fe5f6f1af00ba3836032a8")
-        self.assertEqual(rec["androidDir"], str(self.out / "android"))
-        self.assertEqual(rec["dataDir"], str(self.ex / "romfs" / "data"))
-        self.assertEqual(r["androidDir"], str(self.out / "android"))
-        self.assertIn("enter:android", self.c.steps)
-
-    def test_no_target_means_job_failed(self):
-        with self.assertRaises(Failure) as e:
-            ds.build_android(self.c, game((2293760, "1.0.35.0")), scheme(targets=dict(ios=dict(tool="t.py"))))
-        self.assertEqual(e.exception.code, "job_failed")
-
-    def test_unsupported_game_build_stops_before_running_the_tool(self):
-        (self.ex / "exefs" / "main").write_bytes(b"NSO0" + b"\0" * 0x3c + b"\0" * 16 + b"\0" * 16)
-        s = android_scheme(needs=dict(versions=[dict(updateVersion=2293760, updateDisplay="1.0.35.0",
-                                                     mainBuildId="721f42ea94fe5f6f1af00ba3836032a8")]))
-        with self.assertRaises(Failure) as e:
-            self.go(s)
-        self.assertEqual(e.exception.code, "downstream_ineligible")
-        self.assertEqual(self.c.runs, [])
-
-
-class FakeAdb:
-    """adb 的替身：按命令记调用顺序；stat 返回给定的大小；push 可指定哪一次失败。
-    shell 照真 adb 的语义：shell 后面的参数先用空格拼成一条命令、再由手机上的 sh 按 shell 规则拆（12-09 vivo：
-    「D2R Mobile」路径不加引号被拆成两段，ls / stat / rm -rf 全落空，旧替身原样收参数没抓到）。记下来的是手机 sh 拆出的那一列"""
-    def __init__(self, sizes=None, fail=(), text="", listing=""):
-        self.calls, self.sizes, self.fail, self.text, self.listing = [], sizes or {}, set(fail), text, listing
-
-    def __call__(self, adb, serial, *args, timeout=600):
-        args = [str(a) for a in args]
-        if args[:1] == ["shell"]:
-            args = ["shell", *shlex.split(" ".join(args[1:]))]
-        self.calls.append(args)
-        key = " ".join(args[:2])
-        if key in self.fail:
-            return 1, self.text or ("Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]" if args[:1] == ["install"] else "boom")
-        if args[:2] == ["shell", "stat"]:
-            path = args[-1]
-            return (0, str(self.sizes[path])) if path in self.sizes else (1, "")
-        if args[:2] == ["shell", "ls"]:
-            return 0, self.listing
-        return 0, "ok"
-
-
-class AndroidInstallTest(unittest.TestCase):
-    """装到安卓手机的五步：① 装 APK（签名冲突 = 具名失败、绝不卸载）② 推游戏资源（手机上同名同大小跳过）
-    ③ 先删手机上的旧导入包再推 ④ 打开「所有文件访问」（失败只打黄、不停）⑤ 拉起 App"""
-    def setUp(self):
-        self.d = tempfile.TemporaryDirectory(); d = Path(self.d.name)
-        self.c = AndroidContext(d)
-        self.data = d / "data"; self.data.mkdir()
-        for n in ("a.data", "b.data", ".build.config", "unrelated.bin"):
-            (self.data / n).write_bytes(b"x" * 7)
-        self.android = d / "android"; (self.android / "out").mkdir(parents=True)
-        (self.android / "out/game").write_bytes(b"g")
-        self.apk = d / "app.apk"; self.apk.write_bytes(b"A")
-        self.rec = dict(scheme="demo", name="Demo", gameId=TITLE, package="com.xiaoboluo.d2r", apk=str(self.apk),
-                        androidDir=str(self.android), dataDir=str(self.data), apkSha256="a" * 64, tag="v2.3.8", commit=COMMIT)
-
-    def tearDown(self): self.d.cleanup()
-
-    def go(self, adb):
-        import android_export
-        with unittest.mock.patch.object(android_export, "fetch_adb", lambda c=None: Path("/usr/bin/adb")), \
-             unittest.mock.patch.object(android_export, "_adb", adb), \
-             unittest.mock.patch.object(android_export, "adb_watch", lambda a, s, *args, **kw: adb(a, s, *args)), \
-             unittest.mock.patch.object(ds, "out_dir", lambda c, gid, s: Path(self.d.name) / "out"):
-            return ds.install_android(self.c, "SERIAL1", self.rec)
-
-    def test_five_steps_in_order(self):
-        adb = FakeAdb()
-        r = self.go(adb)
-        verbs = [c[:2] for c in adb.calls]
-        self.assertEqual(verbs[0], ["install", "-r"])
-        self.assertEqual(adb.calls[1][:3], ["shell", "mkdir", "-p"])
-        self.assertTrue(adb.calls[1][3].endswith("D2R Mobile/data"))
-        pushed = [c for c in adb.calls if c[0] == "push"]
-        self.assertEqual([Path(c[1]).name for c in pushed], [".build.config", "a.data", "b.data", "android"], "只推 18 个 .data + .build.config 一类（按文件名排序），再推导入包")
-        rm = next(i for i, c in enumerate(adb.calls) if c[:3] == ["shell", "rm", "-rf"])
-        android_push = next(i for i, c in enumerate(adb.calls) if c[0] == "push" and Path(c[1]).name == "android")
-        self.assertLess(rm, android_push, "先删手机上旧的 android/ 再推，免得残留旧文件")
-        self.assertTrue(adb.calls[rm][3].endswith("D2R Mobile/android"))
-        appops = next(i for i, c in enumerate(adb.calls) if c[1] == "appops")
-        monkey = next(i for i, c in enumerate(adb.calls) if c[1] == "monkey")
-        self.assertLess(android_push, appops); self.assertLess(appops, monkey)
-        self.assertEqual(adb.calls[appops], ["shell", "appops", "set", "--uid", "com.xiaoboluo.d2r", "MANAGE_EXTERNAL_STORAGE", "allow"])
-        self.assertEqual(adb.calls[monkey][2:], ["-p", "com.xiaoboluo.d2r", "-c", "android.intent.category.LAUNCHER", "1"])
-        self.assertEqual(r["package"], "com.xiaoboluo.d2r")
-        saved = json.loads((Path(self.d.name) / "out/record-android.json").read_text())
-        self.assertEqual(saved["installed"]["serial"], "SERIAL1")
-
-    def test_remote_path_with_space_stays_one_argument(self):
-        adb = FakeAdb(listing="a.data\nb.data.holes\n")
-        with unittest.mock.patch("sys.stderr", new_callable=io.StringIO):
-            self.go(adb)
-        R = "/sdcard/Download/S2X/D2R Mobile"
-        self.assertIn(["shell", "mkdir", "-p", f"{R}/data"], adb.calls)
-        self.assertIn(["shell", "ls", "-1", f"{R}/data"], adb.calls)
-        self.assertIn(["shell", "rm", "-f", f"{R}/data/b.data.holes"], adb.calls)
-        self.assertIn(["shell", "rm", "-rf", f"{R}/android"], adb.calls, "删旧导入包只删 D2R Mobile/android 这一个目录（拆开会变成删 S2X/D2R 与 Mobile/android）")
-        self.assertIn(["shell", "stat", "-c", "%s", f"{R}/data/a.data"], adb.calls)
-
-    def test_same_size_on_phone_is_skipped(self):
-        adb = FakeAdb(sizes={"/sdcard/Download/S2X/D2R Mobile/data/a.data": 7,
-                             "/sdcard/Download/S2X/D2R Mobile/data/b.data": 6})
-        self.go(adb)
-        pushed = [Path(c[1]).name for c in adb.calls if c[0] == "push"]
-        self.assertEqual(pushed, [".build.config", "b.data", "android"], "大小一样的那份不推；大小不一样的照推")
-
-    def test_stale_same_kind_files_on_phone_are_removed_before_push(self):
-        adb = FakeAdb(listing="a.data\nb.data.holes\nold.data\nold.data.holes\n.build.config\nsave.d2s\nnotes.txt\nsub/b.data.holes\n")
-        with unittest.mock.patch("sys.stderr", new_callable=io.StringIO) as err:
-            self.go(adb)
-        removed = [Path(c[3]).name for c in adb.calls if c[:3] == ["shell", "rm", "-f"]]
-        self.assertEqual(removed, ["b.data.holes"], "只删本次推了 b.data 却没推的 b.data.holes；存档 / 未知扩展名 / 本次没推的 old.* / 子目录原样不动")
-        self.assertIn("b.data.holes", err.getvalue(), "删了哪些文件写一行日志")
-        first_push = next(i for i, c in enumerate(adb.calls) if c[0] == "push")
-        last_rm = max(i for i, c in enumerate(adb.calls) if c[:3] == ["shell", "rm", "-f"])
-        self.assertLess(last_rm, first_push, "先清旧的再推")
-
-    def test_nothing_stale_deletes_nothing_and_logs_nothing(self):
-        adb = FakeAdb(listing="a.data\nb.data\n.build.config\nsave.d2s\nfoo.holes\n")
-        with unittest.mock.patch("sys.stderr", new_callable=io.StringIO) as err:
-            self.go(adb)
-        self.assertFalse(any(c[:3] == ["shell", "rm", "-f"] for c in adb.calls), "存档、未知扩展名都在、没有同族旧文件：一个都不删")
-        self.assertNotIn("清掉手机", err.getvalue())
-
-    def test_signature_conflict_stops_and_never_uninstalls(self):
-        adb = FakeAdb(fail={"install -r"})
-        with self.assertRaises(Failure) as e:
-            self.go(adb)
-        self.assertEqual(e.exception.code, "android_signature_conflict")
-        self.assertEqual(len(adb.calls), 1, "签名冲突当场停下：不推文件、不拉起")
-        self.assertFalse(any("uninstall" in c or "pm uninstall" in " ".join(c) for c in adb.calls), "绝不自动卸载（存档在 App 里）")
-
-    def test_appops_failure_does_not_stop(self):
-        adb = FakeAdb(fail={"shell appops"})
-        r = self.go(adb)
-        self.assertEqual(r["package"], "com.xiaoboluo.d2r")
-        self.assertTrue(any(c[1] == "monkey" for c in adb.calls), "授权失败照旧拉起 App（它自己会引导授权）")
-
-    def test_missing_data_stops_before_install(self):
-        import shutil
-        shutil.rmtree(self.data); self.data.mkdir()
-        (self.data / "unrelated.bin").write_bytes(b"x")
-        adb = FakeAdb()
-        with self.assertRaises(Failure) as e:
-            self.go(adb)
-        self.assertEqual(e.exception.code, "package_failed")
-
-
-@unittest.skipIf(os.name == "nt", "替身是 sh 脚本")
-class AndroidStallTest(unittest.TestCase):
-    """装机 / 推送卡住不许无限等（真起子进程，adb 是 sh 脚本替身，手机目录 = 临时目录）。期望手写：
-    install 一直不返回 / 推资源、推导入包写到一半不动 → 停下、reason=stalled、原文写清是哪一步；一直在涨的慢推送远超静默时限也照样推完"""
-    STUB = '''#!/bin/sh
-shift 2; verb=$1; shift
-case $verb in
-  shell) eval "set -- $*"
-    case $1 in du) [ -e "$PHONE/$(basename "$3")" ] && echo "$(wc -c < "$PHONE/$(basename "$3")" | tr -d ' ') $3";; stat) exit 1;; esac;;
-  install) [ "$HANG" = install ] && exec sleep 60; echo Success;;
-  push) n=$(basename "$1"); echo x > "$PHONE/$n"
-    [ "$HANG" = "$n" ] && exec sleep 60
-    [ "$SLOW" = "$n" ] && for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 0.25; echo x >> "$PHONE/$n"; done
-    echo "$n" >> "$PHONE/.pushed";;
-esac
-exit 0
-'''
-
-    def go(self, **env):   # install 时限只在测 install 卡住时收紧到 1.5 秒：别的用例也要先过 install，机器忙时替身 install 起 sh 就超 1.5 秒、被误判成 install 卡住
-        import android_export as ax
-        t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup); d = Path(t.name)
-        (d / "phone").mkdir(); (d / "data").mkdir(); (d / "android").mkdir()
-        (d / "data/a.data").write_bytes(b"x"); (d / "android/pack_info.txt").write_text("x"); (d / "app.apk").write_bytes(b"A")
-        stub = d / "adb"; stub.write_text(self.STUB); stub.chmod(0o755)
-        rec = dict(scheme="demo", name="Demo", gameId=TITLE, package="p", apk=str(d / "app.apk"), androidDir=str(d / "android"), dataDir=str(d / "data"))
-        P = unittest.mock.patch.object
-        with P(ax, "fetch_adb", lambda c=None: stub), P(ax, "QUIET", 1.5, create=True), P(ax, "QUIET_POLL", 0.1, create=True), \
-                P(ax, "install_limit", lambda apk: 1.5 if env.get("HANG") == "install" else 30, create=True), P(ds, "out_dir", lambda c, gid, s: d / "out"), \
-                unittest.mock.patch.dict(os.environ, dict(PHONE=str(d / "phone"), HANG="", SLOW=""), clear=False), \
-                unittest.mock.patch.dict(os.environ, env):
-            t0 = time.monotonic()
-            try:
-                ds.install_android(AndroidContext(d), "SER", rec)
-                return None, time.monotonic() - t0, (d / "phone/.pushed").read_text().split()
-            except Failure as e:
-                return e, time.monotonic() - t0, []
-
-    def stalled(self, hang, word):
-        e, took, _ = self.go(HANG=hang)
-        self.assertIsNotNone(e, f"{hang} 卡住却报成功")
-        self.assertLess(took, 30, f"{hang} 卡住没停")
-        self.assertEqual((e.code, e.facts["reason"]), ("android_install_failed", "stalled"))
-        self.assertIn(word, e.internal)
-
-    def test_install_that_never_returns_stops(self): self.stalled("install", "install 跑了")
-    def test_data_push_that_stops_growing_stops(self): self.stalled("a.data", "push 连续")
-    def test_package_push_that_stops_growing_stops(self): self.stalled("android", "push 连续")
-
-    def test_slow_push_that_keeps_growing_is_never_cut(self):
-        e, took, pushed = self.go(SLOW="a.data")
-        self.assertIsNone(e, e and e.internal)
-        self.assertGreater(took, 2.5, "替身没真慢下来，这条等于没测")
-        self.assertEqual(pushed, ["a.data", "android"])
-
-    def test_install_limit_grows_with_package_size(self):
-        import android_export as ax
-        with tempfile.TemporaryDirectory() as d:
-            f = Path(d) / "x.apk"
-            with open(f, "wb") as h: h.truncate(3000 << 20)   # 稀疏文件，不占盘
-            self.assertEqual(ax.install_limit(f), 3600)
 
 
 class InstallIosBgTaskIds(unittest.TestCase):

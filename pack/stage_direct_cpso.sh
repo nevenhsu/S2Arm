@@ -14,7 +14,7 @@
 #   放同一段：输入（直连库 + 目标对 + metal-tt 版本）与产物目录都相同，分两段只多一份键和一次产物根提交。
 #   plan 能出的对全部随包，不设体积上限（11-20 维护者：玩家玩着不卡更重要；原先原件 10% 预算见 graphics/tools/direct/base_pipelines.py 文件头）。
 # S2A_PSO_STRICT=1（维护方测试出包道设，玩家道不设）：推不出目标架构不再打黄照出，报红退 1 拒出（12-06：11-24 起测试包推不出架构只打黄，一个月测试包全缺基础管线没人发现）。
-# 不出：安卓（S2A_PACK_PLAT=android）、Vulkan / OpenGL / 运行时现编空库（没有 Metal 库容器 b-<链>/lib.idx）。
+# 不出：Vulkan / OpenGL / 运行时现编空库（没有 Metal 库容器 b-<链>/lib.idx）。
 set -u
 G=${1:?款}; H=$(cd "$(dirname "$0")" && pwd); R=$(cd "$H/.." && pwd); source "$H/roots.sh"; source "$H/stage_keyfiles.sh"; source "$H/srcs.sh"; stage_deps_on || exit 1; SELF=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 CUR=$(root_cur "$G"); [ -n "$CUR" ] || { echo "【红】$G 没有现行产物根"; exit 1; }

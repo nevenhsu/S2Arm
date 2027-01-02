@@ -62,8 +62,6 @@
 入	translator/vk_shaders.py
 入	graphics/nvn/ios/tools/ios_metal.py
 外	graphics/nvn/tools/gfx_api.py	只用它判出的类别：stage_direct.sh 把类别写进键（api-<类别>，与 direct_lib.py 同一调用、带 romfs）；判法改了而类别没变的款不重出
-外	graphics/tools/direct/vklib/dsh_vklib.py	安卓目标（S2A_DIRECT_TARGETS=android，#783）出 Vulkan 库的入口：它与 vklib/ 下全部文件、dsh/DshVk.cs 一起算进 Vulkan 侧指纹 VkFp（vklib/VkFp.targets），stage_direct.sh 只在安卓目标把 VkFp 写进键（vk-<VkFp>）；记「外」：改它不让苹果款重出，安卓照样重出
-外	graphics/tools/direct/vklib/S2A.DshVkLib.csproj	同上：dsh_vklib.py 编的工程，进 VkFp、只经安卓键
 入	graphics/nvn/tools/lz4blk.py
 入	graphics/nvn/tools/nso_image.py
 入	tools/nso_plain.py	graphics/nvn/tools/nso_image.py（读 NSO 的共用加载器）遇 ZBIC 段经它规整：改了会改读出的映像
@@ -84,7 +82,7 @@
 入	graphics/tools/direct/dsh/Outline.cs	S2A.Dsh 源码：大函数拆出
 入	graphics/tools/direct/dsh/Taint.cs	S2A.Dsh 源码：反射 tex_color_only
 入	graphics/tools/direct/dsh/Tensor.cs	S2A.Dsh 源码：半精度矩阵乘的改写
-外	graphics/tools/direct/dsh/DshVk.cs	Vulkan 导出，Metal 出库路径不引用；安卓目标由 VkFp 进键（见 dsh_vklib.py 那行）
+外	graphics/tools/direct/dsh/DshVk.cs	Vulkan 导出，Metal 出库路径不引用
 入	graphics/tools/direct/dsh/pull/Pull.cs	拉取式顶点输入变体 _bp 的生成（DshPull）：独立程序集，出库层 Build.cs PullBuild 从 _b.metal 现生成；主翻译器编译上引用不了它、不进翻译器指纹 Xfp，只经本阶段键失效
 入	graphics/tools/direct/dsh/pull/WideLine.cs	同上：宽线入口（Pull.cs 的 partial）
 入	graphics/tools/direct/dsh/pull/S2A.Dsh.Pull.csproj	同上的工程文件
@@ -165,7 +163,6 @@
 外	tools/progress.sh	进度打印
 外	tools/toolchain.sh	编译器版本另由 MV（S2A_TC_METAL）进键；目标 iOS 大版本不进（产物按 iOS 18 下限编、与它无关）
 外	tests/dmsh_abi_test.sh	门禁单测（出库反射种类 ⊆ 宿主认的种类、链头 ABI 一致），只被 dmsh_build.py / dmsh_chain.py 的注释提到，不改直连产物
-外	tests/dshvk_fp_exclude_test.sh	门禁单测（断言 DshVk.cs 不进 Metal 直连三处指纹的前提），只被 S2A.Dsh.csproj / dmsh_chain.py 的注释点名，不改出库产物
 外	tests/xfp_single_source_test.sh	门禁单测（断言翻译器指纹 Python / C# 同一份清单、同一值），只被 S2A.Dsh.csproj / dmsh_chain.py 的注释点名，不改出库产物
 入	translator/spvc_inproc.py	出库前编出进程内库、路径交给 dsh_batch build：spirv-cross 命令行在进程内跑（11-01）
 入	translator/spvc_cli/shim.cpp	spvc_inproc.py 运行时编成进程内 spirv-cross 库（库身份进工具指纹，改了即变）；静态扫描扫不出

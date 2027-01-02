@@ -10,7 +10,7 @@
 #   10-20 前放仓库外 ~/.s2arm/run/s2arm/widen/，表一变，产物根 / 包和提交对不上（01006F8002326000主机档表写进根之前出的包仍是旧表），故迁进仓库。
 # 缓存键 = 改写器 + 扫描器源码树对象号 + 启用表 sha（+ 非苹果目标平台 S2A_TARGET）+ 本阶段脚本 + 实际读过的生成器与表（.stage_rewrite.deps，tools/stage_deps.py）：
 #   版本标签 rw-<不含实际读入部分的键前 10 位>（非苹果再带 -<平台>），现行根记的键相同就跳过。
-#   S2A_TARGET 决定改写器出的补丁代码（如鸿蒙线程槽取法），不进键会让一个平台的产物被当成另一个平台的现行产物复用；缺省 apple 时键与原先相同。
+#   S2A_TARGET 决定改写器出的补丁代码，不进键会让一个平台的产物被当成另一个平台的现行产物复用；缺省 apple 时键与原先相同。
 # 改写有缺口（退出码 3、产物照出）→ 降级继续：缺口点保持原指令，按类汇总进产物根 degrade.rewrite.tsv、打【黄】（v0.3.1 拿不准不停）；
 #   退出码 3 却没产物（补丁区放不下 / 丢自旋回边）与其余失败 → 中止新版本、现行不动、报红。单模块按无进展看门狗停（tools/nostall.py：CPU 在涨 / 在写就不停，连续 S2A_NOSTALL_S 秒〔缺省 600〕没进展才停；
 #   v0.3.1 拿不准不停：原先固定墙钟 timeout 600，满载机上正常慢的大模块会被当挂死杀掉）。
@@ -34,7 +34,7 @@ EN=(); while read -r f; do [ -n "$f" ] && EN+=("$f"); done < <(S2A_WIDEN_DIR="${
 # 宽屏已验证名单（10-26 维护者：没验证过宽屏的游戏一律 16:9 原比例加黑边）：graphics/widen/tables/verified.tsv 有本款「程序号 + main 构建号」那行就写进产物根 widen_verified.tsv，
 #   原生层（runtime/src/widen.c widen_verified）只认这个文件；没有 = 屏幕宽按 1920，各层宽屏都不开。那一行进改写键：登记 / 撤销都会重出改写阶段
 PID=$("$PY" -c 'import struct,sys; d=open(sys.argv[1],"rb").read(); a=struct.unpack_from("<I",d,0x70)[0]; assert d[a:a+4]==b"ACI0"; print("%016X" % struct.unpack_from("<Q",d,a+0x10)[0])' "$CUR/exefs/main.npdm") || { echo "【红】$G 读不出 main.npdm 的程序号"; exit 1; }
-VT="${S2A_WIDEN_DIR:-$R/graphics/widen/tables}/verified.tsv"; VR=$([ -f "$VT" ] && awk -F'\t' -v p="$PID" -v b="$BID" '!/^#/ && toupper($1) == p && tolower($2) == b && tolower($4) == "apple" { print; exit }' "$VT")   # F7：表加平台列，苹果路线只取 apple 行——安卓行不进苹果产物根，apple 行也放不开安卓（安卓标记由 pack/stage_caps.sh 写）
+VT="${S2A_WIDEN_DIR:-$R/graphics/widen/tables}/verified.tsv"; VR=$([ -f "$VT" ] && awk -F'\t' -v p="$PID" -v b="$BID" '!/^#/ && toupper($1) == p && tolower($2) == b && tolower($4) == "apple" { print; exit }' "$VT")   # F7：表加平台列，苹果路线只取 apple 行
 # 名单与依赖一致（11-05 维护者）：已验证名单里的款必须在仓库里有它依赖的宽屏表（第二层启用表 / 第三层整套表，repo_table_dir 按构建号找）；
 #   缺了就不算已验证、按满屏关出包，写一行【黄】（01007EF00011E000：表按款名起、包名对不上，启用 0 点退整套放宽 → SIGBUS）
 [ -n "$VR" ] && [ ${#EN[@]} -eq 0 ] && { echo "【黄】$G 在宽屏已验证名单（${PID} ${BID}）但仓库没有它依赖的宽屏表（graphics/widen/tables/*_${BID}），不算已验证、按满屏关出包"; VR=; }

@@ -8,7 +8,6 @@
 #   生成失败（快照 / 量键长 / pso_seed.py 任一步）不再让整次刷新停（原先 exit 1 → pack/refresh.sh 停、这一次包不出）：打一行【黄】写明缺了什么，
 #   现行没有种子表就放一张只有表头的空表（= 没有来源时的正常产物，宿主照常预建本机清单），不记本阶段键（下次刷新重试）、照常提交，退出 0
 # 配置档维护过种子表的（direct_lib.json pso_seed=profile，直连库阶段原样带了）、Vulkan / OpenGL / 运行时现编空库（没有 pso_seed=gen）：不生成，跳过、现行不动。
-#   安卓直连库（b-<链>-vk）同苹果记 pso_seed=gen、走这一段（12-16 起；原先安卓不进，零配置推导的占位空表原样随包，开局预热一直没料）。
 # 种子来源 0 份（本机 pso_seed/ 没有、S2A_PSO_SOURCES 没设、云端也没取到）：表照常出（只有表头），末行另打【黄】「种子来源 0 份，开局预热无料」，不静默。
 set -u
 G=${1:?款}; H=$(cd "$(dirname "$0")" && pwd); R=$(cd "$H/.." && pwd); source "$H/roots.sh"; source "$H/stage_keyfiles.sh"; stage_deps_on || exit 1; SELF=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")   # 实际读入进键（pack/stage_keyfiles.sh）

@@ -6,5 +6,4 @@
 单测 save_transfer_test	要自有真实存档、对应游戏身份及 G05 备份（S2A_SAVE_TRANSFER_SOURCE/GAME/MAC_ARCHIVE）
 钩子 graphics/gate.sh	要 GAL 金样录像与渲染器对拍数据（~/.s2arm/run/s2arm/replay）	~/.s2arm/run/s2arm/replay
 钩子 tests/visual/gate.sh	要宽屏金样 / 真值截图（~/.s2arm/run/s2arm/visual）	~/.s2arm/run/s2arm/visual
-设备单测 GameSessionLifecycleInstrumentation	Android API30+、真实游戏 APK 与私有 revision；入口 python3 android/tests/t_game_session_lifecycle.py --serial S --package P --title-id T --content-root R --artifact-sha256 H --test-apk APK --out NEW_DIR；缺前置 exit2，不代表通过
 iOS 全量编译	要一款游戏的改写产物（main.npdm + 改写映像；维护方在列车里跑，合成夹具接上前的短期登记）	~/.s2arm/run/s2arm/roots/acnh@现行

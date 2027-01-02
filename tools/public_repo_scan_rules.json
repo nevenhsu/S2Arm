@@ -192,10 +192,7 @@
         "launchers/macos/Branding/AppIcon-source.jpg",
         "launchers/macos/Branding/wordmark-transparent.png",
         "launchers/macos/Branding/s-gold.png",
-        "shell/Sources/ShellUI/Resources/s-gold.png",
-        "android/app/src/main/res/mipmap-*/ic_s2arm_background.png",
-        "android/app/src/main/res/mipmap-*/ic_s2arm_foreground.png",
-        "android/app/src/main/res/drawable-*/ic_stat_s2arm.png"
+        "shell/Sources/ShellUI/Resources/s-gold.png"
       ],
       "reason": "自家 S2Arm 应用图标（同目录 AppIcon.svg 为源稿）、透明底字标，和由应用图标生成的金色 S（毛玻璃双色：香槟金 + 玫瑰金，make_s_gold.py）；安卓自适应图标两层由同一张 AppIcon-1024.png 缩放 / 取边缘色生成；通知栏小图标是同一张图里 S 的轮廓（白色 + 透明度）。"
     },
@@ -313,16 +310,6 @@
         "compat/packages/*.nupkg"
       ],
       "reason": "离线还原用的上游 NuGet 包（LibHac、ZstdSharp），压缩包内容不可按文本扫。"
-    },
-    {
-      "id": "gradle_wrapper",
-      "categories": [
-        "uncovered_unreviewed_type"
-      ],
-      "paths": [
-        "android/gradle/wrapper/gradle-wrapper.jar"
-      ],
-      "reason": "Gradle 官方 wrapper 启动 jar（Apache-2.0），安卓构建入口。"
     },
     {
       "id": "example_users",
@@ -636,17 +623,12 @@
       "sessions"
     ],
     "binary_ascii_globs": [
-      "android/codecs/tests/vectors/*.h264",
-      "android/codecs/tests/vectors/*.headers",
-      "android/codecs/tests/vectors/*.pps-change",
-      "android/tests/fixtures/input-identity-v1/*.bin",
       "compat/tree/src/Ryujinx.Graphics.Vulkan/Effects/Textures/*.bin",
       "launchers/windows/launcher/App/Assets/Fonts/*.ttf",
       "shell/Sources/ShellUI/Resources/*.ttf",
       "runtime/tests/cpatch_loader/module.nso",
       "tests/fixtures/shader_split_reuse/fixture.nso",
       "tests/fixtures/iml_signed/*",
-      "android/tests/replay_fixture/samples/*.rfx",
       "services/S2A.Services.Tests/data/*.ivf",
       "tests/data/vp9_synth/*.ivf",
       "translator/dmsh_xlate_bin/*.dll",
@@ -668,17 +650,10 @@
       "runtime/fps/*.tsv",
       "runtime/tests/cpatch/*.tsv",
       "graphics/tools/shbake/tests/trlog_baseline.tsv",
-      "android/codecs/tests/vectors/*.txt",
-      "android/codecs/tests/vectors/*.json",
-      "android/codecs/tests/vectors/*.hex",
-      "android/tests/fixtures/storage-stages/*.hex",
       "pack/jobs/tests/fixtures/progress_*.jsonl",
       "pack/jobs/tests/fixtures/extract_hash_mismatch_1411.log",
       "compat/tree/src/Ryujinx.HLE/HOS/Applets/SoftwareKeyboard/Resources/*.svg",
       "launchers/macos/adapter/Sources/S2ArmAppleAdapter/Resources/*.json",
-      "android/tests/devprofiles/*.policy.golden",
-      "android/app/src/main/assets/touch-layouts/*.json",
-      "android/cpatch/gfx/*/*.pchtxt",
       "launchers/windows/launcher/App/Assets/Fonts/*.txt",
       "launchers/linux/third_party/usbmuxd/*.rules",
       "launchers/windows/launcher/Protocol.Tests/Fixtures/*.ndjson",

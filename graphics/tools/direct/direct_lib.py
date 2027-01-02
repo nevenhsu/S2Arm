@@ -17,8 +17,6 @@
   只把容器原子换进输出目录（renamex_np RENAME_SWAP）；中途停下输出目录逐字节不动，临时目录下次起跑时按进程号已不在清掉
 S2A_DIRECT_TARGETS=ios：只出 iOS 库（Mac 的 metal -c / metallib 一律不跑，Mac 那份只有 _b.metal / _b.json）；不设 = 两份照出；mac = 只出 Mac 库（Mac 版 App）。
   运行时不读 Mac 那份（Mac 局 / Mac 版 App 读的都是随包的 shaders/direct），pack/stage_direct.sh 出 iOS 包缺省设 ios，出 Mac 版 App 缺省设 mac。
-S2A_DIRECT_TARGETS=android（#783，发布目标 S2A_DIRECT_PUBLISH=android）：只出离线 Vulkan 库 <输出目录>/b-<链>-vk/lib.idx + lib.NNN.pak（graphics/tools/direct/vklib 的 dsh_vklib 出），
-  不编 Metal、不出 Metal 专用的变体请求表 / 管线种子表。抽取只用产物根里抽取阶段的 extract/，没有就按内容缺口退 3；Vulkan / OpenGL 款安卓运行时自己编，退 0 不出库
 配置由 game.py dir 选择，支持既有 DM_GAMES_DIR/DM_GAMES_FIRST；缺档明确失败。
 退出码（10-25 维护者，同抽取阶段的原则）：0 = 出成（可部分出库，末行黄、列没出成的类别与计数）；3 = 内容缺口（某支着色器翻不了、本款用了直连还没实现的结构），
   本款这次出不了直连库，打「🟡 直连缺口：<类别> <计数>」；1 = 基础设施出错（缺文件、工具 / 编译器起不来、脚本异常、超时、写盘失败）与判不清的。
@@ -64,39 +62,6 @@ def die(msg=None, code=1):
 
 
 RED_LINES, RED_BYTES = 20, 1600   # 报红行里带的子命令原文：至多 20 行、按字节封顶（UTF-8 按字节截、不截半个字）
-
-
-def vk_fail_notes(tsv, pkg, smap, top=5):
-    """安卓 Vulkan 库翻译失败的诊断行（12-23 D-784W：一款 10723 键全失败，诊断只有总数，没有逐键原因、没有原件，定不了因）：
-    ① 失败原因按类计数（地址 / 16 位键 / 记录序号抹成占位，同一原因不因地址不同拆成上万类），取前 top 类；
-    ② 第一支失败的着色器（vk_build.tsv 按键名排序的第一个 failed）：shader_map.tsv 来源列里抽取认出的容器类型（「/路径#BNSH@0x2000#var0」取 BNSH）
-       与来源，加机器码前 32 字节十六进制——只取格式头、不取着色器内容，判抽取格式没认出（11-30 D-ASSQ「0x0 读到像头部的数据」）不用原件。
-    只读、只出文字：读不到哪样就写哪样读不到，不报红、不挡出包。不放 vklib/ 里：那个目录整个进 Vulkan 指纹 VkFp，改了玩家旧包的离线库全失效"""
-    out = []
-    try: rows = [l.split('\t') for l in lines_of(tsv) or []]
-    except Exception as e: return [f'Vulkan 失败诊断：vk_build.tsv 读不了（{type(e).__name__}）']
-    bad = [r for r in rows if len(r) > 2 and r[2] == 'failed']
-    if not bad: return out
-    norm = lambda w: re.sub(r'#\d+', '#…', re.sub(r'\b[0-9a-f]{16}\b', '<键>', re.sub(r'0x[0-9A-Fa-f]+', '0x…', w)))[:160]
-    for why, n in collections.Counter(norm(r[3] if len(r) > 3 else '') for r in bad).most_common(top):
-        out.append(f'Vulkan 失败原因 ×{n}：{why or "（没写原因）"}')
-    key = bad[0][0]
-    try:
-        loc = next((c for c in (l.split('\t') for l in lines_of(smap) or [] if not l.startswith('#')) if len(c) > 3 and c[3] == key), None)
-        if loc is None: return out + [f'Vulkan 第一支失败 {key}：shader_map.tsv 里没有这个键']
-        src = loc[4] if len(loc) > 4 else ''
-        m = re.search(r'#([A-Za-z0-9_]+)@', src)
-        kind = m.group(1) if m else '没认出'
-        head = '读不了'
-        try:
-            sys.path.insert(0, HERE)
-            import merge_extract as mx
-            code, _ = mx.split_rec(mx.Pack(os.path.join(pkg, loc[0]))[int(loc[1])])
-            head = f'{len(code)} 字节，前 32 字节 {code[:32].hex()}'
-        except Exception as e: head = f'读不了（{type(e).__name__}: {str(e)[:80]}）'
-        out.append(f'Vulkan 第一支失败 {key}（{loc[2]}，{loc[0]}#{loc[1]}）：容器 {kind}，来源 {src[:160]}；机器码 {head}')
-    except Exception as e: out.append(f'Vulkan 第一支失败 {key}：查不到位置（{type(e).__name__}: {str(e)[:80]}）')
-    return out
 
 
 def tail_of(text, n=RED_LINES, cap=RED_BYTES):
@@ -539,8 +504,6 @@ class Lib:
         if rc != 0: red('判图形接口失败（graphics/nvn/tools/gfx_api.py）', cmd, rc, API.split(chr(9), 1)[-1] + '\n' + run.err)
         self.api = API.split('\t', 1)[0]
         tg = os.environ.get('S2A_DIRECT_TARGETS', '')
-        if tg == 'android' and self.api in ('vulkan', 'gl'):
-            say(f'🟡 {self.TID} 是 {self.api} 款：着色器是游戏自带的 SPIR-V / GLSL，安卓运行时自己编，不出直连库'); raise Exit(0)
         if self.api == 'vulkan': self.vulkan()
         if self.api == 'gl': self.opengl()
         self.nvn()
@@ -572,7 +535,6 @@ class Lib:
     #   同 Vulkan 款分支再出一份 vk/ 着色器库，写进临时输出目录 $OS/vk，随 NVN 库一起原子换进位（同 NVN 款另带 GL）。两种都出，运行时用到哪个读哪个。
     #   出不来只打黄、不挡 NVN 库发布；keys.tsv 仍是 NVN 的键
     def vk_also(self):
-        if os.environ.get('S2A_DIRECT_TARGETS', '') == 'android': return '', '0\t安卓目标：SPIR-V 由安卓运行时自己编'
         rc, VKX = run([self.PY, self.NX + '/tools/gfx_api.py', '--vk-also', self.ROOT + '/exefs', self.ROOT + '/romfs'], capture=True)
         if rc != 0: VKX = '0\t判不了（gfx_api.py --vk-also 出错）'
         if VKX.split('\t', 1)[0] != '1': return '', VKX
@@ -671,7 +633,7 @@ class Lib:
         raise Exit(0)
 
     def swap_out(self):
-        """⑥ 换进位（苹果 / 安卓共用）：临时输出目录与正式输出目录原子互换，换下来的旧版本由退出时的清理删；日志留进 <缓存>/logs/"""
+        """⑥ 换进位：临时输出目录与正式输出目录原子互换，换下来的旧版本由退出时的清理删；日志留进 <缓存>/logs/"""
         try: swap(self.OS, self.OUT)
         except (OSError, SwapError) as e: red('换进位失败', text=str(e))
         C, W = self.C, self.W
@@ -689,22 +651,18 @@ class Lib:
         if rc != 0: red(f'{TID} 没有可用配置档（先运行 pack/stage_direct_profile.sh）', cmd, rc, run.err + '\n' + PROF)
         if not os.path.isfile(PROF + '/game.tsv'): red(f'{TID} 配置档缺 game.tsv（game.py dir 给的是「{PROF}」）', cmd, rc, run.err)
         tg = os.environ.get('S2A_DIRECT_TARGETS', '')
-        VK = 0; CK = ''
+        CK = ''
         if tg == '': NOMAC, NOIOS = 0, 0
         elif tg == 'ios': NOMAC, NOIOS = 1, 0
         elif tg == 'mac': NOMAC, NOIOS = 0, 1
-        elif tg == 'android': NOMAC, NOIOS, VK = 1, 1, 1
-        else: die(f'🔴 S2A_DIRECT_TARGETS={tg} 不认识（不设 = Mac + iOS 两份，ios = 只出 iOS，mac = 只出 Mac，android = 只出安卓 Vulkan 库）')
+        else: die(f'🔴 S2A_DIRECT_TARGETS={tg} 不认识（不设 = Mac + iOS 两份，ios = 只出 iOS，mac = 只出 Mac）')
         # 发布哪一份进输出目录（#897）：S2A_DIRECT_PUBLISH=ios（缺省）/ mac（Mac 版 App；pack/stage_direct.sh 按 S2A_PACK_PLAT 定）。mac 要 Mac 那份真编了库
         PUB = os.environ.get('S2A_DIRECT_PUBLISH') or 'ios'
         if PUB == 'ios':
             if NOIOS: die(f'🔴 发布 iOS 库却没出 iOS 那份（S2A_DIRECT_TARGETS={tg}）')
         elif PUB == 'mac':
             if NOMAC: die(f'🔴 发布 Mac 库却没出 Mac 那份（S2A_DIRECT_TARGETS={tg}）')
-        elif PUB == 'android':
-            if not VK: die(f'🔴 发布安卓库却没出安卓那份（S2A_DIRECT_TARGETS={tg}）')
-        else: die(f'🔴 S2A_DIRECT_PUBLISH={PUB} 不认识（ios / mac / android）')
-        if VK and PUB != 'android': die(f'🔴 只出安卓 Vulkan 库（S2A_DIRECT_TARGETS=android）却要发布 {PUB}')
+        else: die(f'🔴 S2A_DIRECT_PUBLISH={PUB} 不认识（ios / mac）')
         self.C = C = self.cache_dir()
         try: os.makedirs(self.OUT, exist_ok=True)
         except OSError as e: die(f'🔴 建不了输出目录 {self.OUT}：{e}')
@@ -768,7 +726,7 @@ class Lib:
         # 抽取前先试编（#2491：玩家 Windows Metal 工具 31001 不认编译约定里的 -fmetal-math-mode=relaxed，抽取跑了 26 分钟到第 3 步才报红）：
         #   同一个 C# 批量进程、同一份编译约定与 Probe（Build.cs Metal.ProbeOnly），编译器用不了当场报红，不先抽
         #   （没有 dsh_batch.py 的只有单测拼的假仓库：真仓库里它与本文件同源，第 3 步编库也靠它）
-        if not VK and not (NOMAC and NOIOS) and os.path.isfile(self.TR + '/dsh_batch.py'):
+        if not (NOMAC and NOIOS) and os.path.isfile(self.TR + '/dsh_batch.py'):
             pcmd = [PY, self.TR + '/dsh_batch.py', '--metal-probe', '--lock', self.TR + '/dmsh_chain.lock'] + (['--no-mac'] if NOMAC else []) + (['--no-ios'] if NOIOS else [])
             prc, pout = run(pcmd, capture=True)
             if prc != 0: die('🔴 ' + probe_why(pout, run.err))
@@ -828,8 +786,7 @@ class Lib:
             add = [(l.split('\t')[3] if l.count('\t') >= 3 else ('' if '\t' in l else l)) for l in (lines_of(P + '/shader_map.tsv') or [])[n0:]]
             with open(W + '/merged/union_keys.tsv', 'a', encoding='utf-8', newline='\n') as f: f.write(''.join(k + '\n' for k in add))
             say(last_line(W + '/rt_dump.log'))
-        if not VK:
-            apply_atlas_mask_gradient_facts(NX + '/games/atlas_mask_gradients.tsv', TID, P + '/shader_facts.tsv')
+        apply_atlas_mask_gradient_facts(NX + '/games/atlas_mask_gradients.tsv', TID, P + '/shader_facts.tsv')
         # 包内键别名表（第 1 代 → 第 2 代，translator/nvn_key.py）：表与包都定型（含真机转储）之后出
         if run([PY, R + '/graphics/tools/direct/merge_extract.py', '--alias', W + '/merged/pkg', P + '/shader_map.tsv', W + '/merged/key_alias.tsv'], log=W + '/alias.log') != 0:
             say(f'🟡 键别名表没出成，随包空表照常出包（只影响旧版本存档 / 管线记录换键；{last_line(W + "/alias.log")}；{W}/alias.log）'); open(W + '/merged/key_alias.tsv', 'w').close()
@@ -846,17 +803,15 @@ class Lib:
         cmd = [PY, R + '/graphics/tools/direct/run_pairs.py', P + '/shader_pairs.tsv', W + '/merged/union_keys.tsv', KN + '/pairs.tsv']; rc = run(cmd, log=W + '/run_pairs.log')
         if rc != 0: red('跑局配对并不进配对表', cmd, rc, log_text(W + '/run_pairs.log'), W + '/run_pairs.log')
         say(last_line(W + '/run_pairs.log'))
-        # 片元输出类型变体请求表（fout_want.tsv）与采样模拟变体请求表（se_want.tsv）：只给 Metal 库用（_ft / _se），安卓（VK=1）不出
-        if not VK:
-            try: shutil.copy(KN + '/fout_want.tsv', P + '/fout_want.tsv')
-            except OSError as e: red(f'输出类型变体请求表拷不进配置档副本（{KN}/fout_want.tsv）', text=str(e))
-            say(f'输出类型变体请求：{sum(1 for l in lines_of(P + "/fout_want.tsv") or [] if not l.startswith("#"))} 条（跑局知识快照）')
-            cmd = [PY, R + '/graphics/tools/direct/se_want.py', P + '/se_want.tsv', W + '/merged/union_keys.tsv', '--keys', KN + '/se_want.tsv']; rc = run(cmd, log=W + '/se_want.log')
-            if rc != 0: red('采样模拟变体请求表出不来', cmd, rc, log_text(W + '/se_want.log'), W + '/se_want.log')
-            say(last_line(W + '/se_want.log'))
+        # 片元输出类型变体请求表（fout_want.tsv）与采样模拟变体请求表（se_want.tsv）：只给 Metal 库用（_ft / _se）
+        try: shutil.copy(KN + '/fout_want.tsv', P + '/fout_want.tsv')
+        except OSError as e: red(f'输出类型变体请求表拷不进配置档副本（{KN}/fout_want.tsv）', text=str(e))
+        say(f'输出类型变体请求：{sum(1 for l in lines_of(P + "/fout_want.tsv") or [] if not l.startswith("#"))} 条（跑局知识快照）')
+        cmd = [PY, R + '/graphics/tools/direct/se_want.py', P + '/se_want.tsv', W + '/merged/union_keys.tsv', '--keys', KN + '/se_want.tsv']; rc = run(cmd, log=W + '/se_want.log')
+        if rc != 0: red('采样模拟变体请求表出不来', cmd, rc, log_text(W + '/se_want.log'), W + '/se_want.log')
+        say(last_line(W + '/se_want.log'))
         tm = secs() - s; s = secs()
         st = dict(V=V, P=P, MS=MS, PROF_ONLY=PROF_ONLY, AOCS=len(AOCS), ts=ts, tx=tx, tm=tm, s=s, T0=T0, NOMAC=NOMAC, NOIOS=NOIOS, PUB=PUB, KN=KN, btx=btx)
-        if VK: self.android(st)
         self.metal(st)
 
     def extract(self, X, log):
@@ -872,52 +827,10 @@ class Lib:
                 out.write(b'  ' + line); out.flush()
         return p.wait()
 
-    # ④⑤ 安卓（VK=1，#783）：graphics/tools/direct/vklib/dsh_vklib.py 按需编 dsh_vklib 再调：逐键出 Vulkan 产物，把成功批次打成 LibPack 容器 <临时输出>/b-<链>-vk/；
-    #   收表、出 keys.tsv（只列出成的键）、vk_build.tsv 副本、管线种子表（同苹果 seed_table）与 direct_lib.json，换进位。不编 Metal，不出 ps_inputs / c1_full / cb_extent
-    def android(self, st):
-        R, PY, TID, W, OS, P = self.R, self.PY, self.TID, self.W, self.OS, st['P']
-        V = st['V']
-        self.prog('翻译成 Vulkan')
-        L = f'{OS}/b-{V}-vk'; K = W + '/vk/keys'; rmtree(L); rmtree(K); os.makedirs(W + '/vk', exist_ok=True)
-        brc = self.nostall([W + '/vk', OS], vcmd := [PY, R + '/graphics/tools/direct/vklib/dsh_vklib.py', 'build', '--pkg', W + '/merged/pkg', '--profile', P, '--out', K,
-                                             '--lib', L, '--chain', V, '--dsx', os.environ.get('DSX_LIB') or R + '/build/dsx/libdsx.dylib', '--work', W + '/vk/work',
-                                             '--cas', self.cache_dir() + '/store', '--jobs', self.J,
-                                             # 出库目标设备的子组阶段（在设备上出包时按本机实测给）：不在里面的阶段子组操作按单通道翻
-                                             *(['--subgroup-stages', os.environ['S2A_DIRECT_VK_SUBGROUP_STAGES']] if os.environ.get('S2A_DIRECT_VK_SUBGROUP_STAGES') else [])],
-                                    W + '/build.log')
-        notes = vk_fail_notes(K + '/vk_build.tsv', W + '/merged/pkg', P + '/shader_map.tsv')
-        for n in notes: say(n)
-        if not (brc == 0 and os.path.isfile(K + '/vk_build.tsv') and nonempty(L + '/lib.idx')):
-            red(f'安卓 Vulkan 库出库失败 rc={brc}' + ''.join('；' + n for n in notes), vcmd, brc, log_text(W + '/build.log'), W + '/build.log')
-        try: shutil.copy(K + '/vk_build.tsv', OS + '/vk_build.tsv')
-        except OSError as e: red('vk_build.tsv 拷不进输出目录', text=str(e))
-        rows = [l.split('\t') for l in lines_of(K + '/vk_build.tsv') or []]
-        f3 = lambda c, i: c[i] if len(c) > i else ''
-        put(OS + '/keys.tsv', ''.join(k + '\n' for k in sorted(c[0] for c in rows if f3(c, 2) == 'ok')))
-        cnt = collections.Counter(f3(c, 2) for c in rows if f3(c, 2) != 'ok')
-        GAPS = '、'.join(f'{k} {v} 支' for k, v in cnt.items())
-        put(W + '/direct_fail.log', '键\t类别\t错误\n' + ''.join(f'{c[0]}\t{f3(c, 2)}\t{f3(c, 3)[:200]}\n' for c in rows if f3(c, 2) != 'ok'))
-        tb = secs() - st['s']
-        self.prog('收表')
-        self.collect()
-        self.seed_table(st['KN'])
-        nu, nk, miss = self.counts()
-        m = json.load(open(W + '/merged/merge.json', encoding='utf-8'))
-        put_json(OS + '/direct_lib.json', {'title': TID, 'chain': V, 'target': 'android', 'union': nu, 'built': nk, 'missing': miss, 'profile_only': st['PROF_ONLY'], 'aoc_dirs': st['AOCS'], 'merge': m,
-                                           'pso_seed': 'gen' if self.PSO_GEN else 'profile', 'jobs': int(self.J), 'wall_s': {'split': st['ts'], 's2a_extract': st['tx'], 'merge': st['tm'], 'build': tb, 'total': secs() - st['T0']}})
-        self.prog('换进位')
-        self.swap_out()
-        self.done[0] = True
-        self.prog_done()
-        head = '🟢' if miss == 0 else f'🟡 直连缺口（部分出库）：{GAPS or f"没出成 {miss} 支"}（运行时走现编）；'
-        say(f'{head} {TID} 安卓 Vulkan 库 b-{V}-vk：并集 {nu}，出库 {nk}，没出成 {miss}；用时 抽取 {st["ts"]}+{st["tx"]} / 合并 {st["tm"]} / 出库 {tb} / 合计 {secs() - st["T0"]} 秒（{last_line(W + "/build.log")[:80]}）')
-        raise Exit(0)
-
     def seed_table(self, KN):
-        """⑤ 收表之后的管线种子表（苹果 / 安卓同一条路：两端宿主都按 R 行预建，安卓 android/native/gfx_plat/nvk_gfx_canon_warm.inc、nvk_gpl_warm.inc）。
+        """⑤ 收表之后的管线种子表（宿主按 R 行预建）。
         配置档没有时 direct_lib.json 记 pso_seed=gen；配置档维护过的记 profile、收表时原样带了。经 pack/stage_direct.sh 出库（S2A_PSO_SEED_STAGE=1）不在这里生成，
-        归轻阶段 pack/stage_direct_seed.sh；这里只不发布配置档那份只有表头的空表。单独调用（Windows 出包 pack/orch/oneclick_win.py、单测）照旧在这里按快照的 seen.tsv 生成。
-        （12-16：安卓原先不进这一步，零配置推导的占位空表原样随包，玩家安卓包开局预热一直没料）"""
+        归轻阶段 pack/stage_direct_seed.sh；这里只不发布配置档那份只有表头的空表。单独调用（Windows 出包 pack/orch/oneclick_win.py、单测）照旧在这里按快照的 seen.tsv 生成。"""
         R, PY, TID, W, OS = self.R, self.PY, self.TID, self.W, self.OS
         if self.PSO_GEN and os.environ.get('S2A_PSO_SEED_STAGE', '0') == '1': rmtree(OS + '/pso_manifest.tsv')
         elif self.PSO_GEN:
@@ -936,7 +849,7 @@ class Lib:
                 if re.search(r'^跑局知识快照：来源 0 份', '\n'.join(lines_of(W + '/run_knowledge.log') or []), re.M):
                     say(f'【黄】{TID} 种子来源 0 份，开局预热无料（本机 pso_seed/ 没有这款、没设 S2A_PSO_SOURCES、云端也没取到）：包里种子表只有表头，首局管线全部首遇现编')
 
-    def collect(self):   # ⑤ 收表（苹果 / 安卓同一张清单 TABLES）
+    def collect(self):   # ⑤ 收表（清单 TABLES）
         P = f'{self.W}/profile/{self.TID}'
         for f in TABLES:
             if os.path.isfile(P + '/' + f): copy_soft(P + '/' + f, self.OS + '/' + f)

@@ -4,14 +4,13 @@
 用法：
   python3 tools/widen_accept.py --game <款> --tid <程序号> --build <构建号> \\
       --profile 19.5:9 --image widescreen.png [--reference ref_16x9.png] \\
-      [--template template.png]（不给模板时从对照图中间自动挑高纹理块） [--platform Mac|iPhone|iPad|Duo|Android]
+      [--template template.png]（不给模板时从对照图中间自动挑高纹理块） [--platform Mac|iPhone|iPad|Duo]
 
 输出：
   每档一行，列与 docs/名单_满屏比例/ 相同
   （程序号 / 构建号 / 款 / 档位 / 平台 / 结论 / 日期 / 读数 / 依据）
   结论：过 / 不过 / 未验
   --json 机读输出
-  Android 的 20:9 / 21:9 读数目前只导出，不支持 --write；台账与已验证名单的平台隔离另片接线。
 
 判据（阈值见 docs/名单_满屏比例/ 表头）：
 1. 占宽 / 占高 ≥99%：非黑内容外框占画布比例
@@ -684,12 +683,6 @@ RATIO_TABLE = "docs/名单_满屏比例"   # 按款登记目录（docs/名单_�
 VERIFIED_TABLE = "graphics/widen/tables/verified.tsv"
 
 
-def require_write_platform(platform):
-    """Android measurement is read-only until ledger and admission consumers are platform-scoped."""
-    if platform == "Android":
-        raise ValueError("Android 量具当前只读输出；台账与已验证名单的平台隔离尚未接线，暂不支持 --write。")
-
-
 def write_tables(repo, row):
     """#658「全过自动写入已验证名单」：比例表就地更新这一（程序号, 构建号, 档位, 平台）行，没有就追加在同款最后一行后；
     之后该款（程序号 + 构建号）比例表有「过」、没有「不过」，且 verified.tsv 没有这款 → 追加一行。只加不删：撤 verified 由 维护者 定。"""
@@ -738,7 +731,7 @@ def parser():
     p.add_argument("--image", required=True, help="宽屏截图路径")
     p.add_argument("--reference", help="16:9 参照截图路径（可选）")
     p.add_argument("--template", help="模板截图路径（用于非等比拉伸测量，可选）")
-    p.add_argument("--platform", default="Mac", choices=["Mac", "iPhone", "iPad", "Duo", "Android"], help="平台，默认 Mac")
+    p.add_argument("--platform", default="Mac", choices=["Mac", "iPhone", "iPad", "Duo"], help="平台，默认 Mac")
     p.add_argument("--host-log", help="开局 host.log：读宿主上屏层满屏判据（未满屏红行次数 / 末态）")
     p.add_argument("--write", metavar="仓库根", help="把结论写进 <仓库根>/docs/名单_满屏比例/（同程序号+构建号+档位+平台就地更新）；"
                    "写后该款有过、没有不过、verified.tsv 还没有这款时补一行（只加不删）")
@@ -752,8 +745,6 @@ def main():
     args = parser().parse_args()
 
     try:
-        if args.write:
-            require_write_platform(args.platform)
         global np, Image
         import numpy as np
         from PIL import Image

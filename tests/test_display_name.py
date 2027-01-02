@@ -183,10 +183,5 @@ class Entrances(unittest.TestCase):
         self.assertNotIn('S2A_DISPLAY_NAME', s)
         self.assertIn('S2A_DISPLAY_SUFFIX= bash "$P/ipa.sh"', s)
 
-    def test_android_label(self):
-        s = (ROOT / 'android/tools/game_apk.py').read_text(encoding='utf-8')
-        self.assertIn("label = display_name.display_name(os.path.join(pack, 'ctl', 'control.nacp'))", s)
-        self.assertIn('<string name="game_name" translatable="false">{resource_string(label)}</string>', s)
-
 if __name__ == '__main__':
     unittest.main(verbosity=2)

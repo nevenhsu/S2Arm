@@ -1,5 +1,5 @@
 #!/bin/bash
-# 门禁覆盖：*.sh *.py *.mk Makefile *.yml android/gradlew tools/bin/timeout tools/ccshim/shim
+# 门禁覆盖：*.sh *.py *.mk Makefile *.yml tools/bin/timeout tools/ccshim/shim
 # 进程组信号守卫单测（tools/safe_killpg.sh + tools/killpg_lint.py，约 5 秒）：bash tests/killpg_lint_test.sh
 # 10-21 08:40 / 09:21 本机全部用户进程两次被 kill -KILL -- -1（单测 die_nt 按 ps 算出组号 1）。期望（按规则手写）：
 #   ① 全仓（tools/safe_killpg.sh 本身、扫描器 tools/killpg_lint.py、本单测的坏写法夹具与 compat/tree 除外）没有绕开 safe_killpg 直接给进程组发信号的写法

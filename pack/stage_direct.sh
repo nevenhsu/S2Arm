@@ -5,7 +5,7 @@
 #   运行时即 S2A_GAME_DATA/shaders/direct/。通用包不带（动森 iOS 库 332 MB）。
 # direct/guest_key.tsv（客体代码 → 直连键，通用模式写 seen 用）不在这里出：它要着色器阶段的 shaders/guest_keys.tsv，归 pack/stage_direct_gk.sh。
 #   10-25 维护者「一次出完整包」：直连库与通用翻译各算各的键、并行出（pack/refresh.sh），直连库不再排在通用烘焙后面
-# 缓存键 = 游戏输入（romfs / aoc 路径+长度+首尾64KiB抽样、exefs/main 全内容）+ 出库代码（pack/stage_inputs/direct.tsv「入」的文件 + 翻译链号）+ iOS Metal 编译器版本（出库目标是安卓时不带）
+# 缓存键 = 游戏输入（romfs / aoc 路径+长度+首尾64KiB抽样、exefs/main 全内容）+ 出库代码（pack/stage_inputs/direct.tsv「入」的文件 + 翻译链号）+ iOS Metal 编译器版本
 #   + 跑局知识里改产物的三张表（配对 / 片元整数输出变体 / 采样模拟变体，审计 #1534 P1-54）；
 #   与现行 .stage_direct 相同就跳过。键变了也只重编内容变了的键（direct_lib.py 的 dmsh 内容寻址缓存在 S2A_DIRECT_CACHE）。
 # 未登记/外置档先经 direct_profile 准备并校验；所选档内容哈希进键，出库按同一份档。
@@ -41,24 +41,14 @@ KT="$KT api-${API%%	*}"   # 图形接口类别进键（gfx_api.py 在 direct.tsv
 # NVN 款另带 GL（gfx_api.py --gl-also，direct_lib.py 据此再出一份 GL 着色器库）同样按判出的结果进键：判断结果变了的款才因这一项重出；不带 GL 的款键里没有这一项
 if [ "${API%%	*}" = nvn ]; then GLX=$("$VPY" "$R/graphics/nvn/tools/gfx_api.py" --gl-also "$CUR/exefs" "$CUR/romfs") || { echo "【红】$G 判另带 GL 失败（graphics/nvn/tools/gfx_api.py --gl-also）"; exit 1; }
   [ "${GLX%%	*}" = 1 ] && KT="$KT gl-also"
-  # NVN 款另带 Vulkan（gfx_api.py --vk-also，direct_lib.py 据此再出一份 vk/ 着色器库；安卓目标不出，运行时自己编 SPIR-V）：同上按判出的结果进键
-  if [ "${S2A_DIRECT_TARGETS-$([ "${S2A_PACK_PLAT:-ios}" = android ] && echo android)}" != android ]; then
-    VKX=$("$VPY" "$R/graphics/nvn/tools/gfx_api.py" --vk-also "$CUR/exefs" "$CUR/romfs") || { echo "【红】$G 判另带 Vulkan 失败（graphics/nvn/tools/gfx_api.py --vk-also）"; exit 1; }
-    [ "${VKX%%	*}" = 1 ] && KT="$KT vk-also"
-  fi
+  # NVN 款另带 Vulkan（gfx_api.py --vk-also，direct_lib.py 据此再出一份 vk/ 着色器库）：同上按判出的结果进键
+  VKX=$("$VPY" "$R/graphics/nvn/tools/gfx_api.py" --vk-also "$CUR/exefs" "$CUR/romfs") || { echo "【红】$G 判另带 Vulkan 失败（graphics/nvn/tools/gfx_api.py --vk-also）"; exit 1; }
+  [ "${VKX%%	*}" = 1 ] && KT="$KT vk-also"
 fi
 # 改产物的出包环境变量进键（直连线 10-26 核）：出包平台（定只出 iOS 还是两份都出）、调用方给的出库目标
 KT="$KT env-${S2A_PACK_PLAT:-ios}/${S2A_DIRECT_TARGETS-}"
-# 安卓目标（#783）：Vulkan 侧指纹 VkFp（DshVk.cs + graphics/tools/direct/vklib/ 全部源码，vklib/VkFp.targets）进键。这些文件不进 direct.tsv「入」（改它们不让苹果款重出），
-#   不带 VkFp 的话只改 Vulkan 侧代码时安卓键不变，产物根留着旧库、新 App 指纹对不上整库不用。只在出库目标是 android 时算，苹果键不动
-#   出库目标缺省随出包平台（同下面 export S2A_DIRECT_TARGETS 那行）；下面 MV 也按它
-VKT=; [ "${S2A_DIRECT_TARGETS-$([ "${S2A_PACK_PLAT:-ios}" = android ] && echo android)}" = android ] && VKT=1
-if [ -n "$VKT" ]; then
-  VKFP=$("$PY" "$R/graphics/tools/direct/vklib/dsh_vklib.py" fp) || { echo "【红】$G 算不出 Vulkan 侧指纹（graphics/tools/direct/vklib/dsh_vklib.py fp）"; exit 1; }
-  KT="$KT vk-$VKFP"
-fi
 # 跑局知识进键（审计 #1534 P1-54 B1/B2）：graphics/tools/direct/run_knowledge.py 把 pso_seed/<程序号>/（或 S2A_PSO_SOURCES）整理成归一化快照，本阶段只认改产物的三张——
-#   配对 pairs.tsv（vs_pad 补顶点输出）、片元整数输出变体 fout_want.tsv（_ft）、采样模拟变体 se_want.tsv（_se；后两张只给 Metal 库，安卓目标只认配对）。
+#   配对 pairs.tsv（vs_pad 补顶点输出）、片元整数输出变体 fout_want.tsv（_ft）、采样模拟变体 se_want.tsv（_se；后两张只给 Metal 库）。
 #   只在学到新配对 / 新变体时变；重复行、行序、同内容的重复文件、修改时间、来源路径 / 机器都不变键。变了也只重编受影响的几支（direct_lib.py 的内容寻址缓存）。
 #   管线种子（seen.tsv，只改随包的 pso_manifest.tsv 一张表）不进本键，归轻阶段 pack/stage_direct_seed.sh。出库用的就是算键的这一份（S2A_RUN_KNOWLEDGE），不再边出库边读活文件
 KNK=none; KND=
@@ -66,20 +56,14 @@ if [ "${API%%	*}" != gl ]; then   # OpenGL 款出库不读跑局知识（direct_
   KND=$(mktemp -d "${TMPDIR:-/tmp}/s2a_knowledge.XXXXXX") || { echo "【红】$G 建不了跑局知识快照的临时目录"; exit 1; }
   trap 'rm -rf "$KND"' EXIT
   "$PY" "$R/graphics/tools/direct/run_knowledge.py" "$KND/t" "$CUR" > "$KND/log" 2>&1 || { echo "【红】$G 跑局知识快照出不来（graphics/tools/direct/run_knowledge.py：$(tail -1 "$KND/log" | cut -c1-200)）"; exit 1; }
-  KNT="pairs fout_want se_want"; [ -z "$VKT" ] || KNT=pairs   # 安卓目标（上面 VKT）不出 _ft / _se
+  KNT="pairs fout_want se_want"
   [ "${API%%	*}" != vulkan ] || KNT=   # Vulkan 款：三张表不用，只认 vk_spv/（文件名 = 内容键，名单即内容）
   KNK=$({ for f in $KNT; do printf '%s %s\n' "$(shasum -a 256 < "$KND/t/$f.tsv" | cut -c1-64)" "$f"; done; ls "$KND/t/vk_spv" 2> /dev/null | sed 's/^/vk_spv /'; } | shasum -a 256 | cut -c1-16)
 fi
 KT="$KT know-$KNK"
 # 编译器版本与目标 iOS 大版本进键：只读 tools/toolchain.sh 解析一次的结果（10-25：各处各取，一键出包两次 refresh 键不同、直连库整份出两遍）
-# 安卓不解析（同 pack/refresh.sh，12-04 走查 P2）：安卓库不经 Metal 编译器（下面 MV 置空）；Mac 开发树现编 libdsx.dylib 只要 clang，
-#   graphics/dsx/Makefile 自己按 S2A_DEVELOPER_DIR > DEVELOPER_DIR > xcode-select 选，不要 iOS SDK / Metal Toolchain
-if [ "${S2A_PACK_PLAT:-ios}" != android ]; then
-  S2A_TC_QUIET=1 source "$R/tools/toolchain.sh" || exit 2   # 上游（refresh / 出包）已解析就直接沿用；本阶段不再打工具链那一行
-fi
+S2A_TC_QUIET=1 source "$R/tools/toolchain.sh" || exit 2   # 上游（refresh / 出包）已解析就直接沿用；本阶段不再打工具链那一行
 MV="${S2A_TC_METAL:-}"   # 一包通用（10-30 维护者）：不带目标 iOS 大版本——iOS 库固定按 -mios-version-min=18.0 编（graphics/nvn/ios/tools/ios_metal.py，「入」文件进键），换目标大版本产物逐字节相同
-# 出库目标是安卓时 MV 置空（#1425 审）：安卓库不经 Metal 编译器，macOS 上出安卓包、或上游导出了 S2A_TC_METAL 时，Xcode 升级不该让安卓库重出一遍
-[ -z "$VKT" ] || MV=
 KR=
 # 只复用本轮已验证的不可变根版本；未知根、工具版本变化或损坏memo一律回到同一helper核算。
 if [ -n "${S2A_RESOURCE_KEY_ONCE_FILE:-}" ] && [ -f "$S2A_RESOURCE_KEY_ONCE_FILE" ]; then
@@ -116,7 +100,7 @@ if [ -z "${DSX_LIB:-}" ]; then
   # 引擎在带空格的目录（启动器：~/Library/Application Support）时 make 拆路径：-C / ROOT / 目标都用无空格别名（tools/nospace.sh）
   source "$R/tools/nospace.sh"; RN=$(s2a_nospace "$R") || { echo "【红】$G 建不了引擎目录的无空格别名"; exit 1; }
   export DSX_LIB="$RN/build/dsx/libdsx.dylib"
-  [ "$(uname -s)" = Darwin ] || DSX_LIB="$RN/build/dsx/linux/libdsx.so"   # 安卓目标在 Linux 出包机：同一源码集合 + SPIRV-Cross
+  [ "$(uname -s)" = Darwin ] || DSX_LIB="$RN/build/dsx/linux/libdsx.so"   # Linux 出包机：同一源码集合 + SPIRV-Cross
   case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) DSX_LIB="$RN/build/dsx/win/dsx.dll";; esac   # Windows 出包机（#1100 W6）：没有 make，由 graphics/dsx/dsx_win.py 编同一源码集合
   { if [[ "$DSX_LIB" == *.dll ]]; then "$PY" "$RN/graphics/dsx/dsx_win.py" "$DSX_LIB"; else make -s -j"${J:-${S2A_JOBS:-1}}" -C "$RN/graphics/dsx" ROOT="$RN" "$DSX_LIB"; fi; } > "$W/dsx_build.log" 2>&1 \
     || { echo "【红】$G 直连库要的 libdsx 编不出来（$W/dsx_build.log）"; mkdir -p "$S2A_ROOTS/.failed" && cp "$W/dsx_build.log" "$S2A_ROOTS/.failed/${G}_dsx_build.log"; root_abort "$G" "$TAG"; exit 1; }
@@ -124,15 +108,14 @@ fi
 # 并行度 J：调用方给的 J / S2A_CPU_BAKE（tools/cores.sh 按本机核数与内存定），都没有就是本机核数（10-25 维护者「多核要适配机器的核心数」），direct_lib.py 各子步骤都按它开路数
 J=${J:-${S2A_CPU_BAKE:-${S2A_JOBS:-$(getconf _NPROCESSORS_ONLN)}}}; [ "$J" -ge 1 ] 2> /dev/null || { echo "【红】$G 并行度读不出（J / S2A_JOBS / getconf 核数）"; root_abort "$G" "$TAG"; exit 1; }; export J
 # 只出目标平台的库（10-25 维护者拍板）：出 iOS 包缺省只出 iOS 库，Mac 那份不编 metallib（运行时不读，direct_lib.py 头注）；出 Mac 版 App（S2A_PACK_PLAT=macos）只出 Mac 库（10-31）。调用方给了 S2A_DIRECT_TARGETS 就用调用方的
-if [ "${S2A_PACK_PLAT:-ios}" = macos ]; then export S2A_DIRECT_TARGETS=${S2A_DIRECT_TARGETS-mac}; elif [ "${S2A_PACK_PLAT:-ios}" = android ]; then export S2A_DIRECT_TARGETS=${S2A_DIRECT_TARGETS-android}; else export S2A_DIRECT_TARGETS=${S2A_DIRECT_TARGETS-ios}; fi   # 10-31 Mac 版也只出目标平台（原先两份都出，iOS 那份无人读）；安卓（#783）只出 Vulkan 库
+if [ "${S2A_PACK_PLAT:-ios}" = macos ]; then export S2A_DIRECT_TARGETS=${S2A_DIRECT_TARGETS-mac}; else export S2A_DIRECT_TARGETS=${S2A_DIRECT_TARGETS-ios}; fi   # 10-31 Mac 版也只出目标平台（原先两份都出，iOS 那份无人读）
 # 发布哪一份进包（#897 wwmogu：--target mac 的包带的是 iOS 库）：只按出包平台定、不收调用方的值（出包平台已在键里 env-<平台>，发布目标随它走，键不用另加）
-if [ "${S2A_PACK_PLAT:-ios}" = macos ]; then export S2A_DIRECT_PUBLISH=mac; elif [ "${S2A_PACK_PLAT:-ios}" = android ]; then export S2A_DIRECT_PUBLISH=android; else export S2A_DIRECT_PUBLISH=ios; fi
+if [ "${S2A_PACK_PLAT:-ios}" = macos ]; then export S2A_DIRECT_PUBLISH=mac; else export S2A_DIRECT_PUBLISH=ios; fi
 # 出库退出码（10-25 维护者）：0 = 出成（可部分出库，黄行列没出成的类别与计数）；3 = 内容缺口、本款这次出不了直连库（打黄、refresh 走通用）；其余 = 基础设施出错（报红停住）
 # 抽取缺口（stage_extract.sh 写的 extract/direct_gap.txt，11-05）：NVN 款出一个合法的空直连库，运行时首遇现编——写法在 graphics/tools/direct/runtime_only_lib.sh
 #   （11-06 收成一份：Windows 出包机链 direct_lib.py 现场抽取退 3 时调同一个）。同 OpenGL 款离线 0 支的先例（下面「keys.tsv 为空也算出了库」）
-# 缺口是直连用的工具出错（stage_extract.sh 留的 direct_gap.tool，extract.py 退 4）：各目标都照出运行时现编空库（安卓运行时有现场编译，首遇现编），
-#   工具出错照打一行红（看得见、和合法缺口分得开），但不拦出包：退出码照旧 0。12-10 起安卓目标在这里整单失败，0.8.0 起 Unreal + Oodle 存档这类款
-#   安卓出包 / 更新全部失败（#2584），撤掉
+# 缺口是直连用的工具出错（stage_extract.sh 留的 direct_gap.tool，extract.py 退 4）：各目标都照出运行时现编空库，
+#   工具出错照打一行红（看得见、和合法缺口分得开），但不拦出包：退出码照旧 0
 gap_tool=
 if [ -s "$CUR/extract/direct_gap.txt" ] && [ -e "$CUR/extract/direct_gap.tool" ] && [ "${API%%	*}" != vulkan ] && [ "${API%%	*}" != gl ]; then
   gap_tool="直连抽取工具出错（不是合法缺口），"

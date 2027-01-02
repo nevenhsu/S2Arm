@@ -39,7 +39,7 @@ class BatchRules(unittest.TestCase):
             self.assertIsNone(batch.next_step(b))   # 正在出一个时不给下一个
             batch.mark(b, n["gameId"], n["platform"], "completed")
         self.assertEqual(steps, [(A, "mac"), (A, "iphone"), (B, "iphone")])
-        self.assertEqual(batch.summary(b), {"total": 2, "completed": 2, "failed": 0, "cancelled": 0, "pending": 0, "unsent": 0, "done": True})
+        self.assertEqual(batch.summary(b), {"total": 2, "completed": 2, "failed": 0, "cancelled": 0, "pending": 0, "done": True})
 
     def test_failure_does_not_stop_the_rest(self):
         b = self.make()
@@ -76,23 +76,11 @@ class BatchRules(unittest.TestCase):
         b = self.make()
         batch.mark(b, A, "mac", "failed", "签名失败", "signing_failed")
         self.assertEqual(batch.next_step(b), {"gameId": A, "platform": "iphone"})
-        self.assertEqual(batch.summary(b), {"total": 2, "completed": 0, "failed": 0, "cancelled": 0, "pending": 2, "unsent": 0, "done": False})
+        self.assertEqual(batch.summary(b), {"total": 2, "completed": 0, "failed": 0, "cancelled": 0, "pending": 2, "done": False})
         batch.mark(b, A, "iphone", "running")
         self.assertEqual(batch.summary(b)["pending"], 2)   # 正在出的也算没出完
         batch.mark(b, A, "iphone", "completed"); batch.mark(b, B, "iphone", "completed")
-        self.assertEqual(batch.summary(b), {"total": 2, "completed": 1, "failed": 1, "cancelled": 0, "pending": 0, "unsent": 0, "done": True})
-
-    def test_push_failure_counts_as_built_and_unsent(self):
-        # 安卓包出好、只是没推上手机（android_install_failed）：汇总按出好算、另记「没推上」；真出包失败照旧算失败；「重试」把它重新排队（作业层只推不重出）
-        b = batch.create([{"gameId": A, "platforms": ["iphone", "android"]}, {"gameId": B, "platforms": ["android"]},
-                          {"gameId": "0100CCCC00000000", "platforms": ["android"]}])
-        batch.mark(b, A, "iphone", "completed"); batch.mark(b, A, "android", "failed", "安卓包已出好，装到手机没成功。", "android_install_failed")
-        batch.mark(b, B, "android", "completed")
-        batch.mark(b, "0100CCCC00000000", "android", "failed", "出包失败", "job_failed")
-        self.assertEqual(batch.summary(b), {"total": 3, "completed": 2, "failed": 1, "cancelled": 0, "pending": 0, "unsent": 1, "done": True})
-        self.assertIsNone(b["paused"])
-        batch.retry(b, A)
-        self.assertEqual(batch.next_step(b), {"gameId": A, "platform": "android"})
+        self.assertEqual(batch.summary(b), {"total": 2, "completed": 1, "failed": 1, "cancelled": 0, "pending": 0, "done": True})
 
     def test_cancel_keeps_finished_and_resume_continues(self):
         b = self.make()
@@ -187,25 +175,35 @@ class BatchCli(unittest.TestCase):
         rc, got = add({"gameId": A, "platforms": ["iphone"]}, {"gameId": B, "platforms": ["mac"]})   # 没有批次：就是新建
         self.assertEqual((rc, got["next"]), (0, {"gameId": A, "platform": "iphone"}))
         self.run_cli("mark", "--game", A, "--platform", "iphone", "--state", "running")
-        # 正在出的那款再勾 iPhone 和安卓：iPhone 不重复、安卓排上；新的一款排最后
-        rc, got = add({"gameId": A, "platforms": ["iphone", "android"], "update": ["iphone"], "androidSerial": "S1"}, {"gameId": C, "platforms": ["iphone"], "update": ["iphone"]})
+        # 正在出的那款再勾 iPhone 和 Apple TV：iPhone 不重复、Apple TV 排上；新的一款排最后
+        rc, got = add({"gameId": A, "platforms": ["iphone", "appletv"], "update": ["iphone"]}, {"gameId": C, "platforms": ["iphone"], "update": ["iphone"]})
         items = got["batch"]["items"]
-        self.assertEqual([(i["gameId"], i["platforms"]) for i in items], [(A, ["iphone", "android"]), (B, ["mac"]), (C, ["iphone"])])
-        self.assertEqual((items[0]["results"]["iphone"]["state"], items[0]["results"]["android"]["state"]), ("running", "pending"))
-        self.assertEqual((items[0].get("update"), items[0]["androidSerial"], items[2]["update"]), (None, "S1", ["iphone"]))
+        self.assertEqual([(i["gameId"], i["platforms"]) for i in items], [(A, ["iphone", "appletv"]), (B, ["mac"]), (C, ["iphone"])])
+        self.assertEqual((items[0]["results"]["iphone"]["state"], items[0]["results"]["appletv"]["state"]), ("running", "pending"))
+        self.assertEqual((items[0].get("update"), items[2]["update"]), (None, ["iphone"]))
         self.assertIsNone(got["next"])   # 还在出 A
         # 出完的那款再加：挪到最后整款重新排
-        for p in ("iphone", "android"):
+        for p in ("iphone", "appletv"):
             self.run_cli("mark", "--game", A, "--platform", p, "--state", "completed")
         rc, got = add({"gameId": A, "platforms": ["mac"]})
         self.assertEqual([i["gameId"] for i in got["batch"]["items"]], [B, C, A])
         self.assertEqual(got["batch"]["items"][2]["results"], {"mac": {"state": "pending"}})
 
+    def test_platform_from_older_version_is_dropped(self):
+        # 旧版批次里留着本版不出的平台（android）：载入时去掉那一项；整款只有它的整款去掉，其余照常接着出
+        b = batch.create([{"gameId": A, "platforms": ["iphone"]}, {"gameId": B, "platforms": ["mac"]}])
+        b["items"][0]["platforms"].append("android"); b["items"][0]["results"]["android"] = {"state": "pending"}
+        b["items"][1].update(platforms=["android"], results={"android": {"state": "pending"}})
+        batch.save(self.root, b)
+        got = batch.load(self.root)
+        self.assertEqual([(i["gameId"], i["platforms"], sorted(i["results"])) for i in got["items"]], [(A, ["iphone"], ["iphone"])])
+        self.assertEqual(batch.next_step(got), {"gameId": A, "platform": "iphone"})
+
     def test_rebuilt_platforms_are_remembered(self):   # 任务清单靠它写「重新出包」；只记这一款要出的平台，接着加时按平台并
         add = lambda *items: self.run_cli("append", "--json", json.dumps({"items": list(items)}))[1]["batch"]["items"]
         items = add({"gameId": A, "platforms": ["iphone"], "rebuild": ["iphone", "mac"]}, {"gameId": B, "platforms": ["mac"]})
         self.assertEqual((items[0]["rebuild"], items[1].get("rebuild")), (["iphone"], None))
-        self.assertEqual(add({"gameId": A, "platforms": ["android"]})[0]["rebuild"], ["iphone"])
+        self.assertEqual(add({"gameId": A, "platforms": ["appletv"]})[0]["rebuild"], ["iphone"])
         self.assertEqual(sorted(add({"gameId": A, "platforms": ["iphone", "mac"], "rebuild": ["mac"]})[0]["rebuild"]), ["iphone", "mac"])
 
     def test_append_continues_a_paused_batch_and_keeps_own_location(self):

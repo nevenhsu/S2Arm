@@ -15,33 +15,6 @@ import unittest
 SCRIPT = Path(__file__).resolve().parents[1] / 'tools' / 'clonedir.py'
 
 class CloneDirContract(unittest.TestCase):
-    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux Android refresh route')
-    def test_android_refresh_does_not_require_xcode_on_linux(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            env = {'HOME': str(base), 'PATH': os.environ['PATH'], 'S2A_PACK_PLAT': 'android',
-                   'S2A_RUN_ROOT': str(base / 'run'), 'S2A_ROOTS': str(base / 'roots'),
-                   'S2A_MACHINE_NO_LOCAL': '1'}
-            result = subprocess.run(['/bin/bash', str(SCRIPT.parents[1] / 'pack' / 'refresh.sh'), 'missing'],
-                                    env=env, capture_output=True, text=True, timeout=30)
-            output = result.stdout + result.stderr
-            self.assertNotEqual(result.returncode, 0)
-            self.assertNotIn('打 iPhone 包的 Xcode 不能用', output)
-            self.assertIn('没有现行产物根', output)
-
-    def test_android_oneclick_rejects_missing_xxd_before_work(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp); commands = base / 'bin'; commands.mkdir()
-            for command in ('dirname', 'date'):
-                os.symlink(shutil.which(command), commands / command)
-            script = SCRIPT.parents[1] / 'pack' / 'oneclick' / 'oneclick.sh'
-            env = {'PATH': str(commands), 'HOME': str(base)}
-            result = subprocess.run(['/bin/bash', str(script), str(base), '--target', 'android'],
-                                    env=env, capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn('xxd', result.stdout + result.stderr)
-            self.assertFalse((base / 'extract').exists())
-
     def test_root_copy_and_link_fail_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp); target = base / 'directory'; target.mkdir()

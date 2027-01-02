@@ -11,7 +11,7 @@
 #   ④ 解包目录缺 unpack.tsv → 报红、退出非 0
 #   ⑤ 目录里已有直连版本元数据 → 不覆盖
 #   ⑥ --target ios 与不给 --target 一样：调出包一次、刷新不是 Mac 口径
-#   ⑦ --target android / ohos：报红「开发中」、退出 3，一个阶段都不跑（不刷新、不出包、不建输出目录）
+#   ⑦ --target android / ohos：报「不认得的目标」、退出 2，一个阶段都不跑（不刷新、不出包、不建输出目录）
 #   ⑨ --lite（普查精简档，11-07 随通用模式拆掉）：已不是参数 → 报「不认得的参数 --lite」、非零退出、一个阶段都不跑
 #   ⑩b 解包目录只换了 romfs 里的文件 / 只多了追加内容 → 要重播种（审计 #1534 P1-54）
 #   ⑩c 不阻断玩家：键没变、但现行 romfs.std 是认不出的软链（没有身份记录，旧根 / 建链后中途断掉）→ 照样重播种、出包成功、打一行认不出
@@ -125,26 +125,10 @@ ck "⑥d 工具出错 Mac 产物根：rc=${r6u}（期望 5）、🔴 完成（Ma
 o6v=$(FAKE_DEG=offline_zero FAKE_DEG_HINT='这款的着色器没能提前编好，第一次进新场景会卡一下，遇到请反馈' FAKE_DEG_NOTE='直连库失败：桩缺口' OC --from-extract $R/x --target ios --out $T/o6v --events $T/v.events); r6v=$?
 ck "⑥d 合法缺口：rc=${r6v}（期望 0）、🟢 完成、result 没有 direct_tool_error" '[ $r6v = 0 ] && grep -q "🟢 完成：" <<< "$o6v" && ! grep -q direct_tool_error $T/v.events'
 rm -f $T/refresh.log $T/ipa.log
-for tg in ohos; do o7=$(OC --from-extract $R/x --target $tg --out $T/o7$tg); r7=$?
-  ck "⑦ --target ${tg}：rc=${r7}（3）、报红开发中、没刷新没出包、没建输出目录" '[ $r7 = 3 ] && [[ "$o7" == *"🔴 目标 ${tg}：开发中"* ]] && [ ! -e $T/refresh.log ] && [ ! -e $T/ipa.log ] && [ ! -e $T/o7$tg ]'; done
-mkdir -p $R/pack/targets/android
-cat > $R/pack/targets/android/package.py <<'PYFIX'
-import json, os, pathlib, sys
-out = pathlib.Path(sys.argv[sys.argv.index('--out') + 1]) / 'android-delivery'
-(out / 'program').mkdir(parents=True)
-(out / 'program/main.patched.bin').write_bytes(b'module')
-(out / 'pack').mkdir()
-(out / 'pack/game.img').write_bytes(b'S2AIMG01')
-(out / 'pack/manifest.json').write_text('{}')
-print(json.dumps(dict(program=str(out / 'program'), pack=str(out / 'pack'), img=str(out / 'pack/game.img'))))
-PYFIX
-rm -f $T/refresh.log $T/ipa.log
-o7a=$(OC --from-extract $R/x --target android --out $T/o7a --events $T/android.events); r7a=$?
-ev7a=$(python3 -c 'import json,sys; a=[json.loads(x) for x in open(sys.argv[1])]; r=a[-1]; print(r.get("ok") and r.get("program", "").endswith("program") and r.get("pack", "").endswith("pack") and r.get("img", "").endswith("pack/game.img") and "apk" not in r)' "$T/android.events" 2>/dev/null)
-ck "⑦ Android 使用共享刷新并交付程序与 IMG 形态资源包（rc=${r7a}）" '[ $r7a = 0 ] && [ "$(cat $T/refresh.log)" = "PLAT=android WPKG=0 WAUTO=0" ] && [ ! -e $T/ipa.log ] && [ -f $T/o7a/android-delivery/program/main.patched.bin ] && [ -f $T/o7a/android-delivery/pack/game.img ] && [ "$ev7a" = True ]'
-rm -f $T/refresh.log $T/ipa.log
-o7s=$(OC --from-extract $R/x --target android --out $T/o7s --install-serial fixture); r7s=$?
-ck "⑦ 一键出包不再装每款 APK：--install-serial 不认得（rc=${r7s}）、没刷新" '[ $r7s != 0 ] && [[ "$o7s" == *"不认得的参数 --install-serial"* ]] && [ ! -e $T/refresh.log ]'
+for tg in android ohos; do o7=$(OC --from-extract $R/x --target $tg --out $T/o7$tg); r7=$?
+  ck "⑦ --target ${tg}：rc=${r7}（2）、报不认得的目标、没刷新没出包、没建输出目录" '[ $r7 = 2 ] && [[ "$o7" == *"不认得的目标「${tg}」"* ]] && [ ! -e $T/refresh.log ] && [ ! -e $T/ipa.log ] && [ ! -e $T/o7$tg ]'; done
+o7s=$(OC --from-extract $R/x --install-serial fixture --out $T/o7s); r7s=$?
+ck "⑦ --install-serial 不认得（rc=${r7s}）、没刷新" '[ $r7s != 0 ] && [[ "$o7s" == *"不认得的参数 --install-serial"* ]] && [ ! -e $T/refresh.log ]'
 rm -f $T/refresh.log $T/ipa.log
 o8=$(OC --from-extract $R/x --target windows --out $T/o8); r8=$?; o8b=$(OC --from-extract $R/x --mac --out $T/o8b); r8b=$?
 ck "⑧ --target windows：rc=${r8}（2）、报红；--mac：rc=${r8b}、报不认得；都没刷新" '[ $r8 = 2 ] && [[ "$o8" == *"不认得的目标「windows」"* ]] && [ $r8b != 0 ] && [[ "$o8b" == *"不认得的参数 --mac"* ]] && [ ! -e $T/refresh.log ] && [ ! -e $T/o8 ]'

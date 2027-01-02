@@ -73,10 +73,6 @@ mk g5 g5/new.nsp; o=$(OC "$T/g5"); ck "⑤ 表外新款 → 款名 t0100abcdef01
 ck "⑤b 没有手写配置档（八方 2 / 表外新款）→ 照样直连（10-25 直连优先、零配置）" 'grep -q "① 画面：直连" <<< "$(OC "$T/g1")" && grep -q "① 画面：直连" <<< "$o"'
 mk g6 g6/acnh.nsp; o=$(OC "$T/g6"); ck "⑤c 有手写配置档（动森 01006F8002326000）→ 同样直连，不另分档（实得：$(grep '① 画面' <<< "$o" | cut -c1-80)）" 'grep -q "① 画面：直连" <<< "$o"'
 o=$(S2A_DUAL=0 OC "$T/g6"); ck "⑤d 环境里留着旧的 S2A_DUAL=0 → 不认、照样直连单轨" 'grep -q "① 画面：直连单轨" <<< "$o" && ! grep -q "兼容模式" <<< "$o"'
-# Android 的打包阶段也只有直连单轨。
-# 这里的选项是构建阶段选择，与 Android 运行时 AUTO 对设备能力的选择不同。
-OCA() { S2A_NX_UNPACK=$T/nxu S2A_SRC_IDS=$T/ids.tsv bash "$H/pack/oneclick/oneclick.sh" "$T/g6" --keys "$T/k.keys" --out "$T/out_android" --target android 2>&1; }
-o=$(OCA); ck "⑤e Android 直连单轨" 'grep -q "① 画面：直连单轨" <<< "$o"'
 # ⑭ 软链原件
 mkdir -p "$T/real/subreal" "$T/g7"; head -c 2048 /dev/zero > "$T/real/base.nsp"; head -c 2048 /dev/zero > "$T/real/subreal/upd1.nsp"; head -c 2048 /dev/zero > "$T/real/subreal/upd2.nsp"
 ln -s "$T/real/base.nsp" "$T/g7/base.nsp"; ln -s "$T/real/subreal" "$T/g7/sub"; o=$(OC "$T/g7")

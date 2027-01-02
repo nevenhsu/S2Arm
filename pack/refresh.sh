@@ -10,16 +10,7 @@ set -u
 G=${1:?款}; H=$(cd "$(dirname "$0")" && pwd); source "$H/roots.sh"
 # 统一工具链（tools/toolchain.env）：各阶段的键含编译器版本（直连库含 iOS Metal 版本），入口不切就按 xcode-select 缺省那套算键、编库——
 #   10-25 一键出包外层的 refresh 没切（缺省 Xcode metal 32023.883），ipa.sh 里的 refresh 切了（27.1，32023.921），直连库键不同、整份重出一遍。在这里切，各入口同一套
-#   安卓（12-04 走查 P2）：哪个宿主上都不解析 Xcode。安卓刷新各段（sysdata / aoc / caps / romfsidx / extract / direct / vk_warm_seed）
-#   不经 iOS SDK、不经 Metal 编译器（直连库出库目标 android 时 stage_direct.sh 把 Metal 版本清空、不进键）；发版 App 用自带的 libdsx / 宿主，
-#   开发树在 Mac 上现编 libdsx.dylib 只要 clang，graphics/dsx/Makefile 自己按 S2A_DEVELOPER_DIR > DEVELOPER_DIR > xcode-select 选。
-#   原先 Mac 上安卓也 source 这里，缺 Xcode / iOS SDK / Metal Toolchain 就 exit 2，打的是「打 iPhone 包的 Xcode 不能用」🔴 行，一键出包只抓【红】，玩家看到空原因。
-#   Mac 上只保留超时垫片（tools/_timeout.sh：仓库 perl 版 timeout 放 PATH 最前；macOS 没有 GNU timeout）
-if [ "${S2A_PACK_PLAT:-ios}" != android ]; then
-  source "$H/../tools/toolchain.sh" || exit 2
-elif [ "$(uname -s)" = Darwin ]; then
-  source "$H/../tools/_timeout.sh"
-fi
+source "$H/../tools/toolchain.sh" || exit 2
 # 并行度按本机核数（tools/cores.sh，10-25 维护者「要适配机器的核心数」）；阶段进度写进 S2A_PROGRESS（tools/progress.sh：一键出包每 30 秒打、启动器阶段条读）
 source "$H/../tools/cores.sh"; s2a_cores || exit 1; source "$H/../tools/progress.sh"
 # 内存 + 核数准入（11-04）不在这里包：下沉到 translator/dsh_batch.py 的 build（谁起的整份出库都过同一本账，只记一次）；这里只把款名交给它当账本键（S2A_MEM_KEY）
@@ -62,51 +53,6 @@ tsum() { [ -s "$TM" ] || return 0
 tail_gc() { [ -n "${S2A_ROOT_CUR:-}" ] || S2A_ROOT_GC_FORCE=1 root_gc "$G"; }
 # v0.2.3 清理：不再每次刷新都核「现行程序版本 = 本机原件」（pack/srcver.sh 留作开发共享根手动核对）。它防的是 10-25 开发共享根停在旧版本，
 #   玩家流程里产物根的键已含所选包身份（inputIdentity），换了原件就是另一个根；同 11-07「出包不重算原件校验」
-# Android keeps its existing make_pack rewrite as the sole module producer.
-# Run only shared content preparation and the offline Vulkan direct library
-# (#783) here; Metal/Apple module outputs do not belong to the Android package.
-# The ordinary Apple route below is unchanged.
-if [ "${S2A_PACK_PLAT:-ios}" = android ]; then
-  # 阶段清单只有一处：pack/targets/android/target.json「refresh」（Windows 编排读同一份，pack/orch/oneclick_win.py android_refresh）；这里不写阶段名。
-  #   每行「组号 \t 阶段 \t 失败口径 \t 链名」：同组并行、按组先后；red 失败即停（现行停在出红前那一版）；yellow 打黄、照常出包，
-  #   黄项（计数 + 原因）带进末行——一键出包的汇总读的是刷新末行（pack/oneclick/oneclick.sh），输出副本留进 <产物根目录>/.failed/。
-  #   链（direct：配置推导 → 抽取 → 直连库，#783 出离线 Vulkan 库 shaders/direct/b-<链>-vk/）跑不跑看 target.json 的 direct 阶段声明
-  #   （package.py direct_enabled；enabled=false → 逐段与末行标 skipped、不伪称预编）；链里一段黄，后面几段不跑（抽取没成就不出库）。
-  AP=$("${S2A_PY:-python3}" "$H/targets/android/package.py" --refresh-plan bash) && [ -n "$AP" ] || { echo "【红】$G 读不出安卓刷新阶段清单（pack/targets/android/target.json refresh）"; exit 1; }
-  DSKP=$("${S2A_PY:-python3}" "$H/targets/android/package.py" --direct-enabled 2>/dev/null)   # 链开关只有一份：package.py direct_enabled
-  export S2A_RESOURCE_KEY_ONCE_FILE="$L/resource-input.key"   # 同苹果路线：抽取与直连库共用这一轮算好的资源输入键
-  CT=${J:-${S2A_DIRECT_J:-$S2A_CPU_BAKE}}; DY=; DN=0; KF=$(dirname "$(dirname "$L")")/.failed; COFF=
-  ayel() {   # ayel <段> <rc>：记黄项（原因取该段输出末行）、输出副本进 .failed/<款>_android_<段>.out
-    DN=$((DN + 1)); DY="${DY:+${DY}；}这款游戏的着色器库没能编出来：安卓直连库没出（$1 rc=$2：$(tail -1 "$L/$1.out" | sed -E 's/^【(红|黄)】//' | s2a_clip 200)）"   # 开头那句是作业层上完成页的标记（pack/jobs/milestones.py ShaderNotes，同 oneclick_win SHADERS_NONE）
-    if mkdir -p "$KF" && cp "$L/$1.out" "$KF/${G}_android_$1.out"; then echo "🟡 $G ${DY}，接着出包（输出副本 $KF/${G}_android_$1.out）"
-    else echo "🟡 $G ${DY}，接着出包（输出副本没留下：写不进 ${KF}）"; fi
-  }
-  GS=$(cut -f1 <<< "$AP" | sort -nu); NG=$(wc -l <<< "$GS" | tr -d ' '); GI=0
-  for g in $GS; do
-    while IFS=$'\t' read -r _ s f ch; do
-      rm -f "$L/$s.rc"
-      if [ -n "$ch" ] && [ "$DSKP" = skip ]; then tm "$s" 0; echo "$s skipped（安卓运行时未读 LibPack，#1434 接上后恢复）"; echo skip > "$L/$s.rc"; continue; fi
-      [ -n "$ch" ] && [ -n "$COFF" ] && { echo skip > "$L/$s.rc"; continue; }
-      ( t=$SECONDS; J=$CT S2A_MEM_KEY=$G bash "$H/stage_$s.sh" "$G" > "$L/$s.out" 2>&1; echo $? > "$L/$s.rc"; tm "$s" $((SECONDS - t)) ) &
-    done < <(awk -F'\t' -v g="$g" '$1 == g' <<< "$AP")
-    wait
-    while IFS=$'\t' read -r _ s f ch; do
-      rc=$(cat "$L/$s.rc" 2>/dev/null || echo 9); [ "$rc" = skip ] && continue
-      tail -1 "$L/$s.out"
-      if [ "$rc" != 0 ]; then
-        [ "$f" = red ] && { sed '$d' "$L/$s.out"; echo "【红】$G 刷新停在 $s 阶段（rc=${rc}），现行 = $(basename "$(root_cur "$G")")"; exit 1; }
-        ayel "$s" "$rc"; COFF=1
-      elif [ -n "$ch" ] && tail -1 "$L/$s.out" | grep -q '^🟡\|^【黄】'; then   # 链上各段的黄项都进末行（直连缺口、种子来源 0 份…），不互相顶掉
-        DN=$((DN + 1)); DY="${DY:+${DY}；}$(tail -1 "$L/$s.out" | sed -E 's/^(🟡|【黄】) *//' | s2a_clip 200)"; fi
-    done < <(awk -F'\t' -v g="$g" '$1 == g' <<< "$AP")
-    GI=$((GI + 1)); prog_tick 刷新各阶段 "$GI" "$NG"
-  done
-  [ "$DSKP" = skip ] && DN=1 && DY="离线 Vulkan 直连库 skipped（安卓运行时未读 LibPack，#1434 接上后恢复）"
-  # 首局预热种子不在刷新里出：出包时 pack/targets/android/package.py warm_seed 现收（Mac 与 Windows 编排同一个产出点）
-  tail_gc   # 出包收尾当场修剪（见上）：各段刚退出、钉已失效
-  echo "🟢 $G Android 共享资源已刷新：$(basename "$(root_cur "$G")")${DY:+；🟡 ${DN} 项：$DY}"
-  exit 0
-fi
 # 只有直连（11-07 拆通用模式：兼容模式 S2A_DUAL=0、普查精简档 --lite 两条只服务通用模式的路一起删）。快路（11-06 出包速度线，维护者：玩家都是冷出包）：直连链不等改写那一组，见下面
 rm -f "$L"/rewrite.rc "$L"/sysdata.rc "$L"/uilayout.rc "$L"/aoc.rc
 for s in rewrite sysdata uilayout aoc; do ( t=$SECONDS; bash "$H/stage_$s.sh" "$G" > "$L/$s.out" 2>&1; echo $? > "$L/$s.rc"; tm "$s" $((SECONDS - t)) ) & eval "P_$s=\$!"; done

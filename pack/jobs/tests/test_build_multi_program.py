@@ -221,20 +221,6 @@ class SyntheticBuildTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout.splitlines(), ["2", "0", "1", str(sub)])
 
-    def test_android_child_keeps_modules_in_exefs(self):
-        """安卓刷新不铺平模块：子产物根只有 exefs/main.npdm。期望手写：组装成功，programs/1/exefs/main.npdm 是序号 1 的 META-1，
-        根上没有 main.npdm（安卓出包 package.program_roots 按 exefs/ 数）。12-15 真文件出包前判据只认根上 main.npdm，安卓一律报「刷新后缺现行产物根或 main.npdm」"""
-        final = self.build("android")
-        sub = final / "programs/1"
-        self.assertEqual((sub / "exefs/main.npdm").read_bytes(), b"META-1")
-        self.assertFalse((sub / "main.npdm").exists())
-        # 负对照：判据退回只认根上 main.npdm → 安卓组装报红
-        print("【负对照开始】", flush=True)
-        self.addCleanup(print, "【负对照结束】", flush=True)
-        with patch.object(self.helper, "module_npdm", lambda root, platform: Path(root) / "main.npdm"):
-            with self.assertRaisesRegex(self.helper.BuildError, "main.npdm"):
-                self.build("android")
-
     def test_without_attach_execute_program_1_is_still_missing(self):
         current = self.current()
         with patch.object(self.helper, "attach_programs", lambda *args, **kwargs: current):

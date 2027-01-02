@@ -11,7 +11,7 @@ class LinuxSelfcheck(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.r = pathlib.Path(self.tmp.name)
-        for d in ('tools/bin', 'tests', 'runtime', 'android'):
+        for d in ('tools/bin', 'tests', 'runtime', 'launchers'):
             (self.r / d).mkdir(parents=True, exist_ok=True)
         for f in ('gate.sh', 'contrib_check.sh', 'gate_plan.sh', 'idle_timeout.sh'):
             shutil.copyfile(H / 'tools' / f, self.r / 'tools' / f)
@@ -26,7 +26,7 @@ class LinuxSelfcheck(unittest.TestCase):
         self.write('runtime/build.mk', '# fixture\n')
         self.write('runtime/gate.sh', 'echo wrongly-ran-Apple >> apple-ran; exit 1\n')
         self.write('tools/gate_ios.sh', 'echo wrongly-ran-iOS >> apple-ran; exit 1\n')
-        self.write('android/gate.sh', 'echo portable-hook-ran; exit 0\n')
+        self.write('launchers/gate.sh', 'echo portable-hook-ran; exit 0\n')
         self.write('tests/portable_test.sh', 'echo portable-ran; exit "${PORTABLE_RC:-0}"\n')
         self.write('.gitignore', 'build/\n__pycache__/\n*.pyc\n')
         self.git('init', '-q'); self.git('add', '.'); self.git('commit', '-qm', 'base')
@@ -131,7 +131,7 @@ class LinuxSelfcheck(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout+p.stderr)
         self.assertIn('应跑 3 步、跑了 3 步', p.stdout)
         self.assertIn('绿 3、红 0', p.stdout)
-        self.assertIn('🟢 钩子 android/gate.sh', p.stdout)
+        self.assertIn('🟢 钩子 launchers/gate.sh', p.stdout)
         mac=next(line for line in p.stdout.splitlines() if line.startswith('- 待 Mac 证'))
         self.assertIn('iOS 全量编译', mac); self.assertIn('钩子 runtime/gate.sh', mac)
         self.assertIn('结论：**本机已证绿，待 Mac 证 2 步**', p.stdout)
@@ -153,7 +153,7 @@ class LinuxSelfcheck(unittest.TestCase):
         self.assertEqual(b.returncode, 0, b.stderr)
         # 改前 main 的固定夹具字节，不依赖本地保留历史提交。
         self.assertEqual(b.stdout.encode(), ('语法\n单测 portable_test\niOS 全量编译\n'
-            '钩子 android/gate.sh\n钩子 runtime/gate.sh\n').encode())
+            '钩子 launchers/gate.sh\n钩子 runtime/gate.sh\n').encode())
     def test_remote_selection_keeps_toolchain_preflight(self):
         p=self.run_script('tools/gate.sh', GATE_RERUN='单测 portable_test', GATE_HOST='gate-host')
         self.assertEqual(p.returncode, 2)
@@ -184,7 +184,7 @@ class LinuxSelfcheck(unittest.TestCase):
         self.assertIn('⏭ iOS 全量编译：本机无苹果工具链，交 Mac 门禁', p.stdout)
         self.assertIn('⏭ 钩子 runtime/gate.sh：本机无苹果工具链，交 Mac 门禁', p.stdout)
         self.assertIn('🟢 单测 portable_test', p.stdout)
-        self.assertIn('🟢 钩子 android/gate.sh', p.stdout)
+        self.assertIn('🟢 钩子 launchers/gate.sh', p.stdout)
         self.assertIn('待Mac证\tiOS 全量编译\t钩子 runtime/gate.sh\n', p.stdout)
         last=p.stdout.strip().splitlines()[-1]
         self.assertTrue(last.startswith('门禁 本机绿、待 Mac 证：'), last)
@@ -209,7 +209,7 @@ class LinuxSelfcheck(unittest.TestCase):
         shutil.copyfile(train, self.r / 'tools/train.sh')
         self.write('tools/gate_route.py', 'import glob, subprocess, sys\nc = sys.argv[1]\n'
                    'if c == "why": print("fixture")\nelif c == "tests": print("\\n".join(sorted(glob.glob("tests/*_test.sh"))))\n'
-                   'elif c == "ios": print("yes")\nelif c == "hooks": print("runtime/gate.sh\\nandroid/gate.sh")\n')
+                   'elif c == "ios": print("yes")\nelif c == "hooks": print("runtime/gate.sh\\nlaunchers/gate.sh")\n')
         self.git('add', '.'); self.git('commit', '-qm', 'pre fixture'); self.git('branch', '-M', 'main')
         bare = self.r.parent / (self.r.name + '-origin.git')
         subprocess.run(['git', 'clone', '-q', '--bare', str(self.r), str(bare)], check=True)

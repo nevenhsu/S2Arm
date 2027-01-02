@@ -38,13 +38,13 @@ git init -q; git config user.email t@t; git config user.name t; git add -A; git 
 export S2A_MAC_SLOT_DIR=$T/g2slot; mkdir -p $T/g2slot.gate; sleep 3 & HP=$!; printf '%s\n别的门禁\n' $HP > $T/g2slot.gate/pid
 o=$(GATE_HOOK_S=2 S2A_GATE_GPU_QUEUE_S=60 bash tools/gate.sh 2>&1); bq=$(GATE_BUDGET_Q=1 GATE_HOOK_S=2 S2A_GATE_GPU_QUEUE_S=60 bash tools/gate.sh 2> /dev/null | tail -1)
 ck "显卡优先步骤排队 3 秒不占钩子上限 2 秒：睡 1 秒的钩子绿；预算查询报 92（实为 ${bq}）" 'grep -q "🟢 钩子 graphics/gate.sh" <<< "$o" && [ "$bq" = 92 ]'
-# 只改 .md / docs/ → doc 档（不管目录、不管给的什么档；10-22 PR #12 只改 android/README.md，入队前门禁按 full 跑）：
+# 只改 .md / docs/ → doc 档（不管目录、不管给的什么档；10-22 PR #12 只改 ios/README.md，入队前门禁按 full 跑）：
 #   改动集取 origin/main...HEAD；显式 GATE_TIER=full 也按 doc；再改一个 .c → 照 full 跑钩子；GATE_CHANGED 给了就按它
-cd $T/r || exit 1; git update-ref refs/remotes/origin/main HEAD; mkdir -p android docs; echo x > android/README.md; echo y > docs/note.txt; git add -A; git commit -qm doc
+cd $T/r || exit 1; git update-ref refs/remotes/origin/main HEAD; mkdir -p ios docs; echo x > ios/README.md; echo y > docs/note.txt; git add -A; git commit -qm doc
 od=$(GATE_TIER=full GATE_HOOK_S=30 bash tools/gate.sh 2>&1 | tail -1)
 echo 'int x;' > ha/x.c; git add -A; git commit -qm code; of=$(GATE_HOOK_S=30 bash tools/gate.sh 2>&1 | tail -1)
-oc=$(GATE_CHANGED="android/README.md docs/a.txt" GATE_HOOK_S=30 bash tools/gate.sh 2>&1 | tail -1)
-ck "只改 android/README.md + docs/note.txt、给了 GATE_TIER=full → doc 档，跑了 0 步 / 应跑 0 步（${od}）；再改 ha/x.c → 照跑钩子（${of}）；GATE_CHANGED 只列文档 → doc（${oc}）" '[[ "$od" == *"doc 档，跑了 0 步 / 应跑 0 步"* ]] && [[ "$of" != *"doc 档"* ]] && [[ "$of" == *"跑了"* ]] && [[ "$oc" == *"doc 档，跑了 0 步 / 应跑 0 步"* ]]'
+oc=$(GATE_CHANGED="ios/README.md docs/a.txt" GATE_HOOK_S=30 bash tools/gate.sh 2>&1 | tail -1)
+ck "只改 ios/README.md + docs/note.txt、给了 GATE_TIER=full → doc 档，跑了 0 步 / 应跑 0 步（${od}）；再改 ha/x.c → 照跑钩子（${of}）；GATE_CHANGED 只列文档 → doc（${oc}）" '[[ "$od" == *"doc 档，跑了 0 步 / 应跑 0 步"* ]] && [[ "$of" != *"doc 档"* ]] && [[ "$of" == *"跑了"* ]] && [[ "$oc" == *"doc 档，跑了 0 步 / 应跑 0 步"* ]]'
 cd $H
 cd $T || true
 [ $bad = 0 ] && echo "gate_budget 单测全过" || { echo "gate_budget 单测有不通"; echo "$o" | tail -5; exit 1; }

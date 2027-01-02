@@ -30,7 +30,7 @@ class StageBudgetEnv(unittest.TestCase):
         # 执行生产阶段的实际参数赋值，避免测试自己复制 J 的优先级。
         extract = re.search(r'^J=\$\{J:-.*?;', (ROOT / 'pack/stage_extract.sh').read_text(), re.M).group()[:-1]
         direct = re.findall(r'CT=\$\{J:-[^\n;]+', (ROOT / 'pack/refresh.sh').read_text())
-        self.assertEqual(len(direct), 2)  # Android 与 Apple 的两处消费者。
+        self.assertEqual(len(direct), 1)  # 唯一消费者。
         script = 'source "$1/tools/cores.sh"; s2a_lanes() { echo "$S2A_LANES"; }; s2a_cores || exit; ( ' + extract + '; printf "%s " "$J" ); '
         script += '; '.join(x + '; printf "%s " "$CT"' for x in direct)
         # metal 峰值 / p90 钉成 1065 / 420：这里验各阶段预算的取法与优先级，期望按 2805 / 420 手算；缺省常数见 tests/cores_lanes_test.sh ⑫b
@@ -50,8 +50,8 @@ class StageBudgetEnv(unittest.TestCase):
             # 内存预算 am = min(物理 × 3/4 ÷ 道数, 可用 ÷ 2)；重活 = min(核, am ÷ 1536)；直连 = min(核, 1 + (am − 2805) ÷ 420)，都下限 1（手算见各行）
             #   8 GB：am = min(6144, 4096) = 4096 → 重活 2、直连 1 + 1291 // 420 = 4；16 GB：am = 8192 → 5、8；48 GB：am = 24576 → 8、8；
             #   8 GB 两道：am = min(3072, 4096) = 3072 → 2、1 + 267 // 420 = 1
-            for memory, lanes, expected in [(8, 1, (2, 4, 4)), (16, 1, (5, 8, 8)),
-                                             (48, 1, (8, 8, 8)), (8, 2, (2, 1, 1))]:
+            for memory, lanes, expected in [(8, 1, (2, 4)), (16, 1, (5, 8)),
+                                             (48, 1, (8, 8)), (8, 2, (2, 1))]:
                 with self.subTest(memory=memory, lanes=lanes):
                     self.assertEqual(self.budgets(env, memory, lanes), expected)
 
@@ -59,7 +59,7 @@ class StageBudgetEnv(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             env = self.gui_env(Path(d))
             # 10 核 16 GB：am = 8192 → 重活 5、直连 1 + 5387 // 420 = 13 → 10；16 核 48 GB 全空：am = 24576 → 16、16
-            for cpu, memory, expected in [(10, 16, (5, 10, 10)), (16, 48, (16, 16, 16))]:
+            for cpu, memory, expected in [(10, 16, (5, 10)), (16, 48, (16, 16))]:
                 with self.subTest(cpu=cpu, memory=memory):
                     self.assertEqual(self.budgets(env, memory, cpu=cpu), expected)
 
@@ -71,8 +71,8 @@ class StageBudgetEnv(unittest.TestCase):
         #   10 核 32 GB（#1439 那台）、可用 24 GB：am = 12288 → 重活 8、直连 1 + 9483 // 420 = 23 → 10
         with tempfile.TemporaryDirectory() as d:
             env = self.gui_env(Path(d))
-            for cpu, memory, avail, expected in [(16, 48, 40960, (13, 16, 16)), (16, 48, 20480, (6, 16, 16)),
-                                                 (8, 8, 2560, (1, 1, 1)), (10, 32, 24576, (8, 10, 10))]:
+            for cpu, memory, avail, expected in [(16, 48, 40960, (13, 16)), (16, 48, 20480, (6, 16)),
+                                                 (8, 8, 2560, (1, 1)), (10, 32, 24576, (8, 10))]:
                 with self.subTest(cpu=cpu, memory=memory, avail=avail):
                     self.assertEqual(self.budgets(env, memory, cpu=cpu, avail=avail), expected)
 
@@ -82,14 +82,14 @@ class StageBudgetEnv(unittest.TestCase):
                 with self.subTest(value=value):
                     env = self.gui_env(Path(d), {'J': value})
                     self.assertNotIn('J', env)
-                    self.assertEqual(self.budgets(env, 8), (2, 4, 4))
+                    self.assertEqual(self.budgets(env, 8), (2, 4))
 
     def test_direct_cli_explicit_j_is_preserved(self):
         with tempfile.TemporaryDirectory() as d:
             env = {}  # 直接 CLI 调用，完全不经过 GUI 环境生成边界。
             for jobs in [2, 12]:
                 with self.subTest(jobs=jobs):
-                    self.assertEqual(self.budgets(env, 8, explicit=jobs), (jobs, jobs, jobs))
+                    self.assertEqual(self.budgets(env, 8, explicit=jobs), (jobs, jobs))
 
     def test_windows_gui_adapter_does_not_require_j(self):
         with tempfile.TemporaryDirectory() as d:

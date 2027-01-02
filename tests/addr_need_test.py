@@ -265,9 +265,8 @@ with tempfile.TemporaryDirectory() as d:
 # ④ callers: no per-game table, no run logs, no previous table reach the collector
 stage = (REPO / "pack/stage_rewrite.sh").read_text(encoding="utf-8")
 build_py = (REPO / "pack/jobs/build.py").read_text(encoding="utf-8")
-android = (REPO / "android/tools/make_pack.py").read_text(encoding="utf-8")
-check("调用方不传 --table / --logs、不设 S2A_ADDR_*", (False, False, False, False, False),
-      ("--table" in stage, "--logs" in stage, "S2A_ADDR_" in build_py, "--table" in android, "--logs" in android))
+check("调用方不传 --table / --logs、不设 S2A_ADDR_*", (False, False, False),
+      ("--table" in stage, "--logs" in stage, "S2A_ADDR_" in build_py))
 
 print(f"{'✓' if not fails else '✗'} addr_need_test：{fails} 处不符")
 sys.exit(1 if fails else 0)

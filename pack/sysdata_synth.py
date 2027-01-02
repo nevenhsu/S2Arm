@@ -6,7 +6,7 @@
 #   0100000000000806 旧版屏蔽词表 NgWord（早期 SDK 的游戏自己挂、自己读）：每张表一条永远匹配不上的式子，同样判不含屏蔽词。
 #   0100000000000802 Mii 资源 MiiModel：形状零面积、贴图 1×1 全 0（pack/sysdata_mii.py，含格式校验 check）。
 #   0400000000000849 Switch 2 Mii 资源：同 0802 的结构，另加 6 个 OunceTexture 贴图（见 mii_ounce）。
-# iOS / 安卓共用打包层：pack/stage_sysdata.sh 经 pack/sysdata_need.py 的 SYNTH 行调本脚本；--ids 打会合成的号（sysdata_need.py 对每款都提供这些号：没有真的就合成）。
+# pack/stage_sysdata.sh 经 pack/sysdata_need.py 的 SYNTH 行调本脚本；--ids 打会合成的号（sysdata_need.py 对每款都提供这些号：没有真的就合成）。
 # 扩展：在 GEN 里登记 号 → 生成函数（函数返回 {文件名: 字节}）。
 import gzip, io, os, struct, sys
 

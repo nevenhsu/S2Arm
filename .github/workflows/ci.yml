@@ -82,11 +82,6 @@ jobs:
         env:
           S2A_OPENFONTS_CACHE: ${{ runner.temp }}/openfonts-cache
         run: python3 pack/fonts/make_open_fonts.py "$RUNNER_TEMP/openfonts"
-      - name: 安卓链接核对前置（钉版 NDK / CMake；版本单一来源 android/docker/Dockerfile 的 ARG SDK_PACKAGES）
-        run: |
-          SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
-          [ -n "$SDK" ] || { echo '【红】托管镜像没有 Android SDK（ANDROID_HOME 未设）'; exit 1; }
-          "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "ndk;29.0.14206865" "cmake;3.31.6"
       - name: 兼容层上游基线
         run: bash compat/fetch_base.sh
       # 托管机 3 核跑不完 runtime 钩子，也没有游戏数据和真音频设备：结果只作参考，合入判定由 linux 作业和列车门禁负责

@@ -32,24 +32,20 @@ from core import Cancelled, Paused, atomic, carry_darling, journal, make_dirs
 from errors import Failure, library_lock_failure
 import filelock
 
-OPERATION = {"mac": "build", "iphone": "ipa", "appletv": "ipa", "android": "android"}   # Apple TV：同一个 ipa 作业，请求带 platform = "tvos"（tvOS 壳与 image/tvos 由出包流程出）
+OPERATION = {"mac": "build", "iphone": "ipa", "appletv": "ipa"}   # Apple TV：同一个 ipa 作业，请求带 platform = "tvos"（tvOS 壳与 image/tvos 由出包流程出）
 SUPPORTED = ("mac", "iphone", "appletv")   # 这台电脑能出的平台：12-09 起 Mac 包在 x86_64 Linux / Windows 上也出得来（一键出包 --target mac + Darling Metal 的随包管线），
 #   出好的产物根由 Mac 端 adoptMac 收进游戏库（ipa.adopt_mac_product）；Apple TV 包 Windows 也能出（要安装包带的 Shell-tvOS，tvos.derive）   # 这台电脑能出的平台：Mac 版只能在 Mac 上出；Apple TV 包 Windows 也能出（要安装包带的 Shell-tvOS，tvos.derive）
 UNSUPPORTED_MESSAGE = "这台电脑出不了这个平台的包"
 
 
 def supported(platform):
-    """安卓（开关后，android_export.enabled）：Mac 与 Windows 都出得了（预编引擎 APK 组装，不要 Gradle）"""
-    if platform == "android":
-        import android_export
-        return android_export.enabled()
     return platform in SUPPORTED
+
+
 CHILD_ENTRY = Path(__file__).resolve().with_name("main.py")
-# 子作业也是作业进程：作业层自己读的开关要原样传下去（c.env() 是给外部工具的环境，会清掉 S2A_*，从那里起的子作业永远读到缺省）
-CHILD_SWITCHES = ("S2A_ANDROID_EXPORT", "S2A_ANDROID_ENGINE")
 # 子作业自己的字段只认计划里的那一份（_run_step 从 plan 填）：放在 export 请求最外层的这几个会被丢掉
-MISPLACED_KEYS = {"installSerial": "plan.androidSerial", "androidPackage": "plan.androidPackage", "target": "plan.deviceTarget"}
-CHILD_KEYS_DROPPED = ("plan", "taskId", "jobId", "operation", "gameId", "target", "followUp", "location", "spaceOverride", "parentPid", "installSerial", "androidPackage")
+MISPLACED_KEYS = {"target": "plan.deviceTarget"}
+CHILD_KEYS_DROPPED = ("plan", "taskId", "jobId", "operation", "gameId", "target", "followUp", "location", "spaceOverride", "parentPid")
 
 
 def child_command(request_file):
@@ -169,8 +165,7 @@ def _result(b, paused_reason=None, stopped_at=None):
 
 def _run_item(c, child, item, platform, plan, location, followUp):
     """一款自己的出法（batch.options）盖过计划顶层。iPhone 只更新变了的部分：先跑 updateGame，做完还有对不上的（或没做成）再整款重出"""
-    own = {k: item[k] for k in ("androidPackage", "androidSerial") if k in item}
-    plan = dict(plan, **own, **({"sgrade": False} if item.get("sgrade") is False else {}))
+    plan = dict(plan, **({"sgrade": False} if item.get("sgrade") is False else {}))
     if platform in (item.get("update") or []):
         done = _run_step(c, child[:78] + "-u", item["gameId"], platform, plan, location, followUp, operation="updateGame")
         if done["state"] == "completed" and done.get("reasons") == []:
@@ -189,15 +184,6 @@ def _run_step(c, child, gid, platform, plan, location, followUp, operation=None)
         request["spaceOverride"] = True
     if platform == "iphone" and plan.get("deviceTarget"):
         request["target"] = plan["deviceTarget"]
-    if platform == "android" and plan.get("androidSerial"):   # 出好接着装到这台已连接的手机（adb 序列号，androidDevices 列出的）
-        request["installSerial"] = plan["androidSerial"]
-    if platform == "android" and plan.get("androidPackage"):   # 导出弹窗选的：keep = 沿用现有的包，rebuild = 重新出包（android_export.build_job）
-        request["androidPackage"] = plan["androidPackage"]
-    if platform == "android":   # 这款玩家选了下游深度方案就显式传下去（子作业也认记下的选择，这里只是让请求自明）
-        import downstream
-        scheme = downstream.chosen(c, gid)
-        if scheme:
-            request["scheme"] = scheme
     if platform == "appletv":
         request["platform"] = "tvos"
         if sys.platform != "darwin":   # Windows 装不到电视：Apple TV 包出好接着导出安装包（.ipa，资源在 App 本体里，玩家自己签名装；tvos.export_tv）
@@ -221,7 +207,7 @@ def _run_step(c, child, gid, platform, plan, location, followUp, operation=None)
             seen["last"] = event
         if event.get("type") != "heartbeat":
             c.emit("child", "", transient=True, step=dict(gameId=gid, platform=platform, task=child), event=event)
-    env = carry_darling(dict(c.env(), **{k: os.environ[k] for k in CHILD_SWITCHES if k in os.environ}))
+    env = carry_darling(dict(c.env()))
     c.run(child_command(path), log=c.logs / (child + ".export.log"), env=env, on_line=relay, timeout=0, ok_codes=(0, 1, 2, 130))
     return _outcome(c, child, seen.get("last"))
 
@@ -236,7 +222,7 @@ def _outcome(c, child, last):
         out = dict(state=state if state in ("completed", "failed", "cancelled") else "failed", message=last.get("message") or "")
         if out["state"] == "failed" and error.get("code"):
             out["code"] = error["code"]
-        for key in ("outputPath", "ipa", "ipaBytes", "packBytes", "outputBytes", "notes", "boost", "s2arm", "img", "folder", "installedSerial", "reasons"):   # notes：降级继续的玩家提示（完成卡逐条显示）；boost：自动配好的金手指 / 补丁（完成页动效）；s2arm / img / folder：安卓两件套
+        for key in ("outputPath", "ipa", "ipaBytes", "packBytes", "outputBytes", "notes", "boost", "folder", "reasons"):   # notes：降级继续的玩家提示（完成卡逐条显示）；boost：自动配好的金手指 / 补丁（完成页动效）
             if result.get(key) not in (None, ""):
                 out[key] = result[key]
         if result.get("outputPath") or result.get("ipa") or result.get("folder"):

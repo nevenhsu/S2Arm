@@ -11,7 +11,6 @@
 //   缺省 = 安卓路线：S2A_NVN_BUF_REG=1 强制登记（安卓后端 nvn_be_buf_extent_consumer 报 1 时同一条路径）；③ 功能：每个活缓冲内的地址
 //     nvn_buf_extent 都命中 {该缓冲起点, 长度}，注销后不再命中；再跑 ① ②。
 //   metal = Metal 路线：不设开关，后端（nvn_mtl.m）报没有查询方 → ④ 建了 4N 个活缓冲，nvn_buf_extent 一个都不命中（一次登记都没发生）；① ② 的步数必须是 0。
-//   nvk / nvk-forced = 只测登记：前端接真实 rp_entry.c 的能力查询，同一夹具验证缺省不登记、强制打开能登记。
 #include "nvn_protos.h"
 #include "nvn_obj.h"
 #import <Foundation/Foundation.h>
@@ -106,15 +105,13 @@ static void extent_check(int n, int want, const char *backend) {
 
 int main(int argc, char **argv) {
     metal = argc > 1 && !strcmp(argv[1], "metal");
-    int nvk = argc > 1 && (!strcmp(argv[1], "nvk") || !strcmp(argv[1], "nvk-forced"));
-    int want = nvk ? !strcmp(argv[1], "nvk-forced") : !metal;
-    const char *backend = nvk ? argv[1] : metal ? "Metal" : "强制登记";
+    int want = !metal;
+    const char *backend = metal ? "Metal" : "强制登记";
     if (want) REQUIRE(setenv("S2A_NVN_BUF_REG", "1", 1) == 0);
     else REQUIRE(unsetenv("S2A_NVN_BUF_REG") == 0);
     @autoreleasepool {
         setup();
         extent_check(NMAX, want, backend);
-        if (nvk) return fails != 0;
         run_once(NMAX, 1);   // 预热：表的结点池先长到 4N（步数判据本身不受影响，留着同原先的跑法）
         judge("① 单线程", 1);
         judge("② 4 线程", THREADS);

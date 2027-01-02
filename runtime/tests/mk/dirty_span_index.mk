@@ -9,3 +9,8 @@ native-test-dirty_span_index:
 	$(CC) $(CFLAGS) -Iruntime/include -pthread -o $(BUILD)/tests/t_dirty_span_index graphics/nvn/tests/t_dirty_span_index.c
 	$(BUILD)/tests/t_dirty_span_index
 TEST_TARGETS += native-test-dirty_span_index
+# native-test-dirty_span_mutation：同一份单测的负对照（逐个改坏 nvn_dirty.c 的取范围索引，必须红在指定断言）。
+.PHONY: native-test-dirty_span_mutation
+native-test-dirty_span_mutation:
+	CC="$(CC)" python3 graphics/nvn/tests/dirty_span_memo_mutation_test.py
+TEST_TARGETS += native-test-dirty_span_mutation

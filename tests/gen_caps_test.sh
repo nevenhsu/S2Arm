@@ -74,7 +74,7 @@ ck "⑩ 哈希算进宿主实现：改 fps.c 只变 fps60、改直连出图层�
 SR=$H/pack/stage_caps.sh   # 10-29 出包线：清单从改写阶段拆成独立轻阶段（自己的键），改写阶段不再出
 ck "⑪ 产物根：能力清单阶段一次判定（--both）出发布口径 s2a_caps.tsv 与 --all-caps 的 s2a_caps.all.tsv，两份都进它的 ROOT_REPLAY；改写阶段不出；ipa.sh 只取用、不再调 gen_caps.sh；--all-caps 提交产物根前换回发布口径" \
   'grep -qF "gen_caps.sh\" \"\$G\" \"\$W\" \"\$W/s2a_caps.tsv\"" $SR && grep -qF "\"\$W/s2a_caps.tsv\" --both \"\$W/s2a_caps.all.tsv\"" $SR && grep "ROOT_REPLAY=" $SR | grep -qF "s2a_caps.tsv s2a_caps.all.tsv" \
-   && ! grep -qE "^[^#]*gen_caps\.sh" $H/pack/stage_rewrite.sh && PYTHONPATH=$H/tools python3 -c "import sys, shared_matrix as m; w = m.refresh_wiring(sys.argv[1]).get(\"caps\", {}); sys.exit(0 if \"apple\" in w and \"android\" in w else 1)" $H \
+   && ! grep -qE "^[^#]*gen_caps\.sh" $H/pack/stage_rewrite.sh \
    && ! grep -qE "^[^#]*bash .*gen_caps\.sh" $H/pack/ipa.sh && grep -qF "cp \"\$W/s2a_caps.all.tsv\" \"\$W/s2a_caps.tsv\"" $H/pack/ipa.sh \
    && grep -qF "cp \"\$W/s2a_caps.tsv\" \"\$W/.s2a_caps.release.tsv\"" $H/pack/ipa.sh && grep -qF "mv -f \"\$W/.s2a_caps.release.tsv\" \"\$W/s2a_caps.tsv\"" $H/pack/ipa.sh'
 # ⑪b --native（11-02 维护者：原生档手测包）：取 ipa.sh 里那一行在夹具产物根上执行——手算期望：widen / fps60 变 0，direct / gyro 原样，发布口径留在 .s2a_caps.release.tsv
@@ -86,12 +86,6 @@ ck "⑪b --native：widen=$(v $NW/s2a_caps.tsv widen) fps60=$(v $NW/s2a_caps.tsv
 HM=$H/runtime/src/host_main.c
 ck "⑫ Mac 路径：host_main.c 非 iOS 分支在首次 load_session_modules 之前调 s2a_caps_apply(dir)，caps.c 日志带「原因：」" \
   'awk "/^#if !TARGET_OS_IPHONE/{f=1} f&&/s2a_caps_apply\(dir\)/{c=NR} /load_session_modules\(NULL\)/{l=NR} END{exit !(c && l && c < l)}" $HM && [ "$(grep -c "原因：%s" $H/runtime/src/caps.c)" = 3 ]'
-# 安卓：资源包带清单进游戏数据根、运行时装载前读、caps.c 编进游戏目标
-#   找单引号用 grep -F 字面串，不用 \x27：GNU grep 的 BRE 不认这个转义，按字面找「x27」，Linux 上本项必红（11-01 #933 / #1252 撞到）
-#   多程序合集（12-16）：本局程序的数据目录 data_dir 由游戏数据根派生（序号 0 = 根本身，其余 <根>/programs/<n>），清单按本局程序读
-ck "⑬ 安卓路径：make_pack 把 s2a_caps.tsv 放进游戏数据根，runtime.c 装载前 s2a_caps_apply(本局程序的数据目录，由 game_data_dir 派生)，Runtime.cmake 编入 caps" \
-  'grep -qF "'"'"'s2a_caps.tsv'"'"')" $H/android/tools/make_pack.py && grep -qF "\"%s\", r->services.game_data_dir);" $H/android/native/runtime/runtime.c && grep -qF "\"%s/programs/%u\", r->services.game_data_dir, program_index)" $H/android/native/runtime/runtime.c \
-   && awk "/s2a_caps_apply\(data_dir\)/{c=NR} /load_modules_from_source\(r->module_source/{l=NR} END{exit !(c && l && c < l)}" $H/android/native/runtime/runtime.c && grep -q "set(core .* caps " $H/android/core-link/Runtime.cmake'
 # ⑭–⑯ 同局 A/B 结论（docs/名单_60帧逻辑速度/<程序号>.tsv，tools/fps_ab_ledger.py 入账，11-02）：红 → fps60 0（任何来源都关）；绿、没有别的帧率来源 → fps60 1 + fps60_display 1、来源写 A/B 绿（放行列不再改开关，全引擎默认开）；
 #   绿但有帧率表（fps.tsv 自己管出图间隔）→ fps60 1、不写 fps60_display
 reg; fps; cov; ab() { mkdir -p $G/docs/名单_60帧逻辑速度; printf '程序号\t构建号\t款\t结论\tρ\tq\t依据\t日期\t放行\n%s\t%s\tmk8d\t%s\t%s\t2.0\t普查\t2026-11-02\t%s\n' "$PID" "$BID" "$1" "$2" "${3:-}" > $G/docs/名单_60帧逻辑速度/$PID.tsv; }

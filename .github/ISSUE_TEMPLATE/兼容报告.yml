@@ -31,15 +31,13 @@ body:
         - iPhone
         - iPad
         - Mac
-        - 安卓（Beta）
-        - 鸿蒙
     validations:
       required: true
   - type: input
     id: device
     attributes:
       label: 设备型号与系统版本
-      description: iPhone / iPad 在「设置 → 通用 → 关于本机」；Mac 在「 → 关于本机」；安卓、鸿蒙在「设置 → 关于手机」，请写上处理器。
+      description: iPhone / iPad 在「设置 → 通用 → 关于本机」；Mac 在「 → 关于本机」。
       placeholder: iPhone 17 Pro Max，iOS 27.0.1
     validations:
       required: true

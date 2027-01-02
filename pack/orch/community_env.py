@@ -2,7 +2,7 @@
 # 维护方出包机道取社区补丁（--patches）：解包后按 exefs 各模块真构建号向下载站取这一款的统一包（pack/jobs/patches.index_dirs，同启动器作业层 patches.prepare），
 #   索引目录交改写阶段（S2A_CPATCH_DIRS），云端管线种子交种子阶段（S2A_PSO_SOURCES_EXTRA）。Windows 道（oneclick_win.py --patches）与 Mac 道（oneclick.sh --patches）共用这一份。
 #   调用方已给定（S2A_CPATCH_DIRS 已设 / S2A_CPATCH=none）就不取；取不到只说一句、照常出包（附加功能不挡出包，同 patches.prepare）。
-# 命令行：community_env.py <解包目录> <程序号> <ios|mac|android> <缓存目录> → 标准输出 export 行（交 eval），说明走标准错误
+# 命令行：community_env.py <解包目录> <程序号> <ios|mac> <缓存目录> → 标准输出 export 行（交 eval），说明走标准错误
 import os, shlex, sys, types
 from pathlib import Path
 
@@ -17,7 +17,7 @@ def fetch(x, tid, target, cache, env=os.environ):
     import patches
     ns = types.SimpleNamespace(private=str(cache), r={})
     try:
-        dirs = patches.index_dirs(ns, {'id': tid}, str(Path(x) / 'exefs'), target if target in patches.MOBILE else 'mac')   # 手机包（iOS / 安卓）同一过滤口径
+        dirs = patches.index_dirs(ns, {'id': tid}, str(Path(x) / 'exefs'), target if target in patches.MOBILE else 'mac')   # 手机包的过滤口径
     except Exception as e:   # 查库是附加：任何意外都不挡出包（同 patches.prepare）
         return {}, [f'【黄】社区补丁：取统一包出错，这次不带：{type(e).__name__}: {e}']
     out, say = {}, []
@@ -35,7 +35,7 @@ def fetch(x, tid, target, cache, env=os.environ):
 
 if __name__ == '__main__':
     if len(sys.argv) != 5:
-        print('用法：community_env.py <解包目录> <程序号> <ios|mac|android> <缓存目录>', file=sys.stderr); sys.exit(2)
+        print('用法：community_env.py <解包目录> <程序号> <ios|mac> <缓存目录>', file=sys.stderr); sys.exit(2)
     out, say = fetch(*sys.argv[1:5])
     for s in say: print(s, file=sys.stderr)
     for k, v in out.items(): print(f'export {k}={shlex.quote(v)}')

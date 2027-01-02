@@ -141,7 +141,7 @@ check_tier 'docs/常见问题.md' doc
 check_tier 'README.md' doc
 check_tier '.github/ISSUE_TEMPLATE/bug.yml' doc
 check_tier '.github/ISSUE_TEMPLATE/request.yaml' doc
-check_tier 'android/README.md' doc
+check_tier 'ios/README.md' doc
 check_tier 'docs/ordinary.json' doc   # 非指定敏感路径仍维持原规则
 check_tier $'docs/名单_60帧.tsv\nREADME.md' tool
 check_tier $'skills/gfx-triage/SKILL.md\nruntime/src/example.c' full

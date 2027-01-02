@@ -1,5 +1,5 @@
 #!/bin/bash
-# 一键出包：pack/oneclick/oneclick.sh <源包文件夹> [--keys <prod.keys>] [--fonts <共享字体目录>] [--sysdata <系统数据目录>] [--out <输出目录>] [--sign adhoc|dev] [--bundle-id <包名>] [--name <款>] [--events <事件文件>] [--target ios|mac|android|ohos] [--lite] [--title-id <程序号>] [--device <UDID|设备名>] [--consume] [--img-dir <目录>]
+# 一键出包：pack/oneclick/oneclick.sh <源包文件夹> [--keys <prod.keys>] [--fonts <共享字体目录>] [--sysdata <系统数据目录>] [--out <输出目录>] [--sign adhoc|dev] [--bundle-id <包名>] [--name <款>] [--events <事件文件>] [--target ios|mac] [--lite] [--title-id <程序号>] [--device <UDID|设备名>] [--consume] [--img-dir <目录>]
 # 一个游戏的 NSP / XCI（本体 + 更新 + DLC，放同一文件夹，子目录深 4 层内都算）+ prod.keys → 可侧载的 <款>.ipa + <款>资源包/。
 #   ① 认游戏：nx_unpack --inspect 读每个包的内容清单，按程序号分组；恰好一个本体才往下走，32 位程序报红（S2Arm 只跑 AArch64）
 #   ② 款名：pack/oneclick/titles.tsv 里有的用已知款名（宽屏启用表 / 界面布局 / 显示名靠它对上），没有用 t<程序号小写>；--name 可指定
@@ -18,13 +18,7 @@
 #   ios（缺省）：iPhone / iPad 同一个 IPA，平台段 = ipa.sh；
 #   mac：只出 Mac 能跑的私有产物根（刷新按 S2A_PACK_PLAT=macos，直连库出 Mac 侧；不起宽屏自动出表），跳过 ④ 出包（iOS 编译 / 签名 / 资源包）与 ⑤ 交付；
 #     最后一行打出产物根，Mac 局 S2A_IN=<它>（原 --mac 并进来，不另留入口）；
-#   android：出改写模块 + IMG 形态资源包（pack/targets/android/package.py → <输出>/android-delivery/{program,pack}；S2A_ANDROID_ENGINE 给了预编引擎目录就取其 identity.json），
-#     启动器作业层再打成 <名字>.s2arm + <名字>.img（pack/targets/android/adapter.py）；
-#     --consume（安卓）：调用方声明 <输出目录> 用完即弃（手机上出包每次新建、交付完整个删）：S2A_CONSUME=1，解包里的 RomFS 镜像与追加内容只留这一份，
-#       产物根各版本与资源包软链过去（pack/roots.sh root_share、追加内容阶段直接取解包那份；手机建不了硬链接）、直连缓存放进 <输出>/cache 并在刷新完删掉、
-#       写 game.img 时边写边腾 RomFS 镜像（pack/img.py #746）；中间产物不跨次复用，每次从解包重来。
-#     --img-dir <目录>（安卓）：game.img 直接写进这个目录（可在另一块挂载上），result 事件的 img 给出它；两件套交付在那里同目录改名，不再拷一遍
-#   ohos：开发中，开跑前就报红、退出 3（鸿蒙只有原生层目标文件 runtime/ohos，没有 HAP 打包）。不认得的目标 → 报红、退出 2
+#   不认得的目标 → 报红、退出 2
 # --device <UDID|设备名>（ios 目标，10-27 R13）：着色器的管线归档与函数体动态库按「目标 GPU 架构 × 系统大版本」出，对不上的设备整份不命中。
 #   出包缺省按三种模式（pack/jobs/archs.py）：1. 显式 S2A_PSO_ARCHS > 2. S2A_PSO_ARCHS_ALL=1 全机型 > 3. 我方真机集合（pack/our_devices.tsv）。
 #   本参数只在目标设备架构**不在**我方集合内时才 export 单架构（在集合内不动，保住 Duo 覆盖与阶段键）；
@@ -73,7 +67,7 @@ FX=; MAC=0; SRC=; TGT=ios
 if [ "$1" = --from-extract ]; then FX=$(cd "${2:-/nonexistent}" 2> /dev/null && pwd -P) || die "解包目录 ${2:-（没给）} 不在（--from-extract）"
   [ -f "$FX/exefs/main" ] && [ -f "$FX/unpack.tsv" ] || die "解包目录 ${FX} 要有 exefs/main 与 unpack.tsv（一键出包 <输出>/extract 或 pack/stages/unpack.sh extract 的产物）"; shift 2
 else SRC=$(cd "$1" 2>/dev/null && pwd -P) || die "源包文件夹 $1 不在"; shift; fi
-KEYS=$HOME/.switch/prod.keys; FONTS=; SYSDATA=; OUT=; SIGN=; BUNDLE=; NAME=; WANT_TID=; DEVICE=; PATCHES=0; CONSUME=0; IMGDIR=
+KEYS=$HOME/.switch/prod.keys; FONTS=; SYSDATA=; OUT=; SIGN=; BUNDLE=; NAME=; WANT_TID=; DEVICE=; PATCHES=0
 while [ $# -gt 0 ]; do case $1 in
   --keys) KEYS=${2:?}; shift 2;; --fonts) FONTS=${2:?}; shift 2;; --sysdata) SYSDATA=${2:?}; shift 2;; --out) OUT=${2:?}; shift 2;;
   --sign) SIGN=${2:?}; shift 2;; --bundle-id) BUNDLE=${2:?}; shift 2;; --name) NAME=${2:?}; shift 2;;
@@ -81,28 +75,19 @@ while [ $# -gt 0 ]; do case $1 in
   --title-id) WANT_TID=$(printf '%s' "${2:?}" | tr 'a-f' 'A-F'); shift 2;;   # 文件夹里有不止一个本体（游戏 + 同系列小工具）时指定要出哪一款（16 位程序号）
   --device) DEVICE=${2:?}; shift 2;;   # 目标设备（UDID 或设备名）：按它的 GPU 架构 / 系统大版本出着色器归档（见文件头 --device）
   --events) EVF=${2:?}; : > "$EVF" || die "事件文件写不了：$EVF"; shift 2;;   # 机器读事件流（见文件头 ev()）
-  --consume) CONSUME=1; shift;;   # 安卓：<输出目录> 用完即弃，中间产物用完就删（见文件头 --target android）
-  --img-dir) IMGDIR=${2:?}; shift 2;;   # 安卓：game.img 直接写进这个目录（见文件头）
   --patches) PATCHES=1; shift;;   # 维护方出包机道（12-04）：解包后按真构建号取社区补丁统一包与云端管线种子（pack/orch/community_env.py，同 Windows 道 oneclick_win --patches）
   *) die "不认得的参数 $1";; esac; done
 case $TGT in
   ios) ;; mac) MAC=1;;
-  android) export S2A_PACK_PLAT=android S2A_TARGET=android S2A_WIDEN_AUTO_RUN=0;;
-  ohos) t "🔴 目标 ohos：开发中，出不了能玩的包（鸿蒙只有原生层目标文件 runtime/ohos，没有 HAP 打包）；没跑任何阶段"; exit 3;;
-  *) t "🔴 不认得的目标「${TGT}」：--target 只认 ios / mac / android / ohos"; exit 2;;
+  *) t "🔴 不认得的目标「${TGT}」：--target 只认 ios / mac"; exit 2;;
 esac
-if [ "$TGT" = android ]; then
-  [ -z "$SIGN$BUNDLE$DEVICE" ] || die "安卓出包不签名、不认设备：不支持 --sign、--bundle-id 或 --device"
-  command -v xxd > /dev/null || die "缺 xxd：请安装 xxd（用于读取游戏模块构建号），再重试安卓出包。"
-elif [ "$CONSUME" = 1 ] || [ -n "$IMGDIR" ]; then die "--consume / --img-dir 只给安卓目标（--target android）"
-fi
 EVN=$([ "$MAC" = 1 ] && echo 4 || echo 6)   # 事件流的总步数：认游戏 / 解包 / 播种 / 刷新各阶段（+ iOS 的 出包 / 交付）
 # 缺省签名按这台机器（10-25 运维线：原先一律 adhoc，维护者出给测试设备的包装不上）：配了签名团队（tools/machine.local 的 S2A_TEAM_DEFAULT 或 S2A_TEAM）→ dev 开发直签；没配 → adhoc 自签（不要开发者账号）
 SW="--sign 指定"; [ -n "$SIGN" ] || { . "$P/../tools/machine.sh" 2> /dev/null; if [ -n "${S2A_TEAM:-${S2A_TEAM_DEFAULT:-}}" ]; then SIGN=dev; SW="本机配了签名团队"; else SIGN=adhoc; SW="本机没配签名团队"; fi; }
 case $SIGN in adhoc|dev) ;; *) die "--sign 只认 adhoc / dev";; esac
-[ "$MAC" = 1 ] || [ "$TGT" = android ] || t "签名：${SIGN}（${SW}$([ "$SIGN" = adhoc ] && echo '；自签包装测试设备 / 别人的设备要先重签，测试设备用 --sign dev')）"
+[ "$MAC" = 1 ] || t "签名：${SIGN}（${SW}$([ "$SIGN" = adhoc ] && echo '；自签包装测试设备 / 别人的设备要先重签，测试设备用 --sign dev')）"
 # C：渠道推荐（只列能保住 IML 的方式；SideStore 0.7.0 免费账号会丢失 IML，见 docs/研究/免费账号.md）
-[ "$MAC" = 1 ] || [ "$TGT" = android ] || t "推荐安装渠道（保住提高内存上限权限）：Xcode Personal Team / AltStore Classic v2.3 / GetMoreRam（补救）；不推荐：SideStore 0.7.0 免费账号（freeFeatures 不含 IML，重签后丢失；SideStore#1616）。免费账号每台设备最多 3 个自签 App 名额，AltStore 本身也占 1 个。"
+[ "$MAC" = 1 ] || t "推荐安装渠道（保住提高内存上限权限）：Xcode Personal Team / AltStore Classic v2.3 / GetMoreRam（补救）；不推荐：SideStore 0.7.0 免费账号（freeFeatures 不含 IML，重签后丢失；SideStore#1616）。免费账号每台设备最多 3 个自签 App 名额，AltStore 本身也占 1 个。"
 # Switch 2 导出目录（主机导出的松散 base/ updates/<版本>/ dlc/<标题号>/，各含 exefs / romfs，没有 NSP / XCI、没有控制分区；11-04 维护者 给的金刚 / raiders）：
 #   源包文件夹本身或下一层有 base/exefs/main.npdm 就认作导出目录，下面 Python 就绪后由 pack/ns2_dump.py 整理成解包目录（<输出>/extract），往下同 --from-extract；不要 prod.keys
 NS2D=; [ -z "$SRC" ] || for d in "$SRC" "$SRC"/*/; do d=${d%/}; [ -f "$d/base/exefs/main.npdm" ] && { NS2D=$d; break; }; done
@@ -138,7 +123,7 @@ PYMIN=$(sed -n 's/^PYTHON_MINIMUM = (\([0-9]*\), \([0-9]*\)).*/\1.\2/p' "$P/jobs
 #   不会在装了 anaconda 的机器上拿到 PATH 最前面那个 3.9（缺包 / 版本不对，在后面某个阶段再停）
 export S2A_PYTHON=$PY S2A_PY=$PY PATH="$(dirname "$PY"):$PATH"
 #   .NET：只在源码树现编 C# 时要——发版应用（启动器 pack/jobs/ipa.py 给齐预编件 / 读取器 / 随包壳）的 C# 件全为随 App 预编的原生单文件（NativeAOT），运行不再要 .NET 运行时
-if [ -z "${S2A_PREBUILT_TOOLS:-}" ] || [ -z "${S2A_NX_UNPACK:-}" ] || { [ -z "${S2A_SHELL:-}" ] && [ "$TGT" != android ]; }; then   # 安卓不出 iOS 壳，不看 S2A_SHELL
+if [ -z "${S2A_PREBUILT_TOOLS:-}" ] || [ -z "${S2A_NX_UNPACK:-}" ] || [ -z "${S2A_SHELL:-}" ]; then
   #   源码树现编 C#：SDK 版本按 compat/tree/global.json 判（#449：只 grep 10.x 会放过 10.0.301，到编 C# 时才红）：选哪个 dotnet、够不够版本、报什么，都用 pack/jobs/ipa.py
   #   dotnet_sdk() / dotnet_missing() 那一处（applenv.py 与启动器环境检查同一判法）；它按 DOTNET → DOTNET_ROOT → ~/.dotnet → PATH → 常见安装位置找
   #   读取器的 apphost 要 DOTNET_ROOT，按 --list-sdks 给的真实 SDK 根补（在 Python 之后查：选 SDK 用 Python 那一处判法）
@@ -211,11 +196,6 @@ fi
 G=$NAME; [ -n "$G" ] || G=$(awk -F'\t' -v t="$TID" '$1 == t {print $2; exit}' "$H/titles.tsv"); [ -n "$G" ] || G=t$(echo "$TID" | tr 'A-F' 'a-f')
 case $G in *[!A-Za-z0-9_-]*|'') die "款名只许字母 / 数字 / _ / -（${G}）";; esac
 OUT=${OUT:-${SRC:-${FX%/*}}/s2arm_$G}; mkdir -p "$OUT/logs" && OUT=$(cd "$OUT" && pwd -P) || die "输出目录建不了"
-# --consume：上次留下的解包 / 产物根可能已被边写边腾掉一部分，不复用（播种、解包都重做）；追加内容与直连缓存放进输出目录，刷新完就删
-if [ "$CONSUME" = 1 ]; then
-  rm -f "$OUT/.seeded" "$OUT/extract/.oneclick_key"
-  export S2A_CONSUME=1 S2A_AOC_CACHE=${S2A_AOC_CACHE:-$OUT/cache/aoc} S2A_DIRECT_CACHE=${S2A_DIRECT_CACHE:-$OUT/cache/direct}
-fi
 if [ -z "$FX" ]; then
   "$PY" "$P/save_identity.py" --inspect "$TMP" --title-id "$TID" --output "$OUT/save-identity.json" || die "存档游戏身份生成失败"
   export S2A_SAVE_IDENTITY=$OUT/save-identity.json
@@ -229,9 +209,7 @@ t "① 画面：直连单轨（按游戏文件推导配置、出直连着色器�
 #   出包缺省三种模式（pack/jobs/archs.py，阶段自己也会解析）：1. 显式 S2A_PSO_ARCHS > 2. S2A_PSO_ARCHS_ALL=1 全机型 >
 #   3. 我方真机集合（pack/our_devices.tsv）。命令行出包原先不认目标机型，集合外的机型装箱后才发现 link_glue 报「no stub archive」。
 #   这里只做一件窄事：目标设备架构**不在**我方集合内才 export 单架构；在集合内不动（保住 Duo 覆盖、阶段键不变）。
-if [ "$TGT" = android ]; then
-  t "① 安卓使用 Vulkan 运行时，按设备能力选择后端"
-elif [ "$MAC" = 1 ]; then
+if [ "$MAC" = 1 ]; then
   t "① 目标架构：Mac 目标按本机 GPU 架构出（--target mac 不读设备）；给 iPhone 出包用 --target ios --device <UDID>"
 elif [ -n "${S2A_PSO_ARCHS:-}" ]; then
   t "① 目标架构：${S2A_PSO_ARCHS}${S2A_PSO_OS:+ / iOS ${S2A_PSO_OS}}（显式给 S2A_PSO_ARCHS，不按设备改）"
@@ -326,7 +304,7 @@ t "④ 刷新各阶段（改写 / 系统数据 / 宽屏界面布局 / 追加内�
 # 调用方给了进度文件（启动器作业：<私有>/logs/<任务>.progress.tsv，每秒读新增行发给界面）就沿用、不清空；没给（命令行）才用输出目录里的一份
 #   （10-26 维护者 看 Spare-host 出包页：原先这里一律改写到 <输出>/logs/progress.tsv，启动器那份收不到任何一行，界面上一直没有计数）
 [ -n "${S2A_PROGRESS:-}" ] || { export S2A_PROGRESS=$OUT/logs/progress.tsv; : > "$S2A_PROGRESS"; }; beat 刷新 "$OUT/logs/refresh.log"
-rfc=0; S2A_WIDEN_PKG=$([ "$MAC" = 1 ] || [ "$TGT" = android ] && echo 0 || echo 1) bash "$P/refresh.sh" "$G" > "$OUT/logs/refresh.log" 2>&1 || rfc=$?; unbeat   # S2A_WIDEN_PKG：改写段一过就起掌机档宽屏自动出表，ipa.sh 收尾前等它
+rfc=0; S2A_WIDEN_PKG=$([ "$MAC" = 1 ] && echo 0 || echo 1) bash "$P/refresh.sh" "$G" > "$OUT/logs/refresh.log" 2>&1 || rfc=$?; unbeat   # S2A_WIDEN_PKG：改写段一过就起掌机档宽屏自动出表，ipa.sh 收尾前等它
 # 直连单轨（10-30 维护者）：直连做不成 refresh.sh 报红「直连单轨停在 <哪一步>：<原因>」退 1，下面 die 照抄那行；不再退成通用包
 [ $rfc = 0 ] && export S2A_REFRESHED=$(basename "$(root_cur "$G")")   # 交给 ipa.sh：刚刷过、现行没变就不再刷（一键流程 refresh 只跑一次）
 # 刷新失败给玩家的原因（#3280：阶段自己没打【红】、只有 refresh.sh 收尾那句「刷新停在 X 阶段（rc=…）」，原先把这句也滤掉，玩家只看到「刷新停在：（日志路径）」）：
@@ -340,37 +318,15 @@ refresh_why() { awk '
   END { if (red != "") print red; else if (stop != "" && pstop != "") print pstop "；" stop; else if (stop != "") print stop; else print last }' "$1" \
   | sed -E 's/^[[:space:]]*//; s/^(【红】|🔴)[[:space:]]*//; s/；(【红】|🔴)[[:space:]]*/；/' | s2a_clip 300; }
 [ $rfc = 0 ] || die "刷新停在：$(refresh_why "$OUT/logs/refresh.log")（$OUT/logs/refresh.log）"
-[ "$CONSUME" = 1 ] && _root_rm "$OUT/cache/direct"   # --consume：直连缓存刷新完就删；追加内容（解包那份或缓存那份）是产物根软链指向的，随输出目录收尾删
 t "   $(tail -1 "$OUT/logs/refresh.log" | s2a_clip 1200)"
-# 多程序合集（#1545 / #3254）：序号 1.. 各自解包、刷新（按本次目标平台改写），挂到根的 programs/<n>/；安卓由 make_pack 逐支打进包
+# 多程序合集（#1545 / #3254）：序号 1.. 各自解包、刷新（按本次目标平台改写），挂到根的 programs/<n>/
 cur=$(root_cur "$G"); beat 多程序合集 "$OUT/logs/sub_programs.log"
 "$PY" "$P/multi_program.py" --extract "$X" --work "$OUT" --logs "$OUT/logs" --product "$cur" \
-  --game "$G" --source-dir "${S2A_SUBPROGRAM_SOURCES:-$S2A_GAME_SRC}" --platform "$([ "$MAC" = 1 ] && echo macos || { [ "$TGT" = android ] && echo android; } || echo ios)" \
+  --game "$G" --source-dir "${S2A_SUBPROGRAM_SOURCES:-$S2A_GAME_SRC}" --platform "$([ "$MAC" = 1 ] && echo macos || echo ios)" \
   > "$OUT/logs/sub_programs.log" 2>&1 || { unbeat; die "多程序合集构建失败：$(tail -1 "$OUT/logs/sub_programs.log" | s2a_clip 300)"; }
 unbeat; cur=$(root_cur "$G"); export S2A_REFRESHED=$(basename "$cur")
 [ ! -s "$OUT/logs/sub_programs.log" ] || t "   $(tail -1 "$OUT/logs/sub_programs.log" | s2a_clip 1200)"
 TE=$(tool_err)
-if [ "$TGT" = android ]; then
-  # 刷新那行「🟢 … Android 共享资源已刷新：…；🟡 <n> 项：…」带的黄项（直连库段没出等，#783 合入线 11-03 答 ③）进出包汇总：这里打一行，完成行与 result 事件也带上
-  AW=$(sed -n 's/^🟢 .*Android 共享资源已刷新：[^；]*；\(🟡 .*\)$/\1/p' "$OUT/logs/refresh.log" | tail -1)
-  [ -z "$AW" ] || t "   $AW"
-  t "④ 安卓出包（改写模块、资源包）…"   # 启动器作业按这一行进「打安卓包」段（pack/jobs/milestones.py MAC_FINAL_MARKS）
-  lap 安卓出包; beat 安卓出包
-  ai=(); [ "$CONSUME" = 1 ] && ai+=(--consume); [ -z "$IMGDIR" ] || ai+=(--img-dir "$IMGDIR")
-  "$PY" "$P/targets/android/package.py" --root "$(root_cur "$G")" --out "$OUT" ${ai[@]+"${ai[@]}"} > "$OUT/logs/android.log" 2>&1 || { unbeat; die "Android 出包失败（$OUT/logs/android.log）：$(tail -4 "$OUT/logs/android.log" | tr '\n' ' ' | s2a_clip 600)"; }   # 末行只是「构建步骤失败，退出码 1」，真原因在它上面几行（手机正式包读不到私有目录里的这份日志）
-  unbeat
-  # 商店横图那一行（package.py fetch_store_banner：取到 / 🟡 没取到及原因）进出包日志：android.log 在私有出包目录里、出好就清，手机上看不到（#3151 第 3 项）
-  BL=$(grep -a -E '^(🟡 )?商店横图' "$OUT/logs/android.log" | tail -1)
-  [ -z "$BL" ] || t "   $(printf '%s' "$BL" | s2a_clip 600)"
-  delivery=$(tail -1 "$OUT/logs/android.log")
-  PROG=$("$PY" -c 'import json,sys; print(json.load(sys.stdin)["program"])' <<< "$delivery") || die "Android 出包没有程序目录"
-  RES=$("$PY" -c 'import json,sys; print(json.load(sys.stdin)["pack"])' <<< "$delivery") || die "Android 出包没有资源包路径"
-  IMG=$("$PY" -c 'import json,sys; print(json.load(sys.stdin)["img"])' <<< "$delivery") || die "Android 出包没有 game.img 路径"
-  [ -f "$PROG/main.patched.bin" ] && [ -f "$IMG" ] && [ -f "$RES/manifest.json" ] || die "Android 交付不完整"
-  lap; t "$(done_mark) 完成：程序 ${PROG} + 资源包 ${RES}（game.img：${IMG}）$(root_aoc_note "$(root_cur "$G")")${AW:+；$AW}$(te_tail)"
-  ev result ",\"ok\":true,\"program\":\"$(jesc "$PROG")\",\"pack\":\"$(jesc "$RES")\",\"img\":\"$(jesc "$IMG")\",\"name\":\"$(jesc "$GNAME")\",$(aocj)$(tej)${AW:+\"warnings\":[\"$(jesc "$AW")\"],}\"elapsed\":$((SECONDS - T0))"; EVDONE=1
-  [ -z "$TE" ] || exit 5; exit 0
-fi
 if [ "$MAC" = 1 ]; then   # --target mac：到此为止，不出 iOS 包 / 资源包
   lap; { printf '步骤\t秒\n%s' "$TL"; printf '合计\t%s\n' $((SECONDS - T0)); } > "$OUT/logs/timing.tsv"
   t "计时：$(tail -n +2 "$OUT/logs/timing.tsv" | awk -F'\t' '{printf "%s %s 秒；", $1, $2}')"

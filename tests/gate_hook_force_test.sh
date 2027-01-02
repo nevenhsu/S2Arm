@@ -4,9 +4,8 @@
 #   ① 改某组自己的单测源 + 共用库（12-06 那笔：nvn_mtl.m + t_nvn_tex_fixes.m）      → 带 FORCE 清单里有「钩子 runtime/gate.sh」
 #   ② 改打包脚本 pack/jobs/ipa.py（按组输入有 3 组读它）                            → 同上
 #   ③ 改启动器文案 launchers/shared/l10n/fr.json（按组输入有 3 组读它）             → 同上
-#   ④ 改安卓着色器 android/native/gfx_plat/nvk_shader.c（按组输入有 1 组读它）       → 同上
 #   ⑤ FORCE 点名不存在的钩子 → 不排；点名路由本来就派的钩子 → 只排一次
-# ⑥ 负对照（自动）：临时克隆里删掉 tools/gate.sh 的 `for hk in $HFORCE` 那一行循环 → ②③④ 带 FORCE 也不派 runtime 钩子（路由表本身不派），证明 ②③④ 测的是这一行
+# ⑥ 负对照（自动）：临时克隆里删掉 tools/gate.sh 的 `for hk in $HFORCE` 那一行循环 → ②③ 带 FORCE 也不派 runtime 钩子（路由表本身不派），证明 ②③ 测的是这一行
 set -u
 H=$(cd "$(dirname "$0")/.." && pwd); T=$(mktemp -d "${TMPDIR:-/tmp}/t_gate_hook_force_XXXXXX"); trap 'rm -rf "$T"' EXIT
 bad=0; ck() { if eval "$2"; then echo "通 $1"; else echo "不通 $1"; bad=1; fi; }
@@ -24,8 +23,6 @@ L2=$(lst "pack/jobs/ipa.py" runtime/gate.sh)
 ck "② 改 pack/jobs/ipa.py，带 FORCE → 派 runtime 钩子" 'grep -qxF "$RT" <<< "$L2"'
 L3=$(lst "launchers/shared/l10n/fr.json" runtime/gate.sh)
 ck "③ 改 launchers/shared/l10n/fr.json，带 FORCE → 派 runtime 钩子" 'grep -qxF "$RT" <<< "$L3"'
-L4=$(lst "android/native/gfx_plat/nvk_shader.c" runtime/gate.sh)
-ck "④ 改 android/native/gfx_plat/nvk_shader.c，带 FORCE → 派 runtime 钩子" 'grep -qxF "$RT" <<< "$L4"'
 L5=$(lst "pack/jobs/ipa.py" "nosuch/gate.sh")
 ck "⑤a FORCE 点名不存在的钩子 → 不排" '! grep -q "nosuch" <<< "$L5"'
 L6=$(lst "graphics/nvn/gfx/nvn/nvn_mtl.m" "runtime/gate.sh runtime/gate.sh")
@@ -33,9 +30,9 @@ ck "⑤b 点名两次 / 路由本来就派 → 只排一次" '[ "$(grep -cxF "$R
 printf '【负对照开始】\n'
 sed -i.bak '/for hk in \$HFORCE; do/d' tools/gate.sh && rm -f tools/gate.sh.bak
 n=$(grep -c 'for hk in \$HFORCE' tools/gate.sh)
-N2=$(lst "pack/jobs/ipa.py" runtime/gate.sh); N3=$(lst "launchers/shared/l10n/fr.json" runtime/gate.sh); N4=$(lst "android/native/gfx_plat/nvk_shader.c" runtime/gate.sh)
+N2=$(lst "pack/jobs/ipa.py" runtime/gate.sh); N3=$(lst "launchers/shared/l10n/fr.json" runtime/gate.sh)
 git checkout -q -- tools/gate.sh
 printf '【负对照结束】\n'
-ck "⑥ 负对照：删掉 HFORCE 循环（剩 ${n} 行）后 ②③④ 带 FORCE 也不派 runtime 钩子" '[ "$n" = 0 ] && ! grep -qxF "$RT" <<< "$N2" && ! grep -qxF "$RT" <<< "$N3" && ! grep -qxF "$RT" <<< "$N4"'
+ck "⑥ 负对照：删掉 HFORCE 循环（剩 ${n} 行）后 ②③ 带 FORCE 也不派 runtime 钩子" '[ "$n" = 0 ] && ! grep -qxF "$RT" <<< "$N2" && ! grep -qxF "$RT" <<< "$N3"'
 [ $bad = 0 ] && echo "✓ gate_hook_force_test 全部通过" || echo "✗ gate_hook_force_test 有不通"
 exit $bad

@@ -2,8 +2,7 @@
 """pack/img.py 被作业层按文件路径加载（pack/jobs/sgrade_bf.py _img：spec_from_file_location，pack/ 不在模块搜索路径里）时，
 std_files 要能找到同目录的 romfs_img、write_map 要能找到同目录的 romfs_image（11-16：裸 import 报 ModuleNotFoundError，资源包是 game.img、要补片上读取着色器的款装机「放进手机」一步失败）。
 期望手写：隔离模式（-I，不带脚本目录 / 当前目录）的子进程里照作业层的写法加载 img.py，对一个不是 RomFS 的文件调 std_files → 抛的是 romfs_img 的
-RomfsError（说明模块加载到了、开始解析了），不是 ModuleNotFoundError；12-04 同类：安卓出包（pack/targets/android/package.py 同样按文件路径加载）
-写 game.imgmap 时 write_map 裸 import romfs_image 报 ModuleNotFoundError，带 romfs.s2aidx 的款出包失败——对一个带合法 romfs.s2aidx 的资源包 + 不是 IMG 的文件调
+RomfsError（说明模块加载到了、开始解析了），不是 ModuleNotFoundError；12-04 同类：另一处按文件路径加载的调用方写 game.imgmap 时 write_map 裸 import romfs_image 报 ModuleNotFoundError，带 romfs.s2aidx 的款出包失败——对一个带合法 romfs.s2aidx 的资源包 + 不是 IMG 的文件调
 write_map → 索引解析过了、读 IMG 头时报错（不是 ModuleNotFoundError）。约 0.2 秒，不需要 dotnet"""
 import os, struct, subprocess, sys, tempfile
 from pathlib import Path

@@ -66,7 +66,6 @@ need_dsh() { touched graphics/tools/direct/ translator/ graphics/nvn/gfx/nvn/dms
 #   钩子里被掐在不同位置（日志停在 ⑥ / ⑦ / ⑩ / ⑫，前面全 ✓、没有结论行），换空闲主机复跑绿。改为 dsh.log DSH_IDLE_S 秒不长才收、总时长 DSH_HARD_S 封顶（退出码同 timeout 的 124）。
 #   无进展上限 600：本机负载 17、utility 下实测整份 215 秒、最长一段 177 秒不出新行（一段里编几百键才打一行），负载 50 时同一段可到三倍
 need_dsh_vk() { touched graphics/tools/direct/dsh/ graphics/tools/direct/tests/dsh_vk/ graphics/tools/direct/tests/t_dsh_vk.sh translator/dmsh_xlate/ graphics/third_party/spirv_cross/ compat/tree/src/Ryujinx.Graphics.Shader/ graphics/dsx/gal_colorround. graphics/dsx/gal_spvx. graphics/dsx/gal_spill. graphics/dsx/gal_log.h graphics/metal/gal_abi.h graphics/metal/Makefile graphics/gate.sh; }   # 出包 Vulkan 产物单测（#783）：要编 S2A.Dsh，只在改到它 / 翻译器 / SPIRV-Cross 时跑
-need_dsh_vklib() { need_dsh_vk || touched graphics/tools/direct/vklib/ graphics/tools/direct/tests/dsh_vklib/ graphics/tools/direct/tests/t_dsh_vklib.sh graphics/tools/direct/tests/t_vklib_exit.py translator/dmsh_chain.py pack/stage_inputs/direct.tsv; }   # 出包 Vulkan 独立入口单测（#783）：同 dsh_vk 的条件，外加改到 vklib 工程与它的单测；它还核苹果侧指纹不含 vklib/，改 xlate_fp 清单 / 直连阶段键时也跑
 need_gl() { touched graphics/nvn/gfx/gl/ graphics/nvn/tests/gl/ translator/gl_shaders.py translator/mbundle.py graphics/third_party/glslang/ graphics/third_party/spirv_cross/; }
 need_vk() { touched graphics/nvn/gfx/vk/ translator/vk_shaders.py graphics/metal/gal_vkx.m tests/vk_indirect_count/ tests/vk_core/ tests/vk_xlate/ graphics/nvn/tools/host_stubs.h graphics/nvn/Makefile graphics/gate.sh; }
 need_present_residency() { touched graphics/nvn/gfx/nvn/ graphics/nvn/gfx/gl/egl.m graphics/nvn/gfx/vk/hle_vk.m graphics/nvn/host/ graphics/nvn/Makefile graphics/nvn/tests/t_present_residency. graphics/nvn/tests/t_fps_limit. graphics/nvn/tests/t_present_settings. graphics/nvn/tests/test_window_top.h graphics/metal/ macos/ platform/apple/plat_apple.c platform/plat.h platform/plat_asm.h runtime/src/ runtime/include/ graphics/track/ graphics/widen/ runtime/build.mk tools/toolchain.sh tools/toolchain.env Directory.Build. Makefile graphics/gate.sh; }
@@ -128,9 +127,6 @@ need_track_c() { touched $ALL_PFX $TRACK_C_PFX graphics/track/tests/t_track.c gr
 need_track_net() { local t=graphics/track/tests; net_touched "$t/ryucmp/RyuCmp.csproj $t/fifodrain/FifoDrain.csproj $t/drain_readflush/DrainReadflush.csproj $t/flushlock/FlushLock.csproj $t/partial/Partial.csproj $t/keepact/KeepAct.csproj $t/zcpolicy/ZcPolicy.csproj $t/vrcsplit/VrcSplit.csproj $t/texprecise/TexPrecise.csproj" graphics/track/ $TRACK_C_PFX; }
 need_shared_gpu_contract() { net_touched graphics/track/tests/shared_contract/SharedContracts.csproj; }
 need_vvl() { net_touched "graphics/tools/shbake/tests/vvl-clamp/S2A.VvlClampTest.csproj graphics/tools/shbake/tests/vvl-stage/S2A.VvlStageTest.csproj graphics/tools/shbake/tests/vvl-sync/S2A.VvlSyncTest.csproj graphics/tools/shbake/tests/vvl-texel/S2A.VvlTexelTest.csproj graphics/tools/shbake/tests/vvl-filter/S2A.VvlFilterTest.csproj" graphics/tools/shbake/tests/t_vvl_clamp.sh graphics/tools/shbake/tests/t_vvl_stage.sh graphics/tools/shbake/tests/t_vvl_sync.sh graphics/tools/shbake/tests/t_vvl_texel.sh graphics/tools/shbake/tests/t_vvl_filter.sh; }
-need_vulkan_diag() { net_touched "graphics/track/tests/vulkan_diag/VulkanDiag.csproj graphics/vulkan/runtime/tests/Runtime.Tests.csproj"; }
-# texture_read_test.py：ReadonlyCopy.Tests.csproj + 现编 native_fixture.c / mac_vm_adapter.c（工程目录）/ readonly_copy.c / track.c
-need_texture_dma_read() { net_touched android/core-link/runtime-tests/readonly-copy/ReadonlyCopy.Tests.csproj android/native/runtime/tracking/ $TRACK_C_PFX; }
 need_metal() { touched $ALL_PFX $METAL_PFX; }   # 渲染器预编 + 单测、离线库按阶段 / 大 MSL、.air 缓存
 need_cntdead() { net_touched graphics/metal/tests/cntdead/CntDead.csproj $METAL_PFX; }   # build_run.sh 先 make libnxgal.dylib，再编 CntDead（引 NxGal.csproj → Ryujinx GAL / Memory）
 need_session() { net_touched graphics/metal/tests/session/Session.csproj $METAL_PFX; }   # 同上引 NxGal.csproj；NativeAOT 发布 Session，无窗口呈现 / 读回、释放队列、原生线程上开下一局
@@ -150,7 +146,7 @@ need_dmsh_giant() { touched graphics/tools/direct/dsh/ graphics/tools/direct/tes
 need_compute_outline() { touched graphics/tools/direct/dsh/Outline.cs graphics/tools/direct/dsh/Flat.cs graphics/tools/direct/tests/t_compute_outline; }
 need_repair_compute() { touched graphics/tools/direct/repair_compute.py graphics/metal/tests/compute_probe.m graphics/tools/direct/tests/t_repair_compute.py; }
 need_repair_loader() { touched graphics/tools/direct/repair_compute.py graphics/tools/direct/tests/t_repair_loader $NVN_MTL_SRC graphics/nvn/lib_pack; }
-GFX_GROUPS="track_c track_net shared_gpu_contract vulkan_diag vvl texture_dma_read metal cntdead session m3pack direct_link shbake_net frame_pacing nvn red nvn_tex dsh gl vk present_build present_residency fps_limit present_settings shdist dmsh_giant"
+GFX_GROUPS="track_c track_net shared_gpu_contract vvl metal cntdead session m3pack direct_link shbake_net frame_pacing nvn red nvn_tex dsh gl vk present_build present_residency fps_limit present_settings shdist dmsh_giant"
 want() { case $1 in fps_limit|present_settings) need_present_residency && "need_$1";; *) "need_$1";; esac; }   # 帧率上限 / 画面设置矩阵只在上屏驻留集成里加跑
 if [ "${GFX_GATE_PLAN:-}" = 1 ]; then for g in $GFX_GROUPS; do if want "$g"; then echo "$g 跑"; else echo "$g 不跑"; fi; done; exit 0; fi
 # 只跑点名子项（门禁按子项拆步用）：GATE_HOOK_ONLY="<子项键…>"（tools/gate.sh 把 GATE_HOOK_ONLY 原样转给钩子，同时照旧放进 GATE_ONLY）。
@@ -164,7 +160,7 @@ if [ "${GFX_GATE_PLAN:-}" = 1 ]; then for g in $GFX_GROUPS; do if want "$g"; the
 #   多分支的判据每一支都走到）；判据在任何改动下都会判「要跑」（如闭包算不出）的键与 rest 打「*」= 推不出，按整份钩子的输入算。门禁据此给各子步算输入
 #   注意：触发前缀按 touched 的口径解释——case "$f" in "$p"*)，即 p 是 shell 通配前缀（*/build.mk 按通配、* 跨目录；Makefile 也匹配 Makefile.xxx），
 #   不是普通字符串前缀；消费方要按同一口径匹配（门禁侧用 fnmatch(p + "*")），按普通前缀比会漏改动、复用旧结果
-HOOK_KEYS="$(for g in $GFX_GROUPS; do case $g in fps_limit|present_settings) ;; *) printf '%s ' "$g";; esac; done)dsh_vk dsh_vklib compute_outline repair_compute repair_loader rest"
+HOOK_KEYS="$(for g in $GFX_GROUPS; do case $g in fps_limit|present_settings) ;; *) printf '%s ' "$g";; esac; done)dsh_vk compute_outline repair_compute repair_loader rest"
 hook_preds() { case $1 in present_residency) echo present_residency fps_limit present_settings;; *) echo "$1";; esac; }
 hook_sel() { [ -z "${GATE_HOOK_ONLY:-}" ] || has "$GATE_HOOK_ONLY" "$1"; }
 hook_rest_off() { [ -n "${HOOK_REST:-}" ] && ! hook_sel rest; }
@@ -181,18 +177,18 @@ fi
 if [ -n "${GATE_HOOK_ONLY:-}" ]; then
   for k in $GATE_HOOK_ONLY; do has "$HOOK_KEYS" "$k" || { echo "graphics 钩子：GATE_HOOK_ONLY 子项键 $k 认不得（只认 ${HOOK_KEYS}）→ 红"; exit 1; }; done
   if [ -n "${GATE_ONLY:-}" ]; then [ "$GATE_ONLY" = "$GATE_HOOK_ONLY" ] || { echo "graphics 钩子：GATE_HOOK_ONLY（${GATE_HOOK_ONLY}）与 GATE_ONLY（${GATE_ONLY}）同设且不同 → 红"; exit 1; }; unset GATE_ONLY; fi
-  # 每个判据包一层：键不在名单 → 判不涉及；在名单 → 照原判据。原判据内部再调别的判据（need_dsh_vklib 调 need_dsh_vk、want 调 need_present_residency）时按原判据算，不再看名单
+  # 每个判据包一层：键不在名单 → 判不涉及；在名单 → 照原判据。原判据内部再调别的判据（want 调 need_present_residency）时按原判据算，不再看名单
   for k in $HOOK_KEYS; do [ "$k" = rest ] && continue; for p in $(hook_preds "$k"); do
     eval "$(declare -f "need_$p" | sed "1s/^need_$p /raw_need_$p /")"
     eval "need_$p() { [ -n \"\${HOOK_RAW:-}\" ] && { raw_need_$p; return; }; hook_sel $k || return 1; local HOOK_RAW=1; raw_need_$p; }"
   done; done
 fi
 if [ "${GATE_HOOK_LIST:-}" = 1 ]; then
-  for g in $GFX_GROUPS dsh_vk dsh_vklib compute_outline repair_compute repair_loader; do want "$g" && echo "$g"; done; hook_sel rest && echo rest; exit 0
+  for g in $GFX_GROUPS dsh_vk compute_outline repair_compute repair_loader; do want "$g" && echo "$g"; done; hook_sel rest && echo rest; exit 0
 fi
 # dsh 工具预编（分道前那段）有没有用：GATE_HOOK_ONLY 时看点名的键里有没有用到 dshfn / dsh_batch 的子项（按这些单测 import dshfn / dsh_batch 或读 DSH_CMP_DLL 查出）；
 #   只影响快慢——没预编时各单测照旧自己编
-dsh_prep_wanted() { [ -z "${GATE_HOOK_ONLY:-}" ] && return 0; hook_sel rest && return 0; local k; for k in red direct_link compute_outline dmsh_giant dsh dsh_vk dsh_vklib repair_compute repair_loader; do "need_$k" && return 0; done; return 1; }
+dsh_prep_wanted() { [ -z "${GATE_HOOK_ONLY:-}" ] && return 0; hook_sel rest && return 0; local k; for k in red direct_link compute_outline dmsh_giant dsh dsh_vk repair_compute repair_loader; do "need_$k" && return 0; done; return 1; }
 # 合成测试只跑这段生产检查，不能继续执行 GPU / regen / 编译步骤。
 if [ "${1:-}" = --check-macro-corpus ]; then check_macro_corpus; exit $?; fi
 if hook_sel rest; then check_macro_corpus || exit $?; fi   # 属于「其余」（见 HOOK_KEYS）
@@ -219,7 +215,7 @@ evidence() { local lf k; for lf in $REDLOGS; do echo "  ┊ 红项日志 $(cd "$
   [ -n "$k" ] && { echo "  ┊   判红行（行号:内容，前 20 条）："; sed 's/^/  ┊   /' <<< "$k"; }
   echo "  ┊   末 30 行："; tail -30 "$lf" | sed 's/^/  ┊   /'; done; }
 reg() { ev "$1" "${@:3}"; [ "$1" = 0 ] || { REGOK=0; REGBAD="${REGBAD:+${REGBAD}；}$(cut -c1-200 <<< "$2")"; }; REGS="$REGS / $2"; }   # REGBAD：判红的项原文，总判行点名（10-30 维护者：红藏在结果段里要人翻）
-for k in ${GATE_SKIP:-} ${GATE_ONLY:-}; do case $k in pso_cache|dsh|gl|vk|present_residency|shdist|m3pack|texture_dma_read|shared_gpu_contract|vulkan_diag) ;; *) echo "帧率能耗线钩子：子项键 $k 认不得（只认 pso_cache / dsh / gl / vk / present_residency / shdist / m3pack / texture_dma_read / shared_gpu_contract / vulkan_diag）→ 红"; exit 1;; esac; done
+for k in ${GATE_SKIP:-} ${GATE_ONLY:-}; do case $k in pso_cache|dsh|gl|vk|present_residency|shdist|m3pack|shared_gpu_contract) ;; *) echo "帧率能耗线钩子：子项键 $k 认不得（只认 pso_cache / dsh / gl / vk / present_residency / shdist / m3pack / shared_gpu_contract）→ 红"; exit 1;; esac; done
 run_vk() {
   local start r r2; start=$(mono)
   timeout 300 make -s -j1 -f tests/vk_indirect_count/Makefile vk-indirect-count-test > "$LOG/vk_indirect.log" 2>&1; r=$?; redlog $r "$LOG/vk_indirect.log"
@@ -229,23 +225,17 @@ run_vk() {
   VK_RESULT="Vulkan 层：$(tail -1 "$LOG/vk_indirect.log")（退出 ${r}）/ $(tail -1 "$LOG/vk_core.log")（退出 ${r2}）/ $(tail -1 "$LOG/vk_xlate.log")（退出 ${r3}），用时 $(( $(mono) - start )) 秒"
   [ $r = 0 ] && [ $r2 = 0 ] && [ $r3 = 0 ]
 }
-run_texture_dma_read() {
-  timeout 300 "${S2A_PY:-python3}" android/core-link/runtime-tests/readonly-copy/texture_read_test.py > "$LOG/texture_dma_read.log" 2>&1
-}
 run_shared_gpu_contract() {
   timeout 300 bash graphics/track/tests/shared_contract/build_run.sh > "$LOG/shared_gpu_contract.log" 2>&1
-}
-run_vulkan_diag() {
-  timeout 300 bash graphics/track/tests/vulkan_diag/build_run.sh > "$LOG/vulkan_diag.log" 2>&1
 }
 # 显卡独占锁只罩开真窗口 / 按真实显示时钟判的子项（11-14：原先 tools/gate.sh 给整个钩子套锁，一百多项离屏单测也排同一把，全机一次只能跑一个 graphics 钩子）。
 #   锁 = 全机共用的 Mac 局槽（与 solo、Mac 局同一把）；没给 S2A_PRIVATE_TOOLS（单机 / 本机直跑）照旧不套。用法：gpu_excl <拿齐后时限秒> <命令…>
 gpu_excl() { local lim=$1; shift; [ -n "${S2A_PRIVATE_TOOLS:-}" ] && { bash "$S2A_PRIVATE_TOOLS/mac_slot_frozen.sh" prio "graphics/gate.sh 上屏驻留" "$lim" -- "$@"; return; }; "$@"; }   # 写成 shift 后语句首执行 "$@"：接线扫描按转调函数认，被包的单测仍算接上
 # 离屏起 Metal 的子项取共享显卡锁（11-20 读写锁：一台门禁主机上 present_residency 单格 60 秒偶发，三次都撞上同机不取锁的离屏组——dsh / direct_link / vk / nvn / red
 #   与画面矩阵共用显卡队列和系统里唯一的 Metal 编译服务，矩阵每格启动现编管线被挤住）。共享可多个同时持有；上面 gpu_excl 的独占步在等或在跑时不发新的共享，
-#   独占等现有共享走空再跑（写优先）。按命令路径判：直连单测、graphics/nvn、graphics/metal 下的子项与 Vulkan / 共享 GPU 合同 / 纹理 DMA 取共享；
+#   独占等现有共享走空再跑（写优先）。按命令路径判：直连单测、graphics/nvn、graphics/metal 下的子项与 Vulkan / 共享 GPU 合同取共享；
 #   只编不跑的预编（*_build / *_prebuild / direct_link_dsx）不取。没给 S2A_PRIVATE_TOOLS（单机 / 本机直跑）或仲裁副本没有共享锁时照旧直跑
-gpu_job() { case $1 in *_build|*_prebuild|direct_link_dsx) return 1;; vk|texture_dma_read|shared_gpu_contract) return 0;; esac; shift; local a
+gpu_job() { case $1 in *_build|*_prebuild|direct_link_dsx) return 1;; vk|shared_gpu_contract) return 0;; esac; shift; local a
   for a in "$@"; do case $a in graphics/tools/direct/tests/*|graphics/nvn|graphics/nvn/*|graphics/metal|graphics/metal/*|tests/se_want_test.py) return 0;; esac; done; return 1; }
 GPU_SHR_OK=0; [ -n "${S2A_PRIVATE_TOOLS:-}" ] && source "$S2A_PRIVATE_TOOLS/mac_slot_frozen.sh" 2> /dev/null && declare -F gpu_share_acquire > /dev/null && GPU_SHR_OK=1
 # gpu_share_on <子项键> <命令…>：要共享锁的子项排到锁（不要的直接返回 0）；排队超上限退 75。gpu_share_off 放（没拿也可调）
@@ -302,9 +292,7 @@ run_shdist() {
 run_m3pack() { timeout 300 make -s -C graphics/metal test-m3 > "$LOG/m3pack.log" 2>&1; local r=$?; redlog $r "$LOG/m3pack.log"; M3PACK_RESULT="Metal 3 归档出包到命中：$(grep -c '✓' "$LOG/m3pack.log") 项通过、$(grep -c '✗' "$LOG/m3pack.log") 项不符（退出 ${r}）"; return $r; }
 if [ -n "${GATE_ONLY:-}" ]; then
   ok=1; out=
-  if has "$GATE_ONLY" texture_dma_read; then run_texture_dma_read; r=$?; out="纹理 / DMA 保护页读取 $(tail -1 "$LOG/texture_dma_read.log")（退出 ${r}）"; [ "$r" = 0 ] || ok=0; fi
   if has "$GATE_ONLY" shared_gpu_contract; then run_shared_gpu_contract; r=$?; out="${out:+$out / }共享 GPU 合同 $(tail -1 "$LOG/shared_gpu_contract.log")（退出 ${r}）"; [ "$r" = 0 ] || ok=0; fi
-  if has "$GATE_ONLY" vulkan_diag; then run_vulkan_diag; r=$?; out="${out:+$out / }Vulkan 诊断默认值 $(tail -1 "$LOG/vulkan_diag.log")（退出 ${r}）"; [ "$r" = 0 ] || ok=0; fi
   if has "$GATE_ONLY" dsh && ! need_dsh; then out="${out:+$out / }直连兜底现编对拍：本批没改到 graphics/tools/direct，不跑"
   elif has "$GATE_ONLY" dsh; then gpu_share dsh bash tools/idle_timeout.sh "${DSH_IDLE_S:-600}" "${DSH_HARD_S:-1800}" "$LOG/dsh.log" -- bash graphics/tools/direct/tests/t_dsh.sh > "$LOG/dsh.log" 2>&1; d=$?; out="${out:+$out / }直连兜底现编对拍 $(tail -1 "$LOG/dsh.log")（退出 ${d}）"; ev $d "$LOG/dsh.log" || ok=0; fi
   if has "$GATE_ONLY" gl && ! need_gl; then out="${out:+$out / }OpenGL 前端最小绘制：本批没改到 GL 前端，不跑"
@@ -347,7 +335,7 @@ waitfor() { while [ ! -f "$JOBD/$1.rc" ] && lanes_alive; do sleep 0.2; done; }
 rcof() { waitfor "$1"; [ -f "$JOBD/$1.rc" ] || { echo "不通 子项 $1 没排进任何并行道（钩子分道漏项）" >> "$LOG/$1.log"; return 125; }; return "$(cat "$JOBD/$1.rc")"; }
 : > "$LOG/jobs.tsv"
 DSXPRE=0; for g in metal cntdead session m3pack direct_link; do has "$RUNG" "$g" && DSXPRE=1; done   # 本批有要 make 到 build/dsx 的项才先编齐它
-if [ "$DSXPRE" = 0 ] && { need_nvn || need_gl || need_vk || need_dsh || need_dsh_vk || need_dsh_vklib; }; then DSXPRE=1; fi
+if [ "$DSXPRE" = 0 ] && { need_nvn || need_gl || need_vk || need_dsh || need_dsh_vk; }; then DSXPRE=1; fi
 lane_metal() {
   LANE=metal
   # build/dsx 先编齐一次（libspvc.a → mac/libdsx.a → libdsx.dylib，同 -j）：渲染器预编 / libnxgal、原生道的直连单测、GL / Vulkan 单测都会 make 到它，
@@ -400,7 +388,6 @@ lane_native() {
   [ "$DSXPRE" = 1 ] && waitfor dsx_prebuild   # build/dsx 编齐之后本道的 make 才是空转（见金属道开头）
   ! has "${GATE_SKIP:-}" dsh && need_dsh && job dsh bash tools/idle_timeout.sh "${DSH_IDLE_S:-600}" "${DSH_HARD_S:-1800}" "$LOG/dsh.log" -- bash graphics/tools/direct/tests/t_dsh.sh
   need_dsh_vk && job dsh_vk timeout 300 bash graphics/tools/direct/tests/t_dsh_vk.sh
-  need_dsh_vklib && job dsh_vklib timeout 300 bash graphics/tools/direct/tests/t_dsh_vklib.sh
   if has "$RUNG" direct_link; then
     if has "$RUNG" metal; then waitfor metal_build; else waitfor direct_link_build; fi   # 曲面单测要 build/gal/t_tess
     job direct_link_dsx make -s -C graphics/dsx "$(pwd -P)/build/dsx/libdsx.dylib"
@@ -431,9 +418,7 @@ lane_net() {
     job vrcsplit timeout 300 bash graphics/track/tests/vrcsplit/build_run.sh
     job texprecise timeout 300 bash graphics/track/tests/texprecise/build_run.sh
   fi
-  ! has "${GATE_SKIP:-}" texture_dma_read && has "$RUNG" texture_dma_read && job texture_dma_read run_texture_dma_read
   ! has "${GATE_SKIP:-}" shared_gpu_contract && has "$RUNG" shared_gpu_contract && job shared_gpu_contract run_shared_gpu_contract
-  ! has "${GATE_SKIP:-}" vulkan_diag && has "$RUNG" vulkan_diag && job vulkan_diag run_vulkan_diag
   if has "$RUNG" shbake_net; then
     job spec_verify timeout 400 bash graphics/tools/shbake/tests/t_spec_verify.sh
     job pipeline_state timeout 120 bash graphics/tools/shbake/tests/t_pipeline_state.sh
@@ -460,13 +445,6 @@ py_items() {
     job fold timeout 300 python3 graphics/nvn/tests/t_fold.py
   fi
   HOOK_REST=1 job list_arg timeout 120 "$PYV" graphics/tools/direct/tests/t_list_arg.py
-  HOOK_REST=1 job gm_dirty_runs_test timeout 120 python3 graphics/nvn/tests/gm_dirty_runs_test.py
-  HOOK_REST=1 job gm_inherit_test timeout 120 python3 graphics/nvn/tests/gm_inherit_test.py
-  HOOK_REST=1 job gm_writeback_test timeout 120 python3 graphics/nvn/tests/gm_writeback_test.py
-  HOOK_REST=1 job cpu_peek_zero_on_fail_test timeout 120 python3 graphics/nvn/tests/cpu_peek_zero_on_fail_test.py
-  HOOK_REST=1 job gm_scratch_test timeout 120 python3 graphics/nvn/tests/gm_scratch_test.py
-  HOOK_REST=1 job gm_budget_test timeout 120 python3 graphics/nvn/tests/gm_budget_test.py
-  HOOK_REST=1 job gm_inflight_test timeout 120 python3 graphics/nvn/tests/gm_inflight_test.py
   HOOK_REST=1 job direct_unity timeout 300 python3 graphics/tools/direct/tests/t_unity.py   # 原先日志也叫 unity.log，把 shbake t_unity 的证据盖掉了
   HOOK_REST=1 job fout_want timeout 300 python3 graphics/tools/direct/tests/t_fout_want.py
   HOOK_REST=1 job dshb_sweep timeout 300 python3 graphics/tools/direct/tests/t_dshb_sweep.py   # 被结束的出库留下的 dshb_* 工作目录回收
@@ -535,7 +513,6 @@ py_items() {
   HOOK_REST=1 job lib_guest timeout 120 "$PYV" graphics/tools/direct/tests/t_lib_guest.py   # 客体输入随库带（种类 56，LibPack.GuestBlocks；读端在 t_lib_pack.m）
   HOOK_REST=1 job lib_overlay timeout 120 "$PYV" graphics/tools/direct/tests/t_lib_overlay.py   # S 级升级补可读瓦片版的覆盖层（LibPack.Overlay）
   HOOK_REST=1 job merge_extract timeout 30 python3 graphics/tools/direct/tests/t_merge_extract.py
-  HOOK_REST=1 job vk_fail_notes timeout 30 python3 graphics/tools/direct/tests/t_vk_fail_notes.py   # 安卓 Vulkan 库失败诊断行（direct_lib.py vk_fail_notes，D-784W）
   HOOK_REST=1 job unity_kernels timeout 30 python3 graphics/tools/direct/tests/t_unity_kernels.py
   HOOK_REST=1 job unity55_layout timeout 30 "$PYV" graphics/tools/direct/tests/t_unity55_layout.py
   HOOK_REST=1 job bnsh_bounds timeout 30 "$PYV" graphics/tools/direct/tests/t_bnsh_bounds.py
@@ -614,20 +591,13 @@ if has "$RUNG" track_net; then
 rcof ryucmp; c=$?
 # 写跟踪 × GPFIFO 排空时机（真 Ryujinx GPFifoDevice + 真缺页）：排空之后才提交的命令，处理时它提交前的写已报脏
 rcof fifodrain; fd=$?
-# Android 精确排空读取不可读页（Mac 真实 tracker / 保护页与 Android 托管消费者）
+# 精确排空读取不可读页（Mac 真实 tracker / 保护页与托管消费者）
 rcof drain_readflush; dr=$?
-reg "$dr" "Android 精确排空：$(tail -1 "$LOG/drain_readflush.log")（退出 ${dr}）" "$LOG/drain_readflush.log"
-else c=0; fd=0; reg 0 "写跟踪 .NET 组（对拍 / 排空时机 / Android 精确排空 / 回写锁顺序 / 部分回写 / 保留回写 / 零拷贝 / 多段映射 / 贴图精确跳过）：本批没改到写跟踪及其 Ryujinx / 产品依赖，不跑"; fi
-# Real Texture and DMA consumers, tracker-protected pages, and the old borrowed-read red control.
-if has "${GATE_SKIP:-}" texture_dma_read; then reg 0 "纹理 / DMA 保护页读取另跑（GATE_SKIP）"
-elif ! has "$RUNG" texture_dma_read; then reg 0 "纹理 / DMA 保护页读取：本批没改到写跟踪 / 安卓只读拷贝及其 Ryujinx / 产品依赖，不跑"
-else rcof texture_dma_read; r=$?; reg "$r" "纹理 / DMA 保护页读取：$(tail -1 "$LOG/texture_dma_read.log")（退出 ${r}）" "$LOG/texture_dma_read.log"; fi
+reg "$dr" "精确排空：$(tail -1 "$LOG/drain_readflush.log")（退出 ${dr}）" "$LOG/drain_readflush.log"
+else c=0; fd=0; reg 0 "写跟踪 .NET 组（对拍 / 排空时机 / 精确排空 / 回写锁顺序 / 部分回写 / 保留回写 / 零拷贝 / 多段映射 / 贴图精确跳过）：本批没改到写跟踪及其 Ryujinx / 产品依赖，不跑"; fi
 if has "${GATE_SKIP:-}" shared_gpu_contract; then reg 0 "共享 GPU 合同另跑（GATE_SKIP）"
 elif ! has "$RUNG" shared_gpu_contract; then reg 0 "共享 GPU 合同：本批没改到它的 Ryujinx 依赖，不跑"
 else rcof shared_gpu_contract; r=$?; reg "$r" "共享 GPU 合同：$(tail -1 "$LOG/shared_gpu_contract.log")（退出 ${r}）" "$LOG/shared_gpu_contract.log"; fi
-if has "${GATE_SKIP:-}" vulkan_diag; then reg 0 "Vulkan 诊断默认值另跑（GATE_SKIP）"
-elif ! has "$RUNG" vulkan_diag; then reg 0 "Vulkan 诊断默认值：本批没改到 Vulkan 后端及其依赖，不跑"
-else rcof vulkan_diag; r=$?; reg "$r" "Vulkan 诊断默认值：$(tail -1 "$LOG/vulkan_diag.log")（退出 ${r}）" "$LOG/vulkan_diag.log"; fi
 # 回写锁顺序（真 Ryujinx Buffer / 区间表 / MemoryTracking + 产品 GuestMemory）：持区间表锁回写时不拿跟踪锁，和持跟踪锁清区间不互等（旧回写别名即 ABBA 死锁）
 if has "$RUNG" track_net; then
 rcof flushlock; fa=$?
@@ -794,8 +764,6 @@ rcof lib_pack; lp_=$?; reg $lp_ "直连库容器打包：$(tail -1 "$LOG/lib_pac
 rcof lib_pack_vk; lv_=$?; reg $lv_ "直连库容器 Vulkan 种类：$(tail -1 "$LOG/lib_pack_vk.log")（退出 ${lv_}）" "$LOG/lib_pack_vk.log"   # #783：_b.spv 种类 52 + 头部 Vulkan 侧指纹，苹果库与改前逐字节相同（不要 xcrun）
 if need_dsh_vk; then rcof dsh_vk; dv_=$?; reg $dv_ "出包 Vulkan 产物：$(tail -1 "$LOG/dsh_vk.log")（退出 ${dv_}）" "$LOG/dsh_vk.log"
 else reg 0 "出包 Vulkan 产物：本批没改到 S2A.Dsh / 翻译器 / SPIRV-Cross，不跑"; fi
-if need_dsh_vklib; then rcof dsh_vklib; dl_=$?; reg $dl_ "出包 Vulkan 独立入口：$(tail -1 "$LOG/dsh_vklib.log")（退出 ${dl_}）" "$LOG/dsh_vklib.log"
-else reg 0 "出包 Vulkan 独立入口：本批没改到 S2A.Dsh / vklib / 翻译器 / SPIRV-Cross，不跑"; fi
 rcof merge_extract; mx_=$?; mxc=$(tail -1 "$LOG/merge_extract.log")
 # Metal 3 二进制归档出包 → 运行时命中（#116 第二批 / #378）：合成 MSL → PSO_M3=1 pso_gen → pso_chunk（metal-tt）→ 老接口按完整描述 FailOnBinaryArchiveMiss 命中，换格式 / 写掩码反证不命中
 if has "${GATE_SKIP:-}" m3pack; then reg 0 "Metal 3 归档出包到命中：另跑（子项 m3pack）"

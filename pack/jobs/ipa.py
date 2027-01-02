@@ -172,7 +172,7 @@ ONECLICK_OK = (0, 5)
 
 def direct_tool_error(c, res, result):
     """一键出包结果事件里的 direct_tool_error（「直连库工具出错：原因」）→ 任务日志记一行（诊断包收）+ 作业结果 directToolError；没有不动。
-    iPhone 的玩家提示已随降级表进 notes（collect_degrade）；安卓不读降级表，提示句取事件里的 direct_tool_hint 补进 notes（去重）"""
+    iPhone 的玩家提示已随降级表进 notes（collect_degrade）"""
     te = (res or {}).get("direct_tool_error")
     if te:
         c.emit("message", f"{te}（内部按失败计：直连库没离线编出、运行时首遇现编；包照出，完成卡只给普通提示）")  # 非玩家句
@@ -272,7 +272,7 @@ def _build(c):
     size_gb = sum(p.get("size", 0) for p in {p["sha256"]: p for p in selected_packages(game)}.values()) / 1e9
     ms.plan(c, size_gb, "ipa_dual")
     ms.enter(c, "unpack")
-    lines = ms.OneclickLines(c, out / "roots", "ipa")   # 一键出包逐行输出 → 里程碑（与出安卓包共用）
+    lines = ms.OneclickLines(c, out / "roots", "ipa")   # 一键出包逐行输出 → 里程碑
     early = source_stage = None
     ipa_log = c.logs / (c.task + "-ipa.log")   # 失败报告认这份（早装线程也调 Context.run，会改 c.last_log）
     try:
@@ -1279,7 +1279,6 @@ def resolve_target(c):
 ONECLICK_PHASES = {
     "认游戏": None, "解包": "unpack", "播种": "seed",  # 非玩家句
     "刷新各阶段": None, "出包": None, "交付": None,  # 非玩家句
-    "安卓出包": None,  # 非玩家句
 }
 
 # pack/ipa.sh 的 fail 前缀。只匹配外层失败原因，detail 内的同名文字不参与归因。

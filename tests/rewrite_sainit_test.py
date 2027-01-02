@@ -101,12 +101,12 @@ def main():
                             shutil.rmtree(out)
                         r = subprocess.run([str(native), str(src), str(out), 'sdk'], env=env, capture_output=True, text=True, timeout=60)
                         assert r.returncode == 0 and not r.stderr, (first, name, target, r.stdout[-600:], r.stderr)
-                        enabled = cut is None   # 命令行缺省开削减（runtime/rewriter/main.c），安卓出包同样缺省开（android/tools/make_pack.py）
+                        enabled = cut is None   # 命令行缺省开削减（runtime/rewriter/main.c）
                         check(out, orig, movable, enabled, r.stdout)
                         n += 1
         finally:
             shutil.rmtree(corpus.T, ignore_errors=True)
-    print(f'分配器初始化闸：{n} 组（4 种入口第一条 × 3 个导出名 × 苹果开 / 苹果关 / 安卓开）全部符合')
+    print(f'分配器初始化闸：{n} 组（4 种入口第一条 × 3 个导出名 × 开 / 关 / 缺省）全部符合')
 
 
 if __name__ == '__main__':

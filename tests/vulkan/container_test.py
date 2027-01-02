@@ -25,7 +25,7 @@ class Routing(unittest.TestCase):
         for name in ('tools/colima_up.sh', 'tools/plock.sh', 'tools/flock_hold.py', 'tools/bin/timeout'):   # macOS 入口按需拉起 colima（tests/vulkan/run.sh；colima 调用经 tools/bin/timeout 限时）
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, self.root / name)
-        for name in ('tests/shader_cases_test.sh', 'android/tests/vk/run.sh'):
+        for name in ('tests/shader_cases_test.sh',):
             p = self.root / name
             p.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, p)
@@ -171,7 +171,7 @@ sys.exit(99)
         linked = Path(self.tmp.name) / 'linked worktree'
         subprocess.run(['git','-C',str(self.root),'worktree','add','--detach',str(linked)],
                        check=True, capture_output=True)
-        for name in ('tests','android','tools'):   # 同 setUp 拷进假仓库的几棵（迁仓前安卓在 platforms/android，11-09 这里漏改，首次公开快照起一直红）
+        for name in ('tests','tools'):   # 同 setUp 拷进假仓库的几棵（迁仓前安卓在 platforms/android，11-09 这里漏改，首次公开快照起一直红）
             shutil.copytree(self.root / name, linked / name)
         self.root = linked
         self.assertTrue((linked / '.git').is_file())
@@ -183,12 +183,6 @@ sys.exit(99)
         mounts = [args[i + 1] for i, a in enumerate(args) if a == '--mount']
         self.assertEqual(['type=bind,source=' + str(linked) + ',target=/src',
                           'type=bind,source=' + str(Path(self.tmp.name) / 'cache') + ',target=/cache'], mounts)
-
-    def test_android_entry_shares_image_and_arguments(self):
-        self.docker()
-        self.assertEqual(0, self.run_entry('android/tests/vk/run.sh', '--asan').returncode)
-        self.assertEqual([self.env['FAKE_IMAGE'], 'android/tests/vk/run.sh', '--asan'], self.calls()[-1][-3:])
-        self.assertEqual('linux/amd64', self.calls()[-1][self.calls()[-1].index('--platform') + 1])
 
     def test_test_failure_is_not_environment_skip(self):
         self.docker(); self.env['FAKE_RUN_RC'] = '1'

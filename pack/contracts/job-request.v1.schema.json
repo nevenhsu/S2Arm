@@ -97,7 +97,6 @@
           "mac",
           "ipa",
           "selfsign",
-          "android",
           "temp"
         ]
       },

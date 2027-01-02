@@ -33,8 +33,8 @@ STUB = textwrap.dedent('''
     req_path = Path(sys.argv[sys.argv.index("--request") + 1])
     r = json.loads(req_path.read_text())
     (here / "seen").mkdir(exist_ok=True)
-    (here / "seen" / (r["taskId"] + ".json")).write_text(json.dumps(dict(r, _switch=os.environ.get("S2A_ANDROID_EXPORT"), _s2a={k: v for k, v in os.environ.items() if k.startswith("S2A_")})))
-    platform = {"build": "mac", "ipa": "iphone", "android": "android", "updateGame": "update"}[r["operation"]]
+    (here / "seen" / (r["taskId"] + ".json")).write_text(json.dumps(dict(r, _s2a={k: v for k, v in os.environ.items() if k.startswith("S2A_")})))
+    platform = {"build": "mac", "ipa": "iphone", "updateGame": "update"}[r["operation"]]
     what = json.loads((here / "scenario.json").read_text()).get(r["gameId"] + "/" + platform, "ok")
     def out(**e):
         print(json.dumps(dict(schema=1, taskId=r["taskId"], operation=r["operation"], gameId=r["gameId"], **e)), flush=True)
@@ -110,33 +110,6 @@ class ExportPlanTests(JobCase):
     def two(self, location=None):
         return [{"gameId": A, "name": "甲", "platforms": ["iphone", "mac"]}, {"gameId": B, "name": "乙", "platforms": ["mac", "iphone"]}]
 
-    # 安卓（开关后）：子作业请求带 installSerial、子进程读得到开关（c.env() 清 S2A_*，编排要原样传；11-18 启动器端到端撞到过）
-    def test_android_step_gets_serial_and_switch(self):
-        task, path = self.new_request({"source": "inline", "items": [{"gameId": A, "name": "甲", "platforms": ["android"]}],
-                                       "androidSerial": "10AF4N00TA002NC", "androidPackage": "keep"}, installSerial="不该漏给别的子作业")
-        with mock.patch.dict(os.environ, {"S2A_ANDROID_EXPORT": "1"}):
-            self.assertEqual(self.run_inline(path), 0)
-        child = self.seen(f"{task}-1")
-        self.assertEqual((child["operation"], child["installSerial"], child["_switch"]), ("android", "10AF4N00TA002NC", "1"))
-        self.assertEqual(child["androidPackage"], "keep", "弹窗选的沿用现有要传到安卓那一步")
-
-    # 设备号放在 export 请求最外层（应放 plan.androidSerial）：照常出包、不装机，但要记一行黄点名字段和作业号，不能静默（12-09 D2R 验收撞到）
-    def test_misplaced_install_serial_warns(self):
-        import contextlib, io
-        task, path = self.new_request({"source": "inline", "items": [{"gameId": A, "name": "甲", "platforms": ["android"]}]},
-                                      installSerial="10AF4N00TA002NC")
-        err = io.StringIO()
-        with mock.patch.dict(os.environ, {"S2A_ANDROID_EXPORT": "1"}), contextlib.redirect_stderr(err):
-            self.assertEqual(self.run_inline(path), 0)
-        self.assertNotIn("installSerial", self.seen(f"{task}-1"))
-        self.assertIn(f"【黄】出包请求最外层的 installSerial 不生效（拆子作业时丢弃），要放 plan.androidSerial；作业 {task}", err.getvalue())
-        task2, path2 = self.new_request({"source": "inline", "items": [{"gameId": A, "name": "甲", "platforms": ["android"]}],
-                                         "androidSerial": "10AF4N00TA002NC"})
-        err2 = io.StringIO()
-        with mock.patch.dict(os.environ, {"S2A_ANDROID_EXPORT": "1"}), contextlib.redirect_stderr(err2):
-            self.assertEqual(self.run_inline(path2), 0)
-        self.assertNotIn("【黄】出包请求最外层", err2.getvalue())   # 放对了不报
-
     # Linux 离线着色器：s2arm_env.sh 给作业进程设的 Darling / Metal 工具链配置要传到出 iPhone 包的子作业（c.env() 清 S2A_*，
     #   原先子作业一项都拿不到，随包 Darling 判成没装、Linux 出的包不带着色器库）；别的 S2A_* 照旧不传
     def test_iphone_step_gets_darling_env(self):
@@ -148,14 +121,6 @@ class ExportPlanTests(JobCase):
         self.assertEqual({k: seen.get(k) for k in darling}, darling)
         # 只传这三项：无关的 S2A_* 不传
         self.assertNotIn("S2A_UNRELATED", seen)
-
-    def test_android_step_unsupported_when_switch_off(self):
-        task, path = self.new_request({"source": "inline", "items": [{"gameId": A, "name": "甲", "platforms": ["android"]}]})
-        with mock.patch.dict(os.environ, {"S2A_ANDROID_EXPORT": "0"}):
-            self.run_inline(path)
-        ended = [e for e in read_events(self.c.private, task) if e["type"] == "stepEnded"]
-        self.assertEqual(ended[0]["outcome"]["message"], export_plan.UNSUPPORTED_MESSAGE)
-        self.assertFalse((self.stubdir / "seen" / f"{task}-1.json").exists(), "开关关着不起子作业")
 
     # ① 单款就地出、全成功
     def test_inline_runs_mac_then_iphone_per_game_and_passes_request_fields(self):
@@ -225,17 +190,6 @@ class ExportPlanTests(JobCase):
                 self.assertEqual([self.seen(n)["operation"] for n in ran], ops)
                 self.assertEqual(batch.load(self.c.private)["items"][0]["results"]["iphone"]["state"], "completed")
                 self.assertEqual(len(self.steps(task)), 1)
-
-    # 每款自己选的手机和包盖过计划顶层；空 = 明确不传
-    def test_items_choose_their_own_android_phone_and_location(self):
-        batch.save(self.c.private, batch.append(batch.create([{"gameId": A, "platforms": ["android"], "androidSerial": "S1", "androidPackage": "keep"}], "/a"),
-                                                [{"gameId": B, "platforms": ["android"], "androidSerial": ""}], "/b"))
-        task, path = self.new_request({"source": "batch", "androidSerial": "TOP"})
-        with mock.patch.dict(os.environ, {"S2A_ANDROID_EXPORT": "1"}):
-            self.assertEqual(self.run_inline(path), 0)
-        one, two = self.seen(f"{task}-1"), self.seen(f"{task}-2")
-        self.assertEqual((one["installSerial"], one["androidPackage"], one["location"]), ("S1", "keep", "/a"))
-        self.assertEqual((two.get("installSerial"), two.get("androidPackage"), two["location"]), (None, None, "/b"))
 
     # 一款失败（非磁盘满）不挡后面
     def test_batch_other_failure_does_not_stop_the_rest(self):

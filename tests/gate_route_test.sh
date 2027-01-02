@@ -34,19 +34,18 @@ o=$(r hooks graphics/metal/x.m); ck "改渲染器 graphics/metal → 画幅回�
 o=$(r hooks services/S2A.Services/A.cs); ck "改服务 → 服务钩子，不跑原生钩子（原生门禁 make host 不带 S2A_CS、不链 C#，99 组 C 单测不碰服务层；10-28 梳理）、不跑 gfx 钩子、不跑画幅回放；iOS 跑（实得：${o}）" '[[ "$o" != *runtime/gate.sh* ]] && [[ "$o" == *services/gate.sh* ]] && [[ "$o" != *tests/visual/gate.sh* ]] && [[ "$o" != *graphics/gate.sh* ]] && [ "$(r ios services/S2A.Services/A.cs)" = "yes " ]'
 o=$(r hooks compat/tree/src/Ryujinx.Graphics.Vulkan/Effects/Textures/SmaaAreaTexture.bin); ck "改 SMAA 查表数据（graphics/nvn 生成 nvn_aa_lut.h、NVN 单测链它）→ 跑原生钩子（实得：${o}）" '[[ "$o" == *runtime/gate.sh* ]]'
 o=$(r hooks compat/tree/src/Ryujinx.HLE/HOS/Services/Hid/IHidServer.cs); ck "改 Ryujinx 服务代码 → 不跑原生钩子、跑服务钩子（实得：${o}）" '[[ "$o" != *runtime/gate.sh* ]] && [[ "$o" == *services/gate.sh* ]]'
-o=$(r hooks android/app/A.java); ck "改安卓外壳 → 安卓无设备测钩子 android/gate.sh（11-20 接回）+ 安卓新图形层钩子（实得：${o}）" '[ "$(echo $o)" = "android/gate.sh android/native/gfx_plat/gate.sh" ]'
-o=$(r hooks runtime/src/svc_mem.c newdir/x.c); ck "改 runtime/src + 表外路径 → 全跑含两个安卓钩子（android/gate.sh 11-20 接回）、不含已删的 core-link / ctest-link 旧钩子（实得：${o}）" '[[ "$o" == *runtime/gate.sh* ]] && [[ "$o" == *android/native/gfx_plat/gate.sh* ]] && [[ " $(echo $o) " == *" android/gate.sh "* ]] && [[ "$o" != *android/core-link/* ]] && [[ "$o" != *android/ctest-link/* ]]'
+o=$(r hooks runtime/src/svc_mem.c newdir/x.c); ck "改 runtime/src + 表外路径 → 全跑（实得：${o}）" '[[ "$o" == *runtime/gate.sh* ]] && [[ "$o" == *graphics/gate.sh* ]] && [[ "$o" == *services/gate.sh* ]]'
 # 12-10：不归任何钩子的路径（仓库元数据、CI 工作流、Linux / Windows 启动器）不让钩子全跑、不起 iOS 编译（原先改 NOTICE 也跑 10/10 钩子）
 o=$(r hooks NOTICE LICENSE .github/workflows/linux-appimage.yml launchers/linux/main.py launchers/windows/bundle_runtime_win.py); ck "改仓库元数据 / CI 工作流 / Linux、Windows 启动器 → 不跑钩子（实得：${o}）" '[ -z "$o" ]'
 o=$(r ios NOTICE launchers/linux/main.py); ck "同上 → 不跑 iOS 编译（实得：${o}）" '[ "$(echo $o)" = no ]'
 o=$(r hooks launchers/windows/launcher/x.c); ck "Windows 启动器里有自己钩子的那块照旧路由到它（实得：${o}）" '[ "$(echo $o)" = "launchers/windows/launcher/gate.sh" ]'
-o=$(r hooks runtime/rewriter/rewriter.c); ck "改改写器（runtime/rewriter/rewriter.c）→ 原生 + gfx + 鸿蒙 + 安卓钩子（ohos/gate.sh 路由含 runtime/rewriter/：鸿蒙复用同一改写器；android/gate.sh 11-26 按实测读数加 runtime/rewriter/；实得：${o}）" '[ "$(echo $o)" = "android/gate.sh graphics/gate.sh ohos/gate.sh runtime/gate.sh" ]'
+o=$(r hooks runtime/rewriter/rewriter.c); ck "改改写器（runtime/rewriter/rewriter.c）→ 原生 + gfx 钩子（实得：${o}）" '[ "$(echo $o)" = "graphics/gate.sh runtime/gate.sh" ]'
 o=$(r hooks weird/x.c); ck "表外代码路径 → 钩子全跑（实得：${o}）" '[ "$(wc -w <<< "$o" | tr -d " ")" = "$(find . -mindepth 2 -maxdepth 4 -name gate.sh -not -path "./tools/*" -not -path "./.git/*" | wc -l | tr -d " ")" ]'
 o=$(r hooks launchers/macos/Sources/S2ArmLauncher/Store.swift); ck "改 Mac 前端 → 仅 Mac 钩子、iOS 不跑" '[ "$o" = "launchers/macos/gate.sh " ] && [ "$(r ios launchers/macos/Sources/S2ArmLauncher/Store.swift)" = "no " ]'
 o=$(r hooks pack/roots.sh); ck "公共 pack 文件保留单测路由、不挂前端钩子" '[ -z "$(echo "$o" | tr -d " ")" ] && [[ "$(r tests pack/roots.sh)" == *tests/pack_test.sh* ]]'
 o=$(r hooks tools/toolchain.sh); ck "公共工具链保留原有路由、不挂前端钩子" '[ -z "$(echo "$o" | tr -d " ")" ] && [ "$(r ios tools/toolchain.sh)" = "no " ]'
 # tool 档要跑的钩子 = 文件头「# 门禁路由：」明确点到改动的（10-31：原先 tool 档一个钩子都不跑）
-o=$(r claimed pack/jobs/core.py pack/contracts/README.md); ck "改 pack/jobs/ → claimed 出 Mac 钩子 + 安卓钩子（android/gate.sh 11-26 按实测读数加 pack/jobs/：安卓应用层单测读它；实得：${o}）" '[ "$o" = "android/gate.sh launchers/macos/gate.sh " ]'
+o=$(r claimed pack/jobs/core.py pack/contracts/README.md); ck "改 pack/jobs/ → claimed 出 Mac 钩子（实得：${o}）" '[ "$o" = "launchers/macos/gate.sh " ]'
 o=$(r claimed tools/gate_plan.sh tests/gate_plan_same_test.sh pack/roots.sh); ck "改纯本线工具 → claimed 0 个钩子、不吃表外兜底（实得：${o}）" '[ -z "$(echo "$o" | tr -d " ")" ]'
 o=$(r claimed weird/x.c); ck "表外代码路径 → claimed 不兜底全跑（全跑归 full 档 hooks；实得：${o}）" '[ -z "$(echo "$o" | tr -d " ")" ]'
 ck "空改动 → 单测全跑（$NT 份）" '[ "$(r tests | wc -w | tr -d " ")" = "$NT" ]'
@@ -72,7 +71,7 @@ rm -rf "$T"
 # 构建清单自动进覆盖面（11-09 维护方：present_settings_test 现算 $(HOST_SRCS) 把 macos/front_mac.m 编进来，头上「门禁只看」手写清单没有它，
 #   feat/launch-settings 改 front_mac.m 列车没跑、合入后 main 链接红）：期望按 launchers/macos/build.mk 的 HOST_SRCS += macos/front_mac.m 手写
 o=$(r tests macos/front_mac.m); ck "改 macos/front_mac.m（HOST_SRCS 的 Mac 前端源文件）→ 含 present_settings_test（实得：${o}）" '[[ "$o" == *tests/present_settings_test.sh* ]]'
-o=$(r tests runtime/src/input_config.c); ck "改 runtime/src/input_config.c（HOST_SRCS）→ 含 present_settings_test、shared_matrix_test（实得：${o}）" '[[ "$o" == *tests/present_settings_test.sh* ]] && [[ "$o" == *tests/shared_matrix_test.sh* ]]'
+o=$(r tests runtime/src/input_config.c); ck "改 runtime/src/input_config.c（HOST_SRCS）→ 含 present_settings_test（实得：${o}）" '[[ "$o" == *tests/present_settings_test.sh* ]]'
 # 链接清单（「门禁清单」，11-19）：present_settings_test 只编只链 graphics/nvn/tests/t_present_settings.link.txt 列的宿主源文件，覆盖面按同一份清单算——
 #   清单里的 front_mac.m / input_config.c 照旧选中（上两条）；清单外的宿主文件（host_main.c 从不链进本测）与拼清单的 mk 不再选中；改清单本身两支都选中
 o=$(r tests runtime/src/host_main.c); ck "改 runtime/src/host_main.c（不在链接清单）→ 不含 present_settings_test（实得：${o}）" '[[ "$o" != *tests/present_settings_test.sh* ]]'

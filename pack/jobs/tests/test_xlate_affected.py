@@ -109,13 +109,13 @@ class Affected(unittest.TestCase):
         self.assertEqual(self.count([K3], dict(old, xlateFp="X2")), 0, "反证：没有 * 步时照旧取交集")
 
     def test_platform_column(self):
-        """第四列标平台（mac / ios / android，逗号分隔）：期望手写——键只在标了的那几端算，没标的各端都算；认不出的平台名（含旧写法 apple）、
+        """第四列标平台（mac / ios，逗号分隔）：期望手写——键只在标了的那几端算，没标的各端都算；认不出的平台名（含旧写法 apple）、
         空项、多一列报错。反证：去掉 parse 里的平台过滤，「只标 mac 的 iPhone 不提示」等三条红"""
         K4 = "00000000000000d4"
-        (self.root / "engine" / xa.LIST).write_text(f"release\t0.6.10\tX0\nstep\tX0\tX1\t3\t分平台\nkey\tX1\t{K1}\tandroid\nkey\tX1\t{K2}\tmac\n"
+        (self.root / "engine" / xa.LIST).write_text(f"release\t0.6.10\tX0\nstep\tX0\tX1\t3\t分平台\nkey\tX1\t{K1}	ios\nkey\tX1\t{K2}\tmac\n"
                                                     f"key\tX1\t{K3}\nkey\tX1\t{K4}\tmac,ios\n", encoding="utf-8")
         old = dict(builtBy=dict(version="0.6.10")); eng = self.root / "engine"
-        want = {K1: {"android"}, K2: {"mac"}, K3: {"mac", "ios", "android"}, K4: {"mac", "ios"}}
+        want = {K1: {"ios"}, K2: {"mac"}, K3: {"mac", "ios"}, K4: {"mac", "ios"}}
         for k, ends in want.items():
             (self.direct / "keys.tsv").write_text(k + "\n", encoding="utf-8")
             got = {p for p in xa.PLATFORMS if xa.affected(eng, old, self.direct, p) == 1}
@@ -134,7 +134,7 @@ class Affected(unittest.TestCase):
         self.assertEqual([hit("0.6.10"), hit("0.6.11")], [1, 1], "点名的款，0.6.11 和更早出的 → 提示（款号大小写不分）")
         self.assertEqual(hit("0.6.12"), 0, "新一版出的 → 不提示")
         self.assertEqual(hit("0.6.10", other), 0, "别的款 → 不提示")
-        self.assertEqual([hit("0.6.10", plat="mac"), hit("0.6.10", plat="android")], [1, 0], "标了 mac,ios：Mac 提示、安卓不提示")
+        self.assertEqual(hit("0.6.10", plat="mac"), 1, "标了 mac,ios：Mac 提示")
         self.assertEqual(xa.affected(eng, dict(xlateFp="X3"), self.direct, "ios", gid=g), 1, "出包版本没记 → 按点名算")
         self.assertEqual(xa.parse(text), xa.parse(LIST), "title 行不进指纹链，也不进键表")
         for bad in (f"title\tmain\t{g}", "title\t0.6.11\t0100", f"title\t0.6.11\t{g}\tiphone", f"title\t0.6.11\t{g}\tapple"):

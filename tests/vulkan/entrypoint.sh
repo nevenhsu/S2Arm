@@ -16,13 +16,8 @@ layer=/usr/share/vulkan/explicit_layer.d
 [ -f "$layer/VkLayer_khronos_validation.json" ] || { echo "missing Khronos validation layer" >&2; exit 2; }
 export VK_DRIVER_FILES="$icd" S2A_LAVAPIPE_ICD="$icd" S2A_VK_LAYER_DIR="$layer"
 export VK_LAYER_PATH="$layer" VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LAYER_VALIDATE_SYNC=1
-# run.sh's existing TSan path deliberately disables validation for that run.
 case "${1:-}" in
   tests/shader_cases_test.sh) [ "$#" = 1 ] || exit 64 ;;
-  android/tests/nvn_vk_real_teardown_test.sh) [ "$#" = 1 ] || { [ "$#" = 2 ] && [ "$2" = --neg ]; } || exit 64 ;;
-  android/tests/vk/run.sh)
-    [ "$#" -le 2 ] || exit 64
-    if [ "${2:-}" = --tsan ]; then unset VK_INSTANCE_LAYERS VK_LAYER_VALIDATE_SYNC; fi ;;
   *) echo "unknown Vulkan test entry: ${1:-<missing>}" >&2; exit 64 ;;
 esac
 log=$(mktemp /tmp/s2arm-vulkan-log.XXXXXXXX)

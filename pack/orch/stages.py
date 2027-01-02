@@ -358,7 +358,7 @@ def community(env):
 
 
 def community_selection(env, pid, bid):
-    """社区补丁这一款打不打、打哪些（苹果改写阶段 rewrite_plan 与安卓 android/tools/make_pack.py 共用这一份，#48 D2）：
+    """社区补丁这一款打不打、打哪些（改写阶段 rewrite_plan，#48 D2）：
     (索引目录, 缺省开的编号, 打不打)。缺省开 = graphics/cpatch/verified.tsv 本款「程序号 + main 构建号」的行 + S2A_CPATCH + 启动器玩家选择（同 stage_rewrite.sh CSEL）；
     打 = 有索引目录且 S2A_CPATCH 不是 none（11-12 维护者：查到的全部进包、缺省关；10-30 的 S2A_COMMUNITY_PATCHES=1 门槛作废）"""
     dirs, selection, cv = community(env)
@@ -791,15 +791,14 @@ class Stages:
         start = time.perf_counter()
         deps = Dependencies(stage, current)
         try:
-            base, plan = self._caps_plan(current, deps)
-            replay = ('s2a_caps.tsv', 's2a_caps.all.tsv', 'caps.log', '.stage_caps', '.stage_caps.deps') + \
-                (('widen_verified.tsv',) if plan else ())   # 安卓标记是本阶段产物：重放到新现行时按它换（同 pack/stage_caps.sh）
+            base = self._caps_plan(current, deps)
+            replay = ('s2a_caps.tsv', 's2a_caps.all.tsv', 'caps.log', '.stage_caps', '.stage_caps.deps')
             key = base
             if read(current / f'.stage_{stage}') == deps.key(base):
                 return self._result(stage, start, current, key, skipped=True)
             tx = self.roots.begin(game, self.roots.tag(game, stage + '-' + digest(key, 8)), env=deps.env)
             try:
-                self._caps(tx.path, deps, plan)
+                self._caps(tx.path, deps)
                 deps.save(tx.path, base)
                 text(tx.path / f'.stage_{stage}', key + '\n')
                 result = self._result(stage, start, tx.path, key)
@@ -814,37 +813,7 @@ class Stages:
             deps.close()
 
     @staticmethod
-    def _caps_target(deps):
-        """清单 / 失效键 / 验证行按平台分（同 pack/stage_caps.sh TGT）：S2A_PACK_PLAT=android → android，其余 apple"""
-        return 'android' if deps.env.get('S2A_PACK_PLAT', 'ios') == 'android' else 'apple'
-
-    @staticmethod
-    def _caps_android_rewrite(current, pid, deps):
-        """安卓（F7 #1574，同 pack/stage_caps.sh）：改写由 android/tools/make_pack.py 出包时跑、模块不进产物根，没有 .stage_rewrite——
-        键改按「宽屏已验证表的安卓行 + 安卓改写键（改写器源码指纹 + 后端键 + ABI / spin / sdkcut）」；返回 (改写键, 安卓验证行或 '')"""
-        bid = (current / 'exefs/main').read_bytes()[0x40:0x50].hex()
-        table = Path(deps.env.get('S2A_WIDEN_DIR') or REPO / 'graphics/widen/tables') / 'verified.tsv'
-        verified = ''
-        if table.is_file():
-            for line in read(table).splitlines():
-                cols = line.split('\t')
-                if not line.startswith('#') and len(cols) > 3 and cols[0].upper() == pid and cols[1].lower() == bid and cols[3].lower() == 'android':
-                    verified = line
-                    break
-        abi = re.search(r"^REWRITE_ABI = '([^']+)'", read(REPO / 'android/tools/make_pack.py'), re.M)
-        if not abi:
-            raise StageError('取不到安卓改写 ABI（android/tools/make_pack.py REWRITE_ABI）')
-        sd, _ = deps.python('pack/rewriter.py', 'source')
-        rk, _ = deps.python('pack/rewriter.py', 'key')
-        rwk = (f"target=android rewriter={sd.strip()}:{rk.strip()} abi={abi[1]} spin={deps.env.get('S2A_REWRITE_SPIN', '0')}"
-               f" sdkcut={deps.env.get('S2A_SDK_ADDR_CUT', '1')}")
-        if verified:
-            rwk += ' verified=' + hashlib.sha256(verified.encode()).hexdigest()[:16]
-        return rwk, verified
-
-    @staticmethod
     def _caps_plan(current, deps):
-        target = Stages._caps_target(deps)
         pid = '-'
         try:
             npdm = (current / 'exefs/main.npdm').read_bytes()
@@ -853,43 +822,33 @@ class Stages:
                 pid = f'{struct.unpack_from("<Q", npdm, aci + 0x10)[0]:016X}'
         except (OSError, ValueError, struct.error):
             pass  # The bash key also uses '-' when metadata cannot identify a PID.
-        verified = None
-        if target == 'android':
-            rewrite, verified = Stages._caps_android_rewrite(current, pid, deps)
-        else:
-            rewrite = read(current / '.stage_rewrite')
-            if not rewrite:
-                raise StageError('能力清单需要已完成的改写阶段')
-        signals, _ = deps.python('tools/caps_policy.py', 'signal-files', '--target', target)
+        rewrite = read(current / '.stage_rewrite')
+        if not rewrite:
+            raise StageError('能力清单需要已完成的改写阶段')
+        signals, _ = deps.python('tools/caps_policy.py', 'signal-files')
         signals = signals.strip()
         if not signals:
             raise StageError('取不到能力实现文件清单')
         deps.env['S2A_DEPS_KEYED'] = os.pathsep.join(['docs/名单_验证账.tsv', *signals.split(':')])
-        signal_hash, _ = deps.python('tools/caps_policy.py', 'signal-hash', '--target', target)
+        signal_hash, _ = deps.python('tools/caps_policy.py', 'signal-hash')
         # Like grep -i '^<PID>\t': keep exact matching row bytes and order.
         rows = ''.join(line + '\n' for line in read(REPO / 'docs/名单_验证账.tsv').splitlines()
                        if line.split('\t', 1)[0].upper() == pid.upper())
         deps.record('pack/gen_caps.sh')
-        return digest(rows + 'rewrite=' + rewrite + '\n' + signal_hash), verified   # 第二项：安卓 = 验证行（可为 ''），苹果 = None
+        return digest(rows + 'rewrite=' + rewrite + '\n' + signal_hash)
 
     @staticmethod
-    def _caps(output, deps, verified=None):
-        target = 'apple' if verified is None else 'android'
-        if target == 'android':   # 克隆根可能带别的平台或已撤销的旧标记：先清，再按当前安卓验证账重建（同 pack/stage_caps.sh）
-            (output / 'widen_verified.tsv').unlink(missing_ok=True)
-            if verified:
-                text(output / 'widen_verified.tsv', verified + '\n')
+    def _caps(output, deps):
         lines, _ = deps.python('tools/caps_policy.py', 'decide',
-                               deps.env.get('S2A_CAPS_REPO') or REPO, output, '--both', '--target', target,
+                               deps.env.get('S2A_CAPS_REPO') or REPO, output, '--both',
                                log=output / 'caps.log')
         Stages._light_log(output / 'caps.log')
-        for filename, content in Stages.caps_tables(lines, target):
+        for filename, content in Stages.caps_tables(lines):
             text(output / filename, content)
 
     @staticmethod
-    def caps_tables(lines, target):
-        """tools/caps_policy.py decide --both 的两行 → [(s2a_caps.tsv, 内容), (s2a_caps.all.tsv, 内容)]。能力阶段与安卓出包后重判
-        （android/tools/make_pack.py：改写出了社区补丁表再按同一张表判）共用这一份格式"""
+    def caps_tables(lines):
+        """tools/caps_policy.py decide --both 的两行 → [(s2a_caps.tsv, 内容), (s2a_caps.all.tsv, 内容)]"""
         rows = [line.split('\t') for line in lines.splitlines()]
         if len(rows) != 2 or any(len(row) != 5 or row[0] not in ('0', '1')
                                  or row[2] not in ('0', '1') or row[4] not in ('0', '1') for row in rows):
@@ -900,7 +859,7 @@ class Stages:
         out = []
         for filename, head, row in zip(('s2a_caps.tsv', 's2a_caps.all.tsv'), heads, rows):
             fps, fps_reason, widen, widen_reason, display = row
-            content = (f'plat\t{target}\n'   # F7 #1574：清单首行标平台，安卓打包只收 plat android 头
+            content = ('plat\tapple\n'
                        f'# 包内能力清单（{head}）\n'
                        '# 格式：<能力>\\t<值>\\t# <原因>（1 = 开，0 = 显式关）；优先级：启动环境 > Settings.bundle（用户改过的设置）> 本文件\n'
                        f'widen\t{widen}\t# {widen_reason}\nfps60\t{fps}\t# {fps_reason}\n'

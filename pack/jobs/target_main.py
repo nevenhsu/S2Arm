@@ -22,14 +22,9 @@ class TargetContext(Context):
     def __init__(self, request):
         # Reject unsupported contracts before Context creates any job files.
         target = request.get("targetId")
-        if target not in ("ios", "android"):
+        if target != "ios":
             raise ContractError("不支持的宿主目标。")  # 非玩家句
-        if target == "ios":
-            ios_adapter.check_request(request)
-        else:
-            from pack.targets.android import adapter as android_adapter
-            validate("target", json.loads((ROOT / "pack/targets/android/target.json").read_text()))
-            android_adapter.check_request(request)
+        ios_adapter.check_request(request)
         super().__init__(request)
 
     def emit(self, kind="progress", message="", done=None, total=None, **extra):
@@ -37,16 +32,11 @@ class TargetContext(Context):
         super().emit(kind, message, done, total, **(extra | fields))
 
 
-def android_build(context):
-    from pack.targets.android import adapter as android_adapter
-    return android_adapter.build(context)
-
-
 def main():
     # The manifest describes capabilities; it does not create a second scheduler.
     try:
         validate("target", json.loads((ROOT / "pack/targets/ios/target.json").read_text()))
-        return legacy.main(context_class=TargetContext, operation_overrides={"ipa": ios_adapter.build, "android": android_build})
+        return legacy.main(context_class=TargetContext, operation_overrides={"ipa": ios_adapter.build})
     except ContractError as error:
         print(str(error), file=sys.stderr)
         return 2

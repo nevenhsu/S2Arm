@@ -88,19 +88,6 @@ class RomfsPark(unittest.TestCase):
         self.assertIsNone(share_std.check(str(self.version)))
         self.assertEqual((self.version / "romfs.std").read_bytes(), self.romfs)
 
-    def test_android_adapter_parks_extract_and_roots(self):
-        # 安卓桌面出包交付后（pack/targets/android/adapter.py park）：解包那份删掉、产物根各版本克隆换成软链
-        from pack.targets.android import adapter
-        make_img(self.img, self.romfs)
-        self.c.redact = str
-        adapter.park(self.c, {"id": GID}, self.img, self.tmp / "roots", self.ext)
-        self.assertFalse((self.ext / "romfs.std").exists())
-        self.assertTrue((self.version / "romfs.std").is_symlink())
-        self.assertEqual(os.readlink(self.version / "romfs.std"), os.path.realpath(self.ext) + os.sep + "romfs.std")
-        import inspect
-        src = inspect.getsource(adapter.build)
-        self.assertLess(src.index("deliver(c, gid, game, out, program, pack)"), src.index("park(c, game, img, out / 'roots', extraction)"))   # 交付之后才腾
-
     def test_restore_failure_reports_real_cause(self):
         make_img(self.img, self.romfs)
         build.park_romfs(self.c, {"id": GID}, self.img)

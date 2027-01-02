@@ -3,7 +3,7 @@
 原先 Windows 缺 Metal 走「这次不带着色器库、继续往下走」，12-10 起在最后核资源包时整单失败（跑了半天才报「出包未完成」）；Linux 另有「仍然出包」。
 口径（期望手写，不由被测实现推）：
   ① 一键出包编排（pack/orch/oneclick_win.py metal_gate）：Windows 没有 metal.exe / Linux 离线着色器没装好 → 解包之前就停，原因写缺什么、去哪装；
-     安卓不核；装好了照常往下走。没有 --without-shaders / S2A_NO_SHADER_LIB_OK 这条放行路。
+     装好了照常往下走。没有 --without-shaders / S2A_NO_SHADER_LIB_OK 这条放行路。
   ② --metal-check：作业层解包前先问同一判据，缺 → 打玩家句退 1，就绪退 0。
   ③ 停下的原因归 metal_unavailable；作业契约里没有 withoutShaders，带了也不再放行。
   ④ 失败页显示真实原因：只说得出「哪一步没成」的码（出包未完成 等）上屏时接上这一单的原因原文。"""
@@ -45,11 +45,9 @@ class Gate(unittest.TestCase):
         for want in ("需要先安装离线着色器", "设置 → 离线着色器", "下载并安装离线着色器"):
             self.assertIn(want, why or "")
 
-    def test_ready_android_and_mac_not_gated(self):
+    def test_ready_and_mac_not_gated(self):
         self.assertIsNone(self.missing(win=True, metal=True))       # Windows 装好了
         self.assertIsNone(self.missing(linux=True, ready=True))     # Linux 装好了
-        self.assertIsNone(self.missing("android", win=True))        # 安卓出 Vulkan 库，不要 Metal
-        self.assertIsNone(self.missing("android", linux=True))
         self.assertIsNone(self.missing())                           # Mac：xcrun 自带
 
     def test_stops_before_unpack_no_bypass(self):

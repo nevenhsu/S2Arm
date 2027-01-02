@@ -35,14 +35,9 @@ import filelock  # noqa: E402
 
 # 同一款先出 Mac、再出 iPhone：解包只做一次靠这个顺序——iPhone 出包收尾（成功或失败）会清掉这款的解包和中间产物（library.prune_build），
 #   Mac 打包成功不清；iPhone 在前时第二个平台只能重新解包（端到端实测：20675 个解包文件全部重写）。iPhone 还能从 Mac 的产物根接着做（build.seed_from_sibling）
-PLATFORMS = ("mac", "iphone", "appletv", "android")   # 安卓排最后（开关后，android_export.enabled；不清 / 不复用苹果平台的解包）   # Apple TV 排在 iPhone 后：iPhone 带 followUp 不清解包，接着出 tvOS 版（export_plan）
+PLATFORMS = ("mac", "iphone", "appletv")   # Apple TV 排在 iPhone 后：iPhone 带 followUp 不清解包，接着出 tvOS 版（export_plan）
 STATES = ("pending", "running", "completed", "failed", "cancelled")
 PAUSE_CODES = ("disk_full",)   # 失败了就暂停整批的错误码（pack/jobs/errors.py）
-# 包已出好、只是推到手机没成（android_export.push_to_phone）：结果仍记 failed（「重试」重新排队，作业层判两件套没变只推不重出），
-#   但汇总按「出包成功」算、另记一笔「没推上」，不当出包失败（12-05 维护者）
-PUSH_CODES = ("android_install_failed",)
-
-
 def path(private_root):
     return Path(private_root) / "batch.json"
 
@@ -66,7 +61,19 @@ def load(private_root):
         batch = json.loads(path(private_root).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    _drop_unknown(batch)
     return batch if valid(batch) else None
+
+
+def _drop_unknown(batch):
+    """旧版批次里还留着本版不出的平台（例：安卓）：去掉那几项；整款只有它们的，整款去掉"""
+    if not isinstance(batch, dict) or not isinstance(batch.get("items"), list):
+        return
+    for item in batch["items"]:
+        if isinstance(item, dict) and isinstance(item.get("platforms"), list) and isinstance(item.get("results"), dict):
+            item["platforms"] = [p for p in item["platforms"] if p in PLATFORMS]
+            item["results"] = {p: r for p, r in item["results"].items() if p in PLATFORMS}
+    batch["items"] = [i for i in batch["items"] if not (isinstance(i, dict) and i.get("platforms") == [])]
 
 
 @contextlib.contextmanager
@@ -100,16 +107,10 @@ def save(private_root, batch):
 def options(raw, platforms):
     """一款自己的出法（都可以不带，旧批次文件和 Windows 启动器没有这几项）：
     sgrade = false 不带社区补丁与金手指；update = 先只补变了的部分、补不齐才整款重出的平台（只有 iPhone 有这条路）；
-    androidPackage = keep 沿用现有的包 / rebuild 重出；androidSerial = 安卓包出好传到哪台（空 = 不传），不带就用计划顶层那台；
     rebuild = 以前出过、这次重做的平台，只给任务清单写「重新出包」用，不影响怎么出"""
     out = {"sgrade": False} if raw.get("sgrade") is False else {}
     if "iphone" in platforms and "iphone" in (raw.get("update") or []):
         out["update"] = ["iphone"]
-    if "android" in platforms:
-        if raw.get("androidPackage") in ("keep", "rebuild"):
-            out["androidPackage"] = raw["androidPackage"]
-        if isinstance(raw.get("androidSerial"), str):
-            out["androidSerial"] = raw["androidSerial"]
     again = [p for p in platforms if p in (raw.get("rebuild") or [])]
     if again:
         out["rebuild"] = again
@@ -154,7 +155,7 @@ def append(batch, items, location=None):
         old.pop("rebuild", None)
         if again:
             old["rebuild"] = again
-        for key, platform in (("update", "iphone"), ("androidPackage", "android"), ("androidSerial", "android")):   # 新排的平台按新选的出，已经排着的不改
+        for key, platform in (("update", "iphone"),):   # 新排的平台按新选的出，已经排着的不改
             if platform in added:
                 old.pop(key, None)
                 if key in new:
@@ -236,23 +237,15 @@ def retry(batch, gid=None):
     return batch
 
 
-def pushed_failed(result):
-    """包出好了、只是没推上手机（PUSH_CODES）"""
-    return result.get("state") == "failed" and result.get("code") in PUSH_CODES
-
-
 def summary(batch):
     """按款数：还有平台没出 / 正在出 = 还没出完（哪怕别的平台已失败，审计 P1-168）；其余所有平台都出好 = 已出好；有平台失败 = 失败；
-    有平台取消（且没失败）= 已取消。done = 没有还没出完的、也没暂停。
-    出包和推送分开算：只是没推上手机的平台（pushed_failed）按出好算，unsent = 这些款里有平台没推上的款数（已含在 completed 里）"""
-    counts = {"total": len(batch["items"]), "completed": 0, "failed": 0, "cancelled": 0, "pending": 0, "unsent": 0}
+    有平台取消（且没失败）= 已取消。done = 没有还没出完的、也没暂停。"""
+    counts = {"total": len(batch["items"]), "completed": 0, "failed": 0, "cancelled": 0, "pending": 0}
     for item in batch["items"]:
         results = [item["results"][p] for p in item["platforms"]]
-        states = ["completed" if pushed_failed(r) else r["state"] for r in results]
+        states = [r["state"] for r in results]
         if any(s in ("pending", "running") for s in states): counts["pending"] += 1
-        elif all(s == "completed" for s in states):
-            counts["completed"] += 1
-            if any(pushed_failed(r) for r in results): counts["unsent"] += 1
+        elif all(s == "completed" for s in states): counts["completed"] += 1
         elif "failed" in states: counts["failed"] += 1
         else: counts["cancelled"] += 1
     counts["done"] = counts["pending"] == 0 and not batch.get("paused")

@@ -1,11 +1,5 @@
 目录	.
 文件	Directory.Build.props
-文件	android/tools/direct_library.py
-文件	android/tools/filecopy.py
-文件	android/tools/game_resource_rows.py
-文件	android/tools/make_pack.py
-文件	android/tools/selftest_nso.py
-文件	android/tools/vulkan_modules.py
 文件	compat/tree/Directory.Build.props
 目录	compat/tree/src/Ryujinx.Common
 文件	compat/tree/src/Ryujinx.Common/AsyncWorkQueue.cs
@@ -363,11 +357,13 @@
 文件	compat/tree/src/Ryujinx.Graphics.Shader/Translation/HostCapabilities.cs
 文件	compat/tree/src/Ryujinx.Graphics.Shader/Translation/IoUsage.cs
 目录	compat/tree/src/Ryujinx.Graphics.Shader/Translation/Optimizations
+文件	compat/tree/src/Ryujinx.Graphics.Shader/Translation/Optimizations/AmpereInterlock.cs
 文件	compat/tree/src/Ryujinx.Graphics.Shader/Translation/Optimizations/BindlessElimination.cs
 文件	compat/tree/src/Ryujinx.Graphics.Shader/Translation/Optimizations/BindlessToArray.cs
 文件	compat/tree/src/Ryujinx.Graphics.Shader/Translation/Optimizations/BranchElimination.cs
 文件	compat/tree/src/Ryujinx.Graphics.Shader/Translation/Optimizations/ConstantFolding.cs
 文件	compat/tree/src/Ryujinx.Graphics.Shader/Translation/Optimizations/DoubleToFloat.cs
+文件	compat/tree/src/Ryujinx.Graphics.Shader/Translation/Optimizations/FlushDenormalElimination.cs
 文件	compat/tree/src/Ryujinx.Graphics.Shader/Translation/Optimizations/GlobalToStorage.cs
 文件	compat/tree/src/Ryujinx.Graphics.Shader/Translation/Optimizations/GuardedValue.cs
 文件	compat/tree/src/Ryujinx.Graphics.Shader/Translation/Optimizations/Optimizer.cs
@@ -596,7 +592,6 @@
 文件	graphics/tools/direct/run_pairs.py
 文件	graphics/tools/direct/runtime_only_lib.py
 文件	graphics/tools/direct/se_want.py
-文件	graphics/tools/direct/vklib/dsh_vklib.py
 文件	graphics/tools/nxfmt.py
 目录	graphics/tools/shbake
 文件	graphics/tools/shbake/casc_flat.py
@@ -679,7 +674,6 @@
 目录	pack
 文件	pack/app_bundle.py
 文件	pack/astc_pack.py
-文件	pack/banner_fetch.py
 文件	pack/container_custom.py
 目录	pack/contracts
 文件	pack/contracts/artifact.v2.schema.json
@@ -704,7 +698,6 @@
 文件	pack/iml_formats.py
 文件	pack/ipa_tail.py
 目录	pack/jobs
-文件	pack/jobs/android_export.py
 文件	pack/jobs/app_folder.py
 文件	pack/jobs/apple_login.py
 文件	pack/jobs/archs.py
@@ -822,8 +815,6 @@
 文件	pack/sysdata_mii.py
 文件	pack/sysdata_need.py
 文件	pack/sysdata_synth.py
-文件	pack/targets/android/adapter.py
-文件	pack/targets/android/package.py
 文件	pack/verify.py
 文件	pack/widget_ext.py
 文件	runtime/fix/2094f152836683a3.tsv
@@ -874,6 +865,7 @@
 文件	tools/nostall.py
 文件	tools/nro_exports.py
 文件	tools/nso_plain.py
+文件	tools/nvn_src.py
 文件	tools/onepass.py
 文件	tools/patch_index.py
 文件	tools/pool_workers.py

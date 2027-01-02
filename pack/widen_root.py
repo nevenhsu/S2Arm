@@ -27,7 +27,7 @@ def rows(path, identity=None, platform=None):
         # elsewhere. Marker parsing remains strict (no identity filter).
         if identity is not None and tuple(field.lower() for field in fields[:2]) != identity:
             continue
-        # 平台列（F7 #1574）：表行第 4 列；同身份可以有 apple + android 两行，只取本平台的
+        # 平台列（F7 #1574）：表行第 4 列；同身份可以有几行，只取本平台的
         if platform is not None and (len(fields) < 4 or fields[3].lower() != platform):
             continue
         if len(fields) < 2 or not re.fullmatch(r'[0-9a-fA-F]{16}', fields[0]) or not re.fullmatch(r'[0-9a-fA-F]{32}', fields[1]):
@@ -57,7 +57,7 @@ def check(root, table, caps=None):
     if len(header) != 0x60 or header[:4] != b'NSO0':
         raise ValueError('exefs/main 缺少有效 NSO0 头或 Build ID')
     identity = (npdm_program(regular(root / 'exefs/main.npdm')), header[0x40:0x50].hex())
-    expected = [fields for who, fields in rows(table, identity, 'apple')]   # 本检查器只服务苹果根（pack/ipa.sh，列值 apple = iOS / Mac 同实现域）；安卓标记由安卓打包线管
+    expected = [fields for who, fields in rows(table, identity, 'apple')]   # 本检查器只服务苹果根（pack/ipa.sh，列值 apple = iOS / Mac 同实现域）
     if len(expected) > 1:
         raise ValueError('当前身份有多条验证记录，不能确定验证标记')
     marker = root / 'widen_verified.tsv'

@@ -1,8 +1,8 @@
 #!/bin/bash
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/stage_keyfiles.sh"; stage_deps_on || exit 1; SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")   # 用 BASH_SOURCE：本脚本也被单测当库 source（$0 那时是 bash）；实际读入进键（pack/stage_keyfiles.sh）：放最前（下面函数里有 Python 调用）
 # 出包·共享·追加内容阶段（J07 #183）：pack/stages/aoc.sh <款>
-# 与目标无关：产物是产物根里的 aoc/ + aoc.tsv + aoc.log + .stage_aoc，相对路径不含 ios / android / ohos；
-#   DLC 是游戏内容，跟出到哪个平台无关，各目标插件只是把它带上（pack/ipa.sh、Android make_pack.py 各自取用）。
+# 与目标无关：产物是产物根里的 aoc/ + aoc.tsv + aoc.log + .stage_aoc；
+#   DLC 是游戏内容，跟出到哪个平台无关，各目标插件只是把它带上（pack/ipa.sh 取用）。
 # 实现搬自 pack/stage_aoc.sh（对外命令行与行为不变，旧入口只剩一层转发）。
 # 九款通用、零配置：按现行产物根的程序号在原始包目录里按内容认包（pack/srcs.sh：程序号对上的卡带 / 安装包 +
 #   读不出程序号的单独更新 / DLC 包），交给 nx_unpack --aoc-only：它按内容清单只取本游戏的追加内容

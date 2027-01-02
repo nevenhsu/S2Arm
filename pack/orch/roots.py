@@ -677,7 +677,7 @@ def shared_print(root):
 
 
 class Roots:
-    def __init__(self, path=None, *, shared=None, repo=REPO, scratch=None):
+    def __init__(self, path=None, *, shared=None, repo=REPO):
         run = Path(os.environ.get('S2A_RUN_ROOT', Path.home() / '.s2arm/run')) / 's2arm'
         self.shared_path = Path(os.environ.get('S2A_ROOTS_SHARED', run / 'roots')).resolve()
         self.private_path = Path(os.environ.get('S2A_ROOTS_PRIV', run / 'roots_priv')).resolve()
@@ -691,10 +691,6 @@ class Roots:
         # 实目录模式（游戏库在 exFAT / FAT32 上，v0.3.1 玩家确认后照用）：卷上建不了目录链接——RomFS 留在各版本里、不进 .romfs_store，
         #   每个版本各占一份 RomFS，空间预算按多一份算（space_rule）。现行与别的卷一样是指针文件（pack/orch/current.py），不再改名换目录
         self.plain = not links_supported(self.path)
-        # #3138：只有安卓一键出包向串行 refresh 传本单临时根。仅凭 plain 或卷格式不接管已有版本。
-        self.disposable = (scratch is not None and self.path == Path(scratch) and self.path.name.startswith('.android-roots-')
-                           and os.environ.get('S2A_PACK_PLAT') == 'android' and not self.shared
-                           and self.plain and exfat(self.path) and not os.environ.get('S2A_ROOT_CUR'))
         self._held = set()   # 本对象正持着提交锁的款（锁是按打开的文件算的 flock：同一进程再开一次会等自己）
 
     def _guard(self, game):
@@ -903,23 +899,7 @@ class Roots:
                 self._held.discard(game)
                 filelock.unlock(stream)
 
-    def handoff(self, source, dest):
-        if not self.disposable or source.parent != self.path or dest.parent != self.path:
-            return False
-        image = source / ROMFS_IMAGE
-        try:
-            if is_link(source) or is_link(dest) or self._pinned(source):
-                return False
-            st = image.lstat()
-            if (not stat.S_ISREG(st.st_mode) or is_link(image) or st.st_nlink != 1
-                    or st.st_dev != dest.stat().st_dev or os.path.lexists(dest / ROMFS_IMAGE)):
-                return False
-            image.rename(dest / ROMFS_IMAGE)   # 同卷改名；不能用跨卷时会复制再删源的 move
-            return True
-        except OSError:
-            return False
-
-    def _clone(self, source, dest, game, *, own_romfs=False, env=None, tx=None, skip=()):
+    def _clone(self, source, dest, game, *, own_romfs=False, env=None, skip=()):
         """skip：顶层这些名字不克隆（重放时本阶段整个换掉的产物，随后从事务目录整个挪过来，不先克隆一份再删）"""
         self._validate(source, game, skip)
         target = None if 'romfs' in skip else self._romfs(source, game)
@@ -937,8 +917,6 @@ class Roots:
                 pass   # 跟着镜像软链走（_image_copy）：拥有 RomFS 的阶段拿私有副本，不带记录
             elif p.name == ROMFS_IMAGE and is_link(p):
                 self._image_copy(source, dest, own_romfs)
-            elif p.name == ROMFS_IMAGE and tx and not own_romfs and tx.borrow(p, dest):
-                pass
             elif p.is_dir():
                 self._copy_tree(p, dest / p.name, hardlink=p.name in SHARED_TREES, keep_links=p.name in SHARED_TREES and consume())
             else:
@@ -1038,7 +1016,7 @@ class Roots:
             if why:
                 print(f'【黄】{game} 现行 {current.name} 的 RomFS 认不出（{why}）：这次播种重建', file=sys.stderr)
             if current:
-                self._clone(current, dest, game, own_romfs=own_romfs, env=env, tx=tx,
+                self._clone(current, dest, game, own_romfs=own_romfs, env=env,
                             skip=('romfs', ROMFS_IMAGE, share_std.REC) if why else ())
             else:
                 dest.mkdir()
@@ -1226,31 +1204,13 @@ class Transaction:
     def __init__(self, roots, game, tag, path, *, env=None):
         self.roots, self.game, self.tag, self.path = roots, game, tag, path
         self.closed = False
-        self.borrowed = None
         self.env = env
         self.shared = {}   # begin 记的 SHARED_TREES 指纹（shared_print）；提交时核
         self.drain = True   # 提交后当场在本进程删旧数据；pack/roots_cli.py 改成另起脱离的进程删（bash 调用方不等它）
 
-    def borrow(self, image, dest):
-        """现行版本的镜像改名挪进本事务（Roots.handoff）→ 挪了没有。先记原位再挪：两步之间被打断，abort 也知道要放回去"""
-        self.borrowed = image
-        if self.roots.handoff(image.parent, dest):
-            return True
-        self.borrowed = None
-        return False
-
     def abort(self):
         if self.closed:
             return
-        image = self.path / ROMFS_IMAGE
-        if self.borrowed and image.is_file() and not os.path.lexists(self.borrowed):
-            try:
-                rename_dir(image, self.borrowed)   # 带 Windows 占用退避的改名，单个文件同样适用
-            except OSError as e:
-                # 放不回去：镜像只有这一份，连同本事务目录留着不删；不往外抛，各阶段 except 里 abort 之后才 raise 起因，抛了就把起因盖住
-                print(f'【黄】阶段中止时 RomFS 镜像没能放回 {self.borrowed.parent.name}（{e}），留在 {self.path.name}', file=sys.stderr)
-                self.closed = True
-                return
         remove_owned(self.path)
         self.closed = True
 

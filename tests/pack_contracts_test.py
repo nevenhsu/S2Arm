@@ -359,7 +359,7 @@ class ContractTests(unittest.TestCase):
 
     def test_refresh_declaration_matches_script_order_and_parallel_group(self):
         script = (ROOT / "pack/refresh.sh").read_text()
-        script = script[script.index("\n# 只有直连（11-07 拆通用模式"):]   # 苹果路线（安卓分支在它前面、整段 exit 0，#783 起也调 stage_direct.sh，另由 android/target.json 声明）
+        script = script[script.index("\n# 只有直连（11-07 拆通用模式"):]
         loops = re.findall(r"^for s in ([a-z ]+).*; do", script, re.M)
         # 前四段同时起（并行一组）。直连单轨快路（11-06 依赖重排）：RomFS 索引在旁路、与直连链并行（直连库开编前已起）；
         #   11-07 只有直连：没有串行路、没有只记键的着色器阶段与客体代码表

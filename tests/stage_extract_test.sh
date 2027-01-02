@@ -93,7 +93,7 @@ rin 'echo r3 > romfs/h'; b=$(cur); o=$(FAKE_FAIL=split S 2>&1); r=$?
 ck "直连抽取失败 → 照常提交（11-05 运行时现编兜底）：退出 0（rc=${r}）、现行换新、extract/direct_gap.txt 带原因、【黄】抽取缺口、日志副本在 .failed/（$(echo "$o" | grep -a 抽取缺口 | cut -c1-90)）" '[ $r = 0 ] && [ "$(cur)" != "$b" ] && grep -q "直连库失败：直连抽取失败（Data/x: Unity serialized fi" "$(cur)/extract/direct_gap.txt" && [[ "$o" == *"【黄】acnh 抽取缺口：直连库失败：直连抽取失败"* ]] && [ -f $T/roots/.failed/acnh_extract.log ]'
 # 12-21：这条是工具出错（下一条核 direct_gap.tool）→ 降级表记 tool_error（出包入口据此整单退 5、内部按失败计），玩家提示是普通一句、不说失败；说明列「直连库工具出错：原因」
 ck "直连抽取工具出错：degrade.extract.tsv 记 tool_error 1、玩家提示「包已出好，可以玩…」、说明「直连库工具出错：<原因>」（实得 $(grep -v '^#' $(cur)/degrade.extract.tsv 2> /dev/null | cut -f2-5 | tr '\n\t' '; ' | cut -c1-160)）" '[ "$(grep -v "^#" $(cur)/degrade.extract.tsv | cut -f2,3 | tr "\n\t" "; ")" = "tool_error 1;" ] && [ "$(grep -v "^#" $(cur)/degrade.extract.tsv | cut -f4)" = "包已出好，可以玩；部分画面首次出现时可能卡一下，已自动记进诊断" ] && grep -v "^#" $(cur)/degrade.extract.tsv | cut -f5 | grep -q "^直连库工具出错：直连抽取失败（Data/x: Unity serialized fi"'
-ck "12-10 直连抽取进程出错（extract.py 退 4）→ 另留 extract/direct_gap.tool 标记（安卓直连库阶段据此报红）" '[ -e "$(cur)/extract/direct_gap.tool" ]'
+ck "12-10 直连抽取进程出错（extract.py 退 4）→ 另留 extract/direct_gap.tool 标记（直连库阶段据此报红）" '[ -e "$(cur)/extract/direct_gap.tool" ]'
 rin 'echo r3b > romfs/h2'; b=$(cur); o=$(FAKE_FAIL=s2x S 2>&1); r=$?   # 上一条照常提交了：换输入让这条真去重抽
 c=$(cur)
 ck "S2Arm 抽取失败 → 降级继续（v0.3.1）：退出 0（rc=${r}）、现行换新、extract/s2x/rows.tsv 只有表头、extract.log 有🟡" '[ $r = 0 ] && [ "$c" != "$b" ] && [ "$(grep -cv "^#" $c/extract/s2x/rows.tsv)" = 0 ] && grep -q "🟡 S2Arm 抽取没跑成" $c/extract.log'

@@ -22,13 +22,10 @@ KNOWN = TRUE | FALSE
 # 範圍：只在蘋果目標上編的原生層與圖形層。前綴以 / 結尾 = 整個目錄
 SCOPE = ('runtime/src/', 'runtime/include/', 'platform/', 'graphics/nvn/', 'graphics/track/', 'graphics/metal/', 'graphics/loop/',
          'ios/', 'macos/', 'shell/')
-# 不在範圍：回放核心只給 Vulkan 用，等整批移除；測試與第三方另計
-OUT = ('graphics/nvn/replay/', 'graphics/nvn/tests/', 'graphics/nvn/third_party/', 'graphics/nvn/tools/')
-# 同一份原始碼也在 Windows / Linux 主機上編成出包工具，或本身就是別的平台的檔：檔案 → 理由
+# 不在範圍：測試與第三方另計
+OUT = ('graphics/nvn/tests/', 'graphics/nvn/third_party/', 'graphics/nvn/tools/')
+# 同一份原始碼也在 Windows / Linux 主機上編成出包工具：檔案 → 理由
 KEEP = {
-    'runtime/include/s2a_linux_host.h': '別的平台的開關定義；沒有人用之後隨安卓目錄一起移除',
-    'runtime/src/crash_android_fatal.inc': '只給安卓；隨安卓目錄一起移除',
-    'runtime/src/tdump_linux.c': '只給 Linux 宿主，蘋果建置不收；隨安卓目錄一起移除',
 }
 EXT = ('.c', '.h', '.m', '.mm', '.inc', '.S', '.cpp', '.hpp')
 DIR = re.compile(r'^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)$', re.S)

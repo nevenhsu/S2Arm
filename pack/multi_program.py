@@ -157,7 +157,7 @@ def _remove(path):
 def module_npdm(root, platform):
     """这一支的 main.npdm 在产物根里的位置：安卓刷新不铺平模块，留在 exefs/（服务层 Application.ProgramCount、package.program_roots 同口径）；
     Mac / iPhone 产物根模块目录与游戏数据目录同根"""
-    return Path(root) / ("exefs/main.npdm" if platform == "android" else "main.npdm")
+    return Path(root) / "main.npdm"
 
 
 def attach_programs(roots, game, programs, env, repo, log, platform="macos"):
@@ -354,7 +354,7 @@ def main(argv=None):
     parser.add_argument("--product", required=True, type=Path)
     parser.add_argument("--game", required=True)
     parser.add_argument("--source-dir", required=True, type=Path)
-    parser.add_argument("--platform", required=True, choices=("macos", "ios", "android"))
+    parser.add_argument("--platform", required=True, choices=("macos", "ios"))
     args = parser.parse_args(argv)
     try:
         build(

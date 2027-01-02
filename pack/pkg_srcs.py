@@ -19,7 +19,7 @@ import sys
 
 H = os.path.dirname(os.path.abspath(__file__)); R = os.path.dirname(H)
 WIDEN_NAMES = ('widen_enable.handheld.tsv', 'widen_enable.docked.tsv', 'widen_full.handheld.tsv', 'widen_full.docked.tsv')
-DECL_GLOBS = ('runtime/src/*.c', 'ios/*.m', 'graphics/nvn/gfx/*/*.m', 'graphics/nvn/gfx/*/*.c', 'tests/autoplay/*.c')   # = runtime/build.mk S2A_DECL_SRCS（不含安卓目录：iOS 出壳会读这些源码，见 tools/weak_link_decl.py 头注）
+DECL_GLOBS = ('runtime/src/*.c', 'ios/*.m', 'graphics/nvn/gfx/*/*.m', 'graphics/nvn/gfx/*/*.c', 'tests/autoplay/*.c')   # = runtime/build.mk S2A_DECL_SRCS（见 tools/weak_link_decl.py 头注）
 DECL = re.compile(r'.*随包表：([^ （，]*)')
 
 

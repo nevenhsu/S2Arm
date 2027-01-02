@@ -402,7 +402,7 @@ def write_map(pack_dir, img_path):
     长度必须与索引一致（原件与覆盖后只差被覆盖的那几个文件），对不上报红。→ 写好的路径；资源包没有 romfs.s2aidx → None"""
     idx = os.path.join(pack_dir, 'romfs.s2aidx')
     if not os.path.isfile(idx): return None
-    import importlib.util   # 按本文件旁的路径加载：调用方（安卓 package.py 按文件路径加载本模块）不一定把 pack/ 放进 sys.path
+    import importlib.util   # 按本文件旁的路径加载：调用方不一定把 pack/ 放进 sys.path
     spec = importlib.util.spec_from_file_location('s2a_romfs_image', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'romfs_image.py'))
     romfs_image = importlib.util.module_from_spec(spec); spec.loader.exec_module(romfs_image)
     _, files = romfs_image.parse_index(idx)
@@ -709,7 +709,7 @@ def convert(root, pack_dir, progress=None, romfs_index=None, gid=None, consume=F
     """出包交付（pack/jobs/ipa.py deliver）：资源包目录就地转成 IMG 形态——game.img（游戏原始资源）+ 照旧按文件的着色器库 / 覆盖层 +
     新 index.tsv（game.img 一行，第三列 = 资源包号；其余行原样）+ manifest.json v3（format img、imgFile、index_sha256 = 新 index.tsv 的 SHA-256）。
     进了 IMG 的旧形态文件删掉（多程序合集的 programs/ 同样进 IMG，见 write）。
-    keep：照旧按文件留在资源包里、不进 IMG 的派生件前缀（缺省 KEEP；安卓出包另把能力表、封面等派生件留在外面，pack/targets/android/package.py）。
+    keep：照旧按文件留在资源包里、不进 IMG 的派生件前缀（缺省 KEEP）。
     virtual：只写虚拟描述 game.img.v（RomFS 是单个标准镜像时；否则照写真 game.img），清单 / 资源包号与真 IMG 完全相同。→ game.img 路径"""
     import hashlib, json
     rows = pack_rows(pack_dir)

@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-# 共用层日摘（架构梳理阶段一 S2，11-06；修订稿 4.4）：把一天里合进 main 的非合并提交按路径分成「要跟 / Metal 档」两组，安卓 / 鸿蒙开发者只读这几笔。
+# 共用层日摘（架构梳理阶段一 S2，11-06；修订稿 4.4）：把一天里合进 main 的非合并提交按路径分成「要跟 / Metal 档」两组。
 #   python3 tools/digest.py day <YYYY-MM-DD> [--repo <仓库>] [--ref origin/main] [--tz -0800] [--gh]   → stdout 一份 Markdown
 #   python3 tools/digest.py replay --days 7 --out <目录> [--end <YYYY-MM-DD>] [同上选项]              → <目录>/digest_<日期>.md 各一份
 # 规则（只看路径，作者零标签；不进门禁、不挡合入，生成失败只在调用方日志留一行）：
-#   分类：读 tools/layer_map.tsv 的「跟进」列（tools/layer_map.py 同一张表）。一笔提交碰到多类时按 共用层 > 直连Vulkan > Metal档 取最高；
+#   分类：读 tools/layer_map.tsv 的「跟进」列（tools/layer_map.py 同一张表）。一笔提交碰到多类时按 共用层 > Metal档 取最高；
 #     compat/patches/*.patch 看补丁改到的路径：含 Backends.Apple / Nvdec/Apple / VideoToolbox / ImageIO 的算平台补丁（不进日摘），其余算共用层；
-#     pack/targets/<目标>/：android → 安卓自己，ios → 终端壳，其他目标算共用层；Metal 档的提交同时改了 graphics/nvn/gfx/nvn/nvn_mtl.h 或 platform/plat.h 时升为共用层。
-#     安卓自己 / 终端壳 / 工具与文档 不写进日摘，只在末尾计数。
+#     pack/targets/<目标>/：ios → 终端壳，其他目标算共用层；Metal 档的提交同时改了 graphics/nvn/gfx/nvn/nvn_mtl.h 或 platform/plat.h 时升为共用层。
+#     终端壳 / 工具与文档 不写进日摘，只在末尾计数。
 #   说明：取提交正文（去掉 Co-Authored-By 等尾注）前 3 行；正文为空且给了 --gh 时用合入它的 PR 正文前 3 行；同一提交改了 docs/坑记录.md 时摘出新增的 ## 标题。
 #     都没有就写「说明不足，只列路径」。冷：提交说明里有「🧊」或「冷改动」记「是」，否则「否」（不重算 coldcheck）。
-#   附加提示：改到 launchers/shared/ → 「接界面时读这份规格」；只改了 MSL 出口（Dsh.cs / spirv_msl.py / ShaderBake.cs 里含 Msl、没改含 Vulkan 的行）→ 「安卓 SPIR-V 出口未动」。
+#   附加提示：改到 launchers/shared/ → 「接界面时读这份规格」。
 import argparse
 import datetime
 import json
@@ -22,8 +22,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import layer_map  # noqa: E402
 
-RANK = {'共用层': 3, '直连Vulkan': 2, 'Metal档': 1}
-TITLE = {'共用层': '共用层', '直连Vulkan': '直连 Vulkan / 平台原语（今天在安卓壳，将来鸿蒙共用）', 'Metal档': 'Metal 后端（苹果用户路径，一般不用跟）'}
+RANK = {'共用层': 2, 'Metal档': 1}
+TITLE = {'共用层': '共用层', 'Metal档': 'Metal 后端'}
 APPLE_PATCH = re.compile(r'Backends\.Apple|Nvdec/Apple|VideoToolbox|ImageIO')
 IFACE = re.compile(r'^(platform/plat(_asm)?\.h|runtime/include/|graphics/nvn/gfx/nvn/include/|graphics/metal/gal_abi\.h|graphics/nvn/gfx/nvn/nvn_(mtl|backend)\.h)|_abi\.h$')   # 跨层接口头：平台契约、原生对外头、NVN 公开头、图形 ABI、直连下沿
 TRAILER = re.compile(r'^(Co-Authored-By|Signed-off-by|Reviewed-by|🤖)', re.I)
@@ -49,12 +49,12 @@ def follow_of(repo, rows, sha, path):
         return '平台补丁' if touched and all(APPLE_PATCH.search(t) for t in touched) else '共用层'
     if f == '按目标':
         t = path.split('/')[2] if path.count('/') >= 2 else ''
-        return {'android': '安卓自己', 'ios': '终端壳'}.get(t, '共用层')
+        return {'ios': '终端壳'}.get(t, '共用层')
     return f
 
 
 def classify(repo, rows, sha, files):
-    """→ (类别, 各文件类别) ；类别取「共用层 > 直连Vulkan > Metal档」里最高的，都不沾返回 None"""
+    """→ (类别, 各文件类别) ；类别取「共用层 > Metal档」里最高的，都不沾返回 None"""
     per = {p: follow_of(repo, rows, sha, p) for p in files}
     best = max((RANK.get(v, 0) for v in per.values()), default=0)
     cat = next((k for k, v in RANK.items() if v == best), None) if best else None

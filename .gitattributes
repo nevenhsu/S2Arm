@@ -2,7 +2,6 @@
 #   .sh / .py / .cs 在 Windows 被转 CRLF 都会坏，所以整仓强制：文本文件检出一律 LF，不看克隆机的 core.autocrlf；二进制由 git 按内容判（含 NUL 即二进制）不转。
 #   下面 -text 的是入库时就是 CRLF / 混合换行的读数与原样文件：保持入库字节不动（renormalize 后 diff 为空），检出也不转。
 * text=auto eol=lf
-android/gradlew.bat -text
 tests/metal_prof/*.tsv -text
 tests/visual/resolution_unit/LoadFailureCheck.cs -text
 tests/probes/vtx32/读数_1019.txt -text
@@ -16,8 +15,6 @@ docs/性能与开发测试经验.md merge=union
 #   两支并行各加一条时合并两边都留，不再冲突、不再要列车续号。顺序冲突（两支补丁改同一文件）由门禁 compat/verify.sh 整套重放核
 compat/patches/series merge=union
 compat/改动清单.md merge=union
-# 安卓实施进度 ChangeLog：只追加（文件头「维护规则」第 3 条），两支各追加一条时两边都留
-android/docs/CHANGELOG.md merge=union
 # 情报索引：各篇情报只在末尾追加一行（10-28 维护者：#802–#833 九支 + 三支退回都撞在索引.md 末尾追加上）
 docs/研究/情报/索引.md merge=union
 # 共享位置登记表（10-30 列车线：行独立、顺序无关、键 = 路径）：两支各加一行直接并；同一路径两行内容不一致由 tools/shared_path_lint.py 报红

@@ -308,10 +308,6 @@ def _ask_one(pv, imgs, prompt):
         raise RuntimeError(f'没有看图判官 {pv}（设 OPENROUTER_API_KEY / ANTHROPIC_API_KEY，或装好 claude 命令行）')
 
 
-ANDROID_NOTE = ('\n注意：这批是安卓整屏截图（adb screencap），画面上叠着触屏虚拟手柄的半透明按键 / 摇杆、两侧可能有系统黑边，'
-                '这些是外壳的覆盖层，不算渲染错误、不算 UI 错位。')
-
-
 def ai_judge(paths, prompt=None, pre=(), cached_only=False):   # → [{号, 游戏画面, 画质, 问题}]，与 paths 同序；pre = 排在前面的参考图（不作答）；读缓存，缺的一次问完
     os.makedirs(CACHE, exist_ok=True); prompt = prompt or PROMPT.format(n=len(paths))
     key = hashlib.sha256(b''.join(hashlib.sha256(open(p, 'rb').read()).digest() for p in list(pre) + list(paths)) + prompt.encode()).hexdigest()[:24]
@@ -344,127 +340,6 @@ def fs_layer(o, hl, ask=True):
     return {os.path.basename(p): ('局内' if a.get('游戏画面') == '是' else '界面页') for p, a in zip(paths, ans)}
 
 
-def check_android(o, name, ai=True):
-    """安卓局目录（安卓线 K3）：android.json（机型 / 包名 / 屏幕 / 窗口秒数 / 启动命令）、shots_ap/NN_SSSs.png（整屏截图，含虚拟手柄覆盖层与系统黑边）、
-    frames.tsv（frame / present_ns / present_us / wall_us / disp_us / disp_seq，direct-present 帧日志，采集窗口内；disp_us = v5 确认上屏间隔按 seq 对号、未确认留空）、power.tsv（t + run_game.POWER_FIELDS + level）、
-    logcat.txt、gfx_mode.txt。没有自动玩家：开窗即已在可玩画面（android.json mark），整窗口就是读数窗口。五项：
-      画面 / 到游戏画面：同 iPhone，AI 看截图（题面说明覆盖层不算错）
-      帧率：先判采集窗口覆盖——frame_window_us 窗口内帧 span 覆盖 <95% → 「窗口覆盖不足」没数据；
-        再要间隔窗口 ≥ 55 秒、平均 ≥ 目标 × 99%、慢帧（> 1.5 倍预算）≤ 1%——disp_us 已确认读数优先，无确认退回 wall_us；目标取 tools/fps_truth.tsv（程序号从包名 org.s2arm.game.t<程序号> 取），没有按 60
-      满屏：截图就是整屏，直接数左右纯黑列（同 bars()；只看 AI 判为游戏画面的，没有判官时看全部）
-      直连默认启动：启动命令带了 --es s2arm.graphics_mode 就不算默认启动（没数据）；直连 / 通用认 logcat「direct provider prepared」/「Gpu LoadShaders」，
-        其次 gfx_mode.txt 首行；直连且有游戏画面 → 过，通用 → 不过
-      能耗：power.tsv = t + run_game.POWER_FIELDS + level（run_game.py 写）。整窗口每行 status=Discharging
-        且供电旗标无 true 才算；放电符号由本机放电样本推出（非零全同号），不一致 → 没数据；
-        电池侧梯形积分（boot_us 同窗，run_game.power_battery_window）算出瓦数 → 「未证」
-        （诊断读数，无设备校准，不套 iPhone 整机门槛）；接过电 / 状态未证 / 窗口不齐 → 没数据"""
-    import json as _json
-    meta = _json.load(open(os.path.join(o, 'android.json'), encoding='utf-8')) if os.path.exists(os.path.join(o, 'android.json')) else {}
-    ps = shots(o); out = {'款': name, '局目录': o, '截图': ' '.join(os.path.relpath(x, o) for x in ps)}; read = []
-    m = re.search(r't([0-9a-fA-F]{16})', meta.get('package', '')); pid = m.group(1).upper() if m else ''
-    ans = None
-    if ps and ai:
-        try: ans = ai_judge(ps, PROMPT.format(n=len(ps)) + ANDROID_NOTE)
-        except Exception as e:
-            out['判官问题'] = str(e); read.append(f'AI 判官失败：{e}'); print(f'【黄】看图判官失败（画面 / 直连默认启动记没数据）：{e}', file=sys.stderr)
-    game = []
-    if ans:
-        sure = lambda a: a.get('画质') == '异常' and float(a.get('把握') or 0) >= 0.8
-        bad = [f'{os.path.basename(x)}：{a.get("问题", "")}' for x, a in zip(ps, ans) if sure(a)]
-        unsure = [f'{os.path.basename(x)}：{a.get("问题", "")}' for x, a in zip(ps, ans) if a.get('画质') in ('异常', '拿不准') and not sure(a)]
-        out['画面'] = '不过' if bad else '没数据' if unsure else '过'
-        read.append('画面 ' + ('异常 ' + '；'.join(bad) if bad else '拿不准 ' + '；'.join(unsure) if unsure else f'{len(ps)} 张都正常'))
-        game = [x for x, a in zip(ps, ans) if a.get('游戏画面') == '是']
-    else: out['画面'] = '没数据'
-    # 帧率：先算采集窗口覆盖——帧表只装窗口内帧，但块首帧晚到 / 尾帧早停都会留空档；
-    # 覆盖 <95% 不能拿手里这段冒充整窗统计（8E 首局：61.1s 窗内只覆盖 56.4s 曾误判窗口成立）
-    rows = list(csv.DictReader(open(os.path.join(o, 'frames.tsv'), encoding='utf-8', errors='replace'), delimiter='\t')) if os.path.exists(os.path.join(o, 'frames.tsv')) else []
-    # disp_us = v5 displayTiming 已确认上屏间隔（未确认/旧版记录留空）；没有就退回
-    # wall_us（CPU present 间隔，契约同款回退）——真实确认读数优先，不混口径。
-    disp = [int(r['disp_us']) / 1000 for r in rows if (r.get('disp_us') or '').isdigit() and int(r['disp_us']) > 0]
-    win = disp or [int(r['wall_us']) / 1000 for r in rows if (r.get('wall_us') or '').isdigit() and int(r['wall_us']) > 0]
-    source = 'disp_us' if disp else 'wall_us'
-    import fps_truth
-    t = fps_truth.load().get(pid.lower()) if pid else None; fps = float(t['目标帧率']) if t else 60.0; bud = 1000.0 / fps
-    short = None
-    fw = meta.get('frame_window_us')
-    if rows and isinstance(fw, list) and len(fw) == 2:
-        try:
-            w0, w1 = int(fw[0]), int(fw[1])
-            t_first = int(rows[0]['present_ns']) // 1000 - int(rows[0].get('present_us') or rows[0]['disp_us'])
-            t_last = int(rows[-1]['present_ns']) // 1000
-            if w1 > w0 and t_last > t_first:
-                span = t_last - t_first
-                if span / (w1 - w0) < 0.95:
-                    short = (f'帧率 窗口覆盖不足：{(w1 - w0) / 1e6:.1f}s 窗口帧覆盖 {span / 1e6:.1f}s'
-                             f'（{span / (w1 - w0):.0%}，首部空 {max(0, t_first - w0) / 1e6:.1f}s、'
-                             f'尾部空 {max(0, w1 - t_last) / 1e6:.1f}s）')
-        except (ValueError, KeyError):
-            pass
-    if short:
-        out['帧率'] = '没数据'; read.append(short)
-    elif sum(win) < 55000: out['帧率'] = '没数据'; read.append(f'帧率 窗口不足 55 秒：{sum(win) / 1000:.0f} 秒、{len(win)} 帧')
-    else:
-        avg = len(win) * 1000 / sum(win); slow = sum(w > 1.5 * bud for w in win) / len(win) * 100; med = sorted(win)[len(win) // 2]
-        out['帧率'] = '过' if avg >= fps * 0.99 and slow <= 1 else '不过'
-        read.append(f'帧率 要 {fps:g}（{"帧率真值表" if t else "缺省 60"}）；{source}：平均 {avg:.2f} 帧/秒，中位 {med:.1f} ms，慢帧 {slow:.2f}%，{len(win)} 帧')
-    # 满屏：整屏截图直接数黑列
-    look = game or ([] if ans else ps)
-    if look:
-        bb = [(x,) + bars(x) for x in look]; hit = [b for b in bb if b[1]]
-        out['满屏'] = ('局内红' if game else '待分层') if hit else '过'   # 黑边落在 AI 判为游戏画面的截图上才是局内红（11-02 三档）
-        read.append('满屏（整屏截图）' + ('黑边 ' + '；'.join(f'{os.path.basename(x)} 左 {l:.1%} 右 {r:.1%}' for x, _, l, r in hit) if hit else f'{len(look)} 张左右无黑边'))
-    else: out['满屏'] = '没数据'
-    # 直连默认启动
-    lc = rd(o, 'logcat.txt'); gm = 'direct' if 'direct provider prepared' in lc else 'generic' if 'Gpu LoadShaders' in lc else ''
-    if not gm:
-        g0 = (rd(o, 'gfx_mode.txt').strip().split('\n') or [''])[0]; gm = 'direct' if g0.startswith('直连') else 'generic' if g0.startswith('通用') else ''
-    if '--es s2arm.graphics_mode' in meta.get('launch', ''): out['直连默认启动'] = '没数据'; read.append('直连默认启动 这局显式指定了图形模式（--es s2arm.graphics_mode），不算默认启动')
-    elif gm == 'generic': out['直连默认启动'] = '不过'
-    elif gm == 'direct': out['直连默认启动'] = '过' if game else '没数据' if ans is None else '不过'
-    else: out['直连默认启动'] = '没数据'; read.append('直连默认启动 logcat / gfx_mode.txt 认不出图形模式（日志要取 <包名>:game 子进程）')
-    # 能耗（兄弟项目 power-comparison 口径）：块边界 = frame_window_us，分析窗剔首 15s /
-    #   尾 5s；窗内每行须物理放电（status=Discharging 且 plugged=0）、屏幕交互、非省电、
-    #   thermal_status<3、电流/电压/电量计读数合法、符号一致、采样间隔 ≤3s、边界全覆盖——
-    #   任一门不过整块作废；再跑整局电量计交叉核对，不互证 → 积分不采信。积出来的瓦数是
-    #   电池侧估计、未经外部表计校准 → 记「未证」，不套整机门槛。
-    pw = list(csv.DictReader(open(os.path.join(o, 'power.tsv'), encoding='utf-8', errors='replace'), delimiter='\t')) if os.path.exists(os.path.join(o, 'power.tsv')) else []
-    if not pw:
-        out['能耗'] = '没数据'
-        psd = meta.get('power_sampler') or {}
-        if psd.get('disabled'): read.append(f"能耗 本局未开采样（{psd.get('reason') or '--no-power-sampler'}），不报瓦数")
-    else:
-        for _p in ('android', os.path.join('android', 'tools')):
-            _ap = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), _p)
-            if _ap not in sys.path: sys.path.insert(0, _ap)
-        import run_game  # android/tools：设备侧功耗判读与运行器同源（#163 后 tools/android_power.py 是 host 采集）
-        def _i(r, k):
-            try: return int(str(r.get(k, '')).strip())
-            except ValueError: return None
-        boots = [_i(r, 'boot_us') for r in pw]
-        fw2 = meta.get('frame_window_us')
-        begin, end = (fw2[0], fw2[1]) if isinstance(fw2, list) and len(fw2) == 2 else (
-            (boots[0], boots[-1]) if boots and all(b is not None for b in boots) else (None, None))
-        res = run_game.power_battery_window(pw, begin, end)
-        if res.get('averageW') is None:
-            out['能耗'] = '没数据'; read.append(f"能耗 {res.get('reason', '窗口不成立')}")
-        else:
-            co = run_game.power_charge_corroboration(pw)
-            line = (f"能耗 电池侧均值 {res['averageW']:.2f} W × {res['durationSeconds']:.0f}s"
-                    f"（电流符号 {res.get('rawCurrentSign')}、{res.get('samples')} 采样"
-                    + (f"、电量计 {res['chargeCounterW']:.2f} W 比值 {res['chargeToCurrentRatio']:.2f}"
-                       if res.get('chargeCounterW') is not None else "") + "）")
-            if co.get('corroborated'):
-                out['能耗'] = '未证'
-                read.append(line + f"；电量计交叉核对过（{co.get('method', '')}），仍非外部校准")
-            else:
-                out['能耗'] = '没数据'
-                read.append(line + f"；电量计交叉核对不成立（{co.get('error') or co.get('method', '')}），积分不采信")
-    read.append(f'安卓 {meta.get("serial_model", "")} {meta.get("soc", "")} Android {meta.get("android", "")}，模式 {gm or "—"}，游戏画面 {len(game)}/{len(ps)} 张')
-    out['读数'] = '｜'.join(read)
-    return out
-
-
 def metrics(o, hl, pw):
     """数值读数（10-29 维护者 60 帧退回规则，tools/caps_policy.py fps60_measured 读验证账里的这两列）：
     fps60 = 这局 host.log 的包内能力清单 60 帧开关（开 / 关 / -）；fpsAvg = MARK 后 ≥ 55 秒窗口的持续平均帧率（score_cells.fps_window 同一窗口，不足 55 秒 = None）；
@@ -482,7 +357,6 @@ def metrics(o, hl, pw):
 
 
 def check(o, name, ai=True):
-    if os.path.exists(os.path.join(o, 'android.json')): return check_android(o, name, ai)
     hl = rd(o, 'host.log'); ps = shots(o); gm = (rd(o, 'gfx_mode.txt').strip().split('\n') or [''])[0]
     if not gm:   # 手动起局拉回的目录（贡献者文档 3.3）没有执行器写的 gfx_mode.txt：同执行器 tools/dev_run.sh，取 host.log「图形模式：」行
         m = re.search(r'图形模式：((?:直连|通用)[^\n]*)', hl); gm = m.group(1) if m else ''
@@ -594,7 +468,7 @@ def check(o, name, ai=True):
 DIRECT_MIN_FRAMES = 1000   # 直连默认启动「直连能跑」的出图帧数线（同 tools/census/census.py 直连局口径）
 COLS = ['款', '画面', '帧率', '满屏', '直连默认启动', '能耗', '读数', '截图', '局目录']
 ITEMS = ['画面', '帧率', '满屏', '直连默认启动', '能耗']
-EVIDENCE = ('host.log', 'frames.tsv', 'gfx_mode.txt', 'pw0.plist', 'pwh.plist', 'pw1.plist', 'android.json', 'power.tsv', 'logcat.txt')   # 后三个：安卓局（K3）   # 判五项要读的文本 / 功耗原件（截图另取 shots()）
+EVIDENCE = ('host.log', 'frames.tsv', 'gfx_mode.txt', 'pw0.plist', 'pwh.plist', 'pw1.plist')   # 判五项要读的文本 / 功耗原件（截图另取 shots()）
 SCRUB = [(re.compile(r'/(?:private/)?var/(?:mobile/)?(?:containers|Containers)/[^\s"\']*'), '<app容器>'),
          (re.compile(r'/(?:private/)?var/folders/[^/\s"\']+/[^/\s"\']+'), '<临时目录>'), (re.compile(r'/Volumes/[^/\s"\']+'), '<外接盘>'),
          (re.compile(r'/(?:private/)?tmp(?:/[^/\s"\'（）：，；、]+)*/([^/\s"\'（）：，；、]+)'), r'<临时目录>/\1'),   # 10-29 演练：/private/tmp/claude-501/-Users-<名>-.s2arm/<UUID>/…（只留文件名）
@@ -636,8 +510,6 @@ def report(o, out, name=None, root=None, device='', contributor=''):
         shutil.copyfile(q, os.path.join(ev, 'shots_ap', nm))
     os.rmdir(os.path.join(ev, 'shots')) if not os.listdir(os.path.join(ev, 'shots')) else None
     pid, bid = ident(ev)
-    if not pid and os.path.exists(os.path.join(ev, 'android.json')):   # 安卓局：程序号从包名 org.s2arm.game.t<程序号> 取，没有构建号
-        mm = re.search(r't([0-9a-fA-F]{16})', open(os.path.join(ev, 'android.json'), encoding='utf-8').read()); pid = mm.group(1).upper() if mm else ''
     name = name or pid or os.path.basename(os.path.abspath(o))
     r = check(ev, name)
     files = sorted(os.path.relpath(os.path.join(d, f), out) for d, _, fs in os.walk(ev) for f in fs)
@@ -648,7 +520,7 @@ def report(o, out, name=None, root=None, device='', contributor=''):
     tool = os.path.abspath(__file__)
     j = {'schema': 's2a.quality-report.v1', 'created': datetime.date.today().isoformat(),
          'tool': {'name': 'tools/quality_check.py', 'sha256': sha(tool), 'judge': provider() or '无'},
-         'game': {'name': name, 'programId': pid, 'buildId': bid}, 'run': {'kind': 'android' if os.path.exists(os.path.join(ev, 'android.json')) else 'iphone' if os.path.exists(os.path.join(ev, 'pw0.plist')) or 'iOS 壳' in rd(ev, 'host.log') else 'mac',
+         'game': {'name': name, 'programId': pid, 'buildId': bid}, 'run': {'kind': 'iphone' if os.path.exists(os.path.join(ev, 'pw0.plist')) or 'iOS 壳' in rd(ev, 'host.log') else 'mac',
          'device': device}, 'contributor': contributor, 'capHashes': caps,
          'checks': {k: r.get(k, '没数据') for k in ITEMS}, 'reading': scrub(r.get('读数', '')), 'metrics': r.get('metrics') or {},
          'judgeError': r.get('判官问题', ''),

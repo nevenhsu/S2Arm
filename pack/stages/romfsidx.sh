@@ -1,6 +1,6 @@
 #!/bin/bash
 # 出包·共享·RomFS 预建索引阶段（J07 #183）：pack/stages/romfsidx.sh <款>
-# 与目标无关：产物是产物根顶层的 romfs.s2aidx（与 exefs/ romfs/ ctl/ 并列），路径里不含 ios / android / ohos；
+# 与目标无关：产物是产物根顶层的 romfs.s2aidx（与 exefs/ romfs/ ctl/ 并列）；
 #   索引格式由服务层同一份 C# 读写，各目标插件只是把它放进自己的资源包。
 # 实现搬自 pack/stage_romfsidx.sh（对外命令行与行为不变，旧入口只剩一层转发）。
 # 用服务接入线的 services/romfs_index.sh 在新版本产物根顶层生成 romfs.s2aidx（起局直接读，不再枚举 romfs/ 现建目录表：iPhone S2A_Init 的大头，10-19 实测 2666 ms）。

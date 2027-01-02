@@ -4,7 +4,7 @@
 
 ## 範圍
 
-只支援 iPhone / iPad、Mac、Apple TV。這個分支上**安卓與鴻蒙不再能建置**：共用原始碼裡它們的分支已經拿掉。要用它們，回到 `main`。
+只支援 iPhone / iPad、Mac、Apple TV。這個分支上**安卓與鴻蒙已經移除**：共用原始碼裡的分支、平台殼、Vulkan 後端、打包流程都刪了。要用它們，回到 `main`。
 
 ## 為什麼這樣排
 
@@ -20,8 +20,11 @@
 | --- | --- | --- | --- | --- |
 | A1 | 本文、化簡工具 `tools/apple_only.py` | 完成 | 見 A2 | — |
 | A2 | 共用原始碼拿掉非蘋果分支；守門 `tests/apple_only_test.sh` 接進門禁與 CI | 完成 | 見「A2 的讀數」 | 接手步驟 1–3 |
-| B0 | 把蘋果還在用的檔案搬出 `android/`、`graphics/vulkan/` | 未開始，B 的前提 | 清單見「刪之前要先搬的」 | 搬完重編 |
-| B | 刪掉安卓、鴻蒙、Vulkan 目錄與只服務它們的工具 | **等倉庫主人點頭** | 清單見「待刪清單」 | 刪完重跑接手步驟 |
+| B0 | 把蘋果還在用的檔案搬出 `android/`、`graphics/vulkan/` | 完成 | 見「B 的讀數」 | 重編 |
+| B | 刪掉安卓、鴻蒙、Vulkan 回放核心與只服務它們的工具、測試（倉庫主人 2027-01-02 同意：「搬完就刪」） | 完成 | 見「B 的讀數」 | 重跑接手步驟 |
+| B2 | 啟動器（macOS / Windows / Linux）拿掉安卓畫面、作業入口與多語系文字 | 進行中 | | `swift test` 與 C# 單測 |
+| B3 | 文件、授權清單拿掉安卓內容 | 未開始 | | |
+| P | Mac、iPhone / iPad、Apple TV 分開建置，啟動器可選要帶哪些核心（例如只帶 Mac） | 未開始 | | 三種組合各打包一次 |
 | C1 | FSR 的規劃（裁剪、視口、走哪條路、各遍常數）收成純 C 模組 `nvn_present_fsr_plan.h` | 完成 | 見「C1 的讀數」 | `make native-test-present_fsr_plan native-test-present_fsr` |
 | C2 | Metal 裝置 / 佇列 / 駐留集收成一個模組，再把 FSR 的編碼部分拆成獨立編譯單元 | 未開始，等第 9 段在 Mac 編過 | | |
 | D | 手機存檔邏輯移出 `pack/jobs/install.py`；工具失敗標記結構化；訊息改成編號加參數 | 未開始 | | |
@@ -73,38 +76,25 @@ make native-test-thread_wait_diag native-test-nvn2_codec native-test-present_fsr
 
 基準編得過而本分支編不過，問題在 A2 或 C1（各是一筆提交，可逐筆檢查），請把第一個錯誤記在本文。兩邊一樣紅，看 `nvn-modules-plan.md` 第 9 段。
 
-## B0：刪之前要先搬的
+## B 的讀數
 
-這些不是測試，蘋果的建置或打包現在就在用。直接刪目錄會弄壞 iPhone / Mac 版：
+搬走的：蘋果還在用的工具到 `tools/`（例如 `tools/fetch_source.sh`）與 `graphics/nvn/tools/`，測試素材到 `tests/`；逐檔對照見提交 `6a88275a5`、`f0dd99507`。刪掉約 3000 個檔、58 萬行。
 
-| 使用方 | 用到的檔 |
+- 前處理比對：1292 份蘋果目標的輸出，刪除前後 **0 份不同**（做法同 A2）。所以這一批不影響編進 iPhone、Mac、Apple TV 的原生程式碼。
+- 出包作業單測與改動過的門禁單測：和刪除前的同一棵樹在同一台 Windows 上對照，沒有新增的失敗項。這台機器缺 macOS、.NET SDK、`capstone`、`zs|lz4` 一類依賴，很多測試本來就跑不起來，**不能當作全過**。
+- 分層檢查：未登記的越界邊 0。另有 2 條「豁免過時」只在 Windows 出現（刪除前就有）。
+
+刻意留下的：
+
+| 留下的 | 原因 |
 | --- | --- |
-| `services/dav1d/build.sh`、`services/opus/build.sh`、`services/vpx/build.sh` | `android/tools/fetch_source.sh` |
-| `services/nxaot.sh` | `graphics/vulkan/cache/ComputeTranslationProfile.cs` |
-| `pack/stage_caps.sh`、`pack/orch/stages.py`、`tools/caps_policy.py`、`graphics/nvn/tools/gfx_api.py` | `android/tools/make_pack.py` |
-| `launchers/macos/bundle_engine.py`、`pack/jobs/android_export.py` | `android/tools/engine_template.py` |
-| `launchers/macos/gui_jobs/main.py` | `android/` 裡 4 個檔（匯出安卓安裝檔的入口） |
-| `tests/nvn_src_test.sh` | `android/tools/nvn_cover_table.py`、`android/contracts/direct/nvn-cover-v1.json` |
-| `graphics/gate.sh`、`graphics/tools/direct/`、`tools/` 的數個檢查 | 安卓測試與原始碼 |
-
-清單來自掃描程式碼裡寫死的路徑，拼接出來的路徑掃不到；另有約 100 支測試引用這些目錄，刪的時候逐支判斷。
-
-## B：待刪清單
-
-`git ls-files` 的檔數，2027-01-02：
-
-| 路徑 | 檔數 | 說明 |
-| --- | --- | --- |
-| `android/` | 2376 | 安卓殼、執行時、測試 |
-| `ohos/` | 136 | 鴻蒙殼 |
-| `graphics/vulkan/` | 148 | 只給安卓 / 鴻蒙的 Vulkan 層 |
-| `graphics/nvn/replay/` | 58 | Vulkan 回放核心；連同 `graphics/nvn/tests` 裡測它的部分 |
-| `pack/targets/android/` | 4 | 安卓打包 |
-| `runtime/src/tdump_linux.c`、`crash_android_fatal.inc`、`runtime/include/s2a_linux_host.h` | 3 | 只剩上面幾個目錄在用 |
-| `runtime/tests/support/` 的 `*pause_wait*`、`graphics/nvn/tests/` 的 `prog_snap_mutation_test.py` 與 `t_nvn_prog_snap.c` | | 已沒有入口會跑 |
-| `tools/linux_host_lint.py`、`android_fork_ratchet.py`、`shared_matrix.py` 與基線、單測 | | 只在維持三平台並存時有用 |
-
-註：刪之前要逐項確認沒有蘋果建置在引用，尤其是 `graphics/nvn/replay/` 與 `tools/layer_map.tsv` 的登記。刪之前，專測安卓的門禁在本分支會紅，屬預期。
+| `graphics/nvn/third_party/vulkan-headers`、`graphics/nvn/gfx/vk/` | Switch 遊戲自己用 Vulkan 時，蘋果版靠它翻成 Metal |
+| `graphics/vulkan/` 剩下的 C# 檔 | compat 工程會編進去 |
+| `graphics/tools/direct/compiler/`、`dsh/DshVk.cs` 與它們的單測 | 出庫工具的工程引用；DshVk 的輸出蘋果不用，要在有 .NET SDK 的機器上再拆 |
+| `tests/vulkan/`、`tests/vulkan_host/`、`tests/shader_cases` | 在 Linux 容器裡用軟體 Vulkan 驗著色器翻譯結果 |
+| 改寫器 `runtime/rewriter` 的 `android` / `ohos` 目標 | 位元組金樣測試還包含它們；拆掉要在 Mac 上重跑金樣 |
+| `hle_nvn.c` 裡 `s2a_android_*` 的弱引用 | 蘋果上恆為空，拆掉會動到產品程式碼 |
+| 原始碼註解裡提到的舊檔名 | 歷史說明，不影響行為 |
 
 ## 規矩
 

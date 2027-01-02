@@ -11,13 +11,13 @@ S2A_APP_TABLES := $(shell S2A_GATE_STEP=0 python3 pack/pkg_srcs.py app-tables)  
 print-app-tables: ; @echo $(S2A_APP_TABLES)   # 出包包键（pack/ipa_key.sh）按这份清单取产物根里随包表的内容，与下面 ios 目标拷进 App 的同一份
 s2a_comma := ,
 # 弱链接放行参数与 tools/weak_link_decl.py 读同一份解析结果（11-05：原先这里用 sed 按子串收场合「[^]]*host[^]]*」，Python 侧按逗号拆开整词比，
-#   安卓登记 android_draw_host 被 make 误收进 host，c4d0a36e4 合入后 weak_link_decl_test「两侧 host 放行参数同一份」红）
+#   名字含 host 的别的场合被 make 误收进 host，c4d0a36e4 合入后 weak_link_decl_test「两侧 host 放行参数同一份」红）
 S2A_WEAK_U = $(shell S2A_GATE_STEP=0 python3 tools/weak_link_decl.py flags $(1))
 ifndef S2A_UNAME   # 顶层 Makefile 已定义（只算一次）；t_present_settings / t_present_residency / t_fps_limit / tools/gate.sh 单独 make -f 本文件取 NVN_TEST_WEAK 时没有它，不补就整段 Darwin 分支落空、弱链接放行参数为空，三项上屏单测链接报未定义符号（11-15）
 S2A_UNAME := $(shell uname -s)
 endif
-# Apple 宿主源（Mac / iOS 壳与 Mac 宿主单测）：runtime/src 里 *_linux.c 是 Linux 平台（安卓等）共用的专用件（如 tdump_linux.c，
-#   /proc/self/task + tgkill），由 android/core-link/Runtime.cmake 点名收；通配不收它们，否则 Mac 上编不过（SYS_tgkill 未声明）。
+# Apple 宿主源（Mac / iOS 壳与 Mac 宿主单测）：runtime/src 里 *_linux.c 是 Linux 专用件（今天沒有，
+#   /proc/self/task + tgkill）；通配不收它们，否则 Mac 上编不过（SYS_tgkill 未声明）。
 NATIVE_SRCS := runtime/src/envfile.c $(filter-out runtime/src/envfile.c runtime/src/%_linux.c,$(sort $(wildcard runtime/src/*.c runtime/src/*.S)))
 APPLE_PLAT_SRCS := platform/apple/plat_apple.c
 HOST_SRCS   := $(NATIVE_SRCS) $(APPLE_PLAT_SRCS) $(HOST_SRCS)

@@ -4,9 +4,6 @@
 # 配置前置拒绝 → 退出3、不调出库、不改现行/旧键；出库失败（基础设施，出库退 1）→ 退出1、【红】、现行不动、日志副本在 <根>/.failed/；
 # 出库内容缺口（出库退 3，10-25 维护者）→ 退出 3、【黄】带出库日志里的「直连缺口：…」原文、现行不动、日志副本在 .failed/；
 # 包键：带「 dual=<直连库键>」（只有直连，11-07；不再带通用着色器阶段键与客体代码表键）
-# 安卓（S2A_PACK_PLAT=android，#783）：出库 / 发布目标都是 android；Vulkan 侧指纹 VkFp（graphics/tools/direct/vklib/dsh_vklib.py fp，这里是桩）只进安卓键——
-#   只改 Vulkan 侧代码 → 安卓键变、重出；算不出 → 退出 1、【红】、现行不动；iOS 不算它、它变了 iOS 键不变；
-#   安卓键不带 Metal 编译器版本（#1425 审）：上游导出的 S2A_TC_METAL 换了版本，安卓跳过、iOS 重出
 set -u; H=$(cd "$(dirname "$0")/.." && pwd); T=$(mktemp -d); bad=0
 ck() { if eval "$2"; then echo "通 $1"; else echo "不通 $1"; bad=1; fi; }
 mkdir -p $T/repo/pack $T/repo/tools $T/repo/graphics/nvn $T/repo/graphics/tools/direct $T/repo/graphics/tools/shbake $T/roots
@@ -115,33 +112,12 @@ ck "出 Mac 版 App（S2A_PACK_PLAT=macos）：只出 Mac 库，S2A_DIRECT_TARGE
 ck "出 Mac 版 App：发布 Mac 那份，S2A_DIRECT_PUBLISH=mac（实 $(tail -1 $T/calls.pub)；#897：修前包里是 iOS 库）" '[ "$(tail -1 $T/calls.pub)" = mac ]'
 rin 'chmod u+w romfs/macpkg; echo mac2 > romfs/macpkg'; o=$(S2A_PACK_PLAT=macos S2A_DIRECT_PUBLISH=ios S 2>&1)
 ck "调用方给 S2A_DIRECT_PUBLISH=ios 出 Mac 版：不收，仍发布 mac（实 $(tail -1 $T/calls.pub)）" '[ "$(tail -1 $T/calls.pub)" = mac ]'
-mkdir -p $T/repo/graphics/tools/direct/vklib; cat > $T/repo/graphics/tools/direct/vklib/dsh_vklib.py <<'EOF'
-import os, sys
-open(os.environ['FAKE_CALLS'] + '.vkfp', 'a').write('1\n')
-if os.environ.get('FAKE_VKFP_FAIL') == '1': sys.exit('[RED] 桩：算不出指纹')
-print(os.environ.get('FAKE_VKFP', '00000000000000aa'))
-EOF
-vk() { cat $T/calls.vkfp 2> /dev/null | wc -l | tr -d ' '; }
-na=$(calls); o=$(S2A_PACK_PLAT=android S 2>&1); r=$?; ka=$(cat "$(cur)/.stage_direct")
-ck "安卓（S2A_PACK_PLAT=android，rc=${r}）：出库目标 android、发布 android（实 $(tail -1 $T/calls.tgt) / $(tail -1 $T/calls.pub)），算了 1 次 VkFp（实 $(vk)；前面苹果各例一次没算）" '[ $r = 0 ] && [ "$(tail -1 $T/calls.tgt)" = android ] && [ "$(tail -1 $T/calls.pub)" = android ] && [ "$(vk)" = 1 ] && [ "$(calls)" = $((na + 1)) ]'
-o=$(S2A_PACK_PLAT=android S 2>&1); r=$?
-ck "安卓同键 → 跳过（出库 $((na + 1)) → $(calls) 次）" '[ $r = 0 ] && [ "$(calls)" = $((na + 1)) ] && [[ "$o" == *跳过* ]]'
-o=$(S2A_PACK_PLAT=android FAKE_VKFP=00000000000000bb S 2>&1); r=$?; kb=$(cat "$(cur)/.stage_direct")
-ck "安卓：只改 Vulkan 侧代码（VkFp 变）→ 键变（$ka → ${kb}）、重出" '[ $r = 0 ] && [ "$kb" != "$ka" ] && [ "$(calls)" = $((na + 2)) ]'
-b=$(cur); o=$(S2A_PACK_PLAT=android FAKE_VKFP_FAIL=1 S 2>&1); r=$?
-ck "安卓：VkFp 算不出（rc=${r}）→ 退出 1、【红】点名 Vulkan 侧指纹、现行不动、不调出库" '[ $r = 1 ] && [[ "$o" == *"【红】acnh 算不出 Vulkan 侧指纹"* ]] && [ "$(cur)" = "$b" ] && [ "$(calls)" = $((na + 2)) ]'
-# 上游已解析工具链（S2A_TC_RESOLVED=1 + DEVELOPER_DIR + S2A_TC_METAL，tools/toolchain.sh 直接沿用）：macOS 上出安卓包就是这样，Linux 上一键出包导出了也一样
+# 上游已解析工具链（S2A_TC_RESOLVED=1 + DEVELOPER_DIR + S2A_TC_METAL，tools/toolchain.sh 直接沿用）
 tc() { S2A_TC_RESOLVED=1 DEVELOPER_DIR=$T S2A_TC_METAL="Apple metal version $1 (fixture)" "${@:2}"; }
-o=$(tc 1.0 env S2A_PACK_PLAT=android FAKE_VKFP=00000000000000bb bash $T/repo/pack/stage_direct.sh acnh 2>&1); r=$?; o2=$(tc 2.0 env S2A_PACK_PLAT=android FAKE_VKFP=00000000000000bb bash $T/repo/pack/stage_direct.sh acnh 2>&1); r2=$?
-ck "安卓键不带 Metal 编译器版本（#1425 审）：上游导出 S2A_TC_METAL、换版本 1.0 / 2.0（rc=${r} / ${r2}）→ 安卓键不变（$kb → $(cat "$(cur)/.stage_direct")）、两次都跳过、不调出库" '[ $r = 0 ] && [ $r2 = 0 ] && [ "$(cat "$(cur)/.stage_direct")" = "$kb" ] && [ "$(calls)" = $((na + 2)) ] && [[ "$o" == *跳过* ]] && [[ "$o2" == *跳过* ]]'
-# 安卓不要 Xcode（12-04 走查 P2）：工具链解析换成必红的桩（等于本机没装 Xcode）→ 安卓本阶段照常（换 VkFp 逼它重出一次）；苹果路线照旧退 2
+# 没有可用的 Xcode：工具链解析换成必红的桩 → 本阶段停、退 2
 cp $T/repo/tools/toolchain.sh $T/toolchain.real; printf '#!/bin/bash\necho "🔴 打 iPhone 包的 Xcode 不能用：桩" >&2; return 1\n' > $T/repo/tools/toolchain.sh
-nx=$(calls); o=$(S2A_PACK_PLAT=android FAKE_VKFP=00000000000000dd S 2>&1); r=$?; o2=$(S 2>&1); r2=$?
-cp $T/toolchain.real $T/repo/tools/toolchain.sh
-o3=$(S2A_PACK_PLAT=android FAKE_VKFP=00000000000000bb S 2>&1)   # 换回上面的 VkFp：后面用例的键照旧
-ck "安卓没有 Xcode 也出直连库（rc=${r}，出库 $nx → $(calls) 次）；苹果路线照旧停（rc=${r2}，期望 2）" '[ $r = 0 ] && [ $r2 = 2 ] && [[ "$o" != *"Xcode 不能用"* ]]'
-nf=$(vk); o=$(S 2>&1); ki=$(cat "$(cur)/.stage_direct"); ni=$(calls); o=$(FAKE_VKFP=00000000000000cc S 2>&1); r=$?
-ck "iOS：不算 VkFp（$nf → $(vk) 次）；VkFp 变了 iOS 键不变、跳过" '[ $r = 0 ] && [ "$(vk)" = "$nf" ] && [ "$(cat "$(cur)/.stage_direct")" = "$ki" ] && [ "$(calls)" = "$ni" ] && [[ "$o" == *跳过* ]]'
+o=$(S 2>&1); r=$?; cp $T/toolchain.real $T/repo/tools/toolchain.sh
+ck "没有 Xcode → 停（rc=${r}，期望 2）" '[ $r = 2 ]'
 o=$(tc 1.0 bash $T/repo/pack/stage_direct.sh acnh 2>&1); r=$?; o2=$(tc 2.0 bash $T/repo/pack/stage_direct.sh acnh 2>&1); r2=$?; kj=$(cat "$(cur)/.stage_direct")
 ck "反证 iOS：同样换 Metal 编译器版本 1.0 → 2.0（rc=${r} / ${r2}）→ iOS 键变（→ ${kj}）、两次都重出（出库 $ni → $(calls) 次）" '[ $r = 0 ] && [ $r2 = 0 ] && [ "$kj" != "$ki" ] && [ "$(calls)" = $((ni + 2)) ]'
 # 并行路数（10-25 维护者「多核要适配机器的核心数」）：没给 J / S2A_CPU_BAKE 时按 S2A_JOBS 开满
@@ -179,11 +155,10 @@ hdr=$(python3 -c 'import struct,sys; h=open(sys.argv[1],"rb").read(); print(len(
 ck "抽取缺口 → 运行时现编空库：退 0（rc=${r}）、不调出库（$nrt → $(calls)）、lib.idx「${hdr}」、inputs / 空映射表 / 原因都在、打黄" \
    '[ $r = 0 ] && [ "$(calls)" = "$nrt" ] && [ "$hdr" = "48 True 1 0 0 v1" ] && grep -qx "game	0100AAAA00000000" "$D/b-v1/inputs.tsv" && [ -f "$D/shader_map.tsv" ] && [ ! -s "$D/shader_map.tsv" ] && [ -f "$D/keys.tsv" ] && grep -q "直连抽取 0 支着色器" "$D/runtime_only.txt" && [ -f "$D/shader_facts.tsv" ] && [ -f "$D/shader_pairs.tsv" ] && [[ "$o" == *"离线 0 支、运行时首遇现编"* ]]'
 ck "运行时现编空库过分片核对（tools/direct_shards.py check 退 0）" 'python3 "$H/tools/direct_shards.py" check "$c" > /dev/null 2>&1'
-# 缺口是直连抽取工具出错（stage_extract.sh 留 extract/direct_gap.tool）：安卓与苹果目标都照出运行时现编空库、退 0，红行留着写明工具出错（#2584：原先安卓整单失败）
-rin ': > extract/direct_gap.tool'; o=$(S2A_PACK_PLAT=android S 2>&1); r=$?
-ck "工具出错 + 安卓 → 包照出：退 0（rc=${r}）、运行时现编空库、红行在（【红】直连抽取工具出错…不拦出包）、黄行写明工具出错" '[ $r = 0 ] && [ -f "$(cur)/shaders/direct/runtime_only.txt" ] && [[ "$o" == *"【红】"*" 直连抽取工具出错"*"不拦出包"* ]] && grep -q "🟡.*直连抽取工具出错.*离线 0 支" "$(cur)/direct_lib.log"'
+# 缺口是直连抽取工具出错（stage_extract.sh 留 extract/direct_gap.tool）：照出运行时现编空库、退 0，红行留着写明工具出错（#2584：原先安卓整单失败）
+rin ': > extract/direct_gap.tool'
 o=$(S 2>&1); r=$?
-ck "工具出错 + iOS → 退 0（rc=${r}）、照旧运行时现编空库" '[ $r = 0 ] && [ -f "$(cur)/shaders/direct/runtime_only.txt" ]'
+ck "工具出错 → 包照出：退 0（rc=${r}）、运行时现编空库、红行在" '[ $r = 0 ] && [[ "$o" == *"【红】"*" 直连抽取工具出错"*"不拦出包"* ]] && [ -f "$(cur)/shaders/direct/runtime_only.txt" ]'
 rin 'rm -f extract/direct_gap.tool'
 rin 'rm -f extract/direct_gap.txt'; nfix=$(calls); o=$(S 2>&1); r=$?; c=$(cur)
 ck "抽取修好（缺口标记没了、游戏输入不变）→ 键变、重调离线出库（$nfix → $(calls)）、不再是空库" '[ $r = 0 ] && [ "$(calls)" = $((nfix + 1)) ] && [ ! -e "$c/shaders/direct/runtime_only.txt" ] && [ -s "$c/shaders/direct/keys.tsv" ]'

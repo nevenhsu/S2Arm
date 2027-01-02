@@ -5,7 +5,6 @@
 # NVN 款另带 Vulkan（direct_lib.Lib.vk_also）：直接调它，gfx_api.py / vk_shaders.py / run_knowledge.py / nostall.py 用桩（不依赖 spirv-cross 与 Metal 编译器）。
 #   期望手写：① 判成另带 → 临时输出目录 OS/vk/ 有表与库、输出目录的 keys.tsv 不碰（仍是 NVN 的键）、回一行「另带 Vulkan … SPIR-V 2 支」；
 #   ② 判成不带 → 不调 vk_shaders.py、不出 vk/；③ vk_shaders.py 失败 → 不抛、回黄字、OS/vk/ 删掉；④ RomFS 没有 SPIR-V → 只出表头、回「只出表头」；
-#   ⑤ 安卓目标 → 不判不出
 set -eu
 H=$(cd "$(dirname "$0")/.." && pwd)
 python3 - "$H" <<'PY'
@@ -47,7 +46,6 @@ print("MSG=" + lib.vk_also()[0])
         ('② 不带 → 不出', '0\tstub', True, False, False, [], False, False, 'MSG=\n'),
         ('③ 翻译失败 → 黄字、不抛', '1\tstub', True, True, False, ['--ios'], False, False, '🟡 另带 Vulkan 的着色器库没出：Vulkan 着色器离线翻译失败 rc=2'),
         ('④ 没有 SPIR-V → 只出表头', '1\tstub', False, False, False, ['--header-only --ios'], True, False, '只出表头'),
-        ('⑤ 安卓目标 → 不判不出', '1\tstub', True, False, True, [], False, False, 'MSG=\n'),
     ]
     bad = 0
     for name, vkx, spv, fail, android, want_calls, want_tsv, want_lib, want_msg in cases:
@@ -58,7 +56,6 @@ print("MSG=" + lib.vk_also()[0])
         env = dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ['PATH'], S2A_PY=sys.executable, S2A_DIRECT_CACHE=str(cache), CALL_LOG=str(log), VKX=vkx, J='1')
         env.pop('S2A_RUN_KNOWLEDGE', None); env.pop('S2A_DIRECT_TARGETS', None); env.pop('VK_FAIL', None)
         if fail: env['VK_FAIL'] = '1'
-        if android: env['S2A_DIRECT_TARGETS'] = 'android'
         p = subprocess.run([sys.executable, '-c', code, str(fake / 'graphics/tools/direct'), str(game(spv)), str(out), str(os_), str(t / 'deg.tsv')], env=env, text=True, capture_output=True)
         calls = log.read_text().splitlines() if log.exists() else []
         tsv, lib = (os_ / 'vk/vk_shaders.tsv').is_file(), (os_ / 'vk/vk_shaders.metallib').is_file()

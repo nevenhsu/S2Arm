@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# 分层地图查询与覆盖检查（架构梳理阶段一 S1，11-06）。地图本体 tools/layer_map.tsv，格式见其文件头；日摘、分层检查、安卓 #1580 都经这里读，不另抄一份前缀表。
+# 分层地图查询与覆盖检查（架构梳理阶段一 S1，11-06）。地图本体 tools/layer_map.tsv，格式见其文件头；日摘、分层检查都经这里读，不另抄一份前缀表。
 #   python3 tools/layer_map.py which <路径>…   每个路径打印「路径<TAB>层<TAB>模块<TAB>跟进<TAB>命中前缀」；匹配不到打印「路径<TAB>未覆盖」，退出码 1
 #   python3 tools/layer_map.py check [<仓库根>]  R-00：每个 git 跟踪文件都要匹配到一行；表里匹配不到任何文件的行（目录删了 / 改名了）也报红。退出码 0 / 1
 #   作为模块：load(表路径) → 行列表；lookup(行列表, 路径) → 行或 None（最长前缀）
@@ -10,7 +10,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TABLE = 'tools/layer_map.tsv'
 LAYERS = ('核心', '图形后端', '平台接口', '平台壳', '工具与测试', '文档与约定')
-FOLLOW = ('共用层', '直连Vulkan', 'Metal档', '按补丁分类', '按目标', '安卓自己', '终端壳', '工具与文档')
+FOLLOW = ('共用层', 'Metal档', '按补丁分类', '按目标', '终端壳', '工具与文档')
 
 
 def load(path=None):

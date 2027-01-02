@@ -10,8 +10,8 @@ set -u; H=$(cd "$(dirname "$0")/.." && pwd); cd "$H"; G=graphics/gate.sh; bad=0;
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 lst() { GATE_CHANGED="$1" GATE_HOOK_ONLY="$2" GATE_HOOK_LIST=1 bash "$G" | tr '\n' ' ' | sed 's/ $//'; }
 ok() { n=$((n + 1)); if [ "$2" = "$3" ]; then echo "通 $1 → [$2]"; else echo "不通 $1：期望 [$3] → 真结果 [$2]"; bad=1; fi; }
-ALL="track_c track_net shared_gpu_contract vulkan_diag vvl texture_dma_read metal cntdead session m3pack direct_link shbake_net frame_pacing nvn red nvn_tex dsh gl vk present_build present_residency fps_limit present_settings shdist dmsh_giant dsh_vk dsh_vklib compute_outline repair_compute repair_loader rest"
-KEYS="track_c track_net shared_gpu_contract vulkan_diag vvl texture_dma_read metal cntdead session m3pack direct_link shbake_net frame_pacing nvn red nvn_tex dsh gl vk present_build present_residency shdist dmsh_giant dsh_vk dsh_vklib compute_outline repair_compute repair_loader rest"
+ALL="track_c track_net shared_gpu_contract vvl metal cntdead session m3pack direct_link shbake_net frame_pacing nvn red nvn_tex dsh gl vk present_build present_residency fps_limit present_settings shdist dmsh_giant dsh_vk compute_outline repair_compute repair_loader rest"
+KEYS="track_c track_net shared_gpu_contract vvl metal cntdead session m3pack direct_link shbake_net frame_pacing nvn red nvn_tex dsh gl vk present_build present_residency shdist dmsh_giant dsh_vk compute_outline repair_compute repair_loader rest"
 # ① 不设：渲染器改动 = 渲染器 / 计数回调 / 会话 / Metal 3 归档 / 直连链接版组 / 上屏驻留（同 gfx_gate_group_test）+ rest；改动集空 = 全部
 ok "不设 ONLY，改 graphics/metal/gal_present.m" "$(lst graphics/metal/gal_present.m '')" "metal cntdead session m3pack direct_link present_build present_residency rest"
 ok "不设 ONLY，改动集空" "$(lst '' '')" "$ALL"
@@ -22,7 +22,6 @@ ok "ONLY=dsh，改 t_dsh.sh" "$(lst graphics/tools/direct/tests/t_dsh.sh dsh)" "
 ok "ONLY=rest，改 t_dsh.sh" "$(lst graphics/tools/direct/tests/t_dsh.sh rest)" "rest"
 ok "ONLY=dsh，改动集空" "$(lst '' dsh)" "dsh"
 ok "ONLY=present_residency，改 runtime/src/hud.c（连带帧率上限矩阵）" "$(lst runtime/src/hud.c present_residency)" "present_residency fps_limit"
-ok "ONLY=dsh_vklib，改 graphics/tools/direct/dsh/x.cs（它的判据内部调 need_dsh_vk，按原判据算）" "$(lst graphics/tools/direct/dsh/x.cs dsh_vklib)" "dsh_vklib"
 ok "ONLY 两个键，改动集空" "$(lst '' 'nvn gl')" "nvn gl"
 # ③ 点名的键本批不涉及 → 仍不跑
 ok "ONLY=dsh，改 graphics/metal/gal_present.m" "$(lst graphics/metal/gal_present.m dsh)" ""
@@ -51,12 +50,10 @@ ok "inputs rest" "$(line rest)" "*"
 ok "inputs 键数（每个键一行）" "$(awk -F'\t' '{ print $1 }' <<< "$inp" | tr '\n' ' ' | sed 's/ $//')" "$KEYS"
 pr=" $(line present_residency) "; miss=; for p in runtime/src/hud.c graphics/nvn/gfx/nvn/nvn_fps. graphics/metal/shaders/aa_ graphics/nvn/gfx/nvn/nvn_present_aa.inc graphics/nvn/host/ tools/toolchain.env; do case "$pr" in *" $p "*) ;; *) miss="$miss $p";; esac; done
 ok "inputs present_residency 含帧率上限 / 画面设置两个加跑判据的前缀" "${miss:-无缺}" "无缺"
-vl=" $(line dsh_vklib) "; miss=; for p in $(line dsh_vk) graphics/tools/direct/vklib/ pack/stage_inputs/direct.tsv; do case "$vl" in *" $p "*) ;; *) miss="$miss $p";; esac; done
-ok "inputs dsh_vklib ⊇ dsh_vk（|| 两支都记）+ vklib 自己的" "${miss:-无缺}" "无缺"
 tn=" $(line track_net) "; miss=; for p in graphics/track/ graphics/gate.sh graphics/track/tests/ryucmp/ compat/tree/src/Ryujinx.Graphics.Gpu/; do case "$tn" in *" $p "*) ;; *) miss="$miss $p";; esac; done
 ok "inputs track_net 含另加前缀、ALL_PFX 与 .csproj 闭包（引到 Ryujinx.Graphics.Gpu）" "${miss:-无缺}" "无缺"
 printf '#!/bin/sh\nexit 1\n' > "$T/python3"; chmod +x "$T/python3"
-ok "闭包算不出（python3 失败）→ .NET 键打 *" "$(PATH="$T:$PATH" GATE_HOOK_LIST=inputs bash "$G" | awk -F'\t' '$2 == "*" { printf "%s%s", s, $1; s = " " }')" "track_net shared_gpu_contract vulkan_diag vvl texture_dma_read cntdead session shbake_net frame_pacing rest"
+ok "闭包算不出（python3 失败）→ .NET 键打 *" "$(PATH="$T:$PATH" GATE_HOOK_LIST=inputs bash "$G" | awk -F'\t' '$2 == "*" { printf "%s%s", s, $1; s = " " }')" "track_net shared_gpu_contract vvl cntdead session shbake_net frame_pacing rest"
 # ⑦ job 的「其余」分支：抽出 has / hook_sel / hook_rest_off / job 单独跑
 eval "$(grep -E '^(has|hook_sel|hook_rest_off|job|gpu_share_on|gpu_share_off)\(\) ' "$G")"; GPU_SHR_OK=0   # job 经 gpu_share_on / off 取共享显卡锁（11-20）；这里按单机直跑：不取
 LOG=$T/log; JOBD=$T/jobs; mkdir -p "$LOG" "$JOBD"; : > "$LOG/jobs.tsv"

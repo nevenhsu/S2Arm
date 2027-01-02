@@ -24,7 +24,6 @@ TOK = re.compile(r'(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.(?:sh|py|c|h|m|mm|cc|cp
 LOCAL = ('tools/', 'pack/', 'tests/')   # 本线目录：单测覆盖面只在这里面推
 DOC = re.compile(r'^docs/|\.md$|^\.github/ISSUE_TEMPLATE/')   # 与 tools/gate_plan.sh GATE_DOC_RE 同一条
 # 无钩子路径（过渡用）：列在这里的前缀改到了不算表外、不触发钩子全跑，test_wired 也跳过其中单测的接线检查。
-#   11-11 旧安卓三钩子删除时放过 android/；11-20 新钩子 android/gate.sh（门禁路由：android/，跑 android/test.sh）接上、旧回放层源码已删，清空。
 NOHOOK = ()
 # 不归任何门禁钩子的路径（12-10：表外路径会让「钩子 10/10 + iOS 编译」全跑，而全跑的钩子根本不编不测它们）：
 #   仓库元数据（许可 / 署名 / 属性 / 代码属主 / CI 工作流）不是代码；Linux / Windows 启动器由各自平台 CI（.github/workflows）与点名它们的

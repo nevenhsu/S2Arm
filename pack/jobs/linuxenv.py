@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Linux 启动器「准备这台电脑」的只读检查（Windows 的 winenv.py 那一份的 Linux 版）。
 
-只看宿主，不下载、不安装、不改设置。iPhone 包和安卓包同一份报告：Darling / Metal 工具链缺了只提示，其余照旧按缺就挡。
+只看宿主，不下载、不安装、不改设置。Darling / Metal 工具链缺了只提示，其余照旧按缺就挡。
 输出结构同 winenv.py（schema / ready / checks[]：id、name、status、message、source、code、action、url、blocking），启动器的 EnvironmentReport 照读。
 
   python3 pack/jobs/linuxenv.py --json --request request.json
@@ -102,7 +102,7 @@ def _check(request: dict) -> list[dict]:
         "python", "Python", "ok" if good_python else "mismatch",
         f"{platform.python_version()}（要 ≥ 3.12）", source="sys.version", blocking=True))
 
-    # Darling / Metal 只管 iPhone、iPad、Apple TV 包的离线着色器，安卓包完全不用：环境检查只提示、不挡（同 Windows winenv.py 的 IPA_ONLY）；
+    # Darling / Metal 只管 iPhone、iPad、Apple TV 包的离线着色器，不是导入的前提：环境检查只提示、不挡（同 Windows winenv.py 的 IPA_ONLY）；
     #   点出这类包时启动器提示先装、装好接着出，作业层开工前再核（oneclick_win.metal_gate，12-15 #3235）
     darling = _darling()
     checks.append(_item(
