@@ -36,6 +36,11 @@ int main(void) {
         CHECK(nvn_pm_ask(&m, 30, 1, NULL) == NVN_PM_BACKLOG, "④ 待建應先於保溫");
         CHECK(nvn_pm_ask(&m, 1001, 0, NULL) == NVN_PM_OFF, "④ 清空後沒恢復");
     }
+    {   // ⑤ 探測幀 30 / 60…，讀取 4 幀後才收得回來：之前都不能說「沒人讀」。5115 → 探測 5130 → 5134 起才算；登記在探測幀本身要等下一個
+        CHECK(!nvn_pm_marked_since(5115, 5115) && !nvn_pm_marked_since(5115, 5133) && nvn_pm_marked_since(5115, 5134), "⑤ 5115");
+        CHECK(!nvn_pm_marked_since(5130, 5163) && nvn_pm_marked_since(5130, 5164), "⑤ 登記在探測幀 5130");
+        CHECK(!nvn_pm_marked_since(5129, 5133) && nvn_pm_marked_since(5129, 5134), "⑤ 探測幀前一幀 5129");
+    }
     printf("%s t_nvn_pool_mark：%d 項，%d 項不過\n", fails ? "✗" : "✓", checks, fails);
     return fails != 0;
 }

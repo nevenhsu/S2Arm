@@ -948,7 +948,14 @@ int main(void) { @autoreleasepool {
             int l395_1 = g_pleft.bits && ((g_pleft.bits[395u >> 5] >> (395 & 31)) & 1);
             int l396_1 = g_pleft.bits && ((g_pleft.bits[396u >> 5] >> (396 & 31)) & 1);
             os_unfair_lock_unlock(&g_rmu);
-            // 不再读 395，同预算满条件下再次重登记 395：was_seen 为一次性，这次应回退为哑贴图
+            // 还没经过记标记的帧就再次重登记（画面稳定时标记每 30 帧才记一次）：看不出读没读，优先级要留着，照样直建（2027-01-02 场景局部闪黑）
+            uint64_t kept0 = g_pool_hot_kept; int skip_on = pool_mark_skip_on();
+            texture_ex(395, 256, 256, 0, 505.5f);
+            uint64_t e395_b = table_entry(395, 0, NULL); int m395_b = made(395);
+            VERIFY(!skip_on || (e395_b != hdum && m395_b && g_pool_hot_kept == kept0 + 1), "㉕b 没经过标记帧的二次重登记仍直建：非哑=%d/已建=%d/保留 +%llu（期望 1）",
+                   e395_b != hdum, m395_b, (unsigned long long)(g_pool_hot_kept - kept0));
+            // 经过一个标记帧、仍没人读 395，同预算满条件下再次重登记：优先级用完，这次应回退为哑贴图
+            atomic_fetch_add(&g_cur_frame, NVN_PM_PROBE_EVERY + NVN_PM_FOLD); pool_walk_frame(); g_walk_spent = POOL_FRAME_BYTES; g_live_spent = POOL_FRAME_BYTES; g_walk_req = 0;
             texture_ex(395, 256, 256, 0, 503.5f);
             uint64_t e395_2 = table_entry(395, 0, NULL);
             int m395_2 = made(395);

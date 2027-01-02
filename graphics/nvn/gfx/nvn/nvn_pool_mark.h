@@ -32,6 +32,13 @@ static inline nvn_pm_answer nvn_pm_ask(nvn_pool_mark *m, uint64_t frame, int bac
     if (first) *first = a == NVN_PM_OFF && !was;
     return a;
 }
+// from 幀之後到 now 幀之前，有沒有一個探測幀的讀取已經收得回來（GPU 做完、點陣圖折回要幾幀）。0 = 這段期間就算讀了也可能沒記下，
+//   不能拿「沒有標記」當成沒人讀。保溫期不算在內：少算只會多保留一次，最長到下一個探測幀
+enum { NVN_PM_FOLD = 4 };
+static inline int nvn_pm_marked_since(uint64_t from, uint64_t now) {
+    uint64_t probe = (from / NVN_PM_PROBE_EVERY + 1) * NVN_PM_PROBE_EVERY;   // from 之後的第一個探測幀
+    return probe + NVN_PM_FOLD <= now;
+}
 // 換局：取走各答案的次數並回到開局狀態
 static inline void nvn_pm_reset(nvn_pool_mark *m, uint64_t n[NVN_PM_ANSWERS]) {
     for (int i = 0; i < NVN_PM_ANSWERS; i++) n[i] = atomic_exchange_explicit(&m->n[i], 0, memory_order_relaxed);

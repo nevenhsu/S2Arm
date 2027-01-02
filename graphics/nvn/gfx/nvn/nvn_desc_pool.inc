@@ -16,6 +16,7 @@ typedef struct { tex_t t; int ok; view_t v; int has_v; void *view; uint64_t view
                  int ser_next, ser_prev;   // ID + 1 links. The head stores the negated tail link in ser_prev.
                  uint64_t used;
                  uint64_t rd_ns;   // when a shader last read this ID through a pool table (pool_seen_scan: the read bitmap is taken and cleared at each submission)
+                 uint32_t hot_f;   // frame + 1 in which was_seen was spent on making this texture (0: not): registered again before a marked frame could show a read, it keeps the priority (pool_mark_blind)
                  uint8_t px; } treg_t;   // px: 1 = its table entries hold a tail-mip stand-in (tex_idle_reclaim), 2 = a shader read the stand-in (a miss) and the texture is being made again   // used: g_fence + 1 when a binding last resolved this ID (tex_fast / tex_fast_rid / tex_by_id_ptr); tex_idle_reclaim lets go of the textures idle longest
 static treg_t *g_treg; static int g_ntreg;
 // Texture serial → the IDs registered with it (ok): the first ID + 1 here, the rest chained through ser_next / ser_prev. Exactly the IDs with ok set (linked where ok and t change:
@@ -708,6 +709,7 @@ static __strong id<MTLBuffer> g_seen_buf; static uint32_t *g_seen_ptr; static ui
 static uint16_t g_seen_words[POOL_SEEN_WORDS]; static uint32_t g_seen_listed[POOL_SEEN_WORDS / 32], g_nseen_words;   // compact list of non-zero g_seen_done words for fast recheck scans
 static inline int pool_seen(int id_) { return id_ >= 0 && id_ < (int)(POOL_SEEN_WORDS * 32) && (g_seen_done[(unsigned)id_ >> 5] >> (id_ & 31) & 1); }
 static void pool_seen_clear_slices(int id_); static int pool_seen_any_slices(int id_);   // pool tables below
+static uint64_t g_pool_hot_kept;   // registrations that kept the priority only because no marked frame had passed (pool tables line)
 static int pool_seen_any(int id_) {
     if (id_ < 0 || id_ >= (int)(POOL_SEEN_WORDS * 32)) return 0;
     if (pool_seen(id_)) return 1;
@@ -730,7 +732,7 @@ void nvn_be_unreg_tex_range(int base, int n) {
     uint64_t *olds = end > base ? malloc((size_t)(end - base) * sizeof *olds) : NULL; int nolds = 0;   // serials that may have lost their last registration (pool_held_check)
     for (int id_ = base; id_ < end; id_++) { treg_t *rr = &g_treg[id_]; if (!rr->ok && !rr->view && !rr->alt && !rr->t3 && !rr->ar && !rr->im) continue;
         if (rr->ok && olds) olds[nolds++] = rr->t.serial;
-        ptba_drop_tid(id_); treg_drop_views(rr); if (rr->ok) treg_ser_unlink(id_); rr->ok = 0; rr->tt1 = rr->gone = rr->was_seen = 0; pool_seen_clear(id_); pool_dirty(0, id_); any = 1;
+        ptba_drop_tid(id_); treg_drop_views(rr); if (rr->ok) treg_ser_unlink(id_); rr->ok = 0; rr->tt1 = rr->gone = rr->was_seen = 0; rr->hot_f = 0; pool_seen_clear(id_); pool_dirty(0, id_); any = 1;
         if (id_ < (1 << 20)) atomic_store_explicit(&g_tser[id_], 0, memory_order_release); }
     if (any) g_reg_gen++;
     rmu_unlock();
@@ -767,7 +769,8 @@ void nvn_be_reg_tex(int tid, const tex_t *t, const view_t *v) {
         ptba_rebind_serial(id_, t->serial);
     } else if (!same) {
         int ws = (t != NULL) && (rr->was_seen || pool_seen_any(id_));
-        rr->was_seen = (uint8_t)ws;
+        if (t && !ws && rr->hot_f && pool_mark_blind(rr->hot_f - 1)) { ws = 1; g_pool_hot_kept++; }   // the marks were off since: a read would not have shown
+        rr->was_seen = (uint8_t)ws; rr->hot_f = 0;
         g_reg_gen++; pool_seen_clear(id_); pool_dirty(0, id_); rr->tt1 = 0; pool_mark_event(NVN_PM_REGISTERED);
         ptba_drop_tid(id_); treg_drop_views(rr);
         if (rr->ok) { olds = rr->t.serial; treg_ser_unlink(id_); }

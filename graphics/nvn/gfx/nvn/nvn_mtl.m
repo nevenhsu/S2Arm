@@ -225,7 +225,7 @@ static _Atomic unsigned g_se_any;
 static int se_mask(void) { return SE_RD; }
 static int pool_mark_skip_on(void);
 static int pool_mark_off(void);
-static void pool_mark_event(nvn_pm_ev ev);
+static void pool_mark_event(nvn_pm_ev ev); static int pool_mark_blind(uint32_t from);
 // Bindings below a buffer's start (vertex conversion, transform feedback; #329 D3-4 class 1): Metal 3 has no GPU address arithmetic below a buffer, so the scratch keeps a prefix
 // in front of the payload and the logical vertex-zero pointer stays inside a real MTLBuffer. Switch semantics, so on whenever the path is Metal 3
 static int m3_origin_on(void) { return g_m3; }

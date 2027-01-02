@@ -490,11 +490,11 @@ static void *pool_tex_obj(int id_, uint64_t limit, int *left, uint64_t *rid, int
     if (id_ <= 0 || id_ >= g_ntreg || !g_treg[id_].ok) return NULL;
     treg_t *r = &g_treg[id_];
     if (!r->view && !tex_storage_live(r)) { pool_miss_set(id_, PM_STORAGE); return NULL; }
-    if (!r->view && !write && pool_unwritten_target(&r->t)) { r->was_seen = 0; *left = 2; pool_miss_set(id_, PM_UNWRITTEN); return NULL; }   // a target: the dummy until a pass writes it (tracked in g_punwritten so the next pool_gpu after the pass populates it immediately, #674)
+    if (!r->view && !write && pool_unwritten_target(&r->t)) { r->was_seen = 0; r->hot_f = 0; *left = 2; pool_miss_set(id_, PM_UNWRITTEN); return NULL; }   // a target: the dummy until a pass writes it (tracked in g_punwritten so the next pool_gpu after the pass populates it immediately, #674)
     int made = r->view || tex_get(r->t.serial);
     int seen = pool_seen(id_), hot_rereg = !seen && r->was_seen;
     if (!made && pool_tex_size(&r->t) > limit && !((seen || hot_rereg) && g_walk_req < POOL_REQ_BYTES)) { *left = 1; pool_miss_set(id_, PM_LEFT); return NULL; }
-    if (hot_rereg) r->was_seen = 0;
+    if (hot_rereg) { r->was_seen = 0; r->hot_f = (uint32_t)atomic_load(&g_cur_frame) + 1; }
     void *tv = NULL; g_pool_look++; uint64_t tr = tex_fast_rid(id_, &tv); g_pool_look--;
     if (!made && tv) { g_walk_spent += pool_tex_size(&r->t); if (seen || hot_rereg) g_walk_req += pool_tex_size(&r->t); }
     if (!tv || !tr) { pool_miss_set(id_, PM_FAILED); return NULL; }
@@ -901,6 +901,8 @@ static int pool_mark_skip_on(void) {
 static void pool_mark_event(nvn_pm_ev ev) {
     if (pool_mark_skip_on()) nvn_pm_event(&g_pool_markwin, atomic_load_explicit(&g_cur_frame, memory_order_relaxed), ev);
 }
+// No marked frame since frame `from` whose reads are back: a texture without a read mark may have been read all the same. 0 wherever the marks are always on
+static int pool_mark_blind(uint32_t from) { return pool_mark_skip_on() && !nvn_pm_marked_since(from, atomic_load_explicit(&g_cur_frame, memory_order_relaxed)); }
 static int pool_mark_off(void) {
     if (!pool_mark_skip_on()) return 0;
     int held = t_rmu_held, first;
@@ -1117,10 +1119,10 @@ static uint64_t pool_gpu(int samp, int dtt, int dpf, int rw, int base, __unsafe_
         if (ht) qsort_b(ht, nht, sizeof *ht, ^int(const void *a, const void *b) { uintptr_t x = ((const held_tex *)a)->p, y = ((const held_tex *)b)->p; return x < y ? -1 : x > y; });
         for (uint32_t i = 0; i < nht; i++) if (!i || ht[i].p != ht[i - 1].p) hb_ += ht[i].b;
         free(ht);
-        MLOG("pool tables: %llu calls, whole walks %llu (%.0f ms), buffers %llu; entries looked up again: registrations %llu, retired %llu (late, deferred behind the unpinning submission %llu), read by a shader %llu, left out %llu; %.0f ms in all; %u IDs read by a shader (%llu MB), %u left out, allocated %llu MB; made only once a shader read the dummy %llu (+%llu since the last line); pool-held (finalized, a registration still names them) %u, %llu MB of own storage made now, %llu let go by idle reclaim (%llu MB) so far",
+        MLOG("pool tables: %llu calls, whole walks %llu (%.0f ms), buffers %llu; entries looked up again: registrations %llu, retired %llu (late, deferred behind the unpinning submission %llu), read by a shader %llu, left out %llu; %.0f ms in all; %u IDs read by a shader (%llu MB), %u left out, allocated %llu MB; made only once a shader read the dummy %llu (+%llu since the last line), kept the read priority with no marked frame since %llu; pool-held (finalized, a registration still names them) %u, %llu MB of own storage made now, %llu let go by idle reclaim (%llu MB) so far",
              (unsigned long long)g_pool_calls, (unsigned long long)g_pool_walks, g_pool_walk_ms, (unsigned long long)g_pool_made, (unsigned long long)g_pool_upd_dirty, (unsigned long long)g_pool_upd_ret, (unsigned long long)atomic_load(&g_unpin_late),
              (unsigned long long)g_pool_upd_seen, (unsigned long long)g_pool_upd_left, g_pool_ms, nseen, (unsigned long long)(bseen >> 20), g_pleft.n, (unsigned long long)(g_dev.currentAllocatedSize >> 20),
-             (unsigned long long)g_pool_seen_late, (unsigned long long)(g_pool_seen_late - g_pool_seen_late_last),
+             (unsigned long long)g_pool_seen_late, (unsigned long long)(g_pool_seen_late - g_pool_seen_late_last), (unsigned long long)g_pool_hot_kept,
              hn_, (unsigned long long)(hb_ >> 20), (unsigned long long)g_held_reclaim_n, (unsigned long long)(g_held_reclaim_b >> 20)); g_pool_seen_late_last = g_pool_seen_late; }
     if (ti < 0) { *out = dummy_buf(); return dummy_buf_gpu(); }
     g_ptab[ti].bound_fence = g_fence + 1;
