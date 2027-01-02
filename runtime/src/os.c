@@ -121,7 +121,9 @@ void s2a_log_session_start(void) {
 int s2a_dev_on(void) {
     static _Atomic int v = -1; int r = atomic_load(&v); if (r >= 0) return r;
     const char *e = getenv("S2A_DEV_FACILITIES"); int on = 1, has = 0;
+#if !TARGET_OS_OSX   // Mac 宿主没有这个符号：找一个不存在的名字要翻遍所有已载入的库，内存紧时那些页已被压缩（第一次问正好在场景载入那一帧，提交线程停 0.1 秒）
     { int (*pl)(int *) = (int (*)(int *))dlsym(RTLD_DEFAULT, "s2a_dev_plist"); if (pl) has = pl(&on); }   // Info.plist 由 iOS 壳读（settings.m s2a_dev_plist）；按名字取：Mac 宿主 / 单测没有 = 没有这个键，链接不留未定义
+#endif
     r = s2a_dev_decide(e, has, on);
     int exp = -1; if (atomic_compare_exchange_strong(&v, &exp, r)) {
         setenv("S2A_DEV_FACILITIES", r ? "1" : "0", 1);

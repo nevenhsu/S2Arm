@@ -151,7 +151,15 @@ int main(void) {
         atomic_store(&g_fu_waiting, 0);
         ck(!dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC)) && atomic_load(&got) == 0, "④ 首遇等完：工人放行，领第 0 行");
         ck(atomic_load(&g_fu_yield_n) == 1 && atomic_load(&g_fu_yield_ns) > 0, "④ 计数：让路 1 次、累计 > 0");
+        // ④b 一对着色器挂着两条管线：做完第一条、提交线程在等，就停在第二条之前，不等整对做完（着色器库里没有这对，两条都只计数）
+        WarmTask *pair = [WarmTask new]; pair->kind = 1; pair->vkey = @"4b4b4b4b4b4b4b4b_b"; pair->fkey = @""; NSMutableData *row = [NSMutableData dataWithLength:sizeof(pso_skey)]; pair->rs = [@[row, [row mutableCopy]] mutableCopy];
+        long d0 = g_warm_done; atomic_store(&g_fu_waiting, 1);
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{ warm_task_(pair); dispatch_semaphore_signal(done); });
+        for (int i = 0; i < 3000 && atomic_load(&g_fu_yield_in) == 0 && g_warm_done < d0 + 2; i++) usleep(10000);
+        ck(atomic_load(&g_fu_yield_in) == 1 && g_warm_done == d0 + 1, "④b 同一对的第二条之前让路：只做完 1 条");
+        atomic_store(&g_fu_waiting, 0);
+        ck(!dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC)) && g_warm_done == d0 + 2, "④b 等完放行：第二条也做完");
     }
-    printf(bad ? "✗ t_nvn_warmbump：%d 项不通\n" : "✓ t_nvn_warmbump：9 项全过\n", bad);
+    printf(bad ? "✗ t_nvn_warmbump：%d 项不通\n" : "✓ t_nvn_warmbump：11 项全过\n", bad);
     return bad ? 1 : 0;
 }

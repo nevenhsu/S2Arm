@@ -172,7 +172,7 @@ static int test_mark_batch(void) {
     want = [want stringByAppendingFormat:@"F\t%@\t63\nF\t%@\t1800\n", y, x];
     unsigned a3 = flushes - a1 - a2;
     int second = [[NSData dataWithContentsOfFile:@(path)] isEqualToData:[want dataUsingEncoding:NSUTF8StringEncoding]];
-    pso_user_record("C\tnew\n");
+    pso_user_record("C\tnew\n"); pso_rec_flush();   // 普通行由背景队列写
     want = [want stringByAppendingString:@"C\tnew\n"];
     int normal = [[NSData dataWithContentsOfFile:@(path)] isEqualToData:[want dataUsingEncoding:NSUTF8StringEncoding]];
     unsigned a4 = flushes - a1 - a2 - a3;

@@ -717,6 +717,11 @@ static id<MTLTexture> tex_peek(const tex_t *t) {
     return m;
 }
 static void pso_predict_rest_(void);
+typedef struct { pso_key k; const void *ts; uint32_t pad, emu; } mtk_key;   // pso_key with the mesh shader in its vertex place, the task shader (the pipeline's third function), and the user(locn) mask of the padded mesh variant used (0 = none)
+typedef struct { mtk_key mk; void *ts, *ms, *fs; } mtk_want;   // a mesh pipeline a later draw will ask for (mtk_ahead_key), with its shaders
+static int mtk_ahead_key(NvProg *pr, const uint32_t cf[8], uint32_t df, uint32_t sf, uint32_t samples, mtk_want *w);   // nvn_geometry.inc
+static void mtk_ahead_kick(const mtk_want *w);
+static uint64_t g_mtk_ahead;   // mesh pipelines the lookahead handed to the background
 static void pso_predict_rest(void) {
     if (!g_exec_next) return;
     uint64_t t0 = bp_now();
@@ -731,7 +736,7 @@ static void pso_predict_rest_(void) {
     uint32_t cf[8]; memcpy(cf, g_pass.cfmt, sizeof cf); uint32_t df = g_pass.dfmt, sf = g_pass.sfmt, samples = g_pass.samples, dfull = df, sfull = sf; int kicked0 = (int)g_pp_kicked, draws = 0;
     fz_cursor cur = fz_cursor_from_exec(); g_la_bind = 1;
     // Collect them all first, then dispatch: keys for "attachments attached as-is" go first (most likely to be used), the other attach modes after -- background concurrency is limited, and what is dispatched first is compiled first
-    enum { QN = 160 }; static struct { pso_key k; void *vs, *fs; } qa[QN]; int na = 0;
+    enum { QN = 160, QM = 64 }; static struct { pso_key k; void *vs, *fs; } qa[QN]; int na = 0; static mtk_want qm[QM]; int nm = 0;
     for (int guard = 0; guard < 200000 && na < QN; guard++) {
         const uint8_t *q; op_hdr hq; const void *aq;
         if (!fz_next(&cur, &q, &hq, &aq)) break;
@@ -745,7 +750,10 @@ static void pso_predict_rest_(void) {
         }
         if (hq.op == OP_DRAW || hq.op == OP_DRAW_IDX) {
             if (S.rast_discard) continue;   // rasterizes nothing: transform feedback capture or nothing (tf_draw)
-            if (hq.op == OP_DRAW) { p_draw mt; if (draw_rec(aq, hq.size, &mt)->prim == DM_PRIM_MESH_TASKS) continue; }   // a task / mesh draw: its own pipeline kind, built by mtk_pso (no vertex stage to predict)
+            if (hq.op == OP_DRAW) { p_draw mt; if (draw_rec(aq, hq.size, &mt)->prim == DM_PRIM_MESH_TASKS) {   // a task / mesh draw: its own pipeline kind (mtk_pso). Left out, every one a scene starts with was built only when its draw came, one after another: 1.7 s of waits in a run
+                    __unsafe_unretained NvProg *mp = nm < QM ? prog_peek(S.prog) : nil; mtk_want w; draws++;
+                    if (mp && mtk_ahead_key(mp, cf, dfull, sfull, samples, &w)) { int dup = 0; for (int i = 0; i < nm && !dup; i++) dup = !memcmp(&qm[i].mk, &w.mk, sizeof w.mk); if (!dup) qm[nm++] = w; }
+                    continue; } }
             draws++;
             __unsafe_unretained NvProg *pr = prog_peek(S.prog); if (!pr || !pr->sh[0] || !pr->sh[0]->fn || (pr->sh[1] && !pr->sh[1]->fn)) continue;
             __unsafe_unretained NvShader *vs = pr->sh[0], *fs = pr->sh[1];
@@ -766,12 +774,13 @@ static void pso_predict_rest_(void) {
     }
     (void)df; (void)sf; g_la_bind = 0;
     g_pp_kick_by = PP_BY_AHEAD; for (int i = 0; i < na; i++) pso_pend_kick(&qa[i].k, (__bridge NvShader *)qa[i].vs, (__bridge NvShader *)qa[i].fs); g_pp_kick_by = PP_BY_FIRST;
+    for (int i = 0; i < nm; i++) mtk_ahead_kick(&qm[i]);
     memcpy(&S, &Ssave, sizeof S); R = Rsave; args_dirty_all(); g_pso_dirty = pso_dirty; g_dss_dirty = dss_dirty; prog_resolve();
     static uint64_t logged; if (g_pp_kicked > (uint64_t)kicked0 && (++logged <= 20 || !(logged & (logged - 1))))   // the first 20, then every power of two
         MLOG("parallel precompile #%llu: %d draws left in this submission, %d pipelines handed to the background (so far kicked %llu, taken by their draw %llu, dropped untaken %llu); "
-             "before this one %llu lookaheads, %.1f ms on the submit thread, %llu targets not made yet (format from the description)", (unsigned long long)logged,
+             "before this one %llu lookaheads, %.1f ms on the submit thread, %llu targets not made yet (format from the description); mesh pipelines ahead so far %llu", (unsigned long long)logged,
              draws, (int)g_pp_kicked - kicked0, (unsigned long long)g_pp_kicked, (unsigned long long)g_pp_taken, (unsigned long long)g_pp_dropped,
-             (unsigned long long)g_ppr_n, g_ppr_ns / 1e6, (unsigned long long)g_ppr_tex);
+             (unsigned long long)g_ppr_n, g_ppr_ns / 1e6, (unsigned long long)g_ppr_tex, (unsigned long long)g_mtk_ahead);
 }
 
 static void fz_probe_cov2(const p_set_rt *r2, const uint8_t *first, const int8_t *p2map, const uint8_t *clr, int n1, int n) {

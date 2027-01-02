@@ -362,20 +362,35 @@ static void par_open_dir(void) {
              (unsigned long)g_par_bmap.count, (unsigned long)nb, bytes / 1048576.0);
     });
 }
+static NSMutableDictionary<NSString *, NSLock *> *g_par_opening;   // file -> the lock its opener holds; the entry goes away once the file is open
+// The open archive of one file, nil if Metal refuses it. Call without g_par_mu: opening reads the file (up to 270 ms while a game runs), and doing that under the table's lock made
+//   every other lookup wait, whatever file it wanted. Different files open side by side; one file is opened once, later callers wait on that file's own lock
+static id<MTLBinaryArchive> par_open_file(NSString *fk, NSString *path) {
+    hl_mutex_lock(&g_par_mu);
+    id<MTLBinaryArchive> a = g_par_open[fk]; NSLock *l = nil;
+    if (!a) { if (!g_par_opening) g_par_opening = [NSMutableDictionary dictionary]; if (!(l = g_par_opening[fk])) l = g_par_opening[fk] = [NSLock new]; }
+    pthread_mutex_unlock(&g_par_mu);
+    if (a) return a;
+    [l lock];
+    hl_mutex_lock(&g_par_mu); a = g_par_open[fk]; pthread_mutex_unlock(&g_par_mu);   // the caller before this one opened it
+    if (!a) {
+        MTLBinaryArchiveDescriptor *d = [MTLBinaryArchiveDescriptor new]; d.url = [NSURL fileURLWithPath:path];
+        a = [g_dev newBinaryArchiveWithDescriptor:d error:nil];   // 按文件打开读的不建工作目录（12-17 Mac 实测：打开、从它取管线都不建），不用登记
+        hl_mutex_lock(&g_par_mu); if (a) g_par_open[fk] = a; if (g_par_opening[fk] == l) [g_par_opening removeObjectForKey:fk]; pthread_mutex_unlock(&g_par_mu);
+    }
+    [l unlock];
+    return a;
+}
 static id<MTLBinaryArchive> par_bundle_for(NSString *key) {   // the package's file for this key, or nil (kept open like the device's)
     par_open_dir();
     if (!key) return nil;
     hl_mutex_lock(&g_par_mu);
     // Shader loading and pipeline lookup can both reach this set. Failed opens also remove keys.
-    if (![g_par_bhave containsObject:key]) { pthread_mutex_unlock(&g_par_mu); return nil; }
-    NSString *k = [@"b/" stringByAppendingString:key];
-    id<MTLBinaryArchive> a = g_par_open[k];
-    if (!a) {
-        MTLBinaryArchiveDescriptor *d = [MTLBinaryArchiveDescriptor new]; d.url = [NSURL fileURLWithPath:[g_par_bdir stringByAppendingFormat:@"/%@.metalarchive", key]];
-        a = [g_dev newBinaryArchiveWithDescriptor:d error:nil];   // 按文件打开读的不建工作目录（12-17 Mac 实测：打开、从它取管线都不建），不用登记
-        if (a) g_par_open[k] = a; else [g_par_bhave removeObject:key];
-    }
+    BOOL have = [g_par_bhave containsObject:key];
     pthread_mutex_unlock(&g_par_mu);
+    if (!have) return nil;
+    id<MTLBinaryArchive> a = par_open_file([@"b/" stringByAppendingString:key], [g_par_bdir stringByAppendingFormat:@"/%@.metalarchive", key]);
+    if (!a) { hl_mutex_lock(&g_par_mu); [g_par_bhave removeObject:key]; pthread_mutex_unlock(&g_par_mu); }
     return a;
 }
 static id<MTLBinaryArchive> par_archive_for(NSString *key) {
@@ -383,18 +398,18 @@ static id<MTLBinaryArchive> par_archive_for(NSString *key) {
     if (!g_par_on || !key) return nil;
     hl_mutex_lock(&g_par_mu);
     id<MTLBinaryArchive> a = g_par_open[key];
-    NSString *bf = a ? nil : g_par_bmap[key];
-    if (bf) {   // in a batch file: one open archive per file, shared by its keys
-        NSString *fk = [@"f/" stringByAppendingString:bf]; a = g_par_open[fk];
-        if (!a) { MTLBinaryArchiveDescriptor *d = [MTLBinaryArchiveDescriptor new]; d.url = [NSURL fileURLWithPath:[g_par_dir stringByAppendingPathComponent:bf]];
-                  a = [g_dev newBinaryArchiveWithDescriptor:d error:nil]; if (a) g_par_open[fk] = a; }
-        if (a) g_par_open[key] = a; else { [g_par_bmap removeObjectForKey:key]; [g_par_have removeObject:key]; }
-    } else if (!a && [g_par_have containsObject:key]) {
-        MTLBinaryArchiveDescriptor *d = [MTLBinaryArchiveDescriptor new]; d.url = [NSURL fileURLWithPath:par_file(key)];
-        NSError *e = nil; a = [g_dev newBinaryArchiveWithDescriptor:d error:&e];
+    NSString *bf = a ? nil : g_par_bmap[key]; BOOL have = a || bf || [g_par_have containsObject:key];
+    pthread_mutex_unlock(&g_par_mu);
+    if (a || !have) return a;
+    // A batch file is one open archive shared by its keys; an older key has a file of its own, listed under the key itself so par_drop forgets it
+    a = par_open_file(bf ? [@"f/" stringByAppendingString:bf] : key, bf ? [g_par_dir stringByAppendingPathComponent:bf] : par_file(key));
+    hl_mutex_lock(&g_par_mu);
+    // The table may have changed during the open (par_drop, a batch sealed again): only a key that still names this file is updated
+    NSString *now = g_par_bmap[key];
+    if (bf ? [now isEqualToString:bf] : !now && [g_par_have containsObject:key]) {
         if (a) g_par_open[key] = a;
-        else { [g_par_have removeObject:key]; [NSFileManager.defaultManager removeItemAtPath:par_file(key) error:nil]; }
-    }
+        else { [g_par_bmap removeObjectForKey:key]; [g_par_have removeObject:key]; if (!bf) [NSFileManager.defaultManager removeItemAtPath:par_file(key) error:nil]; }
+    } else if (!bf && a && g_par_open[key] == a) [g_par_open removeObjectForKey:key];   // dropped meanwhile
     pthread_mutex_unlock(&g_par_mu);
     return a;
 }

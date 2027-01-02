@@ -78,9 +78,18 @@ int main(void) {
         }
         checks++; if (begins != 1) { fails++; printf("FAIL 一次提交里 6 张 CPU 解排布贴图开了 %u 个上传批次，期望 1 个（同一提交里的上传进同一批，不每张一批、不等槽）\n", begins); }
         else puts("✓ 一次提交里 6 张 CPU 解排布贴图进同一个上传批（不每张一批）");
-        // 第 4 批等第 1 批（up_begin 先把录制块交给编码线程再等）：4 次 up_begin / up_flush，期望开 4 批、120 秒闹钟内不卡死
-        { unsigned q0 = g_up_seq; for (int i = 0; i < 4; i++) { up_begin(); up_flush(); } API(nvnQueueFinish)(&queue);
-          checks++; if (g_up_seq - q0 != 4) { fails++; printf("FAIL 4 次 up_begin 开了 %u 批（期望 4）\n", g_up_seq - q0); } else puts("✓ 连开 4 个上传批：第 4 批等第 1 批不卡死"); }
+        // 槽（含备用槽）用完后下一批等第 1 批（up_begin 先把录制块交给编码线程再等）：连开 UP_SLOTS + 1 批，120 秒闹钟内不卡死
+        { unsigned q0 = g_up_seq, n = UP_SLOTS + 1; for (unsigned i = 0; i < n; i++) { up_begin(); up_flush(); } API(nvnQueueFinish)(&queue);
+          checks++; if (g_up_seq - q0 != n) { fails++; printf("FAIL %u 次 up_begin 开了 %u 批\n", n, g_up_seq - q0); } else printf("✓ 连开 %u 个上传批：槽用完后等第 1 批不卡死\n", n); }
+        // 备用槽：基本槽都还在 GPU 上时，在途暂存不多就换备用槽（不等），在途暂存已到 2 × UP_KEEP_CAP 就照旧等基本槽（暂存总量不超过原来 3 槽的上限）；
+        //   备用槽不留自己的暂存块，用完全部空出。直接摆「忙」标记，不靠 GPU 快慢
+        { rec_drain(); up_wait_zero(&g_up_pending); uint64_t s0 = g_up_spare_n; for (int i = 0; i < UP_SLOTS_BASE; i++) atomic_store(&g_up_alloc_busy[i], 1);
+          up_begin(); unsigned sl = g_up_cur_slot; size_t off; id<MTLBuffer> b = up_alloc(1 << 20, &off); up_flush(); rec_drain(); up_wait_zero(&g_up_alloc_busy[sl]);
+          checks++; if (sl < UP_SLOTS_BASE || g_up_spare_n != s0 + 1 || !b || g_up_slot_blk[sl]) { fails++; printf("FAIL 基本槽全忙：取到槽 %u、备用 +%llu、暂存块 %d、备用槽留着块 %d\n", sl, (unsigned long long)(g_up_spare_n - s0), b != nil, g_up_slot_blk[sl] != nil); }
+          else puts("✓ 基本槽全忙：这批走备用槽、不等，用完不留暂存块");
+          uint64_t fill = 2 * UP_KEEP_CAP; atomic_fetch_add(&g_ma_inf_src, fill); unsigned full = up_slot_take(); atomic_fetch_sub(&g_ma_inf_src, fill);
+          checks++; if (full >= UP_SLOTS_BASE || g_up_spare_n != s0 + 1) { fails++; printf("FAIL 在途暂存到顶：仍取了备用槽 %u\n", full); } else puts("✓ 在途暂存到顶：照旧等基本槽，不再多占内存");
+          for (int i = 0; i < UP_SLOTS_BASE; i++) atomic_store(&g_up_alloc_busy[i], 0); }
         // 批内暂存封顶（nvn_mtl.m up_begin / UP_KEEP_CAP）：一次提交开着时上传批不提交，换下的暂存都攒在 g_up_keep 等这批提交后回收；帧回放一次提交上传全部贴图
         //   曾攒到 2729 块 116 GB、本机锁定内存约 110 GB。照生产调用顺序（每次上传先 up_begin 再挂暂存）挂 12 块 32 MB：期望（手算，256 MB = 8 块）第 9 次 up_begin
         //   先提交这批（提前提交恰好 1 次），挂完 12 块后批内只剩 4 块 128 MB；正对照：第 1–8 次 up_begin 都不提交

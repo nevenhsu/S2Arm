@@ -342,6 +342,26 @@ int main(void) {
           VERIFY(g_mtk_wait_over == ov0 && g_mtk_wait == w0 && g_mtk_n == n0 + 1 && ms4e >= 100 && ms4e < 10000 && red_lines(o4, nil) == 0,
                  "④e 编译 100 ms 后放开：丢不起的那笔等到编好就画出（等了 %.0f ms，画出 +%llu，跳过 +%llu，超时 +%llu；stderr：%s）", ms4e, (unsigned long long)(g_mtk_n - n0), (unsigned long long)(g_mtk_wait - w0), (unsigned long long)(g_mtk_wait_over - ov0), o4.UTF8String); }
 
+        // ④f 一次提交里连着 3 笔网格绘制、3 条管线都没编过：第一笔等之前，后面两条已经交给后台（前瞻），整个提交只等最慢的一条；
+        //   前瞻算的键就是后两笔自己查的键：3 笔画完表里恰好多 3 条。反证：前瞻跳过网格绘制时，第一笔画完表里只多 1 条
+        { enum { N = 3 }; static prog_t gpf[N]; NSError *e = nil;
+          for (int i = 0; i < N; i++) {
+              NvShader *f = [NvShader new]; f->stage = 1; snprintf(f->key, sizeof f->key, "f4f4f4f4f4f4f4f%d_b", i); f->ventry = @"main0";
+              id<MTLLibrary> l = [g_dev newLibraryWithSource:[NSString stringWithFormat:@"#include <metal_stdlib>\nusing namespace metal;\nfragment float4 main0() { return float4(1, 1, 1, 0.%d); }\n", i + 6] options:nil error:&e]; REQUIRE(l); f->fn = [l newFunctionWithName:@"main0"]; REQUIRE(f->fn);
+              NvProg *p = [NvProg new]; p->sh[1] = f; p->sh[4] = md;
+              memset(&gpf[i], 0, sizeof gpf[i]); gpf[i].magic = MAGIC('P', 'R', 'O', 'G'); gpf[i].serial = nvn_new_serial(); serial_put(gpf[i].serial, p); }
+          static uint8_t cs[4096]; size_t o = 0, after[N] = {0};
+          for (int i = 1; i < N; i++) {
+              op_hdr hb = {OP_BIND_PROGRAM, (uint32_t)(sizeof hb + sizeof(p_bind_program_id))}, hd = {OP_DRAW, (uint32_t)(sizeof hd + sizeof d4)}; p_bind_program_id bi = {&gpf[i], gpf[i].serial, 0x1a, 0};
+              memcpy(cs + o, &hb, sizeof hb); memcpy(cs + o + sizeof hb, &bi, sizeof bi); o += hb.size; memcpy(cs + o, &hd, sizeof hd); memcpy(cs + o + sizeof hd, &d4, sizeof d4); o += hd.size; after[i] = o; }
+          op_hdr end = {OP_END, sizeof end}; memcpy(cs + o, &end, sizeof end);
+          frame_begin(); uint32_t n0 = g_pso_mtk.n; uint64_t a0 = g_mtk_ahead, k0 = g_mtk_wait; __block uint32_t n1 = 0; __block uint64_t a1 = 0;
+          const size_t *at = after;
+          NSString *of = capture(^{ for (int i = 0; i < N; i++) { S.prog = &gpf[i]; g_exec_next = i + 1 < N ? cs + at[i] : NULL; draw(&d4, NULL); if (!i) { n1 = g_pso_mtk.n; a1 = g_mtk_ahead; } } });
+          g_exec_next = NULL; cols = frame_columns();
+          VERIFY(a1 == a0 + N - 1 && n1 == n0 + N, "④f 第一笔画完：后面 %d 条已交给后台（+%llu）、表里共多 %u 条", N - 1, (unsigned long long)(a1 - a0), n1 - n0);
+          VERIFY(g_pso_mtk.n == n0 + N && g_mtk_ahead == a1 && g_mtk_wait == k0 && cols == 0x1c && red_lines(of, nil) == 0, "④f 后两笔用的就是前瞻那两条：没多建（表 +%u）、没跳过、画出列 2、3、4（列掩码 %#x；stderr：%s）", g_pso_mtk.n - n0, cols, of.UTF8String); }
+
         // ⑧
         frame_begin(); S.prog = &gp[2]; uint64_t s0 = g_mtk_skip;
         p_draw d8 = {.prim = DM_PRIM_MESH_TASKS, .first = 0, .count = 4, .instances = 1};

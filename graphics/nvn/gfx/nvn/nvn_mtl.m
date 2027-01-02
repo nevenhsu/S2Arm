@@ -238,7 +238,7 @@ enum { ALLOC_SHARE = 64 };   // submissions one allocator serves before the next
 // The most submissions nvn_be_sub_begin lets stand uncompleted: ALLOC_MAX allocators of ALLOC_SHARE submissions each. It sizes what is held per submission in flight (VIS_RING)
 enum { SUB_FLIGHT_MAX = ALLOC_MAX * ALLOC_SHARE };
 static id<MTL4CommandAllocator> g_alloc4[ALLOC_MAX]; static int g_alloc_n, g_alloc_cur;   // Command allocator pool of the main submission: at start pick one the GPU has finished with, create a new one if there is none (wait only at the cap)
-static id<MTL4CommandAllocator> g_up_alloc4[3];
+static id<MTL4CommandAllocator> g_up_alloc4[8];   // UP_SLOTS at most; the spare ones are made when first needed (up_slot_take)
 static id<MTL4CommandAllocator> g_present_alloc4[3];
 static id<MTL4CommandBuffer> g_present_cb[3];
 static id g_vt, g_ft, g_ct, g_up_ct, g_ot;   // a Metal 4 argument table on Metal 4, DmTable3 on Metal 3 (tab_new); g_ot: a task shader's (object stage, nvn_geometry.inc mtk_encode; the mesh stage shares g_vt)
@@ -794,19 +794,37 @@ static void res_check(id r, const char *what, int reg) {
              t ? [NSString stringWithFormat:@" format %lu %lux%lu type %lu usage %#lx", (unsigned long)t.pixelFormat, (unsigned long)t.width, (unsigned long)t.height, (unsigned long)t.textureType, (unsigned long)t.usage].UTF8String : ""); }
 }
 // 应用并提交调用之前的全部改动；被别的线程那次 commit 取走的改动，返回时同样已在集里（那次 commit 持着 g_res_commit_mu 直到做完）。移除的对象活到移出集的那次 commit
+// DM_NVN_RC_LOG=1 的读数：这批要进集的零拷贝缓冲里，commit 之前有多少页不在内存（压缩 / 换出，mincore）；本进程累计解压页数（TASK_VM_INFO，逐次准确）。
+//   长帧行的「sys decompress」取自 host_statistics64，系统约一秒才更新一次，大多数帧读到 0，不能拿来排除解压
+static int rc_log_on(void) { static int on = -1; if (on < 0) on = getenv("DM_NVN_RC_LOG") != NULL; return on; }
+static uint64_t rc_decomp(void) { task_vm_info_data_t v; mach_msg_type_number_t n = TASK_VM_INFO_COUNT; return task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&v, &n) == KERN_SUCCESS ? (uint32_t)v.decompressions : 0; }
+static void rc_pages(uintptr_t a, uintptr_t e, uint64_t *out, uint64_t *absent, uint64_t *all) {   // [a, e) 里不在内存 / 从没碰过 / 全部的页数
+    size_t pg = (size_t)getpagesize(); char st[1024];
+    for (a &= ~(pg - 1); a < e; a += sizeof st * pg) { size_t k = MIN(sizeof st, (e - a + pg - 1) / pg); if (mincore((void *)a, k * pg, st)) break;
+        for (size_t j = 0; j < k; j++) { ++*all; if (st[j] & MINCORE_PAGED_OUT) ++*out; else if (!(st[j] & MINCORE_INCORE)) ++*absent; } }
+}
+static void rc_paged_out(const res_op *q, size_t nq, uint64_t *out, uint64_t *absent, uint64_t *all) {
+    for (size_t i = 0; i < nq; i++) {
+        id o = (__bridge id)q[i].o; if (!q[i].add || ![o conformsToProtocol:@protocol(MTLBuffer)]) continue;
+        id<MTLBuffer> b = o; if (b.storageMode == MTLStorageModeShared) rc_pages((uintptr_t)b.contents, (uintptr_t)b.contents + b.length, out, absent, all);
+    }
+}
 static void res_commit(void) { @autoreleasepool {
     hl_mutex_lock(&g_res_commit_mu);
     hl_mutex_lock(&g_res_mu);
     res_op *q = g_res_q; size_t nq = g_res_qn; g_res_q = NULL; g_res_qn = g_res_qcap = 0; int dirty = g_res_dirty; g_res_dirty = 0;
     pthread_mutex_unlock(&g_res_mu);
+    uint64_t rc_out = 0, rc_absent = 0, rc_all = 0, rc_d = 0, rc_cpu = 0;
+    if (rc_log_on() && nq) { rc_paged_out(q, nq, &rc_out, &rc_absent, &rc_all); rc_d = rc_decomp(); rc_cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID); }
     uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if (dirty || nq) { for (size_t i = 0; i < nq; i++) { if (q[i].add) [g_res addAllocation:(__bridge id<MTLAllocation>)q[i].o]; else [g_res removeAllocation:(__bridge id<MTLAllocation>)q[i].o]; } [g_res commit]; }
     hl_mutex_lock(&g_res_mu);
     if (dirty || nq) { g_rs_commits++;
         // DM_NVN_RC_LOG=1 (diagnostic): every commit of 1 ms or more, with what changed since the last commit (objects / MB added by kind, objects removed); at most 3000 lines
-        { static int lg = -1; static int nl; if (lg < 0) lg = getenv("DM_NVN_RC_LOG") != NULL; uint64_t dt = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t0;
-          if (lg && dt >= 1000000 && nl++ < 3000) MLOG("[rc] commit %.2f ms frame %llu: added tex %llu / %.1f MB, private %llu / %.1f MB, shared %llu / %.1f MB; removed %llu; set %lu objects", dt / 1e6, (unsigned long long)atomic_load(&g_cur_frame),
-              (unsigned long long)g_stl_radd_n[0], g_stl_radd_b[0] / 1048576.0, (unsigned long long)g_stl_radd_n[1], g_stl_radd_b[1] / 1048576.0, (unsigned long long)g_stl_radd_n[2], g_stl_radd_b[2] / 1048576.0, (unsigned long long)g_stl_rm_n, (unsigned long)g_res_objects.count); }
+        { static int nl; uint64_t dt = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t0;
+          if (rc_log_on() && nq && dt >= 1000000 && nl++ < 3000) { uint64_t cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - rc_cpu, dec = (uint32_t)(rc_decomp() - rc_d); MLOG("[rc] commit %.2f ms (cpu %.2f) frame %llu: added tex %llu / %.1f MB, private %llu / %.1f MB, shared %llu / %.1f MB; shared pages before: %llu, compressed or swapped out %llu, never touched %llu; process decompressed %llu pages meanwhile; removed %llu; set %lu objects", dt / 1e6, cpu / 1e6, (unsigned long long)atomic_load(&g_cur_frame),
+              (unsigned long long)g_stl_radd_n[0], g_stl_radd_b[0] / 1048576.0, (unsigned long long)g_stl_radd_n[1], g_stl_radd_b[1] / 1048576.0, (unsigned long long)g_stl_radd_n[2], g_stl_radd_b[2] / 1048576.0,
+              (unsigned long long)rc_all, (unsigned long long)rc_out, (unsigned long long)rc_absent, (unsigned long long)dec, (unsigned long long)g_stl_rm_n, (unsigned long)g_res_objects.count); } }
         for (int k = 0; k < 3; k++) { g_stl_rc_b[k] += g_stl_radd_b[k]; g_stl_radd_b[k] = 0; g_stl_radd_n[k] = 0; } g_stl_rm_n = 0; g_rs_commit_ns += clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t0; stl_add(STL_RCOMMIT, t0); }
     pthread_mutex_unlock(&g_res_mu);
     pthread_mutex_unlock(&g_res_commit_mu);
@@ -1311,12 +1329,14 @@ int nvn_be_pool_addressed(const void *mem, uint64_t size) {
 // and the queued residency changes are committed together by res_commit() right before every command buffer submission (up_flush, sub_cut, mdi_wait, nvn_be_sub_commit, present, cb_run, cb_put) rather than once per pool. Caller holds g_mu
 static uint64_t g_gmem_rgen = 1;   // the raw pool table's residency generation (gmem_map rebuilds when it moves)
 uint64_t mtl_present_count(void);
+static uint64_t g_pfu_n, g_pfu_b;   // pools put into the residency set because the GPU got an address in them, since the last long-frame take (g_mu)
+static void pool_first_used(int i) { g_pfu_n++; g_pfu_b += g_pools[i].buf.length; }
 static void pool_res(int i) {
     g_pools[i].rseen = mtl_present_count();   // pool_age: addressed lately (the address caches hit without coming here; pool_age empties them at every check)
     if (!g_pools[i].reg) { g_pools[i].reg = 1; if (g_pools[i].gslot) g_gmem_rgen++; }   // the raw pool table does not take it out (gmem_scan); pool_age does, once no address of it went out for long;
                                                                                           //   a table that has its entry cold or tracked is rebuilt with it plainly usable
     if (g_pools[i].res) return;
-    res_add(g_pools[i].buf); g_pools[i].res = 1; g_pool_res_n++;
+    pool_first_used(i); res_add(g_pools[i].buf); g_pools[i].res = 1; g_pool_res_n++;
 }
 // A texture built on a pool's buffer (tex_linear, a buffer texture in tex_mtl_, and the views made on their buffer since) is bound by its resource ID and never looks the pool up
 //   again: such a pool is never taken out by pool_age. Marked on the buffer, which every entry and view of it shares
@@ -3017,6 +3037,8 @@ void nvn_be_stall_take(char *out, size_t n) {
     if (o < n && (ct || gt || fl)) o += snprintf(out + o, n - o, "%spath cpu %llu gpu %llu, batches %llu", o ? "; " : "", (unsigned long long)ct, (unsigned long long)gt, (unsigned long long)fl);
     hl_mutex_lock(&g_res_mu); uint64_t rb[3]; for (int k = 0; k < 3; k++) { rb[k] = g_stl_rc_b[k]; g_stl_rc_b[k] = 0; } pthread_mutex_unlock(&g_res_mu);
     if (o < n && (rb[0] | rb[1] | rb[2])) o += snprintf(out + o, n - o, "%scommitted resident MB tex %.0f private %.0f shared %.0f", o ? "; " : "", rb[0] / 1048576.0, rb[1] / 1048576.0, rb[2] / 1048576.0);
+    hl_mutex_lock(&g_mu); uint64_t pu[2] = {g_pfu_n, g_pfu_b}; g_pfu_n = g_pfu_b = 0; pthread_mutex_unlock(&g_mu);
+    if (o < n && pu[0]) o += snprintf(out + o, n - o, "%spools first used %llu / %.0f MB", o ? "; " : "", (unsigned long long)pu[0], pu[1] / 1048576.0);
     if (o + 2 < n) { size_t k = tp_take(out + o + (o ? 2 : 0), n - o - (o ? 2 : 0)); if (k) { if (o) { out[o] = ';'; out[o + 1] = ' '; o += 2; } o += k; } else out[o] = 0; }
     if (o + 2 < n) { if (o) { out[o++] = ';'; out[o++] = ' '; } ma_take(out + o, n - o); }
 }
@@ -5301,7 +5323,7 @@ static NSMutableSet<NSString *> *g_pso_user_seen;
 #define FFREC_FRAMES 1800   // 开局标记记录窗口（帧）；放行用的 N 在读清单时按 DM_PSO_MARK_FRAMES 取（warm_parse）
 // 清单按整行判重。开局标记的长键反复出现，只有末尾的帧号不同。
 // 完整键按原样查表，窗口内不同的帧号分别占一位。与 g_pso_user_seen 同寿命，
-// dispatch_once 装入已有清单后，仅提交线程登记新行。
+// dispatch_once 装入已有清单后，只在 pso_rec_queue 上登记新行。
 enum { PSO_MARK_HEX = 2 * sizeof(pso_skey) };
 typedef struct { uint64_t bits[1 + FFREC_FRAMES / 64]; } pso_frame_bits;
 static nvn_hmap g_pso_marks = {.klen = PSO_MARK_HEX};
@@ -5367,15 +5389,18 @@ static void pso_user_seen_load(void) {
         }
         g_pso_user_seen = seen; } });
 }
+// Recorded on a queue of its own, in order. The set holds tens of thousands of lines (26,460 lines of 23 MB in one run); hardly used between scene loads, it is compressed by the next one,
+//   and the submit thread waited for its pages at each pipeline that load used first (16% of a 1.6 s submission)
+static dispatch_queue_t pso_rec_queue(void) { static dispatch_queue_t q; static dispatch_once_t o; dispatch_once(&o, ^{ q = dispatch_queue_create("s2a.pso_record", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0)); }); return q; }
+static void pso_rec_flush(void) { dispatch_sync(pso_rec_queue(), ^{}); }
 static void pso_user_record(const char *fmt, ...) {
-    FILE *f = pso_user_file();
-    if (!f) return;
-    char line[8192]; va_list ap; va_start(ap, fmt); vsnprintf(line, sizeof line, fmt, ap); va_end(ap);
-    pso_user_seen_load();
-    size_t ll = strlen(line);
-    if (!pso_remember_line(g_pso_user_seen, line, ll && line[ll - 1] == '\n' ? ll - 1 : ll)) return;
-    fputs(line, f);
-    fflush(f);
+    char *line = NULL; va_list ap; va_start(ap, fmt); int ll = vasprintf(&line, fmt, ap); va_end(ap);
+    if (ll <= 0) { free(line); return; }
+    dispatch_async(pso_rec_queue(), ^{ @autoreleasepool {
+        FILE *f = pso_user_file();
+        if (f) pso_user_seen_load();
+        if (f && pso_remember_line(g_pso_user_seen, line, line[ll - 1] == '\n' ? (size_t)ll - 1 : (size_t)ll)) { fputs(line, f); fflush(f); }
+        free(line); } });
 }
 #include "pso_archive.h"   // S2Arm: per-pipeline binary archive (after MacNativeGames, MIT)
 // Archive keys: a render pipeline by its pso_skey, as pso_user.tsv records it; nil (not archived) for a specialized fragment (readable-tile merge) or a diagnostic override
@@ -7840,7 +7865,7 @@ static void *pso_get_vs_ptr(NvProg *pr, NvShader *vs) {   // borrowed: g_pso hol
         pso_key on = k; on.fc &= (uint8_t)~PSO_FC_PM_OFF;
         void *ready = pb_lookup_r(&on);
         if (ready || fu_list_class(&k, vs, fs) <= 0) {
-            if (!hm_get_id(&g_pso_fail, &k)) pso_pend_kick(&k, vs, fs);   // nothing when already queued
+            if (ready && !hm_get_id(&g_pso_fail, &k)) pso_pend_kick(&k, vs, fs);   // nothing when already queued. Marks-on not built either: it alone is waited for now, the variant is queued by a later lookup, not beside it
             if (!(g_pm_standin++ & 1023)) MLOG("pool-mark-off variant not built yet: %llu lookups took the marks-on pipeline so far", (unsigned long long)g_pm_standin);
             if (ready) return ready;
             k = on;
@@ -7908,7 +7933,7 @@ static void *pso_get_vs_ptr(NvProg *pr, NvShader *vs) {   // borrowed: g_pso hol
       // #1001：首遇等待按预热清单分类累计（fu_list_class，每 300 帧一行 fu_cls_report）；SetShaders 到这次绘制的间隔要开 DM_NVN_FU_SETAT=1（hle_nvn.c 记登记时刻）
       double set_ms = -1; { uint64_t at = nvn_prog_set_ns && pr->gp ? nvn_prog_set_ns(pr->gp->serial) : 0, now = now_ns(); if (at && at <= now) set_ms = (now - at) / 1e6; }
       fu_cls_note(fu_cls, d_, set_ms);
-      if (d_ >= 4000000ull && (k_ <= 64 || !(k_ & (k_ - 1)))) {
+      if (d_ >= 4000000ull && (k_ <= 64 || d_ >= 100000000ull || !(k_ & (k_ - 1)))) {
           char tg[400]; int o = 0; tg[0] = 0;
           for (int i = 0; i < R.rt.n && o < (int)sizeof tg - 80; i++) if (R.rt.color[i])
               o += snprintf(tg + o, sizeof tg - o, " c%d ser=%llu %ux%u fmt=%#x fresh=%d steady=%d", i, (unsigned long long)R.rt.color[i]->serial, R.rt.color[i]->d.width, R.rt.color[i]->d.height, R.rt.color[i]->d.format, rt_fresh_now(R.rt.color[i]), rt_seen_steady(R.rt.color[i]));
@@ -8184,7 +8209,7 @@ static void gmem_scan(void) {
             int i = g_gslot_pool[k * 32 + __builtin_ctz(bits)]; if (i < 0) continue;
             pool_ent *p = &g_pools[i]; p->gseen = now;
             if (p->reg || p->gm) continue;
-            if (!p->res) { res_add(p->buf); p->res = 1; g_pool_res_n++; added++; }
+            if (!p->res) { pool_first_used(i); res_add(p->buf); p->res = 1; g_pool_res_n++; added++; }
             p->gm = 1; changed++; g_gm_in++;
         }
     }
@@ -8319,7 +8344,7 @@ static id<MTLBuffer> gmem_map(void) {
         if (n == GMEM_ENTRIES) { over++; continue; }
         pool_ent *p = &g_pools[e[k].pool];
         int usable = p->reg || p->gm, bit = p->reg || p->gm == 2 ? -1 : gslot_get(e[k].pool);   // a bit: not resident, or resident only while reached
-        if (!usable && bit < 0) { if (!p->res) { res_add(p->buf); p->res = 1; g_pool_res_n++; } p->gm = 2; usable = 1; nobit++; }   // no bit left to learn whether it is reached: resident for good
+        if (!usable && bit < 0) { if (!p->res) { pool_first_used(e[k].pool); res_add(p->buf); p->res = 1; g_pool_res_n++; } p->gm = 2; usable = 1; nobit++; }   // no bit left to learn whether it is reached: resident for good
         uint32_t state = bit >= 0 ? (uint32_t)bit + 1 : 0;
         uint64_t w[3] = {lo, usable ? hi : lo, usable ? e[k].delta : hi};   // a cold entry: ends where it starts, its true end in the delta words
         memcpy(t + (size_t)n * GMEM_ENTRY, w, sizeof w); memcpy(t + (size_t)n * GMEM_ENTRY + 28, &state, sizeof state); cp[n++] = e[k].cpu + (lo - e[k].lo); end = hi; cold += !usable;
@@ -12607,7 +12632,7 @@ static void nvn_mem_detail(unsigned long long frame) {
         hl_mutex_lock(&g_deferred_mu);
         for (NvDeferredRelease *d in g_deferred) if (d->object) [snap[MU_DEFERRED] addObject:d->object];
         pthread_mutex_unlock(&g_deferred_mu);
-        for (int i = 0; i < 3; i++) { if (g_up_slot_blk[i]) [snap[MU_UPLOAD] addObject:g_up_slot_blk[i]]; if (g_up_slot_pblk[i]) [snap[MU_UPLOAD] addObject:g_up_slot_pblk[i]]; }
+        for (int i = 0; i < UP_SLOTS; i++) { if (g_up_slot_blk[i]) [snap[MU_UPLOAD] addObject:g_up_slot_blk[i]]; if (g_up_slot_pblk[i]) [snap[MU_UPLOAD] addObject:g_up_slot_pblk[i]]; }
         if (g_up_block) [snap[MU_UPLOAD] addObject:g_up_block];
         for (id b in g_up_keep) if (b) [snap[MU_UPLOAD] addObject:b];
         for (NvArena *a in g_arenas) if (a->buf) [snap[MU_ARENAS] addObject:a->buf];
@@ -12617,7 +12642,8 @@ static void nvn_mem_detail(unsigned long long frame) {
         os_unfair_lock_unlock(&g_c1_lock);
         // Submit-owned main/upload slots; present slots are initialized before the queue starts.
         for (int i = 0; i < g_alloc_n; i++) if (g_alloc4[i]) [snap[MU_ALLOCATORS] addObject:g_alloc4[i]];
-        for (int i = 0; i < 3; i++) { if (g_up_alloc4[i]) [snap[MU_ALLOCATORS] addObject:g_up_alloc4[i]]; if (g_present_alloc4[i]) [snap[MU_ALLOCATORS] addObject:g_present_alloc4[i]]; }
+        for (int i = 0; i < UP_SLOTS; i++) if (g_up_alloc4[i]) [snap[MU_ALLOCATORS] addObject:g_up_alloc4[i]];
+        for (int i = 0; i < 3; i++) { if (g_present_alloc4[i]) [snap[MU_ALLOCATORS] addObject:g_present_alloc4[i]]; }
         // 堆（12-18）：稀疏贴图的块存储与等待复用的回收堆不在上面哪张表里（驻留集只收堆里的贴图或直接按堆提交），原先整块漏算。
         //   稀疏堆 = 共享块堆（nvn_stex.inc，记放了块的页）+ 每张稀疏贴图自己的堆（nvn_sparse_tex.inc，挂在贴图上）
         NSHashTable *sparse = nvn_mem_account_snapshot();

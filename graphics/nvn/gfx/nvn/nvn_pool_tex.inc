@@ -828,7 +828,7 @@ static void pool_seen_word(unsigned i, int recheck, int dg_chg, int sg_chg, uint
             if (unmade) {
                 g_pool_seen_late++;
                 // The first cases one by one (#2269): which way each was missed — waiting in the budget queue, or not there (a registration path that never looked it up)
-                if (g_pool_seen_late <= 32) MLOG("pool tables: made only once a shader read the dummy, case %llu: ID %d %ux%u format %#x %llu KB, %s (%s), table entry %s, serial %s (frame %llu); made this frame so far %llu MB (up-front budget %u MB), frame %llu",
+                if (g_pool_seen_late <= 32 || rc_log_on()) MLOG("pool tables: made only once a shader read the dummy, case %llu: ID %d %ux%u format %#x %llu KB, %s (%s), table entry %s, serial %s (frame %llu); made this frame so far %llu MB (up-front budget %u MB), frame %llu",
                     (unsigned long long)g_pool_seen_late, id_, g_treg[id_].t.d.width, g_treg[id_].t.d.height, g_treg[id_].t.d.format,
                     (unsigned long long)(pool_tex_size(&g_treg[id_].t) >> 10), in_left ? "waiting in the budget queue" : "not in the budget queue", k_pool_miss[why], dummy ? "the dummy" : "still the texture it had", k_drop[dwhy], (unsigned long long)dframe,
                     (unsigned long long)(spent >> 20), POOL_FRAME_BYTES >> 20, (unsigned long long)atomic_load(&g_cur_frame));
