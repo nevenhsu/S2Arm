@@ -9,7 +9,7 @@ import S2ArmAppleAdapter
 /// 引擎记的进度（graphics/nvn nvn_mtl.m pc_state_write）：手动编和游戏中后台编写同一份
 struct PrecompileRecord: Equatable {
     let phase: String, done: Int, total: Int, seed: String, seedPath: String, os: String, pid: Int32, functions: Int
-    /// 归档还在（清过缓存就没了，要重新编）
+    /// 归档还在，编完时有的批文件一个都没少（清过缓存、玩家从文件夹里删了几个，都要重新编）
     let archived: Bool
 
     init?(folder: URL) {
@@ -18,7 +18,9 @@ struct PrecompileRecord: Equatable {
         func int(_ key: String) -> Int { (o[key] as? NSNumber)?.intValue ?? 0 }
         self.phase = phase; done = int("done"); total = int("total"); pid = Int32(truncatingIfNeeded: int("pid")); functions = int("fn")
         seed = o["seed"] as? String ?? ""; seedPath = o["seedPath"] as? String ?? ""; os = o["os"] as? String ?? ""
-        archived = FileManager.default.fileExists(atPath: folder.appendingPathComponent("pipelines/identity.json").path)
+        let pipelines = folder.appendingPathComponent("pipelines")
+        archived = FileManager.default.fileExists(atPath: pipelines.appendingPathComponent("identity.json").path)
+            && (phase != "done" || Self.batchCount(pipelines) >= int("batches"))
     }
 
     var fraction: Double? { total > 0 ? min(1, Double(done) / Double(total)) : nil }
@@ -36,6 +38,11 @@ struct PrecompileRecord: Equatable {
         var text = [CChar](repeating: 0, count: size)
         return sysctlbyname("kern.osversion", &text, &size, nil, 0) == 0 ? String(cString: text) : ""
     }()
+    /// 归档里的批文件数，同引擎 pc_batch_count：索引没了一条都取不到，算 0
+    static func batchCount(_ pipelines: URL) -> Int {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: pipelines.path)) ?? []
+        return names.contains("batches.tsv") ? names.count { $0.hasPrefix("batch-") && $0.hasSuffix(".metalarchive") } : 0
+    }
     /// 大小和修改时间（秒），同引擎 pc_file_id
     static func fileID(_ path: String) -> String {
         var s = stat()
@@ -120,7 +127,11 @@ extension S2ArmLauncherModel {
 
     /// 读一遍引擎记的进度：哪几款编好了；暂停着的卡片跟着换成最新的数，编好的收掉
     func syncPrecompile() {
-        precompiled = Set(games.filter { precompileRecord($0.id)?.complete == true }.map(\.id))
+        let now = Set(games.filter { precompileRecord($0.id)?.complete == true }.map(\.id))
+        if now != precompiled {
+            justPrecompiled.subtract(precompiled.subtracting(now))   // 编好的文件被删了：「已编译」换回能按的按钮
+            precompiled = now
+        }
         guard pausedTasks.contains(where: { $0.kind == .precompile }) else { return }
         pausedTasks = pausedTasks.compactMap { saved in
             guard saved.kind == .precompile, let id = saved.gameID else { return saved }

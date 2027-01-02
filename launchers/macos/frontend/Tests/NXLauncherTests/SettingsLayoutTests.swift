@@ -3092,8 +3092,13 @@ final class SettingsRunner: JobProcessRunner {
         if request["operation"] as? String == "spaceSurvey" {
             result = ["games": [["gameId": request["gameId"] as? String ?? "fixture", "name": "Original UI fixture 0",
                 "parts": [["id": "shaders", "title": "着色器与出包缓存", "rebuild": "下次出包会重新翻译着色器（大游戏要多花较长时间）", "bytes": 3_100_000_000],
+                          ["id": "precompile", "title": "预先编译", "rebuild": "要重新预先编译，否则游戏中可能卡顿", "bytes": 7_700_000_000],
                           ["id": "mac", "title": "Mac 运行版本", "rebuild": "下次在 Mac 上玩之前会重新准备", "bytes": 9_400_000_000],
-                          ["id": "android", "title": "已出好的安卓包", "rebuild": "游戏库 Android 文件夹里这款的两个文件：手机上已导入的不受影响；要再装到手机时重新出安卓包", "bytes": 0]],
+                          ["id": "android", "title": "已出好的安卓包", "rebuild": "游戏库 Android 文件夹里这款的两个文件：手机上已导入的不受影响；要再装到手机时重新出安卓包", "bytes": 4_200_000_000],
+                          ["id": "ipa", "title": "已出好的 iPhone 包", "rebuild": "", "bytes": 0],
+                          ["id": "temp", "title": "其他临时文件", "rebuild": "游戏运行时留下的，删除不影响游戏", "bytes": 909_000_000],
+                          ["id": "legacy", "title": "旧版残留", "rebuild": "", "bytes": 0]], "sharedBytes": 4_030_000_000, "combos": spaceCombos([
+                    "shaders": 3_100_000_000, "precompile": 7_700_000_000, "mac": 9_400_000_000, "android": 4_200_000_000, "ipa": 0, "temp": 909_000_000, "legacy": 0], shared: 4_030_000_000),
                 "kept": [["id": "saves", "bytes": 12_000_000], ["id": "logs", "bytes": 3_400_000]]]]]
         }
         if let op = request["operation"] as? String, let fixed = overrides[op] { result = fixed }
@@ -3136,4 +3141,13 @@ private struct LayoutSliderPreview: View {
         LauncherSlider(value: value.value, range: 0...1, step: 0.1) { value.value = $0 }
             .frame(width: 220).controllerID("preview.slider").disabled(!enabled)
     }
+}
+
+/// 释放空间的组合账：各项单删的大小 + Mac 版本和 iPhone 包共用的一份（两项都勾才算）
+func spaceCombos(_ own: [String: Int], shared: Int) -> [String: Int] {
+    let ids = own.keys.sorted()
+    return Dictionary(uniqueKeysWithValues: (1 ..< 1 << ids.count).map { mask in
+        let on = ids.indices.filter { mask >> $0 & 1 == 1 }.map { ids[$0] }
+        return (on.joined(separator: "+"), on.reduce(0) { $0 + own[$1]! } + (on.contains("mac") && on.contains("ipa") ? shared : 0))
+    })
 }

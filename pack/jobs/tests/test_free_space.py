@@ -269,7 +269,7 @@ class FreeSpace(JobCase):
             "saves": [write(layout.path(self.c, GID, "saves") / "slot0.bin", 1 * MIB)],
             "logs": [write(ios / "logs" / "build.log", 1 * MIB)],   # 在 build/ 里，但不算「旧版残留」，只报不删
         }
-        self.mib = {"legacy": 4, "shaders": 3, "mac": 1, "ipa": 1, "saves": 1, "logs": 1, "selfsign": 0, "android": 0}   # 这套夹具没导出过自签包、没出过安卓包
+        self.mib = {"legacy": 4, "shaders": 3, "mac": 1, "ipa": 1, "saves": 1, "logs": 1, "selfsign": 0, "android": 0, "precompile": 0, "temp": 0}   # 这套夹具没导出过自签包、没出过安卓包、没玩过
         self.shared = [write(W / "cache" / "air" / "shared.bin", 1 * MIB)]   # 各款共用的编库缓存：不归任何一款
         self.other = [write(layout.build_dir(self.c, OTHER) / "x.bin", 1 * MIB), write(layout.image_ios(self.c, OTHER) / "pack" / "o.bin", 1 * MIB)]
 
@@ -344,6 +344,29 @@ class FreeSpace(JobCase):
         self.assertTrue(other.exists())
         self.assertNotIn("android", [p["id"] for p in library.space_survey(self.context("spaceSurvey", gameId=GID))["games"][0]["parts"]])
 
+    def run_dir(self, gid, pipelines):
+        """玩过、预先编译过的一款的运行目录（temp/<号>）→ {名字: 路径}"""
+        run = self.c.library / "temp" / gid; wire = run / "wire" / gid
+        return {n: write(p, size) for n, p, size in (
+            ("pipelines", wire / "pipelines" / "batch-1.metalarchive", pipelines * MIB), ("record", wire / "precompile.json", 100), ("list", wire / "pso_user.tsv", 100),
+            ("threads", run / "threads.txt", 1 * MIB), ("shot", run / "a.png", 1 * MIB), ("env", run / "env.txt", 100),
+            ("cheat", run / "cheats" / "a.txt", 100), ("backup", run / "snap_save_backup" / "1" / "slot.bin", 1 * MIB))}
+
+    def test_precompile_and_leftovers_are_listed_and_freed_per_game(self):
+        # 期望手写：预先编译 = pipelines + precompile.json（清单 pso_user.tsv 留着，重编照它编）；其他临时文件只有认得出的诊断文件，
+        #   同一个文件夹里的 env.txt、金手指、回到存档点前备份的存档都不动；别款的不动
+        mine, other = self.run_dir(GID, 3), self.run_dir(OTHER, 1)
+        g = library.space_survey(self.context("spaceSurvey", gameId=GID))["games"][0]
+        self.assertEqual([p["id"] for p in g["parts"]], ["legacy", "shaders", "precompile", "mac", "ipa", "temp"])
+        size = {p["id"]: p["bytes"] for p in g["parts"]}
+        self.assert_mib(size["precompile"], 3); self.assert_mib(size["temp"], 2)
+        self.assert_mib(g["sizes"]["categories"]["cache"], 4 + 1 + 3 + 3 + 2)   # 解包和中间件 4（加出包日志 1）+ 着色器缓存 3 + 预先编译 3 + 临时文件 2
+        out = library.space_free(self.context("spaceFree", gameId=GID, library=str(self.c.library), parts=["temp", "precompile"]))
+        self.assertEqual([p["id"] for p in out["parts"]], ["precompile", "temp"]); self.assert_mib(out["freedBytes"], 5)
+        self.assertEqual({n for n, p in mine.items() if not p.exists()}, {"pipelines", "record", "threads", "shot"})
+        self.assertTrue(all(p.exists() for p in other.values()))
+        self.assertEqual([p["id"] for p in library.space_survey(self.context("spaceSurvey", gameId=GID))["games"][0]["parts"]], ["legacy", "shaders", "mac", "ipa"])
+
     def test_free_deletes_only_chosen_parts(self):
         out = library.space_free(self.context("spaceFree", gameId=GID, library=str(self.c.library), parts=["ipa", "shaders"]))
         self.assertEqual(out["gameId"], GID)
@@ -383,7 +406,7 @@ class FreeSpace(JobCase):
 
     def test_request_contract(self):
         base = dict(schema=1, contract="s2a.job-request.v1", privateRoot="/p", library="/l", gameId=GID)
-        validate("request", base | dict(operation="spaceFree", parts=["ipa"]))
+        validate("request", base | dict(operation="spaceFree", parts=[k for k, _, _ in library.SPACE_PARTS]))
         validate("request", base | dict(operation="spaceSurvey"))
         for bad in (dict(operation="spaceFree"), dict(operation="spaceFree", parts=[]), dict(operation="spaceFree", parts=["saves"])):
             with self.subTest(bad=bad), self.assertRaises(ContractError):

@@ -245,8 +245,16 @@ final class DemoRunner: JobProcessRunner, @unchecked Sendable {
             return work { end("", ["locations": [["id": "L1", "path": "/Demo/S2Arm", "connected": true, "default": true, "totalBytes": 494_400_000_000, "freeBytes": 183_000_000_000, "usedBytes": 62_400_000_000]],
                                    "shared": [["id": "hosts", "bytes": 1_200_000_000], ["id": "toolCache", "bytes": 4_800_000_000], ["id": "logs", "bytes": 34_000_000]], "games": games]) }
         case "spaceSurvey":
+            let own = ["ipa": 0, "mac": 5_800_000_000, "precompile": 7_700_000_000, "shaders": 840_000_000, "temp": 909_000_000], ids = own.keys.sorted()
+            let combos = Dictionary(uniqueKeysWithValues: (1 ..< 1 << ids.count).map { mask in   // iPhone 包的内容全和 Mac 版本共用：两项都勾才腾得出那 4.03 GB
+                let on = ids.indices.filter { mask >> $0 & 1 == 1 }.map { ids[$0] }
+                return (on.joined(separator: "+"), on.reduce(0) { $0 + own[$1]! } + (on.contains("mac") && on.contains("ipa") ? 4_030_000_000 : 0))
+            })
             let games = scene.games.map { ["gameId": $0["id"]!, "name": $0["name"]!, "parts": [["id": "shaders", "title": "着色器与出包缓存", "rebuild": "下次出包会重新翻译着色器（大游戏要多花较长时间）", "bytes": 840_000_000],
-                                                                                          ["id": "mac", "title": "Mac 运行版本", "rebuild": "下次在 Mac 上玩之前会重新准备", "bytes": 5_800_000_000]], "kept": [["id": "saves", "bytes": 12_000_000]]] as [String: Any] }
+                                                                                          ["id": "precompile", "title": "预先编译", "rebuild": "要重新预先编译，否则游戏中可能卡顿", "bytes": 7_700_000_000],
+                                                                                           ["id": "mac", "title": "Mac 运行版本", "rebuild": "下次在 Mac 上玩之前会重新准备", "bytes": 5_800_000_000],
+                                                                                           ["id": "ipa", "title": "已出好的 iPhone 包", "rebuild": "", "bytes": 0],
+                                                                                           ["id": "temp", "title": "其他临时文件", "rebuild": "游戏运行时留下的，删除不影响游戏", "bytes": 909_000_000]], "sharedBytes": 4_030_000_000, "combos": combos, "kept": [["id": "saves", "bytes": 12_000_000]]] as [String: Any] }
             return work { end("", ["games": games]) }
         case "relink":   // 选择新位置：一款一款找到，找到的就不再缺原件
             return work {

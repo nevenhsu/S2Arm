@@ -532,6 +532,7 @@ struct LauncherView: View {
         .background(TitlebarDoubleClick())
         .background { GeometryReader { g in Color.clear.onAppear { barWidth = g.size.width }.onChange(of: g.size.width) { barWidth = $0 } } }
         // 全屏时没有红绿灯，字标回到和下面内容同一条左缘
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.syncPrecompile() }   // 在 Finder 删了编好的文件再切回来：按钮跟着换
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { if ($0.object as? NSWindow)?.toolbar?.identifier == Self.titlebarID { fullScreen = true } }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { if ($0.object as? NSWindow)?.toolbar?.identifier == Self.titlebarID { fullScreen = false } }
         .background(UnifiedTitlebar(actions: topActions, actionsWidth: $titlebarActionsWidth))

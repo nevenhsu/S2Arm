@@ -163,7 +163,7 @@ import SwiftUI
             "title": waiting ? (zhHant ? "遊戲正在等待 amiibo" : "游戏正在等待 amiibo") : (zhHant ? "尚未進入 amiibo 掃描畫面" : "尚未进入 amiibo 扫描画面"),
             "keys": ["⌥", "A"],
         ]
-        let banner = NSHostingView(rootView: InGameBanner(config: bannerConfig))
+        let banner = NSHostingView(rootView: InGameBanner(config: bannerConfig, send: { _ in }, hot: { _ in }))
         let view = NSHostingView(rootView: AmiiboPanel(model: model).environment(\.colorScheme, .dark))
         mount(view, banner: banner, in: window)
     }

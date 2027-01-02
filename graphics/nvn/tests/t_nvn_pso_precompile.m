@@ -10,6 +10,7 @@
 //   ⑧ 没有 fn 的旧记录（归档里没存特化函数）：不算编完，这一局照旧跑整张，跑完补上 fn
 //   ⑨ 特化函数、从源码现编的库：第一个进程编、存，第二个进程直接取；库内容换了、键没换：不取旧的
 //   ⑩ 编完之后删掉每个键都已被更新的批取代的批文件；还有键在用的、收到停的那次、索引空着的都不删
+//   ⑪ 编完之后批文件被人删掉一个：开局不再当整张编完，再预先编译把少的补回来；索引被删同理
 //   ⑤ 系统 / 清单换了（seed 对不上）：从 0 数，深度模式照旧记着
 #include "nvn_mtl_view.h"
 #include <spawn.h>
@@ -152,6 +153,16 @@ int main(int argc, char **argv) { @autoreleasepool {
         REQUIRE([full writeToFile:ix atomically:YES encoding:NSUTF8StringEncoding error:nil]);
         rc = run(argv[0], root, "compile"); VERIFY(!has(old) && !has(orphan) && has(mixed) && has(c[1]), "⑩ 编完：被取代的、没人指的删掉，还有键在用的留着，回码 %d", rc);
         rc = run(argv[0], root, "compile"); VERIFY(rc == 0 && is(state(root), "done", 4, 4, 1, "zero"), "⑩ 删完再来一遍：全从归档取，真现编 %d（期望 0）", rc);
+    }
+    {   // ⑪
+        s = state(root); REQUIRE([s[@"batches"] longValue] > 0);
+        NSString *one = nil; for (NSString *f in [fm contentsOfDirectoryAtPath:pl error:nil]) if ([f hasPrefix:@"batch-"] && ![f hasPrefix:@"batch-0-"]) one = f;
+        REQUIRE([fm removeItemAtPath:[pl stringByAppendingPathComponent:one] error:nil]);
+        rc = run(argv[0], root, "ready0"); VERIFY(rc & 1, "⑪ 少了一个批文件：开局不当整张编完，回码 %d（最低位期望 1）", rc);
+        rc = run(argv[0], root, "compile"); s = state(root); VERIFY(is(s, "done", 4, 4, 1, "zero") && [s[@"batches"] longValue] > 0, "⑪ 再预先编译：编完，%s", s.description.UTF8String);
+        rc = run(argv[0], root, "ready0"); VERIFY(rc == 0, "⑪ 补齐之后开局照旧登记才取，回码 %d（期望 0）", rc);
+        REQUIRE([fm removeItemAtPath:[pl stringByAppendingPathComponent:@"batches.tsv"] error:nil]);
+        rc = run(argv[0], root, "compile"); VERIFY(rc == 4 && is(state(root), "done", 4, 4, 1, "zero"), "⑪ 索引没了：4 条重编，回码 %d（期望 4）", rc);
     }
     REQUIRE([seed_of(2) writeToFile:seed atomically:YES encoding:NSUTF8StringEncoding error:nil]);
     rc = run(argv[0], root, "stop"); s = state(root);

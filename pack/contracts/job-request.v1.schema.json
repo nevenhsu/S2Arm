@@ -91,9 +91,14 @@
         "enum": [
           "unpack",
           "intermediate",
+          "legacy",
           "shaders",
+          "precompile",
           "mac",
-          "ipa"
+          "ipa",
+          "selfsign",
+          "android",
+          "temp"
         ]
       },
       "description": "spaceFree: the parts of this game to delete (pack/jobs/library.py SPACE_PARTS); saves, logs, settings and game files are never offered."
