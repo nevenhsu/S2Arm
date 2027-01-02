@@ -451,8 +451,33 @@ static pthread_mutex_t g_res_mu = PTHREAD_MUTEX_INITIALIZER;   // Dedicated lock
 __attribute__((weak)) void s2a_wg_member_tick(const char *who);   // runtime/src/thread.c 帧间隔工作组：本线程按需进 / 退组（安卓 / 鸿蒙 / 单测没有，弱引用为空）
 __attribute__((weak)) void s2a_wg_member_leave(void);   // 退出的成员线程退出前离组
 #include "../../../../runtime/include/s2a_port_sw.h"   // switches of the ported optimizations: one table, read only through s2a_port_sw
+// 駐留集由命令緩衝指名（DM_NVN_RES_CB，缺省關；參考 nxnative 83a74d7dd / PR #2715，MIT）。開：g_res 和上屏圖層的駐留集不掛任何佇列，每個命令緩衝自己指名——
+//   Metal 4 的在結束前（cb_end；開始錄製會清掉指名），舊佇列的在建出來時（cl_cb）。關：照舊掛在佇列上。Metal 3 後端一律照舊。
+// 來源在 16 GB 的機器上量到：掛佇列時約一半的啟動掉進驅動反覆釘記憶體的狀態（IOGPUScheduler::freeToWireSysMemory、IOGPUMemory::prepare_memory_slow），幀率約剩一半；逐個指名時 20 次都沒有。
+//   原因不明，蘋果文件說兩種掛法等價，所以這是繞路，不是根修。
+// 指名的是集合本身，之後 res_commit 的增刪照樣算數：它在每次交給佇列之前跑。指名和集合的 commit 用同一把鎖隔開（駐留集的方法不能多執行緒同時呼叫），計時含等鎖。
+static int res_cb_on(void) { return !g_m3 && s2a_port_sw(S2A_SW_RES_CB); }
+static _Atomic uint64_t g_res_names, g_res_name_ns, g_res_name_max;   // 上次駐留統計行以來：指名次數、合計時間、最長一次
+static void res_attach(id q) { if (!res_cb_on()) [q addResidencySet:g_res]; }   // 每條佇列建好後呼叫一次
+static void res_name(id cb, id<MTLResidencySet> also) {   // cb：真的命令緩衝（新舊都有 useResidencySet:）；also：上屏畫布所屬圖層的集合，可空
+    if (!res_cb_on()) return;
+    uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    hl_mutex_lock(&g_res_commit_mu);
+    [cb useResidencySet:g_res]; if (also) [cb useResidencySet:also];
+    pthread_mutex_unlock(&g_res_commit_mu);
+    uint64_t d = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t0, m = atomic_load(&g_res_name_max);
+    atomic_fetch_add(&g_res_name_ns, d); atomic_fetch_add(&g_res_names, 1);
+    while (d > m && !atomic_compare_exchange_weak(&g_res_name_max, &m, d)) {}
+}
+static id<MTLCommandBuffer> cl_cb(id<MTLCommandQueue> q) { id<MTLCommandBuffer> cb = [q commandBuffer]; res_name(cb, nil); return cb; }   // g_q、g_sp_q 的命令緩衝只從這裡建
+static id<MTLResidencySet> layer_res(id<CAMetalDrawable> dr) {   // 這張畫布所屬圖層的駐留集；開關關著時由 present_now 掛在 g_q4 上，這裡給空
+    if (@available(macOS 26.0, iOS 26.0, *)) if (dr && res_cb_on()) return ((CAMetalLayer *)dr.layer).residencySet;
+    return nil;
+}
 #include "../../../../runtime/include/s2a_docs.h"  // 文档根唯一取法（S2A_DOCS，否则 $HOME/Documents）
 #include "nvn_rec.h"   // deferred encoding (DM_NVN_ENC_THREAD)
+// Metal 4 命令緩衝只從這裡結束：先指名駐留集（res_name）。錄製用的替身只記下「結束」，由編碼執行緒放 RO_CB_END 時指名
+static void cb_end(id cb, id<MTLResidencySet> also) { if (![cb isKindOfClass:[DmRecCB class]]) res_name(cb, also); [cb endCommandBuffer]; }
 #include "nvn_warm.h"   // the prewarm's progress for the host's loading page (s2a_warm_progress)
 // 首遇在编（#502：局内菜单「后台预热 a/b + 首遇 n」，s2a_warm_progress 的 pending_first）：派到后台的首遇编译每派一支 +1，后台块任一出口 −1（FIRST_PEND_SCOPE，
 //   块里提前 return 也减）。计入：pso_pend_kick、归约 / 顶点补齐 / 高级混合变体、云端种子按需建（cloud_od_bump）。只读计数，不改行为
@@ -885,7 +910,9 @@ void nvn_be_res_stats(char *out, size_t n) {
     { uint8_t used[RS_SITES] = {0};
       for (int i = 0; i < 4 && o < n; i++) { int best = -1; for (int k = 0; k < RS_SITES; k++) if (!used[k] && g_rs_live[k].line && g_rs_live[k].n > 0 && (best < 0 || g_rs_live[k].n > g_rs_live[best].n)) best = k;
           if (best < 0) break; used[best] = 1; o += snprintf(out + o, n - o, "%sline %d: %lld, %.1f MB", i ? ", " : "", g_rs_live[best].line, (long long)g_rs_live[best].n, g_rs_live[best].bytes / 1048576.0); } }
-    if (o < n) snprintf(out + o, n - o, ")");
+    if (o < n) o += snprintf(out + o, n - o, ")");
+    uint64_t nn = atomic_exchange(&g_res_names, 0), ns = atomic_exchange(&g_res_name_ns, 0), nx = atomic_exchange(&g_res_name_max, 0);
+    if (nn && o < n) snprintf(out + o, n - o, ", named on %llu command buffers in %.2f ms, longest %.3f ms", (unsigned long long)nn, ns / 1e6, nx / 1e6);
     memset(g_rs_site, 0, sizeof g_rs_site); memset(g_rs_rmsite, 0, sizeof g_rs_rmsite); g_rs_rm = g_rs_commits = g_rs_commit_ns = 0;
     int64_t ms[MS_N] = {0}, mn[MS_N] = {0}; int top[2] = {-1, -1};   // 显存拆账（下面 ms_log）：按建它的函数归类，锁里取数
     for (int k = 0; k < RS_SITES; k++) { if (!g_rs_live[k].line || g_rs_live[k].n <= 0) continue; int c = ms_cat(g_rs_live[k].fn); ms[c] += g_rs_live[k].bytes; mn[c] += g_rs_live[k].n;
@@ -1175,14 +1202,14 @@ void mtl_init(void) {
     NSError *re = nil;
     g_res = [g_dev newResidencySetWithDescriptor:rd error:&re];
     if (!g_res) MDIE("failed to create the MTLResidencySet");
-    [g_q addResidencySet:g_res];
+    res_attach(g_q);
     { void crash_set_wait_dump(void (*fn)(void)); void mtl_wait_state_dump(void); crash_set_wait_dump(mtl_wait_state_dump); }
     if (g_m3) {
         // The same residency set on an old queue (macOS 15 / iOS 18 on). Not made here: the Metal 4 queue, the three allocator rotations (main, upload, present), the argument tables
         // (bindings are D3-3 #279), the present argument table and UV buffers (present_encode binds directly)
         g_q3 = [g_dev newCommandQueue];
         if (!g_q3) MDIE("failed to create the Metal 3 MTLCommandQueue");
-        [g_q3 addResidencySet:g_res];
+        res_attach(g_q3);
         g_fence3 = [g_dev newFence];
         NSError *te = nil;   // the argument tables as DmTable3 (#279 D3-3; tab_new)
         g_vt = tab_new(31, 1, 0, &te); g_ft = tab_new(31, 1, 0, &te); g_ct = tab_new(31, 1, 0, &te); g_up_ct = tab_new(31, 1, 0, &te); g_ot = tab_new(31, 1, 0, &te); g_present_args = tab_new(1, 1, 1, &te);
@@ -1198,9 +1225,9 @@ void mtl_init(void) {
 #endif
         for (int qi = 0; qi < (xq2 ? 2 : 1); qi++) {
             id q = m4_queue_new(&re);
-            if (!qi) { g_q4 = q; if (!g_q4) MDIE("failed to create the MTL4CommandQueue"); [g_q4 addResidencySet:g_res]; continue; }
+            if (!qi) { g_q4 = q; if (!g_q4) MDIE("failed to create the MTL4CommandQueue"); res_attach(g_q4); continue; }
             g_q4b = q;
-            if (g_q4b) { [g_q4b addResidencySet:g_res]; g_xev[0] = [g_dev newSharedEvent]; g_xev[1] = [g_dev newSharedEvent]; MLOG("XQ2: compute-only NVN queues replay onto a second Metal queue"); }
+            if (g_q4b) { res_attach(g_q4b); g_xev[0] = [g_dev newSharedEvent]; g_xev[1] = [g_dev newSharedEvent]; MLOG("XQ2: compute-only NVN queues replay onto a second Metal queue"); }
             else MLOG("【红】 XQ2: the second Metal queue could not be made: off");
         }
         g_alloc_n = 3;
@@ -3229,7 +3256,7 @@ static void gpu_hang_inject(void) {
     id<MTLComputePipelineState> ps = lib ? [g_dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"spin"] error:&e] : nil;
     if (!ps) { MLOG("【红】 DM_TEST_GPU_HANG: cannot build the endless kernel: %s", e.localizedDescription.UTF8String); return; }
     id<MTLBuffer> b = [g_dev newBufferWithLength:16 options:MTLResourceStorageModeShared]; memset(b.contents, 0, 16);
-    id<MTLCommandBuffer> cb = [g_q commandBuffer]; id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
+    id<MTLCommandBuffer> cb = cl_cb(g_q); id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
     [ce setComputePipelineState:ps]; [ce setBuffer:b offset:0 atIndex:0]; [ce dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; [ce endEncoding];
     uint64_t f = atomic_load(&g_cur_frame);
     [cb addCompletedHandler:^(id<MTLCommandBuffer> c) { if (c.error && !mtl_gpu_cb_error(c.error, "DM_TEST_GPU_HANG", f)) MLOG("【红】 DM_TEST_GPU_HANG: the endless kernel ended with a non-hang error: %s", c.error.description.UTF8String); else if (!c.error) MLOG("【红】 DM_TEST_GPU_HANG: the endless kernel completed without error"); }];
@@ -3360,7 +3387,7 @@ uint64_t nvn_be_sub_commit(void) {
         fb_add(o, ^(id<MTL4CommitFeedback> f) { (void)f; gp_report(gn, gd, gl, gf); }); }
     if (g_m3) { rec_commit_m3(g_cb, o, g_ev, fence, 1); rec_drain(); }   // the handlers and the signal go with the commit record; the encode thread makes them on the real buffer
     else {
-        [g_cb endCommandBuffer];
+        cb_end(g_cb, nil);
         if (xq2_on()) xq2_pre_commit(g_xq_tgt);
         rec_commit(g_cb, o);
         if (xq2_on()) { xq2_post_commit(g_xq_tgt);
@@ -12144,7 +12171,7 @@ static void sub_cut_ex(int force) {   // force: XQ2's cut at an NVN signal / wai
     main_barrier_reset();
     if (g_m3) { rec_commit_m3(g_cb, o, nil, 0, 1); g_cb = rec_cb_new(); }
     else {
-        [g_cb endCommandBuffer];
+        cb_end(g_cb, nil);
         if (xq2_on()) xq2_pre_commit(g_xq_tgt);
         rec_commit(g_cb, o);
         if (xq2_on()) xq2_post_commit(g_xq_tgt);
@@ -12941,7 +12968,7 @@ static void grab_present(id<MTLTexture> src, const int crop[4], CGSize sz, uint6
         MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:w height:h mipmapped:NO];
         d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead; d.storageMode = MTLStorageModePrivate;
         out = w && h ? [g_dev newTextureWithDescriptor:d] : nil; buf = out ? [g_dev newBufferWithLength:row * h options:MTLResourceStorageModeShared] : nil; }
-    id<MTLCommandBuffer> cb2 = !buf ? nil : g_m3 ? [g_q3 commandBuffer] : [g_q commandBuffer];   // retained references: out / buf / src live until it is done
+    id<MTLCommandBuffer> cb2 = !buf ? nil : g_m3 ? [g_q3 commandBuffer] : cl_cb(g_q);   // retained references: out / buf / src live until it is done
     if (!cb2) { MLOG("【红】 full-window screenshot: no command buffer (%zux%zu)", w, h); cb(NULL, 0, 0, 0); return; }
     if (!g_m3 && g_ev && g_fence) [cb2 encodeWaitForEvent:g_ev value:g_fence];   // the frame that drew src (and anything committed before it); the old queue is not ordered with g_q4
     if (g_ext_cur && g_ext_ev) [cb2 encodeWaitForEvent:g_ext_ev value:g_ext_cur];   // an external producer's frame (the Vulkan layer)
@@ -13677,7 +13704,7 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
     if (!layer) { NSUInteger icw = pcw, ich = pch;   // game units (pcw x pch above; was the crop / source size read here)
         float ky = s2a_widen_ky(); fit_geom(16.0 / 9.0 * s2a_widen_k() / (ky > 0 ? ky : 1) * ich, ich, icw, ich); }
     if (!layer) { if (grab_pending()) grab_present(src, crop, nolayer_sz, ticket); return 0; }   // nolayer_sz (above; the same expression on the canvas)
-    if (!g_m3 && g_present_layer_resident != layer) { [g_q4 addResidencySet:layer.residencySet]; g_present_layer_resident = layer; }   // the layer's residency set is macOS / iOS 26 on; Metal 3 presents through the command buffer
+    if (!g_m3 && !res_cb_on() && g_present_layer_resident != layer) { [g_q4 addResidencySet:layer.residencySet]; g_present_layer_resident = layer; }   // the layer's residency set is macOS / iOS 26 on; Metal 3 presents through the command buffer
 #if TARGET_OS_OSX
     if (!layer.displaySyncEnabled) layer.displaySyncEnabled = YES;   // Windowed mode follows the display's vsync to prevent tearing
 #endif
@@ -13744,7 +13771,7 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
         [g_q4 waitForDrawable:dr];
         cb = g_present_cb[alloc_i];
         [cb beginCommandBufferWithAllocator:g_present_alloc4[alloc_i]];
-        if (!present_encode_m4(cb, src, dr.texture, crop, alloc_i)) { [cb endCommandBuffer]; [g_q4 signalDrawable:dr]; present_dropped(ticket, "Metal 4"); return 0; }
+        if (!present_encode_m4(cb, src, dr.texture, crop, alloc_i)) { cb_end(cb, layer_res(dr)); [g_q4 signalDrawable:dr]; present_dropped(ticket, "Metal 4"); return 0; }
         if (rl_m4) {   // DM_NVN_REGLUM: after the present blit, behind the same queue barrier
             id<MTLBuffer> b = g_rl_buf[alloc_i];
             if (!b || b.length < rw * rh * 4) { if (b) res_remove(b); b = g_rl_buf[alloc_i] = [g_dev newBufferWithLength:rw * rh * 4 options:MTLResourceStorageModeShared]; res_add(b); }
@@ -13752,7 +13779,7 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
             [e copyFromTexture:src sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(rx0, ry0, 0) sourceSize:MTLSizeMake(rw, rh, 1) toBuffer:b destinationOffset:0 destinationBytesPerRow:rw * 4 destinationBytesPerImage:rw * rh * 4];
             enc_end_on(e, YES);
         }
-        [cb endCommandBuffer];
+        cb_end(cb, layer_res(dr));
     } else MDIE("【红】 Metal 4 presentation requires macOS / iOS 26");
     id o = fb_new();
     if (rl_m4) { id<MTLBuffer> b = g_rl_buf[alloc_i]; NSUInteger w = rw, h = rh; unsigned long long n = rn, tns = rtns;   // added before the slot-release handler below: the slot (and this buffer) is reused only after that one ran

@@ -291,7 +291,7 @@ static void mdi_wait(void) {
     if (!g_mdi_ev) g_mdi_ev = [g_dev newSharedEvent];
     if (g_m3) { rec_commit_m3(g_cb, nil, g_mdi_ev, ++g_mdi_v, 1); rec_drain(); }   // the CPU waits on the event: the signal must be on the queue first
     else {
-        [g_cb endCommandBuffer];
+        cb_end(g_cb, nil);
         rec_commit(g_cb, nil);
         rec_signal(g_mdi_ev, ++g_mdi_v); rec_drain();
     }

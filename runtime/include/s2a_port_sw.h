@@ -19,6 +19,7 @@
     X(MDI_ICB,        "DM_NVN_MDI_ICB",        1, 1,   host,  "Metal 4",     "間接計數繪製逐筆遮罩，不由 GPU 編碼") \
     X(FDPOS,          "DM_NVN_FDPOS",          1, 1,   host,  "Metal",       "著色器算出位置的滿屏繪製不證明覆蓋，照樣載入舊內容") \
     X(DLSS_QUEUE,    "DM_NVN_DLSS_QUEUE",     0, 1,   host,  "Metal 4",     "MetalFX 時域放大編碼進主命令緩衝，由編碼執行緒提交") \
+    X(RES_CB,        "DM_NVN_RES_CB",         0, 1,   host,  "Metal 4",     "駐留集掛在佇列上，不由每個命令緩衝指名") \
     X(YIELD_PRI,      "S2A_YIELD_PRI",         1, 1,   host,  "Apple",       "遊戲讓步走 sched_yield，會被臨時壓到最低優先權") \
     X(LOCK_SPIN,      "S2A_LOCK_SPIN",         20, 200, host, "全平台",      "爭鎖不自旋，直接睡（數值 = 自旋微秒）") \
     X(DSH_HALF2,      "S2A_DSH_HALF2",         1, 1,   xlate, "Metal 著色器", "half2 運算拆成 fp32")

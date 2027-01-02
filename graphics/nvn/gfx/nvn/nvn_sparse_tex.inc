@@ -94,8 +94,8 @@ static id<MTLTexture> sp_upload(const tex_t *t, MTLTextureDescriptor *d0) {
     objc_setAssociatedObject(mt, &g_sp_heap_key, heap, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (!m4) { hl_mutex_lock(&g_sp_live_mu); if (!g_sp_live_heaps) g_sp_live_heaps = [NSHashTable weakObjectsHashTable]; [g_sp_live_heaps addObject:heap]; pthread_mutex_unlock(&g_sp_live_mu); atomic_store(&g_sp_live_any, 1); }   // Metal 3：编码器逐个 useHeaps（m3_use_sparse_heaps）
     // 映射
-    if (!g_sp_res) { [g_sp_q addResidencySet:g_res]; g_sp_res = 1; }   // 上传队列也要看到堆（驻留集收的是堆）
-    id<MTLCommandBuffer> cb = [g_sp_q commandBuffer];
+    if (!g_sp_res) { res_attach(g_sp_q); g_sp_res = 1; }   // 上传队列也要看到堆（驻留集收的是堆）
+    id<MTLCommandBuffer> cb = cl_cb(g_sp_q);
     if (m4) {
         if (@available(macOS 26.0, iOS 26.0, *)) {
             size_t nops = 0; MTL4UpdateSparseTextureMappingOperation *ops = calloc(njob + layers + 1, sizeof *ops); uint64_t ho = 0;
@@ -167,7 +167,7 @@ static id<MTLTexture> sp_upload(const tex_t *t, MTLTextureDescriptor *d0) {
             for (size_t k = i0; k < i && nc < 8; k++) { const sp_job *j = &jobs[k];
                 size_t pitch = j->page ? (size_t)(tl[1] / bw) * bpb : (size_t)((j->w + bw - 1) / bw) * bpb, rows = j->page ? tl[2] / bh : (j->h + bh - 1) / bh;
                 if (j->page) { size_t cr = (j->h + bh - 1) / bh, cbytes = (size_t)((j->w + bw - 1) / bw) * bpb;
-                    id<MTLBuffer> rb = [g_dev newBufferWithLength:pitch * rows options:MTLResourceStorageModeShared]; id<MTLCommandBuffer> c2 = [g_sp_q commandBuffer]; id<MTLBlitCommandEncoder> b2 = [c2 blitCommandEncoder];
+                    id<MTLBuffer> rb = [g_dev newBufferWithLength:pitch * rows options:MTLResourceStorageModeShared]; id<MTLCommandBuffer> c2 = cl_cb(g_sp_q); id<MTLBlitCommandEncoder> b2 = [c2 blitCommandEncoder];
                     [b2 copyFromTexture:mt sourceSlice:j->slice sourceLevel:j->level sourceOrigin:MTLOriginMake(j->x, j->y, 0) sourceSize:MTLSizeMake(j->w, j->h, 1) toBuffer:rb destinationOffset:0 destinationBytesPerRow:pitch destinationBytesPerImage:pitch * rows];
                     [b2 endEncoding]; [c2 commit]; hl_cb_wait(c2);
                     const uint8_t *want = (const uint8_t *)stg.contents + o2, *got = rb.contents; int same = 1;
@@ -175,7 +175,7 @@ static id<MTLTexture> sp_upload(const tex_t *t, MTLTextureDescriptor *d0) {
                     chk_pages++; chk_bad += !same; nc++;
                     if (!same && chk_bad <= 4) MLOG("【红】 Metal sparse texture check: ser=%llu level %u slice %u page at %u,%u read back differs from its upload", (unsigned long long)t->serial, j->level, j->slice, j->x, j->y); }
                 o2 += pitch * rows; } }
-        cb = nil; if (i < njob) cb = [g_sp_q commandBuffer];
+        cb = nil; if (i < njob) cb = cl_cb(g_sp_q);
     }
     free(pg);
     if (i < njob) { free(jobs); return nil; }

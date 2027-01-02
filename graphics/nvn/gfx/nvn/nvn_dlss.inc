@@ -98,7 +98,7 @@ static void dlss_fx_run(id cb, const uint64_t *a) {
 //   主命令緩衝在這裡切開，放大器編進自己的命令緩衝，由自己的執行緒交給自己的 Metal 佇列；主佇列後面的工作在 GPU 上等它。
 // 次序用兩個共享事件，值都是求值序號 n：主佇列交完輸入後把 in 推到 n，放大佇列等到才做，做完把 out 推到 n，主佇列等到才繼續。
 //   分成兩個事件，是因為出錯時 CPU 要能直接放行 out；同一個事件的話，GPU 之後才補上的較小值會把它蓋回去。
-// 放大佇列掛整個 g_res（同 g_q4b）：輸入輸出可能住在回收堆或稀疏堆裡，另列一份清單容易漏。
+// 放大佇列用整個 g_res（同 g_q4b）：輸入輸出可能住在回收堆或稀疏堆裡，另列一份清單容易漏。
 // 切不開（清除還掛著、遍合併中）、第二佇列的段、Metal 3：走原路，編進主命令緩衝。
 static dispatch_queue_t g_dlssq; static id g_dlssq4; static id<MTLSharedEvent> g_dlssq_in, g_dlssq_out;
 static _Atomic uint64_t g_dlssq_n; static uint64_t g_dlssq_nocut;
@@ -109,7 +109,7 @@ static int dlss_q_on(void) {
     NSError *e = nil;
     g_dlssq4 = m4_queue_new(&e); g_dlssq_in = [g_dev newSharedEvent]; g_dlssq_out = [g_dev newSharedEvent];
     if (!g_dlssq4 || !g_dlssq_in || !g_dlssq_out) { MLOG("【红】 DLSS：建獨立佇列失敗（%s），編進主命令緩衝", e.localizedDescription.UTF8String); return 0; }
-    [g_dlssq4 addResidencySet:g_res];
+    res_attach(g_dlssq4);
     g_dlssq = dispatch_queue_create("dm.nvn.dlss", s2a_qos_queue_attr(DISPATCH_QUEUE_SERIAL, S2A_QOS_ENCODE));
     MLOG("DLSS：MetalFX 走獨立佇列");
     return on = 1;
@@ -139,7 +139,7 @@ static void dlss_q_run(const uint64_t *a) {
         used[i] = n;
         m4_begin_on(cb, alloc);
         dlss_fx_run(cb, p.a);
-        [cb endCommandBuffer];
+        cb_end(cb, nil);
         double sub = gpu_tag_begin(f);
         id o = fb_new();
         fb_add(o, ^(id fb) {

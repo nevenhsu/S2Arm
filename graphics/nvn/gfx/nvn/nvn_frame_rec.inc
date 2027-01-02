@@ -268,7 +268,7 @@ static int fr_cb_read(id<MTLCommandBuffer> cb) { int ran = cb_run(cb); return fr
 static int fr_ms_read(id<MTLTexture> t, id<MTLBuffer> b) { @autoreleasepool {   // 自动释放池：命令缓冲逐张放，不攒到存档结束
     int c = fr_ms_class(t.pixelFormat); NSError *e = nil;
     id<MTLComputePipelineState> ps = [g_dev newComputePipelineStateWithFunction:[fr_ms_lib() newFunctionWithName:[NSString stringWithFormat:@"rd%d", c]] error:&e]; if (!ps) return 0;
-    id<MTLCommandBuffer> cb = [g_q commandBuffer]; id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
+    id<MTLCommandBuffer> cb = cl_cb(g_q); id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
     [ce setComputePipelineState:ps]; [ce setTexture:t atIndex:0]; [ce setBuffer:b offset:0 atIndex:0];
     [ce dispatchThreads:MTLSizeMake(t.width, t.height, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)]; [ce endEncoding];
     return fr_cb_read(cb);   // cb_run：GPU 安全停后不交（nvn_mtl.m）
@@ -283,7 +283,7 @@ static int fr_ms_write(id<MTLTexture> t, id<MTLBuffer> b) {
     MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
     if (c == 3) { rp.depthAttachment.texture = t; rp.depthAttachment.loadAction = MTLLoadActionDontCare; rp.depthAttachment.storeAction = MTLStoreActionStore; }
     else { rp.colorAttachments[0].texture = t; rp.colorAttachments[0].loadAction = MTLLoadActionDontCare; rp.colorAttachments[0].storeAction = MTLStoreActionStore; }
-    id<MTLCommandBuffer> cb = [g_q commandBuffer]; id<MTLRenderCommandEncoder> re = [cb renderCommandEncoderWithDescriptor:rp];
+    id<MTLCommandBuffer> cb = cl_cb(g_q); id<MTLRenderCommandEncoder> re = [cb renderCommandEncoderWithDescriptor:rp];
     [re setRenderPipelineState:ps];
     if (c == 3) { MTLDepthStencilDescriptor *dd = [MTLDepthStencilDescriptor new]; dd.depthCompareFunction = MTLCompareFunctionAlways; dd.depthWriteEnabled = YES; [re setDepthStencilState:[g_dev newDepthStencilStateWithDescriptor:dd]]; }
     uint32_t wn[2] = {(uint32_t)t.width, (uint32_t)t.sampleCount};
@@ -304,7 +304,7 @@ static void fr_blit_planes_enc(id<MTLBlitCommandEncoder> be, id<MTLTexture> t, c
         } }
 }
 static int fr_blit_planes(id<MTLTexture> t, const fr_tex_hd *hd, id<MTLBuffer> b, int to_buf) { @autoreleasepool {   // 同 fr_ms_read
-    id<MTLCommandBuffer> cb = [g_q commandBuffer]; id<MTLBlitCommandEncoder> be = [cb blitCommandEncoder];
+    id<MTLCommandBuffer> cb = cl_cb(g_q); id<MTLBlitCommandEncoder> be = [cb blitCommandEncoder];
     fr_blit_planes_enc(be, t, hd, b, to_buf);
     [be endEncoding];
     return fr_cb_read(cb);

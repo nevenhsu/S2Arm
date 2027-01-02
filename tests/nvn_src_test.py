@@ -21,6 +21,18 @@ class T(unittest.TestCase):
         text = '#include "a.inc"   // x\n#include "b.inc"\n#include "gone.inc"\nint c;\n'
         self.assertEqual(nvn_src.join(text, files.get), 'int a;\n#include "b.inc"\n#include "gone.inc"\nint c;\n')
 
+    def test_residency_goes_through_the_helpers(self):
+        """DM_NVN_RES_CB：漏一處直接結束 / 直接建命令緩衝，開關一開那個緩衝用到的資源就不在駐留集裡"""
+        hit = {'end': [], 'attach': [], 'make': []}
+        for p in sorted(x for x in NVN.iterdir() if x.suffix in ('.m', '.inc', '.h')):
+            for line in p.read_text(encoding='utf-8').split('\n'):
+                code = line.split('//')[0]
+                for k, pat in (('end', r'\bendCommandBuffer\]'), ('attach', r'\baddResidencySet:'), ('make', r'\[g_(?:sp_)?q commandBuffer')):
+                    hit[k] += [(p.name, code.split('(')[0].strip())] * len(re.findall(pat, code))
+        self.assertEqual(sorted(hit['end']), [('nvn_mtl.m', 'static void cb_end'), ('nvn_rec.h', 'case RO_CB_END: if')])
+        self.assertEqual(hit['attach'], [('nvn_mtl.m', 'static void res_attach'), ('nvn_mtl.m', 'if')])   # 後一處：開關關著時的圖層集合
+        self.assertEqual(hit['make'], [])
+
     def test_every_part_is_joined_once(self):
         main, joined = (ROOT / nvn_src.MAIN).read_text(encoding='utf-8'), nvn_src.load(ROOT)
         self.assertTrue(PARTS)
