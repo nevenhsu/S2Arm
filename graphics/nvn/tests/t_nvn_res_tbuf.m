@@ -38,7 +38,9 @@ int main(void) {
         MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:64 height:64 mipmapped:NO]; d.storageMode = MTLStorageModePrivate;
         id<MTLTexture> p = [g_dev newTextureWithDescriptor:d]; res_add(p); res_commit();
         CHECK(in_set(p) && [g_res containsAllocation:p], "④ 一般貼圖照舊登記");
-        printf("%s t_nvn_res_tbuf: %u checks %u failures, backend Metal%d\n", failures ? "✗" : "✓", checks, failures, g_m3 ? 3 : 4);
+{ char line[4096]; alarm(20); nvn_be_res_stats(line, sizeof line); alarm(0);   // 每 300 幀印一次的統計：曾在持鎖時再取同一把鎖，整局停在第 300 幀
+          CHECK(!strncmp(line, "commits ", 8), "駐留統計印得出來、不會鎖死：%.60s", line); }
+                printf("%s t_nvn_res_tbuf: %u checks %u failures, backend Metal%d\n", failures ? "✗" : "✓", checks, failures, g_m3 ? 3 : 4);
         return failures != 0;
     }
 }

@@ -83,7 +83,7 @@ int main(void) { @autoreleasepool {
     g_on=0; put(OP_CLEAR_COLOR,&c0,sizeof c0); put(OP_SET_RT,rtrec,rtn); put(OP_DRAW,&d,sizeof d); put(OP_END,NULL,0);
     run(a);
     CHECK(all(a,0,8,0.5f),"③ 对照 [清 0][设目标][绘制 0.5]：读回 %.2f … %.2f（期望全 0.50，绘制开遍收等着的清除）",a[0],a[7]);
-    // 貼圖清除併進延後清除（DM_NVN_CLEAR_TEX_FOLD，缺省關）：畫面結果開關都一樣，差別只在有沒有被下一遍收成載入動作（g_lc_taken）
+    // 貼圖清除併進延後清除（DM_NVN_CLEAR_TEX_FOLD，Mac 缺省開）：畫面結果開關都一樣，差別只在有沒有被下一遍收成載入動作（g_lc_taken）
     {
         const char *e=getenv("DM_NVN_CLEAR_TEX_FOLD"); const int on=e&&!strcmp(e,"1");
         p_clear_tex t75={.tex=&A,.r={0,0,0,8,1,1},.mask=0xf}, t12=t75, half=t75; for (int i=0;i<4;i++) { t75.c.f[i]=half.c.f[i]=0.75f; t12.c.f[i]=0.125f; } half.r.width=4;

@@ -51,7 +51,7 @@ int main(void) {
         static box P; static tex_t t; make_pool(&P);
         enum { ROUNDS = 8 }; uint64_t made2 = 0; __weak id<MTLHeap> first = nil;
         for (int r = 0; r < ROUNDS; r++) {
-            @autoreleasepool {
+            {   // 不另開 autoreleasepool：提交自己開、關一個（nvn_be_sub_begin / commit），套在外面會交錯
                 uint32_t v = 0x01010101u * (uint32_t)(r + 1); make_tex(&t, &P, v);
                 NvPkg *pk = upload(&t); unsigned bad = wrong_texels(pk->tex, v); id<MTLHeap> h = pk->tex.heap;
                 CHECK(!bad, "④ 第 %d 輪內容：%u 個紋素不對", r, bad);

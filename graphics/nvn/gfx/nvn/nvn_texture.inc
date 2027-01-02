@@ -1003,7 +1003,7 @@ static void evict_note(id obj) {
     hl_unfair_lock(&g_evict_lk); if (!g_evict_w) g_evict_w = [NSHashTable weakObjectsHashTable]; [g_evict_w addObject:m]; g_evict_n++; os_unfair_lock_unlock(&g_evict_lk);
 }
 // sparse: in a sparse virtual pool, read through its page table (hle_nvn.c nvn_sparse_*), vgen the page table's generation at the upload and vseen at the last look; view: what it is bound as (sparse_view)
-// 隨包貼圖的回收（DM_NVN_PKG_RECYCLE，缺省關；要解決的問題同 nxnative 5a2455986，MIT）：有的遊戲每幀把同樣幾張小貼圖在新物件上重建，每張都是一次新分配、一次駐留集進出。
+// 隨包貼圖的回收（DM_NVN_PKG_RECYCLE，Mac 缺省開；要解決的問題同 nxnative 5a2455986，MIT）：有的遊戲每幀把同樣幾張小貼圖在新物件上重建，每張都是一次新分配、一次駐留集進出。
 //   nxnative 把退役的貼圖物件直接給下一個序號用，要靠它的擁有者登記證明沒有別人還拿著；這裡沒有那份登記，改走回收堆（rh_place_cap）：貼圖物件每次都是新的，
 //   只重用它底下的堆，堆要等舊貼圖最後一個引用（含視圖）消失才回到等待表。只給最近反覆放掉的形狀用（nvn_churn.h），長駐的貼圖照舊精確分配
 #include "nvn_churn.h"

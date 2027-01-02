@@ -11,9 +11,10 @@ $(BUILD)/tests/t_nvn_noload: graphics/nvn/tests/t_nvn_noload.m $(NVN_MTL_DEPS) $
 	  -framework ImageIO -framework UniformTypeIdentifiers -lc++
 .PHONY: native-test-nvn_noload
 native-test-nvn_noload: $(BUILD)/tests/t_nvn_noload
-	$(BUILD)/tests/t_nvn_noload
-	DM_NVN_NOLOAD_DS=1 $(BUILD)/tests/t_nvn_noload
-	DM_NVN_RT_DEFER=1 $(BUILD)/tests/t_nvn_noload
-	DM_NVN_UNBIND_DEFER=1 $(BUILD)/tests/t_nvn_noload
+	DM_NVN_NOLOAD_DS=0 DM_NVN_RT_DEFER=0 $(BUILD)/tests/t_nvn_noload
+	DM_NVN_NOLOAD_DS=1 DM_NVN_RT_DEFER=0 $(BUILD)/tests/t_nvn_noload
+	DM_NVN_NOLOAD_DS=0 DM_NVN_RT_DEFER=1 $(BUILD)/tests/t_nvn_noload
+	DM_NVN_NOLOAD_DS=0 DM_NVN_RT_DEFER=0 DM_NVN_UNBIND_DEFER=1 $(BUILD)/tests/t_nvn_noload
+	DM_NVN_NOLOAD_DS=1 DM_NVN_RT_DEFER=1 $(BUILD)/tests/t_nvn_noload
 TEST_TARGETS += native-test-nvn_noload
 endif

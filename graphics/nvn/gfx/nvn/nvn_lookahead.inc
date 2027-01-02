@@ -178,7 +178,7 @@ static void defer_clear_all(void) { for (int i = 0; i < 4; i++) defer_release_on
 static int hoist_take(const uint8_t *p) { for (int i = 0; i < g_hoist_n; i++) if (g_hoist_skip[i] == p) { g_hoist_skip[i] = g_hoist_skip[--g_hoist_n]; return 1; } return 0; }
 enum { DS_FREE = 0, DS_USED = 1, DS_RET = 2 };
 static int g_ds_why; static int g_ds_scanned; static int g_ds_need;   // g_ds_need: need accumulated during the scan, 1 depth 2 stencil   // Diagnostics: the opcode that triggered the 'used' verdict (for a draw, records 1000 + dt*100 + dw*10 + st), and the number of ops scanned
-// 前瞻裡跟著走的裁剪和條件繪製：判斷掃到的深度清除會不會結束這一遍（DM_NVN_NOLOAD_DS，缺省關；參考 nxnative 5a2455986，MIT）
+// 前瞻裡跟著走的裁剪和條件繪製：判斷掃到的深度清除會不會結束這一遍（DM_NVN_NOLOAD_DS，Mac 缺省開；參考 nxnative 5a2455986，MIT）
 static int noload_ds_on(void) { return s2a_port_sw(S2A_SW_NOLOAD_DS); }
 typedef struct { p_scissor sc; int has_sc, run; } clr_trk;   // run：清除一定會執行（條件繪製沒開、或明確設成一定畫）
 static clr_trk g_ds_clr;   // ds_scan 用
@@ -873,7 +873,7 @@ static const p_set_rt *set_rt_op(const uint8_t *op, p_set_rt *t) { op_hdr h; mem
 //   ② rt_same compares views by the fields their flags set (the rest and _rsv hold whatever the game left in its stack slot) and ignores trailing empty colour slots.
 //   Off: exactly as before (memcmp of whole views, slot counts compared as recorded)
 static int unb_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_NVN_UNBIND_DEFER"); v = e && atoi(e) > 0; MLOG("pass continuity across redundant unbinds: %s (DM_NVN_UNBIND_DEFER)", v ? "on" : "off"); } return v; }
-// 延後換目標（DM_NVN_RT_DEFER，缺省關；參考 nxnative 02ecfc7be，MIT）：同一套扣住的做法也用在非空的目標。遍開著時設了別的目標，先扣住（g_unb），
+// 延後換目標（DM_NVN_RT_DEFER，Mac 缺省開；參考 nxnative 02ecfc7be，MIT）：同一套扣住的做法也用在非空的目標。遍開著時設了別的目標，先扣住（g_unb），
 //   中間只有狀態和不需要斷遍的屏障就設回原目標 → 同一遍接著畫，省一次全部附件的寫回加載入；真的要畫、清、拷貝之前先結束舊的遍再換過去。
 //   只在 TBDR 組關著（缺省）時用：那一組的寫回前瞻按目標序號推理，不認得扣住的切換
 static int rtd_on(void) { return s2a_port_sw(S2A_SW_RT_DEFER) && !tbdr_on(); }
@@ -1016,7 +1016,7 @@ static int noload_writes(NvProg *pr, uint32_t want, uint32_t *need) {   // → 1
     if (!pr) return 1;
     // A draw writing all remaining candidates already rules out every saving.
     // No need to inspect its image bindings or resolve all its sampled textures.
-    *need |= want & ((S.ds.dt || S.ds.dw ? NL_DEPTH : 0) | (S.ds.st ? NL_STENCIL : 0));   // 測試也要讀：不能只看寫
+    *need |= want & ((S.ds.dt ? NL_DEPTH : 0) | (S.ds.st ? NL_STENCIL : 0));   // 測試關著就不讀也不寫（pso / 深度狀態都只在 dt 時設）；缺省狀態是 dt=0、dw=1，看 dw 會把沒用到深度的遍都算成要用
     uint32_t left = want & ~*need & 0xff;
     for (uint32_t bits = left; bits; bits &= bits - 1) {
         int i = __builtin_ctz(bits);

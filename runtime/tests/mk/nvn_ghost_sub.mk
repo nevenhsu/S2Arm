@@ -11,6 +11,6 @@ $(BUILD)/tests/t_nvn_ghost_sub: graphics/nvn/tests/t_nvn_ghost_sub.m $(NVN_MTL_D
 	  -framework ImageIO -framework UniformTypeIdentifiers -lc++
 .PHONY: native-test-nvn_ghost_sub
 native-test-nvn_ghost_sub: $(BUILD)/tests/t_nvn_ghost_sub
-	$(BUILD)/tests/t_nvn_ghost_sub
+	DM_NVN_RES_TBUF=0 $(BUILD)/tests/t_nvn_ghost_sub
 TEST_TARGETS += native-test-nvn_ghost_sub
 endif

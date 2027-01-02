@@ -57,8 +57,8 @@ int main(void) { @autoreleasepool {
         id<MTLBuffer> nc = nocopy_buf(mem, 65536, ^(void *q, NSUInteger l) { (void)l; free(q); });
         res_add_at(own, 9005, "t_other"); res_add_at(rows, 9005, "t_other"); res_add_at(view, 9005, "t_other"); res_add_at(nc, 9005, "t_other");
         int k5 = -1; for (int k = 0; k < RS_SITES; k++) if (g_rs_live[k].line == 9005) k5 = k;
-        CHECK(rows && view && nc && k5 >= 0 && g_rs_live[k5].n == 4 && g_rs_live[k5].bytes == (int64_t)own.allocatedSize,
-              "缓冲 + 缓冲上的贴图 + 贴图视图 + 零拷贝缓冲：4 个、只记缓冲自己的 %llu 字节（得 %lld 个 %lld 字节）",
+        CHECK(rows && view && nc && k5 >= 0 && g_rs_live[k5].n == (s2a_port_sw(S2A_SW_RES_TBUF) ? 2 : 4) && g_rs_live[k5].bytes == (int64_t)own.allocatedSize,
+              "缓冲 + 缓冲上的贴图 + 贴图视图 + 零拷贝缓冲：4 个（DM_NVN_RES_TBUF 开时缓冲上的两个视图不登记，2 个）、只记缓冲自己的 %llu 字节（得 %lld 个 %lld 字节）",
               (unsigned long long)own.allocatedSize, k5 >= 0 ? (long long)g_rs_live[k5].n : -1LL, k5 >= 0 ? (long long)g_rs_live[k5].bytes : -1LL);
         res_remove(view); res_remove(rows); res_remove(nc); res_remove(own);
         CHECK(k5 >= 0 && g_rs_live[k5].n == 0 && g_rs_live[k5].bytes == 0, "全移出后来源 9005 归零（加减两头算出同一个数）");

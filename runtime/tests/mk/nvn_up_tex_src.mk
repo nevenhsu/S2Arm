@@ -11,7 +11,7 @@ $(BUILD)/tests/t_nvn_up_tex_src: graphics/nvn/tests/t_nvn_up_tex_src.m graphics/
 	  -framework ImageIO -framework UniformTypeIdentifiers -lc++
 .PHONY: native-test-nvn_up_tex_src
 native-test-nvn_up_tex_src: $(BUILD)/tests/t_nvn_up_tex_src
-	NXGAL_BE=mtl4 $(BUILD)/tests/t_nvn_up_tex_src
+	NXGAL_BE=mtl4 DM_NVN_RES_TMP=0 $(BUILD)/tests/t_nvn_up_tex_src
 	NXGAL_BE=mtl4 DM_NVN_RES_TMP=1 $(BUILD)/tests/t_nvn_up_tex_src
 	NXGAL_BE=mtl3 $(BUILD)/tests/t_nvn_up_tex_src
 TEST_TARGETS += native-test-nvn_up_tex_src

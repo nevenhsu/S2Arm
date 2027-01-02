@@ -15,5 +15,6 @@ $(RES_SITE_BINARY): graphics/nvn/tests/t_res_site.m $(RES_SITE_SOURCE) $(NVN_MTL
 .PHONY: native-test-res_site
 native-test-res_site: $(RES_SITE_BINARY)
 	$(RES_SITE_BINARY)
+	DM_NVN_RES_TBUF=0 $(RES_SITE_BINARY)
 TEST_TARGETS += native-test-res_site
 endif

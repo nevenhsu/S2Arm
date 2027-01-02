@@ -269,7 +269,7 @@ static int g_present_latency = 1;
 static uint64_t g_pq_done;
 static uint64_t g_pq_read;
 static id<MTLResidencySet> g_res;
-// 短命緩衝自己的駐留集（DM_NVN_RES_TMP，缺省關；參考 nxnative e238f9e64，MIT）：上傳批的零拷貝來源與暫存（res_add_tmp）每批進出一次，和幾千個長駐資源同一個集合時，
+// 短命緩衝自己的駐留集（DM_NVN_RES_TMP，Mac 缺省開；參考 nxnative e238f9e64，MIT）：上傳批的零拷貝來源與暫存（res_add_tmp）每批進出一次，和幾千個長駐資源同一個集合時，
 //   每次 commit 都重整整個大集合。開：它們進 g_tmp_res，兩個集合各自只在有改動時 commit。關、或 Metal 3：g_tmp_res 是 nil，全部照舊進 g_res
 static id<MTLResidencySet> g_tmp_res;
 static char g_tmp_res_key;   // 掛在物件上 = 它屬於 g_tmp_res。只在進集之前標，之後不改：移出時照它找對集合
@@ -455,7 +455,7 @@ static pthread_mutex_t g_res_mu = PTHREAD_MUTEX_INITIALIZER;   // Dedicated lock
 __attribute__((weak)) void s2a_wg_member_tick(const char *who);   // runtime/src/thread.c 帧间隔工作组：本线程按需进 / 退组（安卓 / 鸿蒙 / 单测没有，弱引用为空）
 __attribute__((weak)) void s2a_wg_member_leave(void);   // 退出的成员线程退出前离组
 #include "../../../../runtime/include/s2a_port_sw.h"   // switches of the ported optimizations: one table, read only through s2a_port_sw
-// 駐留集由命令緩衝指名（DM_NVN_RES_CB，缺省關；參考 nxnative 83a74d7dd / PR #2715，MIT）。開：g_res 和上屏圖層的駐留集不掛任何佇列，每個命令緩衝自己指名——
+// 駐留集由命令緩衝指名（DM_NVN_RES_CB，Mac 缺省開；參考 nxnative 83a74d7dd / PR #2715，MIT）。開：g_res 和上屏圖層的駐留集不掛任何佇列，每個命令緩衝自己指名——
 //   Metal 4 的在結束前（cb_end；開始錄製會清掉指名），舊佇列的在建出來時（cl_cb）。關：照舊掛在佇列上。Metal 3 後端一律照舊。
 // 來源在 16 GB 的機器上量到：掛佇列時約一半的啟動掉進驅動反覆釘記憶體的狀態（IOGPUScheduler::freeToWireSysMemory、IOGPUMemory::prepare_memory_slow），幀率約剩一半；逐個指名時 20 次都沒有。
 //   原因不明，蘋果文件說兩種掛法等價，所以這是繞路，不是根修。
@@ -617,7 +617,7 @@ static void res_add_at(id<MTLResource> r, int line, const char *fn) { uint64_t t
 static void pool_tview_note(id<MTLBuffer> b);
 static uint64_t g_rs_tbuf_skip;   // g_res_mu
 // 建在緩衝上的貼圖（texture buffer、線性貼圖）自己不佔記憶體，駐留跟著緩衝走（res_check 也只認緩衝）：緩衝已在集裡就不再登記這張視圖，省一次進出和 commit。
-//   緩衝不在集裡時照舊登記。記下緩衝上有視圖，pool_age 就不會把它移出（DM_NVN_RES_TBUF，缺省關；參考 nxnative fd263e30c，MIT）。呼叫方持 g_res_mu
+//   緩衝不在集裡時照舊登記。記下緩衝上有視圖，pool_age 就不會把它移出（DM_NVN_RES_TBUF，Mac 缺省開；參考 nxnative fd263e30c，MIT）。呼叫方持 g_res_mu
 static int res_tbuf_covered(id<MTLResource> r) {
     if (!s2a_port_sw(S2A_SW_RES_TBUF) || ![r conformsToProtocol:@protocol(MTLTexture)]) return 0;
     id<MTLTexture> t = (id<MTLTexture>)r; while (t.parentTexture) t = t.parentTexture;
@@ -836,7 +836,9 @@ static void res_check(id r, const char *what, int reg) {
     id<MTLResource> a = r; int hops = 0;
     if (is_tex) { id<MTLTexture> t = (id<MTLTexture>)a; while (t.parentTexture) { t = t.parentTexture; hops++; } a = t.buffer ? (id<MTLResource>)t.buffer : (id<MTLResource>)t; }
     hl_mutex_lock(&g_res_mu); int ok = [g_res_objects containsObject:a]; pthread_mutex_unlock(&g_res_mu);
-    if (!ok) { nbad++; id<MTLTexture> t = is_tex ? (id<MTLTexture>)r : nil;
+    static const void *seen[40];   // 同一個資源只報一次，免得一張就佔滿 40 行、蓋掉別的
+    for (int i = 0; !ok && i < nbad; i++) ok = seen[i] == (__bridge const void *)a;
+    if (!ok) { seen[nbad++] = (__bridge const void *)a; id<MTLTexture> t = is_tex ? (id<MTLTexture>)r : nil;
         MLOG("【红】 missing residency #%d: %s slot %d %s %p (parent chain %d deep) allocated %lu B storage mode %lu%s", nbad, what, reg, is_tex ? "texture" : "buffer", (__bridge void *)a, hops, (unsigned long)a.allocatedSize, (unsigned long)a.storageMode,
              t ? [NSString stringWithFormat:@" format %lu %lux%lu type %lu usage %#lx", (unsigned long)t.pixelFormat, (unsigned long)t.width, (unsigned long)t.height, (unsigned long)t.textureType, (unsigned long)t.usage].UTF8String : ""); }
 }
@@ -937,7 +939,7 @@ void nvn_be_res_stats(char *out, size_t n) {
       for (int i = 0; i < 4 && o < n; i++) { int best = -1; for (int k = 0; k < RS_SITES; k++) if (!used[k] && g_rs_live[k].line && g_rs_live[k].n > 0 && (best < 0 || g_rs_live[k].n > g_rs_live[best].n)) best = k;
           if (best < 0) break; used[best] = 1; o += snprintf(out + o, n - o, "%sline %d: %lld, %.1f MB", i ? ", " : "", g_rs_live[best].line, (long long)g_rs_live[best].n, g_rs_live[best].bytes / 1048576.0); } }
     if (o < n) o += snprintf(out + o, n - o, ")");
-    if (s2a_port_sw(S2A_SW_RES_TBUF) && o < n) { hl_mutex_lock(&g_res_mu); uint64_t k = g_rs_tbuf_skip; g_rs_tbuf_skip = 0; pthread_mutex_unlock(&g_res_mu); o += snprintf(out + o, n - o, ", buffer views left to their buffer %llu", (unsigned long long)k); }
+    if (s2a_port_sw(S2A_SW_RES_TBUF) && o < n) { uint64_t k = g_rs_tbuf_skip; g_rs_tbuf_skip = 0; o += snprintf(out + o, n - o, ", buffer views left to their buffer %llu", (unsigned long long)k); }
     if (g_tmp_res && o < n) o += snprintf(out + o, n - o, ", set commits: long-lived %llu, upload %llu", (unsigned long long)atomic_exchange(&g_rs_big_commits, 0), (unsigned long long)atomic_exchange(&g_rs_tmp_commits, 0));
     uint64_t nn = atomic_exchange(&g_res_names, 0), ns = atomic_exchange(&g_res_name_ns, 0), nx = atomic_exchange(&g_res_name_max, 0);
     if (nn && o < n) snprintf(out + o, n - o, ", named on %llu command buffers in %.2f ms, longest %.3f ms", (unsigned long long)nn, ns / 1e6, nx / 1e6);
@@ -9790,7 +9792,7 @@ static void lc_take(NvProg *pr) {
             g_lc_taken++; } }
     lc_land();
 }
-// 貼圖清除併進延後清除（DM_NVN_CLEAR_TEX_FOLD，缺省關；參考 nxnative 02ecfc7be，MIT）。整級、全通道、單層、可當顏色附件的 ClearTexture 原本自己開一遍寫滿整張，
+// 貼圖清除併進延後清除（DM_NVN_CLEAR_TEX_FOLD，Mac 缺省開；參考 nxnative 02ecfc7be，MIT）。整級、全通道、單層、可當顏色附件的 ClearTexture 原本自己開一遍寫滿整張，
 //   下一遍掛上它時又整張讀回來。改成和目標清除一樣等著：下一遍掛同一張就當載入動作；別的情況照 lc_land 的規則，在任何可能看到它的操作之前落地。
 //   → 1 已收下；0 不符合，由 clear_tex 照舊做。寬屏加寬與 TBDR 組有自己的帳，不收
 static uint64_t g_lc_tex;
@@ -9814,6 +9816,7 @@ static int lc_push_tex(const p_clear_tex *c) {
     id<MTLTexture> m = tex_mtl(t);
     if (!m || m.sampleCount != 1 || lv >= m.mipmapLevelCount || !(m.usage & MTLTextureUsageRenderTarget) || !mtl_pfv_compatible(m.pixelFormat, (MTLPixelFormat)pf)) return 0;
     if (mtl_fmt_depth(m.pixelFormat) || mtl_fmt_block(m.pixelFormat)) return 0;
+    if (rt_view_fmt(m, v, v != NULL) != (MTLPixelFormat)pf) return 0;   // 貼圖不能換格式時附件會退回原格式，清除值就按錯的格式寫（有號的負值變 0）
     if (layer >= m.arrayLength * (m.textureType == MTLTextureTypeCube || m.textureType == MTLTextureTypeCubeArray ? 6 : 1)) return 0;
     if (g_enc) rp_end();
     else { int pend = R.clear_d || R.clear_s, same = 0; for (int i = 0; i < 8; i++) if (R.clear_c[i]) { pend = 1; same |= R.rt.color[i] && R.rt.color[i]->serial == t->serial; }

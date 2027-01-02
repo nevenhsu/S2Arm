@@ -75,7 +75,7 @@ static void run_cb(int slot, int (^enc3)(id<MTLCommandBuffer> cb), int (^enc4)(i
         g_gpu_s = cb.GPUEndTime - cb.GPUStartTime; return;
     }
     [g_present_alloc4[slot] reset]; id<MTL4CommandBuffer> cb = g_present_cb[slot]; [cb beginCommandBufferWithAllocator:g_present_alloc4[slot]];
-    int ok = enc4(cb); [cb endCommandBuffer];
+    int ok = enc4(cb); cb_end(cb, nil);   // 和生产一样：结束前由命令缓冲指名驻留集
     if (!ok) { printf("SETUP FAIL 上屏编码返回 0（Metal 4）\n"); exit(2); }
     dispatch_semaphore_t done = dispatch_semaphore_create(0); __block int bad = 0; __block double gpu = 0;
     id o = fb_new(); fb_add(o, ^(id<MTL4CommitFeedback> f) { bad = f.error != nil; gpu = f.GPUEndTime - f.GPUStartTime; dispatch_semaphore_signal(done); });

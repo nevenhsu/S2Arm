@@ -163,7 +163,7 @@ int main(void) { @autoreleasepool {
     CHECK(g_wd_side_on==0,"⑤ 前置：起页清条带走到了（g_wd_side_on 被清回 0）");
     CHECK(n==1 && g_noload_wrong==w0,"⑤ [清 A 两侧条带][P0][结束]：B 不读入（+%llu，期望 +1）、「lookahead wrong」+%llu（期望 +0）",(unsigned long long)n,(unsigned long long)(g_noload_wrong-w0));
     CHECK(all(b,0,8,0.25f) && all(a,0,8,0.5f),"⑤ 读回 B 全 0.25（%.2f … %.2f）、A 全 0.5（%.2f … %.2f）：B 没被当成写过而写回垃圾",b[0],b[7],a[0],a[7]);
-    // ⑥ 深度 / 模板（DM_NVN_NOLOAD_DS，缺省關）。整遍沒有繪製測試或寫入 → 不載入、不寫回，記憶體裡的內容原樣；整張清除結束這一遍，所以它後面的繪製不算在內
+    // ⑥ 深度 / 模板（DM_NVN_NOLOAD_DS，Mac 缺省開）。整遍沒有繪製測試或寫入 → 不載入、不寫回，記憶體裡的內容原樣；整張清除結束這一遍，所以它後面的繪製不算在內
     //   期望按語義手寫；關著時深度、模板位永遠是 0，顏色的答案和原來一樣
     {
         const char *sw=getenv("DM_NVN_NOLOAD_DS"); const int on=sw&&!strcmp(sw,"1"); const uint32_t DS=NL_DEPTH|NL_STENCIL;
@@ -175,7 +175,7 @@ int main(void) { @autoreleasepool {
         const p_scissor half={0,0,4,1}, whole={0,0,8,1}; const p_render_cond may={.mode=0,.addr=0}, yes={.mode=2};
         struct { const char *why; int cond, sciss, clear, want_b; uint32_t ds; } c[]={   // 清除之後那筆測試深度、又寫 B。want_b：B 該不該免載入；ds：深度模板的期望位
             {"整張清：遍到此為止",0,0,1,1,DS}, {"裁剪蓋滿整張",0,2,1,1,DS}, {"裁剪只蓋一半",0,1,1,0,0}, {"模板遮罩只有一部分",0,0,2,0,0},
-            {"條件繪製可能跳過清除",1,0,1,0,0}, {"條件繪製設成一定畫",2,0,1,1,DS}, {"沒有清除，後面那筆要用",0,0,0,0,0}};
+            {"條件繪製可能跳過清除",1,0,1,0,0}, {"條件繪製設成一定畫",2,0,1,1,DS}, {"沒有清除，後面那筆要用深度（模板還是沒人用）",0,0,0,0,NL_STENCIL}};
         for (size_t k=0;k<sizeof c/sizeof *c;k++) {
             state_reset(); S.prog=bind_stages(&p0,0x1f); g_rc_skip=0;
             memset(&R.rt,0,sizeof R.rt); R.rt.n=2; R.rt.color[0]=&A; R.rt.color[1]=&B; R.rt.depth=&D; R.has_rt=1; R.has_sc=0; g_udc_lmap=NULL; g_udc_fsfn=0;
@@ -191,7 +191,8 @@ int main(void) { @autoreleasepool {
         uint64_t n0=g_noload_ds_n, wrong=g_noload_wrong; p_clear_ds cl=full; cl.depth=0.5f;
         nvn_be_sub_begin(); state_reset(); S.prog=&p0; rp_flush(); memset(&R.rt,0,sizeof R.rt); R.rt.n=1; R.rt.color[0]=&A; R.rt.depth=&D; R.has_rt=1; R.has_sc=0; g_pso_dirty=1; args_dirty_all();
         g_on=0; put(OP_CLEAR_DS,&cl,sizeof cl); put(OP_BIND_STATE,&ds_off,sizeof ds_off); put(OP_DRAW,&d,sizeof d); put(OP_END,NULL,0); nvn_be_exec(g_ops); rp_flush();
-        g_on=0; put(OP_DRAW,&d,sizeof d); put(OP_END,NULL,0); nvn_be_exec(g_ops); rp_flush();
+        const p_bind_program_id b0={.prog=&p0,.serial=p0.serial,.stages=0x1f};   // 分段之後要重新綁：直接設的 S.prog 不會留下
+        g_on=0; put(OP_BIND_PROGRAM,&b0,sizeof b0); put(OP_DRAW,&d,sizeof d); put(OP_END,NULL,0); nvn_be_exec(g_ops); rp_flush();
         uint64_t fe=nvn_be_sub_commit(); REQUIRE(nvn_be_wait(fe,10000000000ull)); REQUIRE(!mtl_last_commit_error());
         id<MTLCommandQueue> q=[g_dev newCommandQueue]; id<MTLCommandBuffer> cb=[q commandBuffer]; id<MTLBlitCommandEncoder> e=[cb blitCommandEncoder];
         [e copyFromTexture:tex_mtl(&D) sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0) sourceSize:MTLSizeMake(8,1,1) toBuffer:buf destinationOffset:0 destinationBytesPerRow:256 destinationBytesPerImage:256 options:MTLBlitOptionDepthFromDepthStencil];
@@ -218,7 +219,7 @@ int main(void) { @autoreleasepool {
         const float *z=buf.contents;
         CHECK(all(z,0,8,0.5f) && got==(on?1u:0u) && g_noload_mask==m0,"⑥ 只清模板：深度仍全 0.5（%.2f … %.2f），免載入 +%llu（期望 +%d）",z[0],z[7],(unsigned long long)got,on);
     }
-    // ⑦ 延後換目標（DM_NVN_RT_DEFER）與空解綁延後（DM_NVN_UNBIND_DEFER），都缺省關。扣住之後設回原目標 → 同一遍接著畫；前瞻必須知道這件事，
+    // ⑦ 延後換目標（DM_NVN_RT_DEFER，Mac 缺省開）與空解綁延後（DM_NVN_UNBIND_DEFER，缺省關）。扣住之後設回原目標 → 同一遍接著畫；前瞻必須知道這件事，
     //   否則第一筆開遍時判「B 沒人寫」不載入，後面接著畫的 P1 寫了 B 左半，右半就是未定義內容。遍數與免載入數按語義手寫：
     //   分成兩遍時，第一遍不寫 B、第二遍不寫 A，各免載入一張；合成一遍時兩張都要載入
     {
@@ -233,7 +234,7 @@ int main(void) { @autoreleasepool {
             g_on=0; put(OP_DRAW,&d,sizeof d);
             if (c[k].empty) put(OP_SET_RT,rn,(uint32_t)set_rt_size(&none)); else put(OP_SET_RT,rc,(uint32_t)set_rt_size(&only_c));
             if (c[k].bar) put(OP_BARRIER,&c[k].bar,8);
-            if (c[k].draw) put(OP_DRAW,&d,sizeof d);
+            if (c[k].draw) { const p_bind_program_id b0={.prog=&p0,.serial=p0.serial,.stages=0x1f}; put(OP_BIND_PROGRAM,&b0,sizeof b0); put(OP_DRAW,&d,sizeof d); }   // run() 直接設的 S.prog 過不了換目標時的分段
             put(OP_SET_RT,rab,(uint32_t)set_rt_size(&ab)); put(OP_BIND_PROGRAM,&b1,sizeof b1); put(OP_DRAW,&d,sizeof d); put(OP_END,NULL,0);
             g0->noload_misses=g1->noload_misses=0; uint64_t ps=g_stat_pass, wrong=g_noload_wrong; n=run(a,b);
             unsigned want=c[k].one?1u:c[k].draw?3u:2u;

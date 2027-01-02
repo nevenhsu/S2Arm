@@ -39,7 +39,7 @@ static id<MTLTexture> screen_edges(id<MTLTexture> src, int w, int h) {
     id<MTL4CommandBuffer> cb = g_present_cb[0];
     [cb beginCommandBufferWithAllocator:g_present_alloc4[0]];
     int ok = present_blit_m4(cb, src, dst, NULL, g_present_uv[0], g_present_args, NO, 1);
-    [cb endCommandBuffer];
+    cb_end(cb, nil);   // 和生产一样：结束前由命令缓冲指名驻留集
     if (!ok) { fprintf(stderr, "Metal 4 上屏编码失败\n"); exit(2); }
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block NSError *error = nil;
