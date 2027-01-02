@@ -2572,6 +2572,19 @@ def wire_shaders(c, gid):
     return c.library / "temp" / gid / "wire" / gid.upper() / "shaders"
 
 
+def precompiled(c, gid):
+    """这款预先编译好的管线和它的进度记录（nvn_warm.inc）：两样一起删，启动器才会重新给「预先编译」。同目录的清单（pso_user.tsv 等）留着，重编时照它编"""
+    wire = wire_shaders(c, gid).parent
+    return [wire / "pipelines", wire / "precompile.json"]
+
+
+def run_leftovers(c, gid):
+    """玩的时候宿主留在这款运行目录（temp/<号>）的诊断文件。只认得出的才算：同一个文件夹里还有 env.txt、金手指、mods、
+    回到存档点前备份的存档（snap_save_backup），不能反过来列「除了这些都删」"""
+    run = c.library / "temp" / gid
+    return [*(run / n for n in ("threads.txt", "crash_where", "far_sites.tsv", "shots", "rec")), *(layout.entries(run, "*.png") if run.is_dir() else [])]
+
+
 def shared_compiler_caches(c, gid=None):
     """全体共用的编译缓存（不分款）：着色器编译中间件 air、管线缓存 pso、直连库下载缓存。任何一款出包 / 起局都在读写它们。
     每个存放位置的工具缓存各一份（layout.tool_root）：gid = 这款所在库的那份，不给 = 默认位置的"""
@@ -3518,11 +3531,14 @@ def clean(c):
 SPACE_PARTS = (
     ("legacy", "旧版残留", "旧版本留下的解包和中间文件，出包成功后不再保留；删了不影响已出好的包和 Mac 版本"),
     ("shaders", "着色器与出包缓存", "下次出包会重新翻译着色器（大游戏要多花较长时间）"),
+    ("precompile", "预先编译", "要重新预先编译，否则游戏中可能卡顿"),
     ("mac", "Mac 运行版本", "下次在 Mac 上玩之前会重新准备"),
     ("ipa", "已出好的 iPhone 包", "只删资源包：手机上已装的不受影响，以后更新 S2Arm 也照样带上这款；要装到别的手机或重新推资源时再出一次包"),
     ("selfsign", "自签导出的游戏文件", "「S2Arm 自签导出」文件夹里这款的 .img：手机上已导入的不受影响；要再装到手机时重新「导出自签包」"),
     ("android", "已出好的安卓包", "游戏库 Android 文件夹里这款的两个文件：手机上已导入的不受影响；要再装到手机时重新出安卓包"),
+    ("temp", "其他临时文件", "游戏运行时留下的，删除不影响游戏"),
 )
+SPACE_OPTIONAL = ("legacy", "precompile", "selfsign", "android", "temp")   # 没有就不列
 SPACE_KEPT = ("saves", "logs")
 
 
@@ -3562,6 +3578,8 @@ def space_parts(c, gid):
     parts = {
         "legacy": _build_entries(c, gid),   # 不含出包日志（下面 logs 项，只报不删）
         "shaders": [p for p in game_caches(c, gid) if p not in shared] + [c.tool_root(gid) / "cache" / "programs" / gid.upper(), wire_shaders(c, gid)],   # 程序缓存：缺了按常驻配方现建（pack/jobs/programs.py）；出包收尾不清它
+        "precompile": precompiled(c, gid),
+        "temp": run_leftovers(c, gid),
         "mac": [layout.image_mac(c, gid, create=False)] if gdir and gdir.exists() else [],
         "ipa": ipa,
         "saves": layout.save_entries(gdir) if gdir else [],   # 只报不删（SPACE_KEPT）；存档类唯一来源 layout.save_entries
@@ -3638,10 +3656,14 @@ def freeable(parts, memo=None):
         for cid, (need, n) in copies.items():
             hold(("clone", dev, cid), shared[cid], need, part, n)
     ids = sorted(parts)
+    groups = {}   # 归属一样的并成一笔：文件有十几万个，组合有几百种，不逐个组合再走一遍
+    for size, need, held in units.values():
+        key = (need, tuple(sorted(held.items())))
+        groups[key] = groups.get(key, 0) + size
     out = {}
     for mask in range(1, 1 << len(ids)):
         chosen = {ids[i] for i in range(len(ids)) if mask >> i & 1}
-        out["+".join(sorted(chosen))] = sum(size for size, need, held in units.values() if sum(n for p, n in held.items() if p in chosen) >= need)
+        out["+".join(sorted(chosen))] = sum(size for (need, held), size in groups.items() if sum(n for p, n in held if p in chosen) >= need)
     return out
 
 
@@ -3653,7 +3675,7 @@ def space_key(ids):
 def _space_row(c, g, parts, combos, kept, done=()):
     """一款的占用。每行是「只删这一项」腾出的字节；几项共用的克隆块只在都勾上时算进合计（combos），sharedBytes = 全勾比各项单删相加多出的部分。
     done：已经删掉的部件——它们变 0，剩下的按「连同已删的一起删 − 已删的」算（几项共用的块，别的几份都删了，留下的这份才算得进来），不用重扫"""
-    shown = [(k, t, r) for k, t, r in SPACE_PARTS if k not in ("legacy", "selfsign", "android") or parts[k]]   # 没有旧版残留 / 没自签导出 / 没出过安卓包就不显示
+    shown = [(k, t, r) for k, t, r in SPACE_PARTS if k not in SPACE_OPTIONAL or parts[k]]
     if done:
         base = combos[space_key(done)]
         combos = {k: combos[space_key({*k.split("+"), *done})] - base for k in combos}
@@ -3684,17 +3706,23 @@ def space_survey(c):
         if not games:
             raise Failure("游戏未登记在当前游戏库中。")
     c.begin("统计各游戏占用的空间")
-    rows = []
+    every, rows = c.catalog()["games"], []
     for g in games:
         c.check()
-        rows.append(_space_row(c, g, *_space_scan(c, g)))
+        memo, before = {}, layout.read_sizes(c, g["id"])
+        rows.append(_space_row(c, g, *_space_scan(c, g, memo)))
+        if gid and layout.find_game(c, gid) is not None:   # 同一页上面那几个总数也换成现在的（预先编译、玩游戏之后都会变），刚读过的目录不再读盘
+            measured = sizes.measure(c, gid, every, memo=memo)
+            if layout.read_sizes(c, gid) == before:   # 量的时候被出包写过新数字：不盖掉它
+                layout.write_sizes(c, gid, measured)
+            rows[-1]["sizes"] = sizes.for_catalog(c, gid, every)
     return dict(games=rows)
 
 
 def _part_root(c, gid, part, p):
     """部件里这一条归哪个托管目录（_rm / _to_trash 的检查用）"""
     tool = c.tool_root(gid)
-    return tool if p.is_relative_to(tool) else c.library if part in ("selfsign", "android") or p == wire_shaders(c, gid) else layout.root_of(c, gid)
+    return tool if p.is_relative_to(tool) else c.library if part in ("selfsign", "android", "precompile", "temp") or p == wire_shaders(c, gid) else layout.root_of(c, gid)
 
 
 def _trash_leftovers(c, gid):

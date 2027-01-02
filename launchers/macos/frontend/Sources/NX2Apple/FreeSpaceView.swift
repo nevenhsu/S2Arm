@@ -87,15 +87,13 @@ struct FreeSpaceView: View {
                         } else {
                             if let sizes { GameUsageSection(sizes: sizes) }   // 手上已有的大小先给，不等可以删除的清单读完
                             if let space {
-                                CardGroup(loc.t("s2arm.space.parts"), footnote: space.sharedBytes > 0 ? String(format: loc.t("s2arm.space.sharedNote"), Self.size(space.sharedBytes)) : "") {
-                                    if space.parts.isEmpty { EmptyValueRow() }
-                                    ForEach(space.parts) { part in
-                                        CardRow(loc.backend(part.title), detail: ["android", "shaders"].contains(part.id) ? loc.t("s2arm.space.\(part.id).detail") : loc.backend(part.rebuild),
-                                                accessory: part.id == "android" ? AnyView(LauncherInfoTip(text: loc.t("s2arm.space.android.info"), id: "space.android.info",
-                                                                                                                          content: LauncherTipContent(title: loc.backend(part.title), note: loc.t("s2arm.space.android.info")))) : nil) {
-                                            trailing(part)
-                                        }
-                                        if part.id != space.parts.last?.id { CardDivider() }
+                                CardGroup(loc.t("s2arm.space.parts"), footnote: space.sharedBytes > 0 ? String(format: loc.t(space.includesShared(chosen) ? "s2arm.space.sharedIncluded" : "s2arm.space.sharedNote"), Self.size(space.sharedBytes)) : "",
+                                          footnoteIcon: "checklist", footnoteTint: space.includesShared(chosen) ? LauncherPalette.ready : nil) {
+                                    let rows = space.parts.filter(listed)
+                                    if rows.isEmpty { EmptyValueRow() }
+                                    ForEach(rows) { part in
+                                        partRow(part)
+                                        if part.id != rows.last?.id { CardDivider() }
                                     }
                                 }
                                 CardGroup(loc.t("s2arm.space.kept"), plain: true) {
@@ -211,6 +209,25 @@ struct FreeSpaceView: View {
     /// 有没删完的，而且没有另外勾选：主按钮只重试没删完的
     private var retry: Bool { run?.running == false && run?.failed.isEmpty == false && chosen.isEmpty }
 
+    /// 删了也腾不出空间的不列；这一次释放里的留着，看得到删好了没有
+    private func listed(_ part: SpacePart) -> Bool { space?.frees(part) == true || run?.parts.contains(part.id) == true }
+    private func canPick(_ part: SpacePart) -> Bool { space?.frees(part) == true && !model.spaceFreeing }
+
+    /// 一项：点整行就勾选，勾选框照旧是手柄停的地方
+    private func partRow(_ part: SpacePart) -> some View {
+        let key = "s2arm.space.\(part.id).detail", detail = loc.t(key), can = canPick(part), on = binding(part.id)
+        let shared = can && space?.shares(part) == true   // 看标签就知道要一起勾哪几项
+        let mark = HStack(spacing: LauncherTheme.Space.small) {
+            if part.id == "android" {
+                LauncherInfoTip(text: loc.t("s2arm.space.android.info"), id: "space.android.info",
+                                content: LauncherTipContent(title: loc.backend(part.title), note: loc.t("s2arm.space.android.info")))
+            }
+            if shared { LauncherBadge.scope(loc.t("s2arm.space.sharedOnly")).padding(.leading, LauncherTheme.Space.xSmall) }
+        }
+        return CardRow(loc.backend(part.title), detail: detail == key ? loc.backend(part.rebuild) : detail, accessory: part.id == "android" || shared ? AnyView(mark) : nil, pressable: can) { trailing(part) }
+            .launcherClick { if can { on.wrappedValue.toggle() } }.launcherHandCursor(can)
+    }
+
     /// 一项右边：平常是大小和勾选框；正在删、删好了、没删完各写各的。全部删完就回到大小（0 KB）
     @ViewBuilder private func trailing(_ part: SpacePart) -> some View {
         let state = run.flatMap { $0.running || !$0.failed.isEmpty ? $0.steps[part.id] : nil }, bytes = Self.size(run?.bytes[part.id] ?? part.bytes)
@@ -220,10 +237,12 @@ struct FreeSpaceView: View {
         case .failed: outcome(loc.t("space.row.failed"), "exclamationmark.triangle", LauncherPalette.danger)
         case nil:
             HStack(spacing: 12) {
-                Text(Self.size(part.bytes)).font(LauncherTheme.TypeStyle.detail).monospacedDigit()
-                    .foregroundStyle(part.bytes > 0 ? .primary : .secondary)
-                Toggle("", isOn: binding(part.id)).toggleStyle(PadToggleStyle(.checkbox)).labelsHidden()
-                    .disabled(part.bytes == 0 || model.spaceFreeing)
+                if part.bytes > 0 || !canPick(part) {   // 内容全和别项共用的不写 0 KB
+                    Text(Self.size(part.bytes)).font(LauncherTheme.TypeStyle.detail).monospacedDigit()
+                        .foregroundStyle(part.bytes > 0 ? .primary : .secondary)
+                }
+                Toggle("", isOn: binding(part.id)).toggleStyle(PadToggleStyle(.checkbox)).labelsHidden().controllerID("space.part." + part.id)
+                    .disabled(!canPick(part))
                     .accessibilityLabel(loc.backend(part.title))
             }
         }

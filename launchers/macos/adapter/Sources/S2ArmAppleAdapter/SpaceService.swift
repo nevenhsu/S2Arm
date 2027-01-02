@@ -30,9 +30,11 @@ public struct GameSpace: Identifiable, Equatable {
     public let combos: [String: Int64]
     /// 全勾比各项单删相加多出的字节（几项共用的部分）；0 = 各项互不共用
     public let sharedBytes: Int64
+    /// 只读一款时一起量好的各类大小；删除途中的事件另外带（SpaceStep.sizes）
+    public let sizes: GameSizes?
 
-    public init(gameId: String, name: String, parts: [SpacePart], kept: [SpacePart], combos: [String: Int64] = [:], sharedBytes: Int64 = 0) {
-        self.gameId = gameId; self.name = name; self.parts = parts; self.kept = kept; self.combos = combos; self.sharedBytes = sharedBytes
+    public init(gameId: String, name: String, parts: [SpacePart], kept: [SpacePart], combos: [String: Int64] = [:], sharedBytes: Int64 = 0, sizes: GameSizes? = nil) {
+        self.gameId = gameId; self.name = name; self.parts = parts; self.kept = kept; self.combos = combos; self.sharedBytes = sharedBytes; self.sizes = sizes
     }
 
     init?(json g: [String: Any]) {
@@ -41,13 +43,27 @@ public struct GameSpace: Identifiable, Equatable {
                   parts: (g["parts"] as? [[String: Any]] ?? []).compactMap(SpacePart.init(json:)),
                   kept: (g["kept"] as? [[String: Any]] ?? []).compactMap(SpacePart.init(json:)),
                   combos: (g["combos"] as? [String: Any] ?? [:]).compactMapValues { ($0 as? NSNumber)?.int64Value },
-                  sharedBytes: (g["sharedBytes"] as? NSNumber)?.int64Value ?? 0)
+                  sharedBytes: (g["sharedBytes"] as? NSNumber)?.int64Value ?? 0, sizes: (g["sizes"] as? [String: Any]).map(GameSizes.init(catalog:)))
     }
 
     /// 勾了这些部件一共能释放多少：按作业层的组合账查（共用块不重复算、也不漏算）；没有组合账时退回各项相加。
     public func bytes(of ids: Set<String>) -> Int64 {
         if ids.isEmpty { return 0 }
         return combos[ids.sorted().joined(separator: "+")] ?? parts.filter { ids.contains($0.id) }.reduce(0) { $0 + $1.bytes }
+    }
+    /// 它和别项共用的字节：全删时多出来、单独删腾不出的那部分
+    private func sharedBytes(of part: SpacePart) -> Int64 {
+        let all = Set(parts.map(\.id))
+        return bytes(of: all) - bytes(of: all.subtracting([part.id])) - part.bytes
+    }
+    /// 删它有没有用：单独删就腾得出，或者内容全和别项共用（bytes 是 0），要一起删才腾得出
+    public func frees(_ part: SpacePart) -> Bool { part.bytes > 0 || sharedBytes(of: part) > 0 }
+    /// 界面上写着的那笔共用有没有它一份。零头（不到 1%）不算
+    public func shares(_ part: SpacePart) -> Bool { sharedBytes > 0 && sharedBytes(of: part) * 100 >= sharedBytes }
+    /// 有份共用的几项是不是都勾了：都勾了那笔才会释放，不必全选
+    public func includesShared(_ ids: Set<String>) -> Bool {
+        let sharing = parts.filter(shares)
+        return !sharing.isEmpty && sharing.allSatisfy { ids.contains($0.id) }
     }
 }
 

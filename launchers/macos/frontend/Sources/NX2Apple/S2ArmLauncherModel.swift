@@ -1133,7 +1133,7 @@ public final class S2ArmLauncherModel: ObservableObject {
         Task {
             do {
                 let list = try await provider.space.survey(gameId: gameID)
-                if spaceGameID == gameID, steps == spaceSteps { space = list.first { $0.gameId == gameID } }
+                if spaceGameID == gameID, steps == spaceSteps { space = list.first { $0.gameId == gameID }; if let sizes = space?.sizes { setSizes(gameID, sizes) } }
             } catch {
                 if spaceGameID == gameID { spaceError = explain(error) }
             }
@@ -1186,6 +1186,7 @@ public final class S2ArmLauncherModel: ObservableObject {
         spaceRun?.index = step.index; spaceRun?.freed = step.freedBytes
         guard step.state != .deleting else { return }
         spaceSteps += 1
+        if step.part == "precompile" { syncPrecompile() }   // 首页马上换回「预先编译」，不等整次删完
         if let sizes = step.sizes { setSizes(gameID, sizes); if overviewLoading { freedWhileCounting[gameID] = sizes } }
         if let row = step.game, spaceGameID == gameID { space = row }
         if let i = overview?.locations.firstIndex(where: { $0.path == step.location }) {

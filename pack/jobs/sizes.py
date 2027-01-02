@@ -63,8 +63,8 @@ def measure(c, gid, games=None, with_categories=True, memo=None, gone=()):
         #   只记镜像独占的；解包删了，镜像先碰到就记在镜像。四项相加 = 这款真占的盘（原先按目录名跳过 romfs 的近似口径去掉）
         state = {}
         from library import _build_entries
-        from library import wire_shaders
-        sizes["cache"] = _bytes([*_build_entries(c, gid), d / "shader-cache", wire_shaders(c, gid)], state=state, memo=memo, gone=gone)   # iPhone 出包日志 build/ios/logs 不算（释放空间的保留项）
+        from library import precompiled, run_leftovers, wire_shaders
+        sizes["cache"] = _bytes([*_build_entries(c, gid), d / "shader-cache", wire_shaders(c, gid), *precompiled(c, gid), *run_leftovers(c, gid)], state=state, memo=memo, gone=gone)   # iPhone 出包日志 build/ios/logs 不算（释放空间的保留项）
         sizes["imageMac"] = _bytes([d / "image" / "mac"], state=state, memo=memo, gone=gone)
         sizes["imageIos"] = _bytes([d / "image" / "ios"], state=state, memo=memo, gone=gone)
         sizes["saves"] = _bytes(layout.save_entries(d), state=state, memo=memo, gone=gone)   # 存档类唯一来源（含 save_backup/、SaveData*）
@@ -98,7 +98,7 @@ def export_files(c, gid):
 def categories(c, gid, d=None, state=None, memo=None, gone=()):
     """这一款的四类（字节）；没有文件夹 → 四类 0。state：总览一次量全库时传同一份去重状态（各款与公共件之间也只算一次）"""
     import programs
-    from library import _build_entries, game_caches, shared_compiler_caches, wire_shaders
+    from library import _build_entries, game_caches, precompiled, run_leftovers, shared_compiler_caches, wire_shaders
     gid = gid.upper()
     d = d if d is not None else layout.find_game(c, gid)
     out = dict.fromkeys(CATEGORIES, 0)
@@ -107,7 +107,7 @@ def categories(c, gid, d=None, state=None, memo=None, gone=()):
     shared = set(shared_compiler_caches(c, gid))   # 各款共用的编库缓存：不归任何一款
     res = [d / "image", *export_files(c, gid)]
     prog = [layout.program_store(c, gid), programs.cache(c, gid)]
-    cache = [*_build_entries(c, gid), *(d / n for n in CACHE_NAMES), *(p for p in game_caches(c, gid) if p not in shared), wire_shaders(c, gid)]   # 整个 build（含出包日志）也在：与 _build_entries 重叠的去重只算一次
+    cache = [*_build_entries(c, gid), *(d / n for n in CACHE_NAMES), *(p for p in game_caches(c, gid) if p not in shared), wire_shaders(c, gid), *precompiled(c, gid), *run_leftovers(c, gid)]   # 整个 build（含出包日志）也在：与 _build_entries 重叠的去重只算一次
     named = {d / "image", *(d / n for n in CACHE_NAMES)}
     try:
         rest = [p for p in d.iterdir() if p not in named]
@@ -238,6 +238,7 @@ def _mtime_ns(p):
 
 def _fingerprint(c, games):
     """快速判断是否需要全盘重扫：各款已记 sizes + 各款目录与公共目录的 mtime（仅 stat，不遍历文件）"""
+    from library import precompiled
     locs = [[lid, str(root), ok] for lid, root, ok in layout.locations(c)]   # 列表不用元组：要和从 JSON 读回来的那份比
     g_fp = []
     for g in games:
@@ -246,7 +247,8 @@ def _fingerprint(c, games):
         sz = layout.read_sizes(c, gid) if where == "ok" else None
         g_fp.append([gid, where, str(place) if place else "", _mtime_ns(place) if place else None,
                      _mtime_ns(place / "game.json") if place else None,
-                     isinstance(sz, dict) and isinstance(sz.get("categories"), dict), sz.get("categories") if isinstance(sz, dict) else None])
+                     isinstance(sz, dict) and isinstance(sz.get("categories"), dict), sz.get("categories") if isinstance(sz, dict) else None,
+                     _mtime_ns(precompiled(c, gid)[0])])   # 预先编译、玩的时候接着编都会加文件
     paths = _shared_paths(c)
     paths.update(_shared_paths_060(c, games, paths))
     s_fp = [[k, [[str(p), _mtime_ns(p)] for p in v]] for k, v in sorted(paths.items())]

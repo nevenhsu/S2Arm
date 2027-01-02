@@ -1868,6 +1868,25 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         let page = { AnyView(FreeSpaceView(model: fixture.model, entry: "fixture")) }
         try await show("R05-08-space", fixture, page)
         let m = fixture.model
+        // 勾一项就能按「释放」；删了也腾不出空间的不列。不上屏的窗口收不到鼠标，点整行在真窗口里看
+        try await show("R05-09-picked", fixture, act: { window in
+            let pad = fixture.navigation
+            @MainActor func rows() -> [String] { pad.controlTargets(in: window).map(\.id).filter { $0.hasPrefix("space.part.") } }
+            @MainActor func ready() -> Bool { pad.shortcutTargets(in: window)[.rightTrigger] != nil }   // 「释放」勾了才能按
+            try await waitForUI { rows().contains("space.part.precompile") }
+            XCTAssertTrue(rows().contains("space.part.ipa"), "内容全和 Mac 版本共用：单删是 0，仍要勾得到")
+            XCTAssertFalse(rows().contains("space.part.legacy"), "删了也腾不出空间的不列")
+            pad.focus("space.part.precompile"); pad.handle(.confirm)
+            try await waitForUI { ready() }
+        }, page)
+        let space = try XCTUnwrap(m.space)
+        XCTAssertEqual(Set(space.parts.filter(space.shares).map(\.id)), ["mac", "ipa"])
+        XCTAssertTrue(space.includesShared(["mac", "ipa"])); XCTAssertFalse(space.includesShared(["mac", "precompile", "shaders", "temp", "android"]))
+        try await show("R05-10-shared", fixture, act: { window in
+            let pad = fixture.navigation
+            try await waitForUI { pad.controlTargets(in: window).contains { $0.id == "space.part.precompile" } }
+            for id in ["ipa", "mac"] { pad.focus("space.part." + id); pad.handle(.confirm) }   // 有份共用的两项都勾了：提示变绿，不必全选
+        }, page)
         func free(_ answer: [String: Any]) async throws {   // 标题右边的结果：没删成、删好了
             fixture.runner.overrides["spaceFree"] = answer
             m.freeSpace("fixture", parts: ["shaders"])

@@ -1355,6 +1355,13 @@ static NSString *pc_hold_path(void) { return [pc_state_path().stringByDeletingLa
 static NSString *pc_file_id(NSString *path) {   // 大小:修改时刻（秒）；启动器按同一写法比（PrecompileState.swift）
     struct stat st; return path && !stat(path.fileSystemRepresentation, &st) ? [NSString stringWithFormat:@"%lld:%ld", (long long)st.st_size, (long)st.st_mtimespec.tv_sec] : @"";
 }
+// 归档里的批文件数，编完时记进 precompile.json（batches）：之后少了 = 被人删过，不算编完。索引没了一条都取不到，算 0。启动器按同一写法比
+static long pc_batch_count(NSString *dir) {
+    if (access([dir stringByAppendingPathComponent:@"batches.tsv"].fileSystemRepresentation, F_OK)) return 0;
+    long n = 0; for (NSString *f in [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil]) n += [f hasPrefix:@"batch-"] && [f hasSuffix:@".metalarchive"];
+    return n;
+}
+static NSString *pc_archive_dir(void) { return [pso_user_path().stringByDeletingLastPathComponent stringByAppendingPathComponent:@"pipelines"]; }
 static NSDictionary *pc_state_read(void) {
     NSData *d = pc_state_path() ? [NSData dataWithContentsOfFile:pc_state_path()] : nil; id o = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
     return [o isKindOfClass:NSDictionary.class] ? o : nil;
@@ -1364,10 +1371,11 @@ static void pc_state_begin(void) {
     NSString *seed = [shmap_path().stringByDeletingLastPathComponent stringByAppendingPathComponent:@"pso_manifest.tsv"], *user = pso_user_path(); struct stat st;
     g_pc_seed = seed; g_pc_seed_id = pc_file_id(seed); g_pc_user_size = user && !stat(user.fileSystemRepresentation, &st) ? (unsigned long long)st.st_size : 0;
     NSDictionary *o = pc_state_read(); g_pc_base = 0;
-    NSString *ident = [user.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"pipelines/identity.json"];
+    NSString *ident = [pc_archive_dir() stringByAppendingPathComponent:@"identity.json"];
     // 深度模式是游戏自己的设置：清单、系统、翻译链换了照样算数（原先一起丢掉，游戏每更新一次就两种都编，多编一整套用不到的）。游戏真换了模式，开一局会改记（pc_watch_tick）
     NSString *dm = o[@"depth"]; if ([dm isEqual:@"zero"]) g_pc_depth = 1; else if ([dm isEqual:@"gl"]) g_pc_depth = 0;
     if (!o || ![NSFileManager.defaultManager fileExistsAtPath:ident] || ![o[@"seed"] isEqual:g_pc_seed_id] || ![o[@"os"] isEqual:pc_os()] || ![o[@"chain"] isEqual:@DMSH_CHAIN]) return;
+    if ([o[@"phase"] isEqual:@"done"] && pc_batch_count(pc_archive_dir()) < [o[@"batches"] longValue]) { MLOG("precompile: some of the compiled files are gone: the list is gone through again"); return; }
     if ([o[@"fn"] intValue] != PC_FN) o = @{};   // 特化函数还没存过的旧归档：再过一遍清单（管线都在，只补函数）
     g_pc_modes = [o[@"modes"] intValue] == 2 ? 2 : 1; g_pc_base = MAX(0L, [o[@"done"] longValue]);
     if (g_pc_modes == 1 && [o[@"phase"] isEqual:@"paused"] && [o[@"user"] unsignedLongLongValue] == g_pc_user_size) g_pc_next = MAX(0L, [o[@"next"] longValue]);
@@ -1400,6 +1408,7 @@ static void pc_state_write(const char *phase) {
     int d = atomic_load(&g_pc_depth);
     NSMutableDictionary *o = [@{@"v": @1, @"fn": @PC_FN, @"phase": @(phase), @"done": @(atomic_load(&g_pc_done)), @"total": @(total), @"modes": @(g_pc_modes), @"depth": d < 0 ? @"" : d ? @"zero" : @"gl",
                         @"seed": g_pc_seed_id ?: @"", @"seedPath": g_pc_seed ?: @"", @"user": @(g_pc_user_size), @"os": pc_os(), @"chain": @DMSH_CHAIN, @"pid": @(getpid())} mutableCopy];
+    if (!strcmp(phase, "done")) o[@"batches"] = @(pc_batch_count(pc_archive_dir()));
     if (g_pc_next > 0 && g_pb_only && g_pc_modes == 1 && !strcmp(phase, "paused")) o[@"next"] = @(g_pc_next);
     [[NSJSONSerialization dataWithJSONObject:o options:NSJSONWritingSortedKeys error:nil] writeToFile:path atomically:YES];
 }

@@ -110,6 +110,45 @@ import S2ArmAppleAdapter
         XCTAssertEqual(heavyJobs(), ["updateGame", "precompile"])
     }
 
+    /// 編好的檔案被玩家刪掉：「預先編譯」要再出現
+    func testDeletedFilesBringThePrecompileButtonBack() async throws {
+        hints([]); model.refreshUpdateHints()
+        try await waitForUI { self.model.pendingPlatforms(self.game).isEmpty }
+        let folder = URL(fileURLWithPath: model.provider.client.environment.library).appendingPathComponent("temp/\(game.id)/wire/\(game.id)")
+        let pipelines = folder.appendingPathComponent("pipelines"), seed = folder.appendingPathComponent("seed.tsv"), fm = FileManager.default
+        func compiled() throws {
+            try fm.createDirectory(at: pipelines, withIntermediateDirectories: true)
+            for f in ["identity.json", "batches.tsv", "batch-1-1.metalarchive", "batch-2-1.metalarchive"] { try Data("x".utf8).write(to: pipelines.appendingPathComponent(f)) }
+            try Data("x".utf8).write(to: seed)
+            let o: [String: Any] = ["phase": "done", "fn": 1, "done": 9, "total": 9, "batches": 2, "os": PrecompileRecord.system, "seed": PrecompileRecord.fileID(seed.path), "seedPath": seed.path]
+            try JSONSerialization.data(withJSONObject: o).write(to: folder.appendingPathComponent("precompile.json"))
+            model.syncPrecompile()
+        }
+        for gone in [pipelines.appendingPathComponent("batch-2-1.metalarchive"), pipelines.appendingPathComponent("batches.tsv"), pipelines, folder, seed] {
+            try compiled()
+            XCTAssertEqual(model.heroPrecompile(game), .hidden, "編好了")
+            model.justPrecompiled.insert(game.id)
+            XCTAssertEqual(model.heroPrecompile(game), .done)
+            try fm.removeItem(at: gone); model.syncPrecompile()
+            XCTAssertEqual(model.heroPrecompile(game), .idle, gone.lastPathComponent)
+        }
+        try compiled(); try Data("x".utf8).write(to: pipelines.appendingPathComponent("batch-3-1.metalarchive")); model.syncPrecompile()
+        XCTAssertEqual(model.heroPrecompile(game), .hidden, "玩的時候多存的不影響")
+    }
+
+    func testFreeingThePrecompiledFilesBringsTheButtonBackAtOnce() async throws {
+        hints([]); model.refreshUpdateHints()
+        try await waitForUI { self.model.pendingPlatforms(self.game).isEmpty }
+        model.precompiled.insert(game.id); model.justPrecompiled.insert(game.id)
+        XCTAssertEqual(model.heroPrecompile(game), .done)
+        model.loadSpace(game.id)
+        try await waitForUI { self.model.space != nil && !self.model.spaceLoading }
+        fixture.runner.overrides["spaceFree"] = ["events": [["type": "freed", "part": "precompile", "partState": "done", "partIndex": 1, "partCount": 2, "bytes": 5, "freedBytes": 5]], "stays": true]
+        model.freeSpace(game.id, parts: ["precompile", "mac"])
+        try await waitForUI { self.model.heroPrecompile(self.game) == .idle }
+        XCTAssertTrue(model.spaceFreeing, "别的项还在删，按钮已经回来")
+    }
+
     func testFailedMacKeepsItsReasonAndPhoneGoesOn() async throws {
         fixture.runner.overrides["updateGame"] = ["failCode": "disk_full", "message": "空间不够"]
         model.updateGame(game, platform: "mac")

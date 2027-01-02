@@ -6352,6 +6352,22 @@
   "en": "The next build translates the shaders again (a big game takes much longer)"
  },
  {
+  "source": "预先编译",
+  "en": "Pre-compiled graphics"
+ },
+ {
+  "source": "要重新预先编译，否则游戏中可能卡顿",
+  "en": "Pre-compile again, or games may stutter"
+ },
+ {
+  "source": "其他临时文件",
+  "en": "Other temporary files"
+ },
+ {
+  "source": "游戏运行时留下的，删除不影响游戏",
+  "en": "Left behind while playing. Safe to delete"
+ },
+ {
   "source": "Mac 运行版本",
   "en": "Mac build"
  },

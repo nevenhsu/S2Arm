@@ -42,14 +42,18 @@ package struct CardPageHeading: View {
 package struct CardGroup<Content: View>: View {
     let label: String
     let footnote: String
+    let footnoteIcon: String?
+    let footnoteTint: Color?
     let accessory: AnyView?   // 标题旁的小控件（ⓘ）：少用到的说明放这里，不在列表下面再排一行小字
     let plain: Bool
     let content: Content
     @Environment(\.launcherGroupLabelWidth) private var labelWidth
 
     /// `plain`：整组的行都只有名称、没有说明
-    package init(_ label: String, footnote: String = "", accessory: AnyView? = nil, plain: Bool = false, @ViewBuilder _ content: () -> Content) {
+    package init(_ label: String, footnote: String = "", footnoteIcon: String? = nil, footnoteTint: Color? = nil, accessory: AnyView? = nil, plain: Bool = false, @ViewBuilder _ content: () -> Content) {
         self.label = label
+        self.footnoteIcon = footnoteIcon
+        self.footnoteTint = footnoteTint
         self.plain = plain
         self.accessory = accessory
         self.footnote = footnote
@@ -73,8 +77,13 @@ package struct CardGroup<Content: View>: View {
     }
 
     private var note: some View {
-        Text(LauncherCopy.note(footnote)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(.secondary)
-            .launcherWrap()
+        Group {
+            if let footnoteIcon {
+                Label(LauncherCopy.note(footnote), systemImage: footnoteIcon).padding(.top, LauncherTheme.Space.small)   // 离上面那列滑过的底色远一点
+                    .labelStyle(LauncherLabelStyle(iconSize: LauncherTheme.IconSize.small, spacing: LauncherTheme.Space.xSmall, firstLine: true, hugsIcon: true))
+            } else { Text(LauncherCopy.note(footnote)) }
+        }
+        .font(LauncherTheme.TypeStyle.caption).foregroundStyle(footnoteTint.map(AnyShapeStyle.init) ?? AnyShapeStyle(.secondary)).launcherWrap()
     }
 
     private var stacked: some View {
@@ -163,6 +172,8 @@ package struct CardRow<Trailing: View>: View {
     }
 
     private static var dotSize: CGFloat { 7 }
+    /// 点了进下一页、只有名字的行：不留说明那一行的高度，名字和右边的内容同一条中线
+    private var nameOnly: Bool { pressable && detail.isEmpty && detail2.isEmpty && warning.isEmpty && ready.isEmpty && path == nil && status == nil }
 
     private var texts: some View {
             VStack(alignment: .leading, spacing: LauncherTheme.Space.xSmall) {
@@ -195,7 +206,7 @@ package struct CardRow<Trailing: View>: View {
                 }
                 .padding(.leading, dot == nil || symbol != nil ? 0 : Self.dotSize + 6)   // 说明和标题的字对齐，不对齐前面的状态点
             }
-            .frame(maxWidth: .infinity, minHeight: plain ? nil : LauncherTheme.Metrics.cardRowMinHeight, alignment: plain ? .leading : .topLeading)
+            .frame(maxWidth: .infinity, minHeight: plain || nameOnly ? nil : LauncherTheme.Metrics.cardRowMinHeight, alignment: plain || nameOnly ? .leading : .topLeading)
     }
 
     private var cut: some View {
