@@ -48,7 +48,7 @@ import TestPixels
         let ready = try game("0100A"), never = try game("0100B")
         XCTAssertEqual(model.updateButton(never), .hidden, "从没做过 iPhone 版：不显示更新按钮")
         model.updateHints = [:]
-        XCTAssertEqual(model.updateButton(ready), .upToDate, "做过、没有原因：灰色「无需更新」")
+        XCTAssertEqual(model.updateButton(ready), .hidden, "做过、没有原因：不显示按钮")
         model.updateHints = ["0100A": ["shader", "hostAbi"]]
         XCTAssertEqual(model.updateButton(ready), .update(["shader", "hostAbi"]), "有原因：「更新游戏」+ 原因")
         model.updateHints = ["0100B": ["shader"]]
@@ -61,14 +61,14 @@ import TestPixels
         // 形状照作业层实际输出（c.diagnostic → summary / suggestion / detail，没有 message 字段；#1961 旧假诊断手写 message 致漏读）
         runner.updateDiagnostics = [["severity": "warning", "code": "update_incomplete", "summary": "缺原件，这一项没更新：重新添加这款的游戏文件",
                                      "suggestion": "按黄字里写的补上缺的那一项，再点一次「更新游戏」；其余部分这次已经更新好了。", "detail": ""]]
-        model.updateGame(g)
+        model.updateGame(g, platform: "iphone")
         XCTAssertEqual(model.gameUpdate(g)?.running, true, "点了当场就是进度态，不二次确认")
         let reqs = await waitRequests("updateGame", count: 1)
         XCTAssertEqual(reqs.count, 1)
         XCTAssertEqual(reqs.first?["gameId"] as? String, "0100A")
         XCTAssertNil(reqs.first?["device"], "更新只在电脑上做，不带设备")
         for _ in 0..<300 where model.gameUpdate(g)?.running != false { try? await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(model.updateButton(g), .upToDate, "结果 reasons 空：当场变「无需更新」")
+        XCTAssertEqual(model.updateButton(g), .hidden, "结果 reasons 空：按钮收起")
         XCTAssertEqual(model.gameUpdate(g)?.incomplete, ["缺原件，这一项没更新：重新添加这款的游戏文件"], "update_incomplete 的玩家句（summary）列成黄字、不当失败；suggestion 是通用句不拼进来（整句才能按翻译表译）")
         XCTAssertNil(model.gameUpdate(g)?.failure)
         XCTAssertFalse(runner.requests.contains { $0["operation"] as? String == "install" }, "更新不推设备")
@@ -82,7 +82,7 @@ import TestPixels
         let g = try game("0100A")
         runner.updateDiagnostics = [["severity": "warning", "code": "update_incomplete", "summary": "原件也不在", "facts": ["action": "relinkSource"]],
                                     ["severity": "warning", "code": "update_incomplete", "summary": "没装工具"]]
-        model.updateGame(g)
+        model.updateGame(g, platform: "iphone")
         for _ in 0..<300 where model.gameUpdate(g)?.running != false { try? await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(model.gameUpdate(g)?.incomplete, ["原件也不在", "没装工具"])
         XCTAssertEqual(model.gameUpdate(g)?.relinkSource, true)
@@ -118,7 +118,7 @@ import TestPixels
         let g = try game("0100A")
         model.updateHints = [:]
         runner.updateDiagnostics = [["severity": "warning", "code": "update_incomplete", "summary": "要整款重新出包", "facts": ["action": "repack"]]]
-        model.updateGame(g)
+        model.updateGame(g, platform: "iphone")
         for _ in 0..<300 where model.gameUpdate(g)?.running != false { try? await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(model.gameUpdate(g)?.repack, true, "结果带 action = repack")
         XCTAssertTrue(model.repackNoteNeeded(g), "按钮下给建议 +「重新出包」")
@@ -130,7 +130,7 @@ import TestPixels
     func testRepackButtonQueuesWholeRebuildOfThisGame() async throws {
         let g = try game("0100A")
         runner.updateDiagnostics = [["severity": "warning", "code": "update_incomplete", "summary": "要整款重新出包", "facts": ["action": "repack"]]]
-        model.updateGame(g)
+        model.updateGame(g, platform: "iphone")
         for _ in 0..<300 where model.gameUpdate(g)?.running != false { try? await Task.sleep(for: .milliseconds(10)) }
         model.repackWholeGame(g)
         await assertWholeRebuildQueued("点了「重新出包」：排进一次整款重出")
@@ -141,7 +141,7 @@ import TestPixels
         let g = try game("0100A")
         model.updateHints = [:]
         runner.updateDiagnostics = [["severity": "warning", "code": "update_incomplete", "summary": "原件也不在", "facts": ["action": "relinkSource"]]]
-        model.updateGame(g)
+        model.updateGame(g, platform: "iphone")
         for _ in 0..<300 where model.gameUpdate(g)?.running != false { try? await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(model.gameUpdate(g)?.relinkSource, true)
         XCTAssertFalse(model.repackNoteNeeded(g), "原件还没找回：不给「重新出包」")
@@ -181,7 +181,7 @@ import TestPixels
         XCTAssertFalse(model.repackNoteNeeded(g), "没原因：不写")
         XCTAssertFalse(UpdateGameResult(outcome: [:], diagnostics: [["code": "update_incomplete", "summary": "没装工具"]]).repack, "没 action 的黄字不算重出")
         runner.updateDiagnostics = [["severity": "warning", "code": "update_incomplete", "summary": "要整款重新出包", "facts": ["action": "repack"]]]
-        model.updateGame(g)
+        model.updateGame(g, platform: "iphone")
         for _ in 0..<300 where model.gameUpdate(g)?.running != false { try? await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(model.repackNoteNeeded(g), "上一次 updateGame 回了 action = repack：同样写")
         model.gameUpdates["0100A"] = GameUpdateRun(running: false, relinked: true)
@@ -191,7 +191,7 @@ import TestPixels
     /// 真流程跑一次「更新这款」：等作业收尾、再等收尾后那次 updateHints 重读落地（不手动清 updateHints）
     private func runUpdate(_ g: GameSummary) async {
         let before = runner.requests.filter { $0["operation"] as? String == "updateHints" }.count
-        model.updateGame(g)
+        model.updateGame(g, platform: "iphone")
         for _ in 0..<300 where model.gameUpdate(g)?.running != false { try? await Task.sleep(for: .milliseconds(10)) }
         _ = await waitRequests("updateHints", count: before + 1)
         try? await Task.sleep(for: .milliseconds(100))
