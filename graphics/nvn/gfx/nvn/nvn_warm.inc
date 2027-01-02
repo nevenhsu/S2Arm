@@ -305,8 +305,14 @@ static NSArray<WarmTask *> *warm_parse_marks(NSArray<NSString *> *paths, long *l
     // 本机清单里的行（F 行除外）。包里的清单先读，同一行在本机清单里再出现时按重复跳过：「这台机器用过」要在建那条任务时就按这张表记上，
     //   不然包里也有的那些（01-02 M1 Pro：95 条网格行里 70 条）不算用过，整张编完的开局就不先取，读档进场时由提交线程一条一条等
     NSMutableSet<NSString *> *used = [NSMutableSet set];
-    for (NSString *path in paths) if ([path isEqualToString:pso_user_path() ?: @""])
+    // 计算管线同一个漏洞：包里有的不再录进本机清单，用过没有要看 shader_seen.tsv（hle_nvn.c seen_note，每支用到的着色器一行，键后面是阶段序号、认不出是不是计算，
+    //   不是的配不上 C 行）。01-02 M1 Pro：用过 567 支、只认得 9 支；死亡后重进场景那一帧登记完马上派发，提交线程一条一条等归档，1.2 秒
+    for (NSString *path in paths) if ([path isEqualToString:pso_user_path() ?: @""]) {
         for (NSString *l in [[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] componentsSeparatedByString:@"\n"]) if (l.length && ![l hasPrefix:@"F\t"]) [used addObject:l];
+        NSString *sf = [path.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"shader_seen.tsv"];
+        for (NSString *l in [[NSString stringWithContentsOfFile:sf encoding:NSUTF8StringEncoding error:nil] componentsSeparatedByString:@"\n"])
+            if (l.length > 17 && [l characterAtIndex:16] == '\t') [used addObject:[NSString stringWithFormat:@"C\t%@_b", [l substringToIndex:16]]];
+    }
 #endif
     for (NSString *path in paths) {
         NSString *txt = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];

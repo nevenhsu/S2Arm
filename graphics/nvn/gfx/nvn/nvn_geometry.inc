@@ -1460,6 +1460,14 @@ static id<MTLRenderPipelineState> mtk_pso(NvProg *raster) {
         mtk_kick(m, k, ts, ms, fs, merged, g_pso_fsfn != nil, names, &mk, 1);
         if (!mk.emu) mtk_record(&mk, ts, ms, fs, merged);   // 请求编译时就记：只在一小段画面里用到、又编得慢的管线（0400486024DEC000 一段事件里那条 2 秒的），等它编好那笔已不再画，「第一次画出」时记就永远进不了种子
     }
+    if (FC_PM(k->fc)) {   // the pool-mark-off variant is still being built: the marks-on pipeline draws the same picture, no wait (pso_get_vs_ptr)
+        mtk_key on = mk; on.k.fc &= (uint8_t)~PSO_FC_PM_OFF;
+        hl_unfair_lock(&g_pso_mtk_lock);
+        id b = hm_get_id(&g_pso_mtk, &on); int ok = b && mtk_real(b);
+        if (ok) { pb_touch_m(&on); first = mtk_mark_drawn_locked(b); }
+        os_unfair_lock_unlock(&g_pso_mtk_lock);
+        if (ok) { if (first) mtk_first_drawn(b, &on, ts, ms, fs, merged); return b; }
+    }
     id p = mtk_wait(&mk, why, &first);
     if (first) mtk_first_drawn(p, &mk, ts, ms, fs, merged);
     return p;

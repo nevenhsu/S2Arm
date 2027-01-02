@@ -6040,12 +6040,12 @@ static NvShader *shader_load(NSString *pc, int stage, int layer) {
 // 首遇等待按原因归类（12-12，只诊断、不改行为）：每次首遇在提交线程上等 / 建的时间记进一类，按帧累计；每 300 帧那一行（nvn_be_mem_stat → fuw_report）
 //   报各类累计与「最坏 5 帧」（该帧总 ms、按类拆分）。(a) 前瞻没预测到：首遇自己才投编（后台表条目 by = PP_BY_FIRST）；(b) 前瞻预测到了、取时还没编完
 //   （by = PP_BY_AHEAD，编完了也记、耗时近 0）；(c) 后台表满、提交线程上同步建；(d) 编译服务失败（后台建出空 / 暂时性失败当场重建）；(e) 着色器库加载；
-//   (f) 高级混合变体；(g) 网格管线；(h) 本来就不进后台表的（合并遍 / 特化片元 / 诊断换函数）在提交线程上建。
+//   (f) 高级混合变体；(g) 网格管线；(h) 本来就不进后台表的（合并遍 / 特化片元 / 诊断换函数）在提交线程上建；(i) 计算管线（派发不能跳、没有替身，只能等）。
 //   提交线程写；报告在呈现那条线程上只读、不加锁（同 fu_cls_report，读到的可能差一两次）
-enum { FUW_MISS, FUW_LATE, FUW_FULL, FUW_RETRY, FUW_SHADER, FUW_ADVB, FUW_MESH, FUW_HERE, FUW_N };
-static const char *const g_fuw_tag[FUW_N] = {"a", "b", "c", "d", "e", "f", "g", "h"};
+enum { FUW_MISS, FUW_LATE, FUW_FULL, FUW_RETRY, FUW_SHADER, FUW_ADVB, FUW_MESH, FUW_HERE, FUW_COMP, FUW_N };
+static const char *const g_fuw_tag[FUW_N] = {"a", "b", "c", "d", "e", "f", "g", "h", "i"};
 static const char *const g_fuw_nm[FUW_N] = {"(a) not predicted by the lookahead", "(b) predicted by the lookahead, still compiling", "(c) background table full, built here",
-    "(d) compiler service failed, built again here", "(e) shader library load", "(f) advanced-blend variant", "(g) task / mesh pipeline", "(h) not queued (merged pass / specialized fragment), built here"};
+    "(d) compiler service failed, built again here", "(e) shader library load", "(f) advanced-blend variant", "(g) task / mesh pipeline", "(h) not queued (merged pass / specialized fragment), built here", "(i) compute pipeline"};
 typedef struct { uint64_t f, tot, ns[FUW_N]; } fuw_frame;
 static uint64_t g_fuw_n[FUW_N], g_fuw_ns[FUW_N];   // run totals
 static fuw_frame g_fuw_cur = {.f = UINT64_MAX}, g_fuw_top[5];   // the frame being accumulated; the 5 worst closed frames, worst first
@@ -6074,7 +6074,7 @@ static void fuw_report(uint64_t frame) {
     if (cur.tot && cur.f != UINT64_MAX) { int at = 5; while (at > 0 && top[at - 1].tot < cur.tot) at--; if (at < 5) { memmove(&top[at + 1], &top[at], (5 - at) * sizeof cur); top[at] = cur; } }
     o = 0; for (int i = 0; i < nt && top[i].tot && o < (int)sizeof b - 200; i++) { char c[200]; fuw_fmt(c, sizeof c, top[i].ns);
         o += snprintf(b + o, sizeof b - o, "%sframe %llu %.1f ms (%s)", o ? "; " : "", (unsigned long long)top[i].f, top[i].tot / 1e6, c); }
-    if (o) MLOG("first-use waits, worst 5 frames (frame, total ms, ms by cause a-h): %s", b);
+    if (o) MLOG("first-use waits, worst 5 frames (frame, total ms, ms by cause a-i): %s", b);
 #if TARGET_OS_OSX
     MLOG("up to frame %llu: specialized functions %llu from the archive, %llu specialized here (%.1f ms in all); source libraries %llu loaded, %llu kept; pulling bases not looked up (the exact pipelines are in the archive) %llu", (unsigned long long)frame,
          (unsigned long long)atomic_load(&g_parf_hit), (unsigned long long)atomic_load(&g_parf_made), atomic_load(&g_parf_made_ns) / 1e6, (unsigned long long)atomic_load(&g_parl_hit), (unsigned long long)atomic_load(&g_parl_made), (unsigned long long)atomic_load(&g_pairpre_ready));
@@ -7802,6 +7802,7 @@ static int advb_gate(const prog_t *p, NvShader *vs, NvShader *fs) {
     if (n <= 8 || !(n & (n - 1))) MLOG("【红】 NVN advanced-blend variant (fragment %s mode %#x) still being made after %.0f ms, past the stuck-compiler cap DM_NVN_PSO_UNSAFE_WAIT_MS: draw skipped (%llu so far)", fs->key, mode, (bp_now() - w0) / 1e6, (unsigned long long)n);
     g_first_skipped = 1; PSO_WHY("its NVN advanced-blend variant (mode %#x) still being made past the stuck-compiler cap", mode); return 1;
 }
+static uint64_t g_pm_standin;   // lookups that took the marks-on pipeline while the pool-mark-off one was being built (submit / encode thread, like g_pp_kicked)
 static void *pso_get_vs_ptr(NvProg *pr, NvShader *vs) {   // borrowed: g_pso holds what it returns
     __unsafe_unretained NvShader *fs = pr->sh[1]; g_pso_why[0] = 0;
     g_pso_color_round = 0; g_pso_pull = 0;   // g_pso_pull 只在返回拉取管线那一处置 1
@@ -7832,6 +7833,19 @@ static void *pso_get_vs_ptr(NvProg *pr, NvShader *vs) {   // borrowed: g_pso hol
     pb_tick();   // 管线额度：每帧第一次查表时检查、超额放掉久没用的（nvn_pso_budget.inc）
     void *cached = pb_lookup_r(&k);
     if (cached) return cached;
+    // The pool-mark-off variant is only a faster form of the same picture (marks on is always right, nvn_pool_mark.h), so no draw waits for its first compile: it is built in the background and
+    //   this draw takes the marks-on pipeline. 2027-01-02, one play run: all 18 pipelines missing from the prewarm list were this variant of a listed pipeline, 3.1 s of waits, 0.35-0.8 s each.
+    //   Listed (in the archive, a few ms) while the marks-on one is not built yet: taken as before
+    if (FC_PM(k.fc) && !g_pso_lmap && !ms_fn && !g_pso_fsfn && (hm_get_id(&g_pso_fail, &k) || pso_pend_state(&k) != 2)) {
+        pso_key on = k; on.fc &= (uint8_t)~PSO_FC_PM_OFF;
+        void *ready = pb_lookup_r(&on);
+        if (ready || fu_list_class(&k, vs, fs) <= 0) {
+            if (!hm_get_id(&g_pso_fail, &k)) pso_pend_kick(&k, vs, fs);   // nothing when already queued
+            if (!(g_pm_standin++ & 1023)) MLOG("pool-mark-off variant not built yet: %llu lookups took the marks-on pipeline so far", (unsigned long long)g_pm_standin);
+            if (ready) return ready;
+            k = on;
+        }
+    }
     if (hm_get_id(&g_pso_fail, &k)) { PSO_WHY("on the failed list (its first build was refused; the red line then said why)"); return NULL; }
     { NSNumber *r = hm_get_id(&g_pso_retry, &k); if (r && pso_retry_frame(r.unsignedLongLongValue) > atomic_load(&g_cur_frame)) { g_first_skipped = 1; PSO_WHY("waiting to retry after a compiler service failure past the stuck-compiler cap"); return NULL; } }   // waiting to retry (pso_err_transient past the cap, below)
     if (quar_has(vs, fs)) { hm_put_id(&g_pso_fail, &k, NSNull.null); PSO_WHY("quarantined after a GPU error"); return NULL; }   // a GPU error quarantined it (quar_fault)
@@ -11152,10 +11166,14 @@ static void dispatch(const p_dispatch *dp) {
             if (snap) { cs->rt_tried = 1; NSData *own = [NSData dataWithBytesNoCopy:snap length:1 freeWhenDone:YES]; NvShader *c2 = cs; uint64_t mk; memcpy(&mk, md, 8);
                 race = ^id<MTLComputePipelineState>{ (void)own; uint8_t m[8]; memcpy(m, &mk, 8); return cps_retrans(c2, m, code, ctl); }; t_par_race = race; }
         }
-        id<MTLFunction> cfn = fc_pm_fn(cs, se_fc ? se_fn(cs, se_fc) : cs->fn, fc);
-        ps = par_compute_wait(cfn, par_ckey(cs, fc), &e, cwait, &gave_up);
+        NSString *ckey = par_ckey(cs, fc); int kept = par_has_key(ckey); uint64_t comp0 = atomic_load(&g_par_compiled);
+        id<MTLFunction> cfn = fc_pm_fn(cs, se_fc ? se_fn(cs, se_fc) : cs->fn, fc); uint64_t fn_ns = bp_now() - bt;
+        ps = par_compute_wait(cfn, ckey, &e, cwait, &gave_up);
         t_par_msl_note = t_par_msl_src = NULL; t_par_race = nil;
-        { uint64_t d_ = bp_now() - bt; g_bp_pso_n++; g_bp_pso_ns += d_; fe_sync_note(d_); }
+        { uint64_t d_ = bp_now() - bt; g_bp_pso_n++; g_bp_pso_ns += d_; fe_sync_note(d_); fuw_note(FUW_COMP, d_);
+          static uint64_t nw; if (d_ >= 4000000ull && (++nw <= 64 || !(nw & (nw - 1))))
+              MLOG("first-use wait, compute #%llu frame %llu: %.1f ms for %s%s (function %.1f ms; %s; %llu pipelines compiled meanwhile, any thread)", (unsigned long long)nw,
+                   (unsigned long long)atomic_load(&g_cur_frame), d_ / 1e6, cs->key, fc_suffix(fc), fn_ns / 1e6, kept ? "in an archive" : "in no archive", (unsigned long long)(atomic_load(&g_par_compiled) - comp0)); }
         if (gave_up) { if (!(cs->logged & (1ull << 40))) { cs->logged |= 1ull << 40; MLOG("【红】 compute pipeline %s%s still compiling after %lld ms: this dispatch skipped (not recorded as failed; used once the background build returns)",
                                                     cs->key, fc_suffix(fc), (long long)(cwait / 1000000)); } return; }
         // A failure is remembered like a success: it was rebuilt at every dispatch (Monster Hunter Rise's 36,880-byte threadgroup memory, over Apple's 32,768: 2,472–6,450 builds in one
