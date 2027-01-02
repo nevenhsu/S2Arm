@@ -350,6 +350,8 @@ public final class S2ArmLauncherModel: ObservableObject {
     var pausingTaskIDs: Set<String> = []
     /// 预先编译（PrecompileState.swift）：排着的、编好的、刚编好还没切走的；游戏中后台在编的那一件
     @Published var precompileQueue: [GameSummary] = []
+    /// Mac 更新完自動接著編的（大寫程式號）：更新選單把它算在 Mac 那一列
+    @Published var updatePrecompiling: Set<String> = []
     @Published var precompiled: Set<String> = []
     @Published var justPrecompiled: Set<String> = []
     @Published var playCompile: JobSession?
@@ -1491,7 +1493,7 @@ public final class S2ArmLauncherModel: ObservableObject {
         guard !mainBusy, !sideBusy, !batchRunning, !hasAnyRunningPlatformUpdate else { return }
         if installNextTV() { return }
         if batchWaiting, exportQueue.isEmpty, platformUpdateQueue.isEmpty { session = nil; runBatchExport(); return }
-        if pumpNextPlatformUpdate() { return }
+        if pumpNextPrecompile(updated: true) || pumpNextPlatformUpdate() { return }   // Mac 更新接著的預先編譯排在 iPhone 更新前面
         guard let i = exportQueue.firstIndex(where: { !phoneHolds($0.game.id) }) else { _ = pumpNextPrecompile(); return }   // 按款作业槽在删 / 搬：做完再接（同 exportBlocker）
         let next = exportQueue.remove(at: i); session = nil; runExport(next)
     }
@@ -2693,6 +2695,7 @@ public final class S2ArmLauncherModel: ObservableObject {
         if session.kind == .play {
             if let id = session.gameID { playCompileEnded(id) }
             releaseQueue()
+            if !platformUpdateQueue.isEmpty { pumpQueue() }   // 等遊戲關閉才更新的 Mac 那份
         }
         if state != .completed, session.kind == .keys { showImportResults() }   // 原有密钥没变：清单照旧
         if state == .completed && session.kind == .keys {

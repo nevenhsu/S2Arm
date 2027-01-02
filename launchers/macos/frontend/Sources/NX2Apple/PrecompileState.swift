@@ -87,6 +87,7 @@ extension S2ArmLauncherModel {
     func startPrecompile(_ game: GameSummary) {
         guard game.playable, !deleting(game.id), !(precompiling(game.id) && session?.phase == .running), !precompileQueue.contains(where: { $0.id == game.id }) else { return }
         failAction(nil, game: nil)
+        updatePrecompiling.remove(game.id.uppercased())
         if playHolds(game.id) {
             try? FileManager.default.removeItem(at: holdFile(game.id))
             return   // 卡片留着，下一次读到它在编就换成进行中（watchPlayCompile）
@@ -101,9 +102,10 @@ extension S2ArmLauncherModel {
             return nil
         }
     }
-    func pumpNextPrecompile() -> Bool {
-        guard !precompileQueue.isEmpty else { return false }
-        runPrecompile(precompileQueue.removeFirst())
+    /// updated：只取 Mac 更新完接著編的那幾款
+    func pumpNextPrecompile(updated: Bool = false) -> Bool {
+        guard let i = precompileQueue.firstIndex(where: { !updated || updatePrecompiling.contains($0.id.uppercased()) }) else { return false }
+        runPrecompile(precompileQueue.remove(at: i))
         return true
     }
 
@@ -125,6 +127,7 @@ extension S2ArmLauncherModel {
     /// 主槽的预先编译结束了（做完、暂停、没成）：结果在任务里，不占着主槽
     func precompileEnded(_ ended: JobSession) {
         if session?.started == ended.started { session = nil }
+        if let id = ended.gameID { updatePrecompiling.remove(id.uppercased()) }
         if ended.phase == .finished(.completed), let id = ended.gameID { justPrecompiled.insert(id) }
         syncPrecompile()
     }
@@ -134,6 +137,7 @@ extension S2ArmLauncherModel {
     /// 开了这款：游戏自己会接着编，手动的先停（后端等它收好尾才起游戏）
     func yieldPrecompile(to gameID: String) {
         precompileQueue.removeAll { $0.id == gameID }
+        updatePrecompiling.remove(gameID.uppercased())
         if precompiling(gameID) { pauseTask(Self.precompileID(gameID)) }
     }
     func watchPlayCompile(_ gameID: String) {

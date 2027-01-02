@@ -144,8 +144,8 @@ extension LauncherView {
         let updatePlatforms = model.pendingPlatforms(game)
         let rebuild = model.rebuildInsteadOfUpdate(game)
         if !updatePlatforms.isEmpty || rebuild {
-            let active = model.activePlatformUpdate(game) != nil
-            let queued = updatePlatforms.contains { model.platformUpdateRun(game, platform: $0)?.isQueued == true }
+            let active = model.isUpdating(game)
+            let queued = model.updateQueued(game)
             let hasFailed = model.hasFailedPlatformUpdate(game)
             let must = rebuild ? model.repackNoteKey(game).hasSuffix("hostAbi") : model.updateReasons(game).contains("hostAbi")
             let tint: Color = hasFailed ? LauncherPalette.danger : (active || queued) ? Color.primary : LauncherPalette.warning
@@ -187,8 +187,8 @@ extension LauncherView {
             let updatePlatforms = model.pendingPlatforms(game)
             let rebuild = model.rebuildInsteadOfUpdate(game)
             if !updatePlatforms.isEmpty || rebuild {
-                if model.activePlatformUpdate(game) != nil { return "arrow.triangle.2.circlepath" }
-                if updatePlatforms.contains(where: { model.platformUpdateRun(game, platform: $0)?.isQueued == true }) { return "clock" }
+                if model.isUpdating(game) { return "arrow.triangle.2.circlepath" }
+                if model.updateQueued(game) { return "clock" }
                 let hasFailed = model.hasFailedPlatformUpdate(game)
                 let must = rebuild ? model.repackNoteKey(game).hasSuffix("hostAbi") : model.updateReasons(game).contains("hostAbi")
                 return (hasFailed || must) ? "exclamationmark.triangle" : "info.circle"
@@ -446,7 +446,7 @@ struct HeroSteadyLabel<Icon: View>: View {
     private func label(_ text: String) -> some View { Label { Text(text) } icon: { icon }.lineLimit(1).fixedSize() }
 }
 
-/// 详情区「更新遊戲」按鈕：點擊開啟按平台拆分的更新選單；無待更新平台時隱藏；更新中按鈕顯示圓形進度且仍可點擊檢視選單
+/// 详情区「更新遊戲」按鈕：點下去打開選單並同時開始（Mac 更新 → 預先編譯 → iPhone）；無待更新平台時隱藏；更新中按鈕轉圈，再點只開關選單
 struct HeroUpdateButton: View {
     @ObservedObject var model: S2ArmLauncherModel
     @EnvironmentObject var loc: Localizer
@@ -456,10 +456,10 @@ struct HeroUpdateButton: View {
 
     @ViewBuilder var body: some View {
         let state = model.updateButton(game)
-        let active = model.activePlatformUpdate(game)
+        let updating = model.isUpdating(game)
         let hasFailed = model.hasFailedPlatformUpdate(game)
         if state != .hidden {
-            if active == nil && model.rebuildInsteadOfUpdate(game) {
+            if !updating && model.rebuildInsteadOfUpdate(game) {
                 Button { model.repackWholeGame(game) } label: { HeroFitLabel(title: txt("update.repackButton"), symbol: LauncherIcon.pack, dot: true) }
                     .controllerButtonStyle(ConsolePillButtonStyle()).layoutPriority(1).accessibilityLabel(txt("update.repackButton"))
                     .disabled(model.entryBlockKey(game) != nil)
@@ -467,16 +467,11 @@ struct HeroUpdateButton: View {
                     .controllerID("hero.update").accessibilityIdentifier("update.repackButton." + game.id)
                     .modifier(LauncherFocusTooltip(text: model.entryBlockKey(game) == nil ? HeroUpdateHint.reasons(model, game, txt) : "", id: "hero.update"))
             } else if case .update = state {
-                let platforms = model.pendingPlatforms(game)
-                let singleRunning = active != nil && platforms.count == 1
                 Button {
-                    if let active, singleRunning {
-                        model.openUpdateTask(for: game, platform: active.platform)
-                    } else {
-                        menuOpen.toggle()
-                    }
+                    if !menuOpen { model.startUpdates(game) }   // 点开就开始；已经在做时只开关选单
+                    menuOpen.toggle()
                 } label: {
-                    if active != nil {
+                    if updating {
                         HStack(spacing: 8) {
                             LauncherSpinner()
                             Text(loc.t("update.menu.button")).lineLimit(1).fixedSize()
@@ -493,7 +488,7 @@ struct HeroUpdateButton: View {
                 .controllerButtonStyle(ConsolePillButtonStyle()).layoutPriority(1)
                 .accessibilityLabel(loc.t("update.menu.button"))
                 .controllerID("hero.update")
-                .accessibilityIdentifier(active != nil ? "hero.update.running" : "hero.update")
+                .accessibilityIdentifier(updating ? "hero.update.running" : "hero.update")
                 .launcherPopover(isPresented: $menuOpen) {
                     UpdateMenuPopover(model: model, game: game) { menuOpen = false }
                 }
@@ -512,115 +507,57 @@ struct UpdateMenuPopover: View {
 
     var body: some View {
         let platforms = model.pendingPlatforms(game)
-        let actionable = platforms.filter { p in
-            let run = model.platformUpdateRun(game, platform: p)
-            return run == nil || run?.failureMessage != nil
-        }
         LauncherFadingScroll {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(platforms, id: \.self) { platform in
                     platformRow(platform)
-                }
-                if actionable.count >= 2 {
-                    Rectangle().fill(LauncherTheme.Colors.divider).frame(height: 1)
-                        .padding(.vertical, LauncherTheme.Space.xSmall).accessibilityHidden(true)
-                    Button {
-                        model.updateAllPlatforms(game)
-                    } label: {
-                        UpdateMenuRowLabel(
-                            title: loc.t("update.menu.all"),
-                            subtitle: loc.t("update.menu.autoQueue"),
-                            icon: .symbol("arrow.triangle.2.circlepath", Color.primary),
-                            emphasized: true
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .controllerControl(activate: { model.updateAllPlatforms(game) })
-                    .controllerID("updateMenu.all")
-                    .controllerRingRadius(LauncherTheme.Focus.rowRadius)
                 }
             }
             .padding(8)
         }
         .frame(width: 276).frame(maxHeight: room)
         .font(LauncherTheme.TypeStyle.detail).preferredColorScheme(.dark)
+        .onChange(of: platforms.isEmpty) { empty in if empty { close() } }   // 都做完了：不留一个空选单
     }
 
     @ViewBuilder private func platformRow(_ platform: String) -> some View {
         let title = S2ArmLauncherModel.platformDisplayName(platform)
         let run = model.platformUpdateRun(game, platform: platform)
-        let blocked = platform == "mac" && model.playHolds(game.id)
+        let symbol = platform == "mac" ? "laptopcomputer" : "iphone"
+        let openTask = { close(); model.openUpdateTask(for: game, platform: platform) }
         if let run, run.isRunning {
-            let symbol = platform == "mac" ? "laptopcomputer" : "iphone"
-            let p = run.progress.overall ?? run.progress.fraction
-            let subtitle = loc.t("update.menu.running") + (p.map { " \(Int(($0 * 100).rounded(.down)))%" } ?? "")
-            Button {
-                close()
-                model.openUpdateTask(for: game, platform: platform)
-            } label: {
-                UpdateMenuRowLabel(
-                    title: title,
-                    subtitle: subtitle,
-                    icon: .symbol(symbol, Color.primary),
-                    trailingText: loc.t("update.menu.view")
-                )
-            }
-            .buttonStyle(.plain)
-            .controllerControl(activate: { close(); model.openUpdateTask(for: game, platform: platform) })
-            .controllerID("updateMenu." + platform)
-            .controllerRingRadius(LauncherTheme.Focus.rowRadius)
+            row(platform, UpdateMenuRowLabel(title: title, subtitle: loc.t("update.menu.running") + HeroUpdateHint.percent(run.progress.overall ?? run.progress.fraction),
+                                             icon: .symbol(symbol, Color.primary), trailingText: loc.t("update.menu.view")), openTask)
         } else if let run, run.isQueued {
-            Button {
-                close()
-                model.openUpdateTask(for: game, platform: platform)
-            } label: {
-                UpdateMenuRowLabel(
-                    title: title,
-                    subtitle: loc.t("update.menu.autoQueue"),
-                    icon: .symbol("clock", LauncherTheme.Colors.secondary)
-                )
+            let afterPlay = platform == "mac" && model.playHolds(game.id)
+            row(platform, UpdateMenuRowLabel(title: title, subtitle: loc.t(afterPlay ? "update.menu.afterPlay" : "update.menu.queuedShort"),
+                                             icon: .symbol("clock", LauncherTheme.Colors.secondary), trailingText: loc.t("update.menu.view")), openTask)
+        } else if platform == "mac", let compile = model.updatePrecompile(game) {
+            let openCompile = { close(); model.openTasks(S2ArmLauncherModel.precompileID(game.id)) }
+            if case .running(let fraction) = compile {
+                row(platform, UpdateMenuRowLabel(title: title, subtitle: loc.t("update.menu.precompiling") + HeroUpdateHint.percent(fraction),
+                                                 icon: .symbol(symbol, Color.primary), trailingText: loc.t("update.menu.view")), openCompile)
+            } else {
+                row(platform, UpdateMenuRowLabel(title: title, subtitle: loc.t("update.menu.queuedShort"),
+                                                 icon: .symbol("clock", LauncherTheme.Colors.secondary), trailingText: loc.t("update.menu.view")), openCompile)
             }
-            .buttonStyle(.plain)
-            .controllerControl(activate: { close(); model.openUpdateTask(for: game, platform: platform) })
-            .controllerID("updateMenu." + platform)
-            .controllerRingRadius(LauncherTheme.Focus.rowRadius)
         } else if let run, let failure = run.failureMessage {
             let brief = LauncherCopy.note(loc.backend(failure))
-            let subtitle = brief.isEmpty ? loc.t("update.menu.failed") : loc.t("update.menu.failed") + " · " + brief
-            Button {
-                model.updateGame(game, platform: platform)
-            } label: {
-                UpdateMenuRowLabel(
-                    title: title,
-                    subtitle: subtitle,
-                    subtitleColor: LauncherPalette.danger,
-                    icon: .symbol("arrow.clockwise", LauncherPalette.danger),
-                    retryPill: loc.t("update.menu.retry")
-                )
-            }
-            .buttonStyle(.plain)
-            .disabled(blocked)
-            .controllerControl(activate: { if !blocked { model.updateGame(game, platform: platform) } })
-            .controllerID("updateMenu." + platform)
-            .controllerRingRadius(LauncherTheme.Focus.rowRadius)
+            row(platform, UpdateMenuRowLabel(title: title, subtitle: brief.isEmpty ? loc.t("update.menu.failed") : loc.t("update.menu.failed") + " · " + brief,
+                                             subtitleColor: LauncherPalette.danger, icon: .symbol("arrow.clockwise", LauncherPalette.danger),
+                                             retryPill: loc.t("update.menu.retry"))) { model.updateGame(game, platform: platform) }
         } else {
-            let symbol = platform == "mac" ? "laptopcomputer" : "iphone"
-            let subtitle = reasonSummary(model.platformUpdateReasons(game, platform: platform))
-            Button {
-                model.updateGame(game, platform: platform)
-            } label: {
-                UpdateMenuRowLabel(
-                    title: title,
-                    subtitle: subtitle,
-                    icon: .symbol(symbol, Color.primary)
-                )
-            }
+            row(platform, UpdateMenuRowLabel(title: title, subtitle: reasonSummary(model.platformUpdateReasons(game, platform: platform)),
+                                             icon: .symbol(symbol, Color.primary))) { model.updateGame(game, platform: platform) }
+        }
+    }
+
+    private func row(_ platform: String, _ label: UpdateMenuRowLabel, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) { label }
             .buttonStyle(.plain)
-            .disabled(blocked)
-            .controllerControl(activate: { if !blocked { model.updateGame(game, platform: platform) } })
+            .controllerControl(activate: act)
             .controllerID("updateMenu." + platform)
             .controllerRingRadius(LauncherTheme.Focus.rowRadius)
-        }
     }
 
     private func reasonSummary(_ reasons: [String]) -> String {
@@ -638,7 +575,6 @@ struct UpdateMenuRowLabel: View {
     let subtitle: String
     var subtitleColor: Color = LauncherTheme.Colors.secondary
     let icon: Icon
-    var emphasized = false
     var trailingText: String? = nil
     var retryPill: String? = nil
     @State private var hovered = false
@@ -659,7 +595,7 @@ struct UpdateMenuRowLabel: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(emphasized ? LauncherTheme.TypeStyle.detail.weight(.semibold) : LauncherTheme.TypeStyle.detail)
+                    .font(LauncherTheme.TypeStyle.detail)
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
                 Text(subtitle)
@@ -693,7 +629,7 @@ struct UpdateMenuRowLabel: View {
     }
 }
 
-/// 按钮下的几行：橙色 = 为什么建议更新（对不上几样写几行）；黄色 = 刚做完的这次没做齐的几项（作业层 update_incomplete 原句）；红色 = 没做成的原因
+/// 按钮上方的几行（预览区贴底，放下面会把按钮往上顶）：橙色 = 为什么建议更新（对不上几样写几行）；黄色 = 刚做完的这次没做齐的几项（作业层 update_incomplete 原句）；红色 = 没做成的原因
 struct HeroUpdateLines: View {
     @ObservedObject var model: S2ArmLauncherModel
     @EnvironmentObject var loc: Localizer
@@ -710,9 +646,10 @@ struct HeroUpdateLines: View {
 
     @ViewBuilder var body: some View {
         let run = model.gameUpdate(game)
-        let failure = run.flatMap { $0.running ? nil : $0.failure }
+        // 平台更新没成的原因写在更新选单里（带「重试」），这里不重复；只留补原件这类没有别处可看的
+        let failure = model.hasFailedPlatformUpdate(game) ? nil : run.flatMap { $0.running ? nil : $0.failure }
         // 更新只改电脑上这份：这款装到过设备的，做完说一句手机上那份要再导一次（不然玩家以为手机上已经是新的）
-        let sendAgain = run.map { !$0.running && $0.failure == nil } == true && game.iphoneInstalledAt != nil
+        let sendAgain = run.map { !$0.running && $0.failure == nil } == true && game.iphoneInstalledAt != nil && !model.isUpdating(game) && !model.updateQueued(game)
         let incomplete = model.updateIncompleteLines(game)
         if !incomplete.isEmpty || failure != nil || sendAgain || run?.relinkSource == true || run?.relinked == true {
             VStack(alignment: .leading, spacing: LauncherTheme.Space.small) {
@@ -807,20 +744,23 @@ struct HeroUpdateHint: View {
     }
     private static let breaking = "update.hint.reason.hostAbi"
 
+    static func percent(_ value: Double?) -> String { value.map { " \(Int(($0 * 100).rounded(.down)))%" } ?? "" }
+
     @MainActor static func inlineText(_ model: S2ArmLauncherModel, _ game: GameSummary, _ platforms: [String], _ loc: Localizer) -> String {
         platforms.map { p in
             let name = S2ArmLauncherModel.platformDisplayName(p)
             if let run = model.platformUpdateRun(game, platform: p) {
-                if run.isRunning {
-                    let pct = (run.progress.overall ?? run.progress.fraction).map { " \(Int(($0 * 100).rounded(.down)))%" } ?? ""
-                    return "\(name) \(loc.t("update.menu.running"))\(pct)"
-                }
+                if run.isRunning { return "\(name) \(loc.t("update.menu.running"))\(percent(run.progress.overall ?? run.progress.fraction))" }
                 if run.isQueued {
                     return "\(name) \(loc.t("update.menu.queuedShort"))"
                 }
                 if run.failureMessage != nil {
                     return "\(name) \(loc.t("update.menu.failed"))"
                 }
+            }
+            if p == "mac", let compile = model.updatePrecompile(game) {
+                if case .running(let fraction) = compile { return "\(name) \(loc.t("update.menu.precompiling"))\(percent(fraction))" }
+                return "\(name) \(loc.t("update.menu.queuedShort"))"
             }
             return "\(name) \(loc.t("update.menu.available"))"
         }.joined(separator: " · ")

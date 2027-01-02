@@ -13,6 +13,8 @@ struct JobProgress: Equatable {
     private(set) var done: Double?
     private(set) var total: Double?
     private(set) var unit = ""
+    /// 正在读游戏文件找着色器（计数是文件数，不是着色器数）：画面照实写，不挂着「更新着色器库」
+    private(set) var readingFiles = false
     /// 本阶段可能弹钥匙串授权（作业事件 keychainPrompt，pack/jobs/core.py begin(keychain=)）：只在这时挂「请在钥匙串弹框里允许」的提示
     private(set) var keychainPrompt = false
     /// 整单进度（作业层每条事件的 overall，0–1，只增不减、成功才到 1；pack/jobs/overall.py）。作业页大百分比与分段条只显示它，不再按当前计数器自己拼
@@ -37,7 +39,7 @@ struct JobProgress: Equatable {
     private(set) var track = MilestoneTrack()
 
     static func == (a: JobProgress, b: JobProgress) -> Bool {
-        a.stage == b.stage && a.overall == b.overall && a.keychainPrompt == b.keychainPrompt && a.index == b.index && a.count == b.count && a.done == b.done && a.total == b.total && a.unit == b.unit
+        a.stage == b.stage && a.readingFiles == b.readingFiles && a.overall == b.overall && a.keychainPrompt == b.keychainPrompt && a.index == b.index && a.count == b.count && a.done == b.done && a.total == b.total && a.unit == b.unit
             && a.stageStarted == b.stageStarted && a.eta == b.eta && a.etaAt == b.etaAt && a.rate == b.rate
             && a.origin?.t == b.origin?.t && a.origin?.done == b.origin?.done && a.track == b.track && a.advancedAt == b.advancedAt
     }
@@ -55,7 +57,7 @@ struct JobProgress: Equatable {
         let newIndex = number("stageIndex").map { Int($0) }
         if e.ev == "stage" || name != stage || (newIndex != nil && newIndex != index) {
             stage = name; stageStarted = now
-            done = nil; total = nil; unit = ""; origin = nil; recentSamples = []; eta = nil; etaAt = nil; rate = nil; keychainPrompt = false
+            readingFiles = false; done = nil; total = nil; unit = ""; origin = nil; recentSamples = []; eta = nil; etaAt = nil; rate = nil; keychainPrompt = false
         }
         if let newIndex { index = newIndex }
         if let a = number("advancedAt") { advancedAt = Date(timeIntervalSince1970: a) }
@@ -63,6 +65,7 @@ struct JobProgress: Equatable {
         if let c = number("stageCount") { count = Int(c) }
         if let o = number("overall") { overall = max(overall ?? 0, min(1, o)) }
         guard let d = number("done"), let t = number("total"), t > 0 else { return }
+        readingFiles = Self.readsFiles(e.message)
         let clockT = e.t > 0 ? e.t : now.timeIntervalSince1970
         let newUnit = e.fields["unit"] as? String ?? ""
         // 换了一个计数器（总量 / 单位变了或从头数起）：速率与窗口从这一次读数重算
@@ -91,6 +94,11 @@ struct JobProgress: Equatable {
                 eta = max(0, t - d) / speed; etaAt = now
             }
         }
+    }
+
+    /// 计数器的名字写在进度事件的 message 里（pack/jobs/core.py emit_stage_counter）；读游戏文件的是这几个
+    private static func readsFiles(_ message: String) -> Bool {
+        message.hasPrefix("先核对一遍游戏文件") || message.hasPrefix("再读一遍游戏文件") || message.hasPrefix("抽取") || message.contains("大文件扫描")
     }
 
     /// 距上次前进的秒数（没有 advancedAt 的旧事件为 nil，不显示）
