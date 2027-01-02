@@ -38,6 +38,7 @@
 #endif
 #include <dlfcn.h>
 #include "s2a_port_sw.h"   // 移植優化的開關（LOCK_SPIN、YIELD_PRI）
+#include "s2a_lock_gate.h"   // 爭鎖短自旋的兩道閘
 #include "s2a_mono_wait.h"   // 带超时的等待按单调钟算截止（墙钟被校时会跳）：苹果与安卓都用（thread_android.inc 的停世界等待）
 #include "s2a_funcstart.h"   // 宿主地址越过最近有名符号时给真正所在的无符号函数（12-21 treg_sweep_gone+0x7b0 之鉴）
 #if defined(__APPLE__)
@@ -115,6 +116,7 @@ typedef struct thr {
     // ArbitrateLock brief poll cache (2-way set-associative by owner handle), invalidated via g_thr_epoch.
     struct lspin { uint32_t owner; uint8_t lost, skip; uint64_t epoch; } lspin[8][2];
     uint8_t lspin_next[8];
+    s2a_lock_gate lgate;   // 同一把鎖連續自旋了幾次（s2a_lock_gate.h）
 #if defined(__APPLE__)
     mach_port_t mport;
     int kqw, kqfd; // Apple timed waits use this thread-owned kqueue.
@@ -677,7 +679,8 @@ int s2a_thread_svc_stat(uint64_t *n) { thr_t *t = thread_current_or_null(); if (
 #include "thread_wait_diag.inc"
 
 // ---------- 等待原语（持 G）----------
-static void wait_unlink(thr_t *t) { for (thr_t **p = &g_wait; *p; p = &(*p)->next) if (*p == t) { *p = t->next; break; } t->next = NULL; }
+static s2a_lock_queue g_lockq;   // 排隊等鎖（wkind 1）的人數，持 G 改：進佇列、轉成鎖等待時加，出佇列時減
+static void wait_unlink(thr_t *t) { for (thr_t **p = &g_wait; *p; p = &(*p)->next) if (*p == t) { *p = t->next; if (t->wkind == 1) s2a_lock_queue_add(&g_lockq, t->waddr, -1); break; } t->next = NULL; }   // 先出佇列再清 wkind
 // 按内核顺序挑等待者：优先级数值小者优先，同优先级先登记者优先。kind 1 按锁地址、2 按条件键、3 按地址
 static thr_t *pick(int kind, uint64_t a) {
     thr_t *b = NULL;
@@ -913,7 +916,7 @@ static void cvl_note(uint64_t key, uint64_t sig_id, int woken, int left) {   // 
 static double mach_ms(uint64_t d) { return (double)thread_clock_ns(d) / 1e6; }
 static int64_t block(thr_t *t, int kind, int64_t ns) {
     if (atomic_load(&g_session_stop)) return R_CANCELLED;
-    t->wkind = kind; t->woke = 0; t->next = g_wait; g_wait = t; t->wseq = ++g_wseq; t->wait_t0 = thread_clock();
+    t->wkind = kind; t->woke = 0; t->next = g_wait; g_wait = t; if (kind == 1) s2a_lock_queue_add(&g_lockq, t->waddr, 1); t->wseq = ++g_wseq; t->wait_t0 = thread_clock();
     t->nsig = 0;   // 每次新挂上去重新数被发过几次信号（S2A_WAIT_TRACE）
     if (ns == 0) { wait_diag_block_locked(t, kind, ns, NULL); wait_unlink(t); t->wkind = 0; return R_TIMEOUT; }
     t->nblk++; // Zero-timeout polling above is not a blocking wait.
@@ -980,7 +983,7 @@ static void lock_acquire_for(thr_t *t, uint64_t addr, uint32_t tag) {
     }
     // 锁字里的持有者句柄不是线程：没人会来交锁。照 Ryujinx KAddressArbiter.TryAcquireMutex 以 InvalidHandle 唤醒，不挂成锁等待（原先永久挂起、无报红）
     if (!h_obj(v & ~WAITERS_BIT, S2A_OBJ_THREAD)) { wake(t, R_BAD_HANDLE); return; }
-    t->wkind = 1; t->waddr = addr; t->wtag = tag; t->wseq = ++g_wseq;   // 仍在 g_wait 里，改为锁等待；同优先级排在已有锁等待者之后
+    t->wkind = 1; t->waddr = addr; s2a_lock_queue_add(&g_lockq, addr, 1); t->wtag = tag; t->wseq = ++g_wseq;   // 仍在 g_wait 里，改为锁等待；同优先级排在已有锁等待者之后
     if (hz_pi()) prio_raise(addr, t->prio);
 }
 
@@ -3755,9 +3758,10 @@ static int svc_thread_impl(thr_t *me, int num, uint64_t *regs) {
         {
             uint64_t spin_ns = (uint64_t)s2a_port_sw(S2A_SW_LOCK_SPIN) * 1000;
             struct lspin *ls = (spin_ns && owner) ? lock_spin_find(me, owner) : NULL;
-            if (ls && ls->epoch == atomic_load_explicit(&g_thr_epoch, memory_order_acquire)) {
+            const uint64_t seq = atomic_load_explicit(&me->nsvc_all, memory_order_relaxed);
+            if (ls && ls->epoch == atomic_load_explicit(&g_thr_epoch, memory_order_acquire) && s2a_lock_gate_ok(&me->lgate, &g_lockq, addr, seq, now_ns(), SPIN_GAP_NS)) {
                 if (ls->skip) ls->skip--;
-                else if (lock_spin_poll(addr, want, spin_ns)) { ls->lost = 0; regs[0] = 0; return 1; }
+                else if (lock_spin_poll(addr, want, spin_ns)) { ls->lost = 0; s2a_lock_gate_won(&me->lgate, addr, seq, now_ns()); regs[0] = 0; return 1; }
                 else if (++ls->lost >= 2) { ls->lost = 0; ls->skip = 8; }
             }
         }
@@ -3770,7 +3774,7 @@ static int svc_thread_impl(thr_t *me, int num, uint64_t *regs) {
                 if (!s2a_det_mode())
 #endif
                     lock_spin_note(me, o, owner);
-                me->waddr = addr; me->wtag = (uint32_t)regs[2]; if (hz_pi()) prio_raise(addr, me->prio); r = block(me, 1, -1);
+                me->waddr = addr; me->wtag = (uint32_t)regs[2]; if (hz_pi()) prio_raise(addr, me->prio); r = block(me, 1, -1); s2a_lock_gate_slept(&me->lgate);
             }
         }
         pthread_mutex_unlock(&G);
@@ -4248,7 +4252,7 @@ int s2a_thread_session_reset(void) {
         if (sm->owned) munmap(sm->buf, (sm->size + 0x3fff) & ~0x3fffull);
         free(sm);
     }
-    g_wait = NULL; g_next_id = 0x51; g_wseq = 0;
+    g_wait = NULL; memset(&g_lockq, 0, sizeof g_lockq); g_next_id = 0x51; g_wseq = 0;
     g_h_peak = 0; memset(g_kpeak, 0, sizeof g_kpeak);
     memset(g_evmap, 0, sizeof g_evmap); memset(g_cvl, 0, sizeof g_cvl);
     memset(g_pinned_core, 0, sizeof g_pinned_core);
