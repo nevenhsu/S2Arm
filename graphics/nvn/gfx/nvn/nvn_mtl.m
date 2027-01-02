@@ -692,7 +692,7 @@ static void rh_wait(id<MTLHeap> heap) {
 - (void)dealloc { rh_wait(heap); }
 @end
 // 至少 size 字节的放置堆：等待表里不超过 1.5 倍的最小那个，没有就新建一个大八分之一的（建时进驻留集）。Metal 建不出来给 nil
-static id<MTLHeap> rh_heap(uint64_t size, MTLStorageMode sm, MTLCPUCacheMode cm, MTLHazardTrackingMode hm, int *reused) {
+static id<MTLHeap> rh_heap(uint64_t size, uint64_t slack, MTLStorageMode sm, MTLCPUCacheMode cm, MTLHazardTrackingMode hm, int *reused) {
     *reused = 0;
     if (!size) return nil;
     uint64_t top = size + size / 2; void *got = NULL;
@@ -707,17 +707,19 @@ static id<MTLHeap> rh_heap(uint64_t size, MTLStorageMode sm, MTLCPUCacheMode cm,
     if (best < g_rh_n) { got = g_rh[best].heap; g_rh_bytes -= g_rh[best].size; g_rh[best] = g_rh[--g_rh_n]; }
     os_unfair_lock_unlock(&g_rh_lk);
     if (got) { *reused = 1; atomic_fetch_add(&g_rh_reused, 1); return CFBridgingRelease(got); }
-    MTLHeapDescriptor *hd = [MTLHeapDescriptor new]; hd.type = g_m3 ? MTLHeapTypeAutomatic : MTLHeapTypePlacement; hd.size = size + size / 8;
+    MTLHeapDescriptor *hd = [MTLHeapDescriptor new]; hd.type = g_m3 ? MTLHeapTypeAutomatic : MTLHeapTypePlacement; hd.size = size + slack;
     hd.storageMode = sm; hd.cpuCacheMode = cm; hd.hazardTrackingMode = g_m3 ? MTLHazardTrackingModeTracked : hm;   // Metal 3：自动堆带冒险跟踪（见上）
     id<MTLHeap> h = [g_dev newHeapWithDescriptor:hd];
     if (h) { atomic_fetch_add(&g_rh_made, 1); rh_res(h, 1); }
     return h;
 }
 // 这个描述的贴图放进回收内存（堆开头）。开关关 / 放不进去给 nil；从等待表取来的堆没用上就回去等，新建的没用上就出驻留集放掉
-static id<MTLTexture> rh_place(MTLTextureDescriptor *d) {
+// cap：超過這個大小的不放（0 = 不限）；exact：堆剛好這麼大，不留長大一檔的餘量
+static id<MTLTexture> rh_place_cap(MTLTextureDescriptor *d, uint64_t cap, int exact) {
     if (!rh_on() || d.storageMode != MTLStorageModePrivate || d.textureType == MTLTextureTypeTextureBuffer) return nil;
     MTLSizeAndAlign need = [g_dev heapTextureSizeAndAlignWithDescriptor:d];
-    int reused = 0; id<MTLHeap> heap = rh_heap(need.size, d.storageMode, d.cpuCacheMode, d.hazardTrackingMode, &reused);
+    if (cap && need.size > cap) return nil;
+    int reused = 0; id<MTLHeap> heap = rh_heap(need.size, exact ? 0 : need.size / 8, d.storageMode, d.cpuCacheMode, d.hazardTrackingMode, &reused);
     if (g_m3) d.hazardTrackingMode = MTLHazardTrackingModeTracked;   // 与堆一致：Metal 3 路的贴图都要自动冒险跟踪
     id<MTLTexture> mt = !heap ? nil : g_m3 ? [heap newTextureWithDescriptor:d] : [heap newTextureWithDescriptor:d offset:0];
     if (!mt) { if (heap) { if (reused) rh_wait(heap); else rh_res(heap, 0); } return nil; }
@@ -725,6 +727,7 @@ static id<MTLTexture> rh_place(MTLTextureDescriptor *d) {
     objc_setAssociatedObject(mt, &g_rh_owner_key, owner, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return mt;
 }
+static id<MTLTexture> rh_place(MTLTextureDescriptor *d) { return rh_place_cap(d, 0, 0); }
 // GPU 专用池里、GPU 能画能写的贴图进回收内存：CPU 从不写它的存储，新贴图照新分配一样由宿主手里的内容填（tex_init_fill）或清零。NVN 不给渲染目标标志位
 // （一款赛车游戏换尺寸的目标有的不带 COMPRESSIBLE），所以按宿主给它的 Metal 用途判：块压缩格式不带渲染目标用途，照旧自己精确分配
 static id<MTLTexture> rh_texture(const tex_t *t, MTLTextureDescriptor *d) {

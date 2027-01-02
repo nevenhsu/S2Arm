@@ -1003,10 +1003,32 @@ static void evict_note(id obj) {
     hl_unfair_lock(&g_evict_lk); if (!g_evict_w) g_evict_w = [NSHashTable weakObjectsHashTable]; [g_evict_w addObject:m]; g_evict_n++; os_unfair_lock_unlock(&g_evict_lk);
 }
 // sparse: in a sparse virtual pool, read through its page table (hle_nvn.c nvn_sparse_*), vgen the page table's generation at the upload and vseen at the last look; view: what it is bound as (sparse_view)
+// 隨包貼圖的回收（DM_NVN_PKG_RECYCLE，缺省關；要解決的問題同 nxnative 5a2455986，MIT）：有的遊戲每幀把同樣幾張小貼圖在新物件上重建，每張都是一次新分配、一次駐留集進出。
+//   nxnative 把退役的貼圖物件直接給下一個序號用，要靠它的擁有者登記證明沒有別人還拿著；這裡沒有那份登記，改走回收堆（rh_place_cap）：貼圖物件每次都是新的，
+//   只重用它底下的堆，堆要等舊貼圖最後一個引用（含視圖）消失才回到等待表。只給最近反覆放掉的形狀用（nvn_churn.h），長駐的貼圖照舊精確分配
+#include "nvn_churn.h"
+enum { PKG_RH_MAX = 4 << 20 };
+static nvn_churn g_pkg_churn; static os_unfair_lock g_pkg_churn_lk = OS_UNFAIR_LOCK_INIT; static _Atomic uint64_t g_pkg_recycled;
+static uint64_t pkg_churn_key(MTLPixelFormat pf, NSUInteger w, NSUInteger h, NSUInteger dp, NSUInteger arr, NSUInteger lv, MTLTextureType tt) {
+    return nvn_churn_key((uint32_t[]){(uint32_t)pf, (uint32_t)w, (uint32_t)h, (uint32_t)dp, (uint32_t)arr, (uint32_t)lv, (uint32_t)tt}, 7); }
+static void pkg_churn_note(id<MTLTexture> t) {   // 一張隨包貼圖放掉了（任何執行緒）
+    if (!t || !s2a_port_sw(S2A_SW_PKG_RECYCLE)) return;
+    uint64_t k = pkg_churn_key(t.pixelFormat, t.width, t.height, t.depth, t.arrayLength, t.mipmapLevelCount, t.textureType), now = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    hl_unfair_lock(&g_pkg_churn_lk); nvn_churn_note(&g_pkg_churn, k, now, RH_IDLE_NS); os_unfair_lock_unlock(&g_pkg_churn_lk);
+}
+static id<MTLTexture> pkg_recycled(const tex_t *t, MTLTextureDescriptor *d) {   // nil：照舊新分配
+    if (!s2a_port_sw(S2A_SW_PKG_RECYCLE) || d.sampleCount != 1 || (t->pool && nvn_sparse_pool(t->pool))
+        || (t->d.flags & (NVN_TEXTURE_FLAGS_DISPLAY | NVN_TEXTURE_FLAGS_VIDEO_DECODE | NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET))) return nil;
+    uint64_t k = pkg_churn_key(d.pixelFormat, d.width, d.height, d.depth, d.arrayLength, d.mipmapLevelCount, d.textureType), now = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    hl_unfair_lock(&g_pkg_churn_lk); int hot = nvn_churn_hot(&g_pkg_churn, k, now, RH_IDLE_NS); os_unfair_lock_unlock(&g_pkg_churn_lk);
+    id<MTLTexture> mt = hot ? rh_place_cap(d, PKG_RH_MAX, 1) : nil;
+    if (mt) { uint64_t n = atomic_fetch_add(&g_pkg_recycled, 1) + 1; if (n == 1 || !(n % 10000)) MLOG("DM_NVN_PKG_RECYCLE：第 %llu 張反覆重建的隨包貼圖放進回收堆", (unsigned long long)n); }
+    return mt;
+}
 static void stex_pkg_free(void *s);   // nvn_stex.inc 胶水（pkg_upload_ 之前）：页还回堆
 // stex：放置式稀疏贴图（nvn_stex.inc）背着的大稀疏贴图：tex 就是它的贴图，原地增量同步、不换
 @implementation NvPkg
-- (void)dealloc { if (!tex_shared) res_remove(tex); if (spare) res_remove(spare); ph_free(ph, nph); free(landed); free(pgpu); free(runs); if (stex) stex_pkg_free(stex); }
+- (void)dealloc { pkg_churn_note(tex); if (!tex_shared) res_remove(tex); if (spare) res_remove(spare); ph_free(ph, nph); free(landed); free(pgpu); free(runs); if (stex) stex_pkg_free(stex); }
 @end
 static Class g_nvpkg_cls;
 static void *rev_tex_key(id o) {
@@ -2429,7 +2451,7 @@ static id<MTLTexture> pkg_alloc_texture(const tex_t *t, MTLTextureDescriptor *d,
         id<MTLTexture> rt = rh_texture(t, d);
         if (rt) return rt;
     }
-    return [g_dev newTextureWithDescriptor:d];
+    return pkg_recycled(t, d) ?: [g_dev newTextureWithDescriptor:d];
 }
 static id<MTLTexture> pkg_upload_(const tex_t *t, uint64_t *stamp, id<MTLTexture> reuse, uint64_t **ph, uint32_t *nph, int bg_hash, const uint8_t *src_override, int initial_clear, MTLTextureUsage keep) {   // bg_hash: take ph on ph_queue (the first upload, see NvPkg ph)
     uint64_t stl0 = stl_now();
