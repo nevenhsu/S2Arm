@@ -133,6 +133,23 @@ int main(void) { @autoreleasepool {
                [plain[2]->vkey hasPrefix:O], "non-launch manifest consumers keep the original task order");
         unsetenv("DM_PSO_MARK_FRAMES");
     }
+#if TARGET_OS_OSX
+    // 整张编完过的一局先取哪些行：包里的清单 [没用过的 R(O)、没用过的 M(G)、用过的 R(F)]，本机清单 [R(F)]（同一行两边都有，照整行判重只留包里那条）
+    //   → 用过的 R(F)、全部网格行 M(G) 先取（2 行），没用过的 R(O) 留到登记时
+    {
+        pso_skey other = sk, ms = sk; snprintf(other.vs, sizeof other.vs, "%s_b", O.UTF8String); snprintf(ms.vs, sizeof ms.vs, "%s_b", G.UTF8String);
+        char ho[sizeof sk * 2 + 1], hm[sizeof sk * 2 + 1]; pso_skey_hex(&other, ho); pso_skey_hex(&ms, hm);
+        NSString *pkg = [root stringByAppendingPathComponent:@"pkg.tsv"], *user = [root stringByAppendingPathComponent:@"used.tsv"];
+        NSString *pt = [NSString stringWithFormat:@"R\t%s\nM\t%s\t-\t0\nR\t%s\n", ho, hm, hx], *ut = [NSString stringWithFormat:@"R\t%s\n", hx];
+        REQUIRE([pt writeToFile:pkg atomically:YES encoding:NSUTF8StringEncoding error:nil] && [ut writeToFile:user atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        NSString *was = pso_user_path(); setenv("DM_PSO_USER", user.fileSystemRepresentation, 1);
+        long count = 0; NSArray<WarmTask *> *ts = warm_parse(@[pkg, user], &count); int full = g_pc_full; long mk = g_warm_mk; g_pc_full = 1; g_warm_mk = 0;
+        NSArray<WarmTask *> *first = pc_ready_apply(ts, &count); g_pc_full = full; g_warm_mk = mk; g_pc_sweep = -1;
+        if (was) setenv("DM_PSO_USER", was.fileSystemRepresentation, 1); else unsetenv("DM_PSO_USER");
+        VERIFY(first.count == 3 && count == 2 && [first[0]->vkey hasPrefix:F] && first[1]->kind == 4 && [first[1]->vkey hasPrefix:G] && [first[2]->vkey hasPrefix:O],
+               "ready launch: the used line, then every mesh line, are loaded first (%ld of %lu)", count, (unsigned long)first.count);
+    }
+#endif
 
     // ⑫ D-PTC8（0.6.13 起局即 abort）：两份清单同时解析（云端种子在另一条队列上 warm_parse，本机清单同时在预热路径上），兜底目录那支同时往集合里加键。
     //   期望（按规则手写）：4 条线程 × 30 轮同时解析同一份 300 个兜底键的清单（每轮开始前清空集合，各线程等齐再开跑）→ 不崩，每条线程每轮都得 300 个任务，

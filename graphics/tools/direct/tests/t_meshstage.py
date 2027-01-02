@@ -171,6 +171,17 @@ ck('⑧ E：阶段内存是交换缓冲字 23 起的一片（片号 = 网格组�
    and 'threadgroup spvUnsafeArray<uint, 6500>' not in E_EMU and 'dm_relay' not in E_EMU, E_EMU[:1500])
 ck('⑧ E：载荷从交换缓冲读进输入（字 4 起）', '_35[4u + i] = dm_xo[dm_xo[1] + dm_t * dm_xo[5] + i];' in E_EMU, E_EMU[:1500])
 ck('⑦ F：组号取派发线程组号、工作组字 = 起始组号 + 组号，不读排表 / 载荷', 'uint dm_j = dm_tg;' in F_EMU and '_35[0] = dm_first[0] + dm_tg;' in F_EMU and 'dm_xo[dm_xo[2]' not in F_EMU and 'dm_xo[dm_xo[1]' not in F_EMU, F_EMU[:1200])
+# ⑩ 点图元（控制段 +0x5f = 1；一款动作游戏里远处的草画进阴影图）：一个图元一个索引；SPH 0x35 = 0xf8 多开的点大小（地址 0x6c）排在位置 0x70 之前、也占属性区一个分量。
+#   手算：输出 16 + 128 = 144；1 块 × 5 分量 × 128 = 640 → 图元 784；+ (4 + 96 + 3) & ~3 = 100 → 884。原先当三角形、不算点大小，三个不相干的点连成一片大三角形
+p_ctl = bytearray(ctl(7, 32, 128, mv=32, mp=32)); p_ctl[0x5f] = 1; p_area = bytearray(area()); p_area[0x35] = 0xf8
+pi, pm, ps = dshfn.batch([('mesh_info', [bytes(p_ctl).hex(), bytes(p_area).hex()]), ('mesh_memory', [bytes(p_ctl).hex(), bytes(p_area).hex()]), ('mesh_to_stage', [kernel(221, False), bytes(p_ctl).hex(), bytes(p_area).hex()])])
+ck('⑩ 点：每图元 1 个顶点，点大小在位置之前', pi.get('ok', {}).get('prim_v') == 1 and pi['ok']['vertex'] == [[None, -1], [None, 0], [None, 1], [None, 2], [None, 3]], pi)
+ck('⑩ 点：[0, 16, 144, 784] / 884 字节', pm.get('ok') == [[0, 16, 144, 784], 884], pm)
+P0 = ps.get('ok') or ''; P = base(P0); P_EMU = P0.split('#ifdef S2A_MESH_EMU')[-1]
+ck('⑩ 点：网格类型 point、顶点带 point_size、位置从第 1 个分量起', 'metal::mesh<dm_vertex_t, void, 32, 32, metal::topology::point>' in P and 'float psize [[point_size]];' in P
+   and 'v.psize = as_type<float>(_35[b + 0u]);' in P and 'v.position = float4(as_type<float>(_35[b + 32u]), as_type<float>(_35[b + 64u]), as_type<float>(_35[b + 96u]), as_type<float>(_35[b + 128u]));' in P, P[-1800:])
+ck('⑩ 点：一个图元一个索引（驱动入口与宿主自跑入口）', 'n < np * 1u;' in P and 'np * 3u' not in P0 and 'np * 1u, memory_order_relaxed' in P_EMU, P0[-1800:])
+ck('⑩ 对照：三角形网格不带点大小、每图元 3 个索引', all('point_size' not in x and 'np * 3u' in x for x in (A0, B0)))
 loop_kernel = kernel(1444, True).replace('    if (', '''    for (uint i = 0; i < 2u; i++)
     {
         _35[i] = i;
@@ -181,9 +192,9 @@ G0 = guarded_mesh.get('ok', '')
 ck('⑦ 核入口有循环：仍能提取阶段内存并保留循环护栏',
    all(s in G0 for s in ('    DM_LG_DECL()\n', '        DM_LG()\n', 'kernel void main0_mc_z(')), guarded_mesh.get('err'))
 with tempfile.TemporaryDirectory() as t:
-    for nm, src in (('A', A0), ('B', B0), ('C', C0), ('D', D0), ('E', E0), ('F', F0), ('G', G0)):
+    for nm, src in (('A', A0), ('B', B0), ('C', C0), ('D', D0), ('E', E0), ('F', F0), ('G', G0), ('P', P0)):
         f = os.path.join(t, nm + '.metal'); open(f, 'w').write(src)
         p = subprocess.run(['xcrun', '-sdk', 'macosx', 'metal', '-c', '-w', '-DS2A_MESH_EMU=1', '-fmetal-math-mode=relaxed', '-fpreserve-invariance', f, '-o', f + '.air'], capture_output=True, text=True)
         ck(f'⑦ {nm} 定义 S2A_MESH_EMU 交 xcrun metal（macosx）编过', bool(src) and p.returncode == 0, p.stderr.strip()[-300:])
-print(f"{'✗' if bad else '✓'} meshstage：{n} 项，{bad} 项不符（手排 5 种控制段 / SPH、2 种拒绝、载荷中转、5 份 MSL 编 iOS）")
+print(f"{'✗' if bad else '✓'} meshstage：{n} 项，{bad} 项不符（手排 6 种控制段 / SPH、2 种拒绝、载荷中转、5 份 MSL 编 iOS）")
 sys.exit(bool(bad))

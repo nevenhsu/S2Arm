@@ -1255,17 +1255,35 @@ static void mtk_record(const mtk_key *mk, NvShader *ts, NvShader *ms, NvShader *
 static void mtk_warm_key(const pso_skey *sk, NvShader *ts, NvShader *ms, NvShader *fs, uint32_t pad, mtk_key *mk) {
     memset(mk, 0, sizeof *mk); mk->k = sk->k; mk->k.vs = (__bridge void *)ms; mk->k.fs = (__bridge void *)fs; mk->k.fsfn = NULL; mk->ts = (__bridge void *)ts; mk->pad = pad;
 }
+// The user(locn) fs reads and the mesh shader ms does not write (0: none, or not known here). Read once per mesh shader from the guest input the package carries; its json does not say.
+//   Asked before a pipeline is requested: on some Macs the compiler does not refuse such a pair but crashes, and every other compile in flight then fails with it
+//   (XPC_ERROR_CONNECTION_INTERRUPTED: specializations lost, pipeline batches not serialized, half a second of retries). Any thread
+enum { MESH_OUT_ASKED = 1, MESH_OUT_KNOWN = 2 };
+static uint32_t mtk_user_miss(NvShader *ms, NvShader *fs) {
+    if (!ms || !fs || !(fs->rf.has_user & 2) || !fs->rf.user_in) return 0;
+    uint64_t v = atomic_load_explicit(&ms->mesh_out, memory_order_relaxed);
+    if (!v) {   // two threads may both read it: the same answer
+        uint8_t key[8] = {0}, *buf = NULL; uint32_t nctl = 0, ncode = 0, out = 0; unsigned b;
+        for (int i = 0; i < 8 && sscanf(ms->key + 2 * i, "%2x", &b) == 1; i++) key[i] = (uint8_t)b;
+        v = MESH_OUT_ASKED;
+        if (!mtl_guest_input(key, 5, &buf, &nctl, &ncode)) { if (dm_mesh_user_out(buf, nctl, buf + nctl, ncode, &out)) v |= MESH_OUT_KNOWN | (uint64_t)out << 32; free(buf); }
+        atomic_store_explicit(&ms->mesh_out, v, memory_order_relaxed);
+    }
+    return v & MESH_OUT_KNOWN ? fs->rf.user_in & ~(uint32_t)(v >> 32) : 0;
+}
 // The prewarm's build of an M row (a background worker): the shared shader objects (warm_shader → shader_load), the key the draw looks up with, the pipeline; nil when it cannot be built
+static _Atomic uint32_t g_mtk_warm_miss[4];   // lines the prewarm left to the draw: shaders not loadable / padded variant / emulation variant / no fragment function or refused (warm_finish reports them)
 static id mtk_warm(const pso_skey *sk, NSString *mkey, NSString *fkey, NSString *tkey, uint32_t pad, NSData **key) {
     if (!g_mesh_ok) return nil;
     NvShader *ms = warm_shader(mkey, sk->vs_stage), *fs = fkey.length ? warm_shader(fkey, sk->fs_stage) : nil, *ts = tkey.length ? warm_shader(tkey, 3) : nil;
-    if (!ms || ms->mesh_kind != 2 || (fkey.length && !fs) || (tkey.length && !ts)) return nil;
+    if (!ms || ms->mesh_kind != 2 || (fkey.length && !fs) || (tkey.length && !ts)) { atomic_fetch_add(&g_mtk_warm_miss[0], 1); return nil; }
     id<MTLFunction> pf = nil;
-    if (pad && !(pf = vp_warm(ms, pad))) return nil;   // the padded variant: made now from this device's translation on disk (vp_warm); none there yet: the draw makes it (vp_ask)
+    if (!pad && mtk_user_miss(ms, fs)) { atomic_fetch_add(&g_mtk_warm_miss[1], 1); return nil; }
+    if (pad && !(pf = vp_warm(ms, pad))) { atomic_fetch_add(&g_mtk_warm_miss[1], 1); return nil; }   // the padded variant: made now from this device's translation on disk (vp_warm); none there yet: the draw makes it (vp_ask)
     mtk_key mk; mtk_warm_key(sk, ts, ms, fs, pad, &mk);
-    if (FC_SE(mk.k.fc) && fs && !se_warm(fs, FC_SE(mk.k.fc))) return nil;   // a sampler-emulation variant this device has not made yet (as R rows)
+    if (FC_SE(mk.k.fc) && fs && !se_warm(fs, FC_SE(mk.k.fc))) { atomic_fetch_add(&g_mtk_warm_miss[2], 1); return nil; }   // a sampler-emulation variant this device has not made yet (as R rows)
     MTLMeshRenderPipelineDescriptor *m = mtk_desc(&mk.k, ts, ms, fs, pf, 0, nil);
-    if (!m) return nil;   // a fragment shader without a function: the draw reports it (mtk_pso)
+    if (!m) { atomic_fetch_add(&g_mtk_warm_miss[3], 1); return nil; }   // a fragment shader without a function: the draw reports it (mtk_pso)
     NSError *e = nil; uint64_t t0 = bp_now();
     id<MTLRenderPipelineState> p = mtk_build_with_opt(m, &mk.k, ts, ms, fs, pad, 0, NO, 0, NULL, &e);
     if (!p) { MLOG("【红】 prewarm: task / mesh pipeline refused (task %s mesh %s fragment %s): %s", ts ? ts->key : "-", ms->key, fs ? fs->key : "-", e.localizedDescription.UTF8String); return nil; }
@@ -1405,9 +1423,10 @@ static id<MTLRenderPipelineState> mtk_pso(NvProg *raster) {
     pso_pb_pick(k, fs, merged, g_pso_fsfn != nil);   // #674: mtk_desc takes pso_desc's fragment function, specialized the same way; slot 27 must carry this draw's states
     mk.ts = (__bridge void *)ts; mk.emu = g_mtk.emu ? 1 : 0;   // #770: the host ran the stages, an ordinary pipeline of its vertex function draws them
     // #674: a fragment shader the game pairs at run time with a mesh shader that does not write a user(locn) it reads (Metal refuses the pipeline). Mesh shaders carry no user_out in
-    //   their json, so the miss is known from the refusal: then the padded mesh variant for every location the fragment reads is asked for (vp_ask, dm_shader_vpad → dm_mesh_pad_src:
+    //   their json: the miss comes from the guest input (mtk_user_miss), or, when the package has none, from the refusal; then the padded mesh variant for every location the fragment reads is asked for (vp_ask, dm_shader_vpad → dm_mesh_pad_src:
     //   only the locations the mesh does not write get (0,0,0,1)); until it is ready the pair's draws are skipped as before, then the pipeline is built with it (its own cache entry)
     uint32_t want = fs && (fs->rf.has_user & 2) && !mk.emu ? fs->rf.user_in : 0; id<MTLFunction> pf = want ? vp_fn(ms, want) : nil;
+    if (want && !pf && mtk_user_miss(ms, fs)) { vp_ask(S.prog, ms, want); if (!(pf = vp_fn(ms, want))) return nil; }   // known before asking Metal (mtk_user_miss): never request the unpadded pipeline
     if (pf) mk.pad = want;
     // GPU 挂死隔离（#1208）：先前让 GPU 出错的网格管线（网格 + 片元两键，同普通管线的 quar_name）这局起跳过，不再画
     if (quar_has(ms, fs)) { g_mtk_quar_skip++; static int qn; if (qn++ < 4) MLOG("【红】 GPU error quarantine: task / mesh pipeline (task %s mesh %s fragment %s) skipped (it faulted the GPU before)",
@@ -1432,7 +1451,7 @@ static id<MTLRenderPipelineState> mtk_pso(NvProg *raster) {
     const char *why = mtk_sync_why(ts, ms, fs);
     if (!ps) {
         id m;
-        if (mk.emu) { MTLRenderPipelineDescriptor *d = pso_desc(k, nil, fs, g_pso_fsfn, merged); d.vertexFunction = g_mtk.emu_fn; d.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle; m = d; }
+        if (mk.emu) { MTLRenderPipelineDescriptor *d = pso_desc(k, nil, fs, g_pso_fsfn, merged); d.vertexFunction = g_mtk.emu_fn; d.inputPrimitiveTopology = ms->mesh_primv == 1 ? MTLPrimitiveTopologyClassPoint : ms->mesh_primv == 2 ? MTLPrimitiveTopologyClassLine : MTLPrimitiveTopologyClassTriangle; m = d; }
         else if (!(m = mtk_desc(k, ts, ms, fs, pf, merged, g_pso_fsfn))) {   // #351: never hand Metal a mesh descriptor without a fragment function (it aborts the process)
             hl_unfair_lock(&g_pso_mtk_lock); mtk_put_locked(&mk, NSNull.null); os_unfair_lock_unlock(&g_pso_mtk_lock);
             MLOG("【红】 task / mesh pipeline (task %s mesh %s fragment %s): the fragment shader has no function, not built; its draws are skipped", ts ? ts->key : "-", ms->key, fs ? fs->key : "-");
@@ -1458,7 +1477,7 @@ static void mtk_encode(id en_) {
     id en = en_; NvShader *ts = g_mtk.ts, *ms = g_mtk.ms;
     if (g_mtk.emu) {   // #770: the host ran the stages (mtk_emu_run): an indexed draw of their vertex records, as many indices as the mesh stage wrote
         enc_r_table(en, g_vt, MTLRenderStageVertex); enc_r_vbuf(en, MXE_SLOT, g_mtk.emu + g_mtk.emu_vbo);
-        enc_r_draw_indexed_indirect(en, MTLPrimitiveTypeTriangle, MTLIndexTypeUInt32, g_mtk.emu + g_mtk.emu_ibo, g_mtk.emu_iblen, g_mtk.emu + 13 * 4);
+        enc_r_draw_indexed_indirect(en, ms->mesh_primv == 1 ? MTLPrimitiveTypePoint : ms->mesh_primv == 2 ? MTLPrimitiveTypeLine : MTLPrimitiveTypeTriangle, MTLIndexTypeUInt32, g_mtk.emu + g_mtk.emu_ibo, g_mtk.emu_iblen, g_mtk.emu + 13 * 4);
         return;
     }
     mesh_wait_before(en, ts, ms);

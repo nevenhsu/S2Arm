@@ -99,6 +99,7 @@ static uint64_t c2_handle(int stage, unsigned b);   // the handle c2 holds at by
 #include "nvn_hmap.h"
 #include "nvn_vbuf_read.h"   // the vertex streams a vertex shader fetches (bind_vbufs)
 #include "../../host/dm.h"
+#include "../../host/mesh_out.h"   // dm_mesh_user_out (nvn_geometry.inc mtk_user_miss)
 #include "../../../../runtime/include/s2a_lowva.h"   // #357: unreferenced shared textures give memory back to the low-region ledger (alias_orph_evict)
 #import <CommonCrypto/CommonDigest.h>
 #include <stdarg.h>
@@ -139,6 +140,7 @@ static void warm_bump(const char *vk, const char *fk);   // 游戏登记着色�
 #if TARGET_OS_OSX
 #define WARM_CS "(compute)"   // warm_bump 的片元键位置：这是一支计算着色器
 static void warm_bump_stage(const char *k);
+static _Atomic uint64_t g_pairpre_ready;
 #endif
 static void cloud_od_bump(const char *vk, const char *fk);   // 同一时刻：云端种子按需表里这一对的管线行交后台建（nvn_warm.h warm_od）
 static void cloud_od_stage(const char *k);   // 只有顶点或只有片元的程序（分阶段登记）：这一阶段记账，两阶段齐了的行交后台建（warm_od_stage）
@@ -4856,7 +4858,8 @@ static void shmap_load_once(void) {
     uint32_t geo_vertices, geo_invocations, geo_output, geo_stride, geo_index_stride;
     // NVN2 task / mesh shader (json msl_entry_kind object / mesh, at stage 3 / 4; nvn_geometry.inc mesh_tasks_draw): mesh_kind 1 object 2 mesh (0 = neither); its workgroup's threads,
     //   the payload's bytes (task), a task shader feeds it (mesh), the most vertices / primitives a mesh workgroup emits (Switch2 line's interface contract, item 6)
-    uint8_t mesh_kind, mesh_task; uint16_t mesh_threads, mesh_payload, mesh_maxv, mesh_maxp;
+    _Atomic uint64_t mesh_out;   // the user(locn) a mesh shader writes << 32 | MESH_OUT_* (mtk_user_miss)
+    uint8_t mesh_kind, mesh_task, mesh_primv; uint16_t mesh_threads, mesh_payload, mesh_maxv, mesh_maxp;
     uint8_t mesh_relay; uint32_t mesh_relay_pw, mesh_relay_sw;   // payload past Metal's 16 KB relayed through device memory (S2A.Dsh MeshStage.Relay): relay slot, words per payload / per mesh slice
     uint32_t geo_tf_stride[4], geo_tf_n[4], geo_tf_off[4][32], geo_tf_comp[4][32];   // S2Arm: the geometry shader's transform feedback (json geometry.tf, dmsh_build.py geo_tf): bytes per vertex, entries, record word offset and components per entry
     uint8_t geo_pt;   // json geometry.passthrough: a passthrough geometry shader whose library has the fast path's _bgs<i> / _bgc (Dsh.cs GeometryFinish; nvn_geometry.inc geo_draw)
@@ -5926,6 +5929,7 @@ static NvShader *shader_build(NSString *pc, int stage, int layer, int depth_zero
         o->mesh_threads = (uint16_t)[j[@"mesh_threads"] unsignedIntValue]; o->mesh_payload = (uint16_t)[j[@"mesh_payload"] unsignedIntValue];
         if (j[@"mesh_relay"]) { o->mesh_relay = (uint8_t)[j[@"mesh_relay"] unsignedIntValue]; o->mesh_relay_pw = [j[@"mesh_relay_payload_words"] unsignedIntValue];
                                 o->mesh_relay_sw = [j[@"mesh_relay_slice_words"] unsignedIntValue]; }
+        o->mesh_primv = (uint8_t)[j[@"mesh_prim_vertices"] unsignedIntValue];   // 1 points, 2 lines, 0 (not in the json) triangles
         o->mesh_maxv = (uint16_t)[j[@"max_vertices"] unsignedIntValue]; o->mesh_maxp = (uint16_t)[j[@"max_primitives"] unsignedIntValue];
         // What Metal cannot run is red here, at the load (interface contract item 9): a workgroup of no thread or past Metal's 1024, a mesh workgroup past Metal's 256 vertices /
         //   512 primitives, a payload past Metal's 16 KB, shared memory of its own (the build spills it for compute shaders only: json spill)
@@ -6071,6 +6075,10 @@ static void fuw_report(uint64_t frame) {
     o = 0; for (int i = 0; i < nt && top[i].tot && o < (int)sizeof b - 200; i++) { char c[200]; fuw_fmt(c, sizeof c, top[i].ns);
         o += snprintf(b + o, sizeof b - o, "%sframe %llu %.1f ms (%s)", o ? "; " : "", (unsigned long long)top[i].f, top[i].tot / 1e6, c); }
     if (o) MLOG("first-use waits, worst 5 frames (frame, total ms, ms by cause a-h): %s", b);
+#if TARGET_OS_OSX
+    MLOG("up to frame %llu: specialized functions %llu from the archive, %llu specialized here (%.1f ms in all); source libraries %llu loaded, %llu kept; pulling bases not looked up (the exact pipelines are in the archive) %llu", (unsigned long long)frame,
+         (unsigned long long)atomic_load(&g_parf_hit), (unsigned long long)atomic_load(&g_parf_made), atomic_load(&g_parf_made_ns) / 1e6, (unsigned long long)atomic_load(&g_parl_hit), (unsigned long long)atomic_load(&g_parl_made), (unsigned long long)atomic_load(&g_pairpre_ready));
+#endif
 }
 // Set by prog_get_ptr while it resolves a program: each of its shader loads waits for that one load only, capped by the stuck-compiler cap every first use goes by
 //   (pso_unsafe_wait_ms, DM_NVN_PSO_UNSAFE_WAIT_MS, default 10 s; 0 = no cap). 12-12 起不再按每帧预算截断（原先本帧 100 ms 用完就挂起、绘制跳过）。

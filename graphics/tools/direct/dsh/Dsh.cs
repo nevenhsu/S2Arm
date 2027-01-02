@@ -612,7 +612,7 @@ namespace S2A.Dsh
                     refl["mesh_relay"] = (long)MeshStage.RELAY_SLOT; refl["mesh_relay_payload_words"] = (long)pw;
                     if (kind == "ms") refl["mesh_relay_slice_words"] = (long)sw;   // 每个任务组的片数 = 任务线程数（mesh_threads），宿主写进中转头
                 }
-                if (kind == "ms") { refl["mesh_task"] = mi.Task; refl["max_vertices"] = (long)mi.MaxV; refl["max_primitives"] = (long)mi.MaxP; }
+                if (kind == "ms") { refl["mesh_task"] = mi.Task; refl["max_vertices"] = (long)mi.MaxV; refl["max_primitives"] = (long)mi.MaxP; if (mi.PrimV != 3) refl["mesh_prim_vertices"] = (long)mi.PrimV; }
                 refl["threadgroup_size"] = j["local"]?.DeepClone();
                 refl["c1"] = Convert.ToHexStringLower(c1); refl["notes"] = notes; refl["drv_reads"] = dr; refl["drv_unfillable"] = Unfillable(dr, kind);
                 refl["bindings"] = Reflect(kind, src, res);

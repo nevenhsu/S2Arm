@@ -140396,3 +140396,6 @@ key	958a48b11a7c6b11	fffda385dd262759	mac,ios
 key	958a48b11a7c6b11	ffff978c10a4f4c9	mac,ios
 key	958a48b11a7c6b11	ffffe54610ded62e	mac,ios
 step	958a48b11a7c6b11	ac889e3085532cc3	0	自用打包：上面幾個 PR 合起來的翻譯器
+step	ac889e3085532cc3	6ca1b9ba4fa76a6b	2	NVN2 网格着色器按控制段 +0x5f 出点 / 线图元、点大小排进属性区：原先一律当三角形，点图元连成大三角形（阴影图里一闪一闪的黑块）。只动网格包装，扫 2 款全部任务 / 网格键 536 支加每款随机对照 150 支（对照 0 变）
+key	6ca1b9ba4fa76a6b	2582bd7ea6490d33	mac,ios
+key	6ca1b9ba4fa76a6b	6d42a320e50657a3	mac,ios
