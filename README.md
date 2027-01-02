@@ -5,21 +5,15 @@
 > [!NOTE]
 > **[s2arm.com](https://s2arm.com) is the official S2Arm website.** S2Arm is free and open source and never accepts donations; get S2Arm only from [s2arm.com](https://s2arm.com) or this GitHub repository.
 
-**Your own Switch games, running natively on iPhone, iPad, Mac and Android (Beta).** Game code is rewritten to native ARM64 and runs directly on the device's processor, with graphics going straight to Metal on Apple devices and through Vulkan on Android. From 0.6.0 there is a single S2Arm app on your phone and every game lives in its library: in the Mac or Windows launcher, send games to your iPhone one by one and play.
+**Your own Switch games, running natively on iPhone, iPad and Mac.** Game code is rewritten to native ARM64 and runs directly on the device's processor, with graphics going straight to Metal. From 0.6.0 there is a single S2Arm app on your phone and every game lives in its library: in the Mac or Windows launcher, send games to your iPhone one by one and play.
 
-Platforms: iPhone / iPad (iOS / iPadOS 18 and later) · Mac (Apple silicon, macOS 15 and later) · Android (Beta: Snapdragon 8+ Gen 1 / Dimensity 9000 or newer, Android 11 or newer, Android 14+ guaranteed) · Mac or Windows launcher · License: Apache-2.0 · **Bring your own games**
+Platforms: iPhone / iPad (iOS / iPadOS 18 and later) · Mac (Apple silicon, macOS 15 and later) · Mac or Windows launcher · License: Apache-2.0 · **Bring your own games**
 
 [Download the launcher](https://s2arm.com) · [All releases](https://github.com/jhaizhou-ops/S2Arm/releases) · [Games verified on real devices](docs/兼容性清单.md) · [Evidence](docs/validation/EVIDENCE.md)
 
 <p align="center"><img src="docs/images/v060/poster-01.en.png" width="420" alt="One app for all your games"></p>
 
 ## What's new in 0.7.0
-
-### Android (Beta)
-
-Android opens for the first time, marked Beta; developers are welcome to test it with us and help improve it. Same model as iPhone: install the universal S2Arm Android app once (`S2Arm-Android.apk` on the release page); for each game, choose Android when exporting in the Mac or Windows launcher, and you get a `.s2arm` and an `.img` from the same pack. Put them in the app's import folder and play; with the phone connected by cable, the launcher pushes them for you.
-
-Supported devices: Snapdragon 8+ Gen 1 or newer, Dimensity 9000 or newer; Android 11 at minimum, Android 14+ guaranteed. Install details and the games tested so far are in the [0.7.0 release notes](https://github.com/jhaizhou-ops/S2Arm/releases/tag/v0.7.0).
 
 ### Also in 0.7.0
 
@@ -87,12 +81,6 @@ Import games right on your phone, with no Apple ID sign-in on a computer and no 
 
 Note: manage each Apple ID from AltServer on only one computer. Using two makes them revoke each other's certificates, and AltStore shows "Multiple AltServers". Before the 7 days run out, just tap Refresh All in AltStore; nothing else to do in S2Arm.
 
-### Android (Beta)
-
-1. Download `S2Arm-Android.apk` from the [release page](https://github.com/jhaizhou-ops/S2Arm/releases/tag/v0.7.0) and install it on your phone. If your phone (vivo, for example) shows a page saying the app hasn't been checked, tick the box at the bottom and tap Continue to install. If you installed a self-signed S2Arm Android app or the old one-app-per-game packages before, uninstall them first.
-2. In the Mac or Windows launcher, pick a game and choose Android when exporting.
-3. With the phone connected by cable, the launcher pushes both files and opens the app. Otherwise copy the `.s2arm` and `.img` to `Android/media/org.s2arm.android/放这里导入/` on the phone (the folder has this Chinese name on every phone) and open the app; it imports them automatically. Both files must come from the same pack.
-
 ### Upgrading from 0.5
 
 The games, saves and game data already on your phone all stay. No exporting again, no sending game data again.
@@ -150,9 +138,8 @@ A Switch 2 game, measured on an iPhone 17 Pro Max: a **full 60 fps** while the p
 | Platform | Support |
 |---|---|
 | iPhone / iPad | iOS / iPadOS 18 and later; every game in one S2Arm app |
-| Mac | Apple silicon, macOS 15 and later; the launcher installs the app and sends games, and you can also play on the Mac; also packs games for Android |
-| Windows | Graphical launcher: install the app, send games, export .s2arm; also packs games for Android |
-| Android (Beta) | Android 11 at minimum (Android 14+ guaranteed), Snapdragon 8+ Gen 1 / Dimensity 9000 or newer; one universal S2Arm app, two files per game |
+| Mac | Apple silicon, macOS 15 and later; the launcher installs the app and sends games, and you can also play on the Mac |
+| Windows | Graphical launcher: install the app, send games, export .s2arm |
 
 [Evidence](docs/validation/EVIDENCE.md#platforms)
 
@@ -162,7 +149,7 @@ Some games have a deep port made specially by the community. S2Arm recognizes th
 
 | Route | Project | Devices | Contract |
 |---|---|---|---|
-| D2R-Mobile | [jhaizhou-ops/d2r-mobile](https://github.com/jhaizhou-ops/d2r-mobile) | iPhone / iPad (iOS 26 and later; Android and HarmonyOS in progress) | [docs/S2ARM.md](https://github.com/jhaizhou-ops/d2r-mobile/blob/main/docs/S2ARM.md) |
+| D2R-Mobile | [jhaizhou-ops/d2r-mobile](https://github.com/jhaizhou-ops/d2r-mobile) | iPhone / iPad (iOS 26 and later) | [docs/S2ARM.md](https://github.com/jhaizhou-ops/d2r-mobile/blob/main/docs/S2ARM.md) |
 
 ## Honest boundaries
 

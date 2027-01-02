@@ -12,14 +12,14 @@ class T(unittest.TestCase):
     def test_latest_per_title_platform(self):
         src = H + ('0100A00019DE0000\tiPhone\tiPhone18,2\t-\t0.7.4\t2026-12-09\t59.3\t截图：游玩画面\n'
                    '0100A00019DE0000\tiPhone\tiPhone18,2\t-\t0.7.3\t2026-12-01\t30.0\t截图：游玩画面\n'   # 旧局写在后面：按行序覆盖会错留它
-                   '01007E3006DDA000\t安卓\tvivo V2454A\t安卓 16\t开发版\t2026-12-08\t-\t截图：游玩画面\n')
+                   '01007E3006DDA000\tMac\tMac16,1\tmacOS 26\t开发版\t2026-12-08\t-\t截图：游玩画面\n')
         md = m.render(src)
-        self.assertIn('共 2 款（iPhone 1 款；安卓 1 款）。', md)
-        self.assertIn('| 程序号 | iPhone | 安卓 |', md)
+        self.assertIn('共 2 款（iPhone 1 款；Mac 1 款）。', md)
+        self.assertIn('| 程序号 | iPhone | Mac |', md)
         self.assertIn('| 0100A00019DE0000 | 能进游戏 · 2026-12-09 · iPhone18,2 · 0.7.4 · 约 59.3 帧 | — |', md)
         self.assertNotIn('2026-12-01', md)
-        self.assertIn('| 01007E3006DDA000 | — | 能进游戏 · 2026-12-08 · vivo V2454A（安卓 16） · 开发版 · - |', md)
-        self.assertNotIn('鸿蒙', md.split('共 2 款')[1])   # 表里没出现的平台不出列
+        self.assertIn('| 01007E3006DDA000 | — | 能进游戏 · 2026-12-08 · Mac16,1（macOS 26） · 开发版 · - |', md)
+        self.assertNotIn("iPad", md.split("共 2 款")[1])   # 表里没出现的平台不出列
 
     def test_rejects_non_screenshot_evidence(self):
         with self.assertRaisesRegex(ValueError, '截图'):

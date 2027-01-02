@@ -46,7 +46,7 @@
 
 ## macOS 门禁环境
 
-macOS 自动走[共享 Linux Vulkan 镜像](../vulkan/README.md)，与 Android `tests/vk/run.sh` 共用；先在门禁外显式准备。环境未就绪返回75，Linux 原生路径不变。
+macOS 自动走[共享 Linux Vulkan 镜像](../vulkan/README.md)；先在门禁外显式准备。环境未就绪返回75，Linux 原生路径不变。
 
 ### Logical-device feature contract
 

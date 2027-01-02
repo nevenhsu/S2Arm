@@ -23,7 +23,7 @@
 | B0 | 把蘋果還在用的檔案搬出 `android/`、`graphics/vulkan/` | 完成 | 見「B 的讀數」 | 重編 |
 | B | 刪掉安卓、鴻蒙、Vulkan 回放核心與只服務它們的工具、測試（倉庫主人 2027-01-02 同意：「搬完就刪」） | 完成 | 見「B 的讀數」 | 重跑接手步驟 |
 | B2 | 啟動器（macOS / Windows / Linux）拿掉安卓畫面、作業入口與多語系文字 | 完成 | 見「B2 的讀數」 | `swift test` 與 C# 單測 |
-| B3 | 文件、授權清單拿掉安卓內容 | 未開始 | | |
+| B3 | 文件、授權清單拿掉安卓內容 | 完成 | 連結檢查 0 處失效；`docs_consistency_test` 17 項全過 | — |
 | P | Mac、iPhone / iPad、Apple TV 分開建置，啟動器可選要帶哪些核心（例如只帶 Mac） | 未開始 | | 三種組合各打包一次 |
 | C1 | FSR 的規劃（裁剪、視口、走哪條路、各遍常數）收成純 C 模組 `nvn_present_fsr_plan.h` | 完成 | 見「C1 的讀數」 | `make native-test-present_fsr_plan native-test-present_fsr` |
 | C2 | Metal 裝置 / 佇列 / 駐留集收成一個模組，再把 FSR 的編碼部分拆成獨立編譯單元 | 未開始，等第 9 段在 Mac 編過 | | |
@@ -102,6 +102,14 @@ make native-test-thread_wait_diag native-test-nvn2_codec native-test-present_fsr
 - 平台入口收成 `ExportPlatform`（`ios`、`tvos`、`mac`）；`ExportPlatform.included` 決定這個 App 露出哪幾個，P 段會用它。
 - 文字鍵：程式碼用到的鍵全部查得到；`check_experience.py` 10485 項全過；占位符不一致 0。
 - **沒有編譯過**：這台沒有 Swift 也沒有 .NET SDK。Swift 與 C# 只做過語法解析，以及「刪掉的成員沒有別處還在用」的檢查。Mac 上先跑 `launchers/macos/test.sh`；C# 在有 .NET 10 SDK 的機器跑 `python3 launchers/windows/launcher/tests/run.py`。
+
+## B3：文件裡還會看到安卓字樣的地方
+
+- `notes/`：已發行版本的發行說明，照原樣留著。
+- `compat/改动清单.md`：上游補丁清單，跟著 `compat/` 走。
+- `docs/设计_回放核心共用.md`：契約 `nvn_backend.h` 的由來，程式碼註解引用它，開頭已加註。
+- README 致謝裡對 d2r-mobile 的描述：說的是別人的專案。
+- 授權清單只刪掉「檔案已經不在倉庫」的條目。
 
 ## 規矩
 

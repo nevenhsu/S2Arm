@@ -5,21 +5,15 @@
 > [!NOTE]
 > **[s2arm.com](https://s2arm.com) 是 S2Arm 的官方网站。** S2Arm 免费开源，从不接受任何捐赠；请只从 [s2arm.com](https://s2arm.com) 或本 GitHub 仓库获取 S2Arm。
 
-**把你自己的 Switch 游戏，原生带到 iPhone、iPad、Mac 和安卓（Beta）。** 游戏代码改写成原生 ARM64，直接在设备的处理器上执行；图形在苹果设备上直连 Metal，在安卓上走 Vulkan。0.6.0 起，手机上只装一个 S2Arm App，所有游戏都在它的游戏库里；在 Mac 或 Windows 的启动器里把游戏一款一款「推到 iPhone」就能玩。
+**把你自己的 Switch 游戏，原生带到 iPhone、iPad 和 Mac。** 游戏代码改写成原生 ARM64，直接在设备的处理器上执行；图形直连 Metal。0.6.0 起，手机上只装一个 S2Arm App，所有游戏都在它的游戏库里；在 Mac 或 Windows 的启动器里把游戏一款一款「推到 iPhone」就能玩。
 
-平台：iPhone / iPad（iOS / iPadOS 18 起）· Mac（Apple 芯片，macOS 15 起）· 安卓（Beta：骁龙 8+ Gen 1 / 天玑 9000 及以上，最低 Android 11，保证 Android 14+）· Mac 或 Windows 启动器 · 许可：Apache-2.0 · **游戏原件自备**
+平台：iPhone / iPad（iOS / iPadOS 18 起）· Mac（Apple 芯片，macOS 15 起）· Mac 或 Windows 启动器 · 许可：Apache-2.0 · **游戏原件自备**
 
 [下载启动器](https://s2arm.com) · [全部版本](https://github.com/jhaizhou-ops/S2Arm/releases) · [证据页](docs/validation/证据.md)
 
 <p align="center"><img src="docs/images/v060/poster-01.zh-Hans.png" width="420" alt="一个 App 装下所有游戏"></p>
 
 ## 0.7.0 有什么新东西
-
-### 安卓（Beta）
-
-安卓版首次开放，标 Beta，欢迎开发者一起测试、一起完善。形态和 iPhone 一样：手机上只装一次通用 S2Arm 安卓 App（发布页附件 `S2Arm-Android.apk`）；每款游戏在 Mac 或 Windows 启动器里导出时选「安卓」，得到同一次出包的 `.s2arm` 和 `.img` 两个文件，放进 App 的导入文件夹就能玩；手机用数据线连着时，启动器会直接推过去。
-
-支持范围：骁龙 8+ Gen 1 及以上、天玑 9000 及以上；最低支持 Android 11，保证支持 Android 14+。装法细节和已实测能进游戏的款，见 [0.7.0 发版说明](https://github.com/jhaizhou-ops/S2Arm/releases/tag/v0.7.0)。
 
 ### 0.7.0 的其他改进
 
@@ -87,12 +81,6 @@
 
 注意：同一个 Apple ID 只在一台电脑的 AltServer 上管理；两台电脑都用会互相作废证书，AltStore 会弹「Multiple AltServers」。7 天到期前在 AltStore 点「Refresh All」即可，S2Arm 里不用再做什么。
 
-### 安卓（Beta）
-
-1. 从[发布页](https://github.com/jhaizhou-ops/S2Arm/releases/tag/v0.7.0)下载 `S2Arm-Android.apk` 装到手机上。有的手机（比如 vivo）会弹一页说这个 App「未经安全检测」：勾选页面下方的确认框，再点「继续安装」。以前装过自签的 S2Arm 安卓 App、或每款一个 App 的旧包，请先卸载。
-2. 在 Mac 或 Windows 启动器里选游戏，导出时选「安卓」。
-3. 手机用数据线连着时，启动器会直接推过去并打开 App；没连时，把 `.s2arm` 和 `.img` 拷到手机的 `Android/media/org.s2arm.android/放这里导入/`，打开 App 自动导入。两个文件必须来自同一次出包。
-
 ### 从 0.5 升级
 
 你手机上原来的游戏、存档和游戏数据都会留着，不用重新出包，也不用重传游戏数据。
@@ -150,9 +138,8 @@ Mac 和 Windows 启动器都开放了控制接口 `s2armctl`：AI 助手可以�
 | 平台 | 支持 |
 |---|---|
 | iPhone / iPad | iOS / iPadOS 18 起；一个 S2Arm App 里装所有游戏 |
-| Mac | Apple 芯片，macOS 15 起；启动器装 App、推游戏，也能直接在 Mac 上玩；也能出安卓包 |
-| Windows | 图形启动器：装 App、推游戏、导出 .s2arm；也能出安卓包 |
-| 安卓（Beta） | 最低 Android 11、保证 Android 14+，骁龙 8+ Gen 1 / 天玑 9000 及以上；一个通用 S2Arm App，每款游戏两个文件 |
+| Mac | Apple 芯片，macOS 15 起；启动器装 App、推游戏，也能直接在 Mac 上玩 |
+| Windows | 图形启动器：装 App、推游戏、导出 .s2arm |
 
 [证据](docs/validation/证据.md#平台与系统)
 
@@ -162,7 +149,7 @@ Mac 和 Windows 启动器都开放了控制接口 `s2armctl`：AI 助手可以�
 
 | 方案 | 项目 | 终端 | 约定 |
 |---|---|---|---|
-| D2R-Mobile | [jhaizhou-ops/d2r-mobile](https://github.com/jhaizhou-ops/d2r-mobile) | iPhone / iPad（iOS 26 起；安卓、鸿蒙接入中） | [docs/S2ARM.zh-CN.md](https://github.com/jhaizhou-ops/d2r-mobile/blob/main/docs/S2ARM.zh-CN.md) |
+| D2R-Mobile | [jhaizhou-ops/d2r-mobile](https://github.com/jhaizhou-ops/d2r-mobile) | iPhone / iPad（iOS 26 起） | [docs/S2ARM.zh-CN.md](https://github.com/jhaizhou-ops/d2r-mobile/blob/main/docs/S2ARM.zh-CN.md) |
 
 ## 诚实的边界
 

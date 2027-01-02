@@ -59,7 +59,7 @@ spirv-val。四个独立负控在临时副本删除一个 pass 的核心函数�
 断言，必须失败；生产工具没有“跳过改写”的隐藏开关。
 
 `tests/vk_spirv_passes_test.sh` 使用门禁现有 `tests/*_test.sh` 发现入口。
-这些是离线编译/结构/数值测试，不是 GPU 出图、游戏、Android 或 Apple 真机
+这些是离线编译/结构/数值测试，不是 GPU 出图、游戏或 Apple 真机
 验收；不会用软件测试推导画面正确或能耗结论。
 
 规范依据：Khronos [GLSL.std.450](https://registry.khronos.org/SPIR-V/specs/unified1/GLSL.std.450.html)

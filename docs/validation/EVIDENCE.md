@@ -89,13 +89,12 @@ Over the same 240-second measurement window: **43.3 fps** on average, 6.63 W for
 
 ## Platforms
 
-**Claim**: iPhone / iPad from iOS / iPadOS 18; Mac on Apple silicon from macOS 15, building and playing locally; Windows builds and installs for iPhone / iPad; Android / HarmonyOS coming soon.
+**Claim**: iPhone / iPad from iOS / iPadOS 18; Mac on Apple silicon from macOS 15, building and playing locally; Windows builds and installs for iPhone / iPad.
 
 **Code**:
 - Minimum OS: `MACOSX_DEPLOYMENT_TARGET=15.0` and `IPHONEOS_DEPLOYMENT_TARGET=18.0` in `tools/toolchain.env`, read by the host, codec libraries, Metal renderer and offline shader libraries; the iOS library UI `shell/Package.swift` also targets iOS 18
 - Mac launcher: `launchers/macos/Package.swift`
 - Windows launcher: `launchers/windows/launcher/`
-- Android: `android/`
 
 ## Unsupported games
 

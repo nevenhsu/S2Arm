@@ -1,7 +1,7 @@
 # 共享出包阶段（J07 / #183 Phase 1）
 
 这里放**与目标平台无关**的出包阶段：输入是游戏原始数据 / 共享宿主数据，输出是产物根里与目标无关的相对路径。
-目标插件（`pack/targets/**`、`pack/stage_*.sh` 的入口、Android `android/tools/make_pack.py`）只保留
+目标插件（`pack/targets/**`、`pack/stage_*.sh` 的入口）只保留
 「目标相关的阶段」：改写补丁、直连库、界面布局、目标屏幕尺寸、打包/签名。
 
 本片抽六个阶段（第一批四个 + 第二批两个）：
@@ -119,7 +119,7 @@ C = $S2A_AOC_CACHE/<款>-<K_aoc>/                             # 解好的 DLC �
 - **为什么够**：解出的 DLC 只由「给了哪些原始包」和「nx_unpack 程序」决定；包只读，用 `字节数 + mtime` 代替整包哈希。
 - **为什么带 main 构建号**：`nx_unpack --aoc-only` 要按产物根的程序版本挑 DLC 版本，程序换了必须重解。
 - **为什么带 `src_ids` 的顺序**：清单里少一个包（比如单独 DLC 包被挪走）就少一份 DLC，键必须变。
-- **目标 / ABI / 工具链为什么不进键**：DLC 是游戏内容，与出到哪个平台无关；Android 宿主换 `CC` 不会重解 5 GB DLC。
+- **目标 / ABI / 工具链为什么不进键**：DLC 是游戏内容，与出到哪个平台无关；换 `CC` 不会重解 5 GB DLC。
 - **缓存与事务分开**：`C` 是「解一次、全机复用」，产物根里的 `aoc/` 是从 `C` 克隆的副本；`ROOT_REPLAY` 只声明
   `aoc aoc.tsv aoc.log .stage_aoc`，所以能和改写 / 系统数据 / 界面布局并行提交。
 - **解不出不拦出包，但点名**（审计 P2-30）：先整份解；整份失败时逐份兜底——每次给「上下文（程序号对上的包 + 内容清单里有本体 / 更新的包）+ 一份纯 DLC 包」，
@@ -143,14 +143,13 @@ C = $S2A_AOC_CACHE/<款>-<K_aoc>/                             # 解好的 DLC �
 | `pack/stage_direct.sh` | 现行根 `romfs/` / `exefs/main` / `aoc/`、`graphics/nvn`、`graphics/tools/direct`、Metal 编译器版本、配置档、`.stage_shaders`、`.stage_extract`、`extract/` | `shaders/direct/`、`direct_lib.log`、`.stage_direct` | begin/commit + `ROOT_REPLAY='shaders/direct direct_lib.log ue_shaders ue_pak.log .stage_direct'` | 游戏输入 + 出库代码对象号 + **iOS Metal 版本** + 着色器键 + 配置档键 | **目标相关（留插件）** | NVN → Metal 直连库，产物只对 iOS 有意义 |
 | `pack/stage_uilayout.sh` | 原版 `romfs`（`seed.txt` 的 `src=`）、`ui_lyt.py` + `yaz0enc.c` 版本、屏幕宽 `W`（缺省 2346） | 覆盖层 `ui_overlay/romfs/`（产物根 RomFS 不动，读方覆盖层优先；旧形态就地改过的 `romfs/` 这一次换回原版）、`ui_overlay.tsv`、`.stage_uilayout`；删 `.stage_romfsidx` / `romfs.s2aidx` | begin/commit + `ROOT_REPLAY='ui_overlay ui_overlay.tsv .stage_uilayout .stage_romfsidx romfs.s2aidx'`（旧形态那一次前面加 `romfs`） | `W` + 工具版本 + 覆盖文件内容哈希 | **目标相关（留插件）** | 覆盖按目标屏幕宽与画幅策略生成 |
 | `pack/stage_direct_profile.sh` | 现行根 `exefs/` / `romfs/`、配置档工具 | `direct-profile/`、`direct_profile.json`、`.stage_direct_profile` | 仅生成临时档时 begin/commit | `direct_profile_stage.py --key` | **目标相关（留插件）** | NVN 直连配置（iOS / Metal 路线），Vulkan 款跳过 |
-| `android/tools/make_pack.py` | **已解包**的产物根：`exefs/main.npdm`、`romfs/`、`ctl/control.nacp`（可选 `romfs.s2aidx` / `systemdata` / `aoc*` / `shaders/`）；`S2A_TARGET=android` 的改写 | 包目录：`manifest.json` / `index.tsv` / 文件树 + `modules/` + `game-build-artifact.json` | 无 `roots.sh`；`<out>` 只允许是包目录或空（否则要 `--force`） | `contentRoot = sha256(index.tsv)`；模块 `REWRITE_ABI=android-sp-safe-v1` | **目标相关（留 Android 插件）** | Android 改写 + APK 资源布局；**它不做选包 / 解包**，输入就是共享解包阶段的产物 |
 | `pack/oneclick/oneclick.sh` | 源包文件夹、`--keys/--fonts/--sysdata` | `<out>/extract`、私有产物根、`.ipa`、资源包 | 私有根（`S2A_ROOTS=<out>/roots`） | `<out>/extract/.oneclick_key` | **目标相关（iOS 交付入口）** | 选包 / 解包段下一批改为调 `pack/stages/unpack.sh`，出口是 IPA / 资源包 |
 | `pack/srcs.sh` | `S2A_GAME_SRC`、`S2A_SRC_IDS`、`S2A_NX_UNPACK` | 无（函数：`prog_id` / `src_ids` / `nxu_path`；`src_ids` 写 ids 缓存） | 无 | 按「路径 + 字节 + mtime」缓存程序号 | **与目标无关**（共享依赖，保留） | 按内容认包，与平台无关 |
 | `pack/nx_unpack/` | `prod.keys`、输出目录、`xci/nsp` | `exefs/ romfs/ ctl/ aoc/ icon.jpg unpack.tsv` | 无（写调用方给的目录） | 无 | **与目标无关**（工具） | 解包字节由游戏包决定 |
 
 ## 目标隔离规则
 
-1. 共享阶段的产物**相对路径里不许出现目标名**（`ios` / `android` / `ohos`）。本片六个阶段的产物只有
+1. 共享阶段的产物**相对路径里不许出现目标名**（`ios` / `tvos` / `macos`）。本片六个阶段的产物只有
    `exefs/ romfs/ ctl/ aoc/ systemdata/ romfs.s2aidx shaders/` 与阶段键文件。
 2. 目标名、ABI、宿主工具链环境变量**不进共享阶段的键**。目标插件要区分产物时，自己追加后缀
    （现有例子：`stage_rewrite.sh` 的 `S2A_TARGET` 后缀）。
@@ -162,11 +161,7 @@ C = $S2A_AOC_CACHE/<款>-<K_aoc>/                             # 解好的 DLC �
 
 - **没抽**：`keys`（`pack/stage_keys.sh` 只读算键、不出产物，保留在 `pack/`）/ `rewrite` / `direct` / `uilayout` /
   `direct_profile`（后四个目标相关，留在插件，不需要抽）。
-- **没改** `pack/oneclick/oneclick.sh`、`android/tools/make_pack.py`：它们不在本片允许改的目录里。
-  Android 的 `make_pack.py` 本来就不做选包 / 解包；共享 `unpack.sh` 的产物（`exefs/main.npdm`、`romfs/`、
-  `ctl/control.nacp`）正好是它 `--root` 的必需输入，本片只做夹具级一致，不声称已重接。
-  `nacp.sh` / `aoc.sh` 同理：Android 宿主今天仍由 `make_pack.py` 用自己的路径取 DLC 数据，本片只把 iOS 侧入口
-  改成转发，Android 重接留给维护方定。
+- **没改** `pack/oneclick/oneclick.sh`：它不在本片允许改的目录里。
 - **没跑真机整包**：本机没有游戏源、没有 `~/.s2arm/run/s2arm/roots`、没有 dotnet，`nx_unpack` / 服务层索引 /
   Metal 烘焙都用假工具验证接线；「iOS 产物逐字节不变」只用「入口转发后与 `pack/stages/*.sh` 直接调用一致」证明，
   真机整包对拍留给维护者第二层。

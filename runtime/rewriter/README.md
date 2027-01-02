@@ -50,9 +50,8 @@ C 已包含 #290 的 FRONT 容量重选（见下节）。维护方须在最新 P
 构建与测试不自动下载。离线机器可提前复制已准备的依赖目录；固定版本、压缩包哈希和许可见 [THIRD_PARTY.md](THIRD_PARTY.md)。生成目录放 `build/` 或调用方指定的外置磁盘，不进仓库。
 
 ```sh
-# S2A_TARGET 支持 apple / ios / macos / android，默认 apple
+# S2A_TARGET 支持 apple / ios / macos，默认 apple
 build/rewriter-c/s2a-rewrite <NSO> <输出目录> <模块名> [宽屏候选表]
-S2A_TARGET=android S2A_REWRITE_SPIN=1 build/rewriter-c/s2a-rewrite <NSO> <输出目录> <模块名>
 ```
 
 输出同名的 `patched.bin`、`fixups.tsv`、`gates.tsv`、`sites.tsv`、`gaps.tsv` 和有宽屏点时的 `widen.tsv`。缺口返回 3、删旧映像、列全缺口；输入 / I/O / 编码致命错误返回 1。库入口见 [rewriter.h](rewriter.h)：请求和日志流借用到调用结束；不同线程用独立上下文及输出目录；库不读环境变量、不启动子进程、不依赖 Python。CLI 读取环境变量后传给库。
@@ -90,16 +89,6 @@ C 已同步 SDK 地址削减 / aregion、mov 成环不动点和自动重选：C 
 
 JSON 顶层为 `schemaVersion: 1`、非空 `cases` 数组。每例填写唯一 `name`（小写字母 / 数字 / 下划线 / 连字符）、真实 `input` 与 `sha256`、`target`、`spin`、`need`、`patchOff`、`retries`、`spins`、完整输出文件名到 SHA-256 的 `artifacts`；有宽屏表时填 `widen` / `widenSha256`，可用 `runName` 检查外部 runpy 入口。工具复用 `rewrite_benchmark.py` 的哈希与完整产物检查，保留日志并核对唯一 PFRW、布局、自旋区及重试次数；私有路径和二进制不提交。
 
-Android arm64（NDK 路径由调用方传入）：
-
-```sh
-cmake -S runtime/rewriter -B build/rewriter-android \
-  -DS2A_REWRITER_DEPS="$PWD/build/rewriter-deps" \
-  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
-  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DCMAKE_BUILD_TYPE=Release
-cmake --build build/rewriter-android --parallel 4
-```
-
 ### 双补丁岛（原生层 10-30）
 
 补丁区与代码之间都是 B（±128 MiB）。原布局只有一个岛：近布局在映像（含 bss、键页）之后，FAR 在基址前 FRONT 处。前岛（基址前）与后岛（映像之后：近布局即原补丁区位置，FAR 为键页后 `align64KiB(IMAGE_SIZE)`）在任何布局下都是候选：
@@ -110,38 +99,8 @@ cmake --build build/rewriter-android --parallel 4
 - **两岛都够不着**：必改点里能在信号里按原语义模拟的（`mrs tpidr_el0` / `mrs tpidrro_el0` / `msr tpidr_el0` / `mrs ctr_el0`，x18 目的除外）原地改成 `brk #(0x8000 + 序号)`（≤ 0x2000 个，0xA000 留给远跳，避开 macOS 截走的 0xB000–0xBFFF），装载器在 SIGTRAP 里模拟后 pc += 4（`runtime/src/traps.c`，每点计命中、收局打一行）；可选的自旋区不改写，但不许无声：日志打一行【红】汇总（几处、地址列表），表头 `SPIN_UNREACHED` 记数；其余单元（svc、x18 类、窗口、跳转表等）照旧记缺口（退出码 3），消息带 `B range frm … to … off …`。
 - **远跳**（出包线 10-31，Minecraft [128, 144) MiB 那段 6325 个 x18 改写点）：x18 窗口 / 改写点两岛都越射程（且不是上一条能在信号里模拟的种类）时，远跳模式重做一次：单元照常生成进岛，越射程的 B（原代码进岛那一跳 = 入口，岛里跳回原代码 = 出口）写成 `brk #0xA000`，fixups 表头 `# FAR_JUMPS n` 后跟 n 行 `# FAR <从> <到> <E|X>`（相对基址，有符号）；装载器排序后在 SIGTRAP 里按 pc 二分、把 pc 设到 <到>（信号返回不受 ±128 MiB 射程限制，块语义就是普通 x18 块），入口计命中，收局打一行（`runtime/src/traps.c`）。每执行一次单元多两次陷入；只给 x18 两类（块里没有 BL）
 - **表头**（只在双岛写，在 `IMAGE_SIZE / FILE_IMAGE_LEN` 之后、`KEY_*_IDX` 之前）：`# PATCH2_OFF`（另一个岛相对基址的偏移，有符号十六进制；近布局为 `−(FRONT + LOAD_BIAS)`，FAR 为后岛偏移）、`# PATCH2_LEN`（字节）、`# TRAP_SITES`（十进制）、`# SPIN_UNREACHED`（十进制），随后 `TRAP_SITES` 行 `# TRAP\t<偏移>\t<种类>\t<寄存器>\t<原字>`，序号即出现顺序。`PATCH_OFF` 仍是原布局那个岛。单岛也可能有兜底点：36 位老 SDK 写死的可随机区 / 栈区（`sdk_as36_ranges`，#1503，种类 `as_aslr_lo` / `as_aslr_hi` / `as_stack_lo` / `as_stack_hi`）认出时，单岛在同一位置只写 `# TRAP_SITES` 与随后的 `# TRAP` 行；没有兜底点时单岛表头不变。
-- **patched.bin**：原布局的文件（近布局 = 映像 + 键页 + 补丁区；FAR = 映像前段 `FILE_IMAGE_LEN` + 前岛）之后，再接另一个岛的 `PATCH2_LEN` 字节。装载器（Mac / iOS / 安卓三条映射路径）按表头把它放到 `基址 + PATCH2_OFF` 并封只读可执行，岛与映像之间的空隙不可访问；iOS 内嵌节多一段 `__sw<名>x2`（`ios/embed.py`，16K 圆整）。门表返回点按「在任一岛内」核。
+- **patched.bin**：原布局的文件（近布局 = 映像 + 键页 + 补丁区；FAR = 映像前段 `FILE_IMAGE_LEN` + 前岛）之后，再接另一个岛的 `PATCH2_LEN` 字节。装载器（Mac / iOS 两条映射路径）按表头把它放到 `基址 + PATCH2_OFF` 并封只读可执行，岛与映像之间的空隙不可访问；iOS 内嵌节多一段 `__sw<名>x2`（`ios/embed.py`，16K 圆整）。门表返回点按「在任一岛内」核。
 - **合成回归**：`bash tests/rewrite_islands_test.sh`（近布局越线 → 前岛接住低地址单元；text > 128 MiB → 双岛 + brk + 自旋报红；产物与金样逐字节比，期望按布局公式手算）。
-
-### Android 真机内改写与宿主 C 对拍（#416 第 2 件）
-
-先等待两份 `cmake --build` 都成功退出，再执行设备测试。两端必须使用同一份本树源码与上述固定依赖；交叉编译目录不能代替真机执行。构建、输入和产物可以放在外置磁盘，测试目录必须位于仓库外且尚不存在。
-
-```sh
-# 先按上面的命令分别完成宿主 / Android arm64、API 28 的 Release 构建。
-# 显式选择一台已授权 USB 调试的 arm64 真机（系统 API >= 28）。
-adb devices -l
-python3 tests/rewrite_android_compare.py \
-  --host <宿主构建目录>/s2a-rewrite \
-  --android <Android构建目录>/s2a-rewrite \
-  --serial <本机adb设备标识> \
-  --output <仓库外尚不存在的私有目录> \
-  <自备的NSO主程序main>
-```
-
-工具固定 `S2A_TARGET=android S2A_REWRITE_SPIN=0 S2A_SDK_ADDR_CUT=1`，清除宿主继承的其他 `S2A_*`，设备进程使用独立环境。先为输入和两份 CLI 建私有快照，验证 Android ELF64/AArch64 头以及传到设备的输入 / CLI 的 SHA-256，再在设备独有的 `/data/local/tmp/s2arm-rewriter-*` 目录直接运行 C CLI。整个过程不安装 APK、不运行游戏、不下载依赖，不需要手机上有 Python。
-
-两端退出码必须为 0，且各自只有一条 `PFRW`、`gaps=0 fatal=0`；拉回完整输出后检查五份必需文件、可选文件集、所有文件 SHA-256 和实际字节。空文件也必须存在。exFAT 上只跳过有对应数据文件、AppleDouble 头与条目边界合法的 `._` 元数据，其他文件仍计入比较。失败返回非零，保存已取得的退出码和失败阶段，不能把两端都缺文件当作通过。
-
-`report.json` 记录源码 / 输入 / CLI 哈希、设备型号 / Android 版本、环境、退出码、PFRW、完整产物哈希与本次耗时；不含设备序列号和个人路径。原始日志、快照、`commands.json`（含私有路径 / 设备标识）和 `device-directory.txt` 只留本地，设备目录也保留。发布前只审阅并摘取报告中的读数，不提交这些私有文件。超时同样失败并保留设备目录，不能据此认定远端进程已退出。
-
-离线验证比较判据（不连接设备、不替代真机验收）：
-
-```sh
-S2A_PY=<Python3解释器> bash tests/rewrite_android_compare_test.sh
-```
-
-vivo X Fold / Android 13 的真实五份产物对拍与完整复现命令见 [Android 设备验证](ANDROID_VALIDATION.md)。本项证明设备内 C 改写，不证明生成的映像可以在 Android 上起局，也不改苹果出包路径。
 
 ## 无游戏输入的检查
 

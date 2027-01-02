@@ -13,7 +13,7 @@ Use [GitHub Private Vulnerability Reporting](https://github.com/jhaizhou-ops/S2A
 
 ### Scope
 
-**In scope:** code in this repository — `runtime/`, `graphics/`, `translator/`, `services/`, `pack/`, `launchers/`, `android/` — and build tooling that processes untrusted input (e.g. game metadata parsing).
+**In scope:** code in this repository — `runtime/`, `graphics/`, `translator/`, `services/`, `pack/`, `launchers/` — and build tooling that processes untrusted input (e.g. game metadata parsing).
 
 **Out of scope:**
 - Third-party components listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) — please report those to the respective upstream projects

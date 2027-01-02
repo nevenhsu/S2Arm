@@ -2,12 +2,12 @@
 
 S2Arm 本身以 Apache License 2.0 授权（仓库根目录 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)）。版权人写 **S2Arm contributors**。下表按当前树重新核对，不是只抄旧清单。
 
-「进 .app」表示 Mac 启动器 `S2Arm.app` 会带上（Runtime、引擎树或链进宿主）。「进 IPA」表示装到 iPhone 的游戏包进程里会带上。构建机才用、玩家包里没有的，两列都写否。安卓 APK 单列在后面一节。本清单是唯一来源，[docs/第三方依赖.md](docs/第三方依赖.md) 只指向这里。
+「进 .app」表示 Mac 启动器 `S2Arm.app` 会带上（Runtime、引擎树或链进宿主）。「进 IPA」表示装到 iPhone 的游戏包进程里会带上。构建机才用、玩家包里没有的，两列都写否。本清单是唯一来源，[docs/第三方依赖.md](docs/第三方依赖.md) 只指向这里。
 
 | 组件 | 版本 | 许可 | 来源 | 进 .app | 进 IPA |
 | --- | --- | --- | --- | --- | --- |
 | Ryujinx 树 | 目录 `compat/tree`（旧文档记 1.3.2） | MIT | https://github.com/Ryujinx/Ryujinx ，许可 `compat/tree/LICENSE.txt` | 是（编进 Mac 宿主 / 出包工具） | 是（编进 iOS 宿主） |
-| Ryujinx WSI | 派生自 Ryujinx | MIT | `graphics/vulkan/wsi`，`LICENSE.Ryujinx.txt` | 安卓/Vulkan 构建用 | 否（不进 iOS IPA） |
+| Ryujinx WSI | 派生自 Ryujinx | MIT | `graphics/vulkan/wsi`，`LICENSE.Ryujinx.txt` | 否 | 否（不进 iOS IPA） |
 | D2R-Mobile iOS 后端 | v2.3.5，`66635dac08a68b074779dc59d3825ee8c262afd8` | MIT（© 2026 jhaizhou） | [上游源码及许可](https://github.com/jhaizhou-ops/d2r-mobile/tree/66635dac08a68b074779dc59d3825ee8c262afd8)；本地构建时应用 `pack/downstream/d2r/embedded.patch`，框架保留 `LICENSE.D2R-Mobile.txt` 及编入的 libdeflate（MIT）、bcdec（MIT / 公有领域）许可 | 否 | 仅手动选择同容器开发构建时进入 IPA |
 | 直连图形层部分代码 | 提交 `86d9ba12` | MIT | 许可全文 `graphics/nvn/LICENSE`，版权 © 2026 seedds | 是 | 是 |
 | C 改写器的自旋锁 / 固定写入轮询规则 | nxnative `942c1453afeb921c57eec48052c44d0afb67c416` | MIT | [上游 `spin_lock` / `spin_store` / `spin_region1` / `spin_emit`](https://github.com/seedds/nxnative/blob/942c1453afeb921c57eec48052c44d0afb67c416/dm/tools/patch_nso.py)，适配于 `runtime/rewriter/rewriter.c`；版权 © 2026 seedds，许可全文 `runtime/rewriter/LICENSES/nxnative-MIT.txt` | 是（改写器工具） | 否（运行游戏时不带改写器） |
@@ -17,7 +17,6 @@ S2Arm 本身以 Apache License 2.0 授权（仓库根目录 [LICENSE](LICENSE) �
 | SDR 转 HDR 扩张数学（BT.2446-1 §4.2 逆映射：`nvn_hdr_policy.h` 扩张参数式、`nvn_mtl.m`/`gal_present.m` 的 `present_itm`；单测对拍） | ITU-R BT.2446-1（免费标准文本，数学不受版权约束） | 无新增第三方代码（手写 MSL；对照 gamescope〔BSD-2-Clause，https://github.com/ValveSoftware/gamescope 〕/ libplacebo〔LGPL-2.1+，https://github.com/haasn/libplacebo 〕交叉验证，未复制两者任何代码文本） | https://www.itu.int/rec/R-REC-BT.2446/en | —（无第三方文件） | —（无第三方文件） |
 | 放置式稀疏贴图块管理（`graphics/nvn/gfx/nvn/nvn_stex.inc`、单测 `runtime/tests/t_nvn_stex.m`） | kartnative 提交 `47f2d1d5` | MIT | https://github.com/pahorema/kartnative （nxnative 的分支）`dm/gfx/tex/nvn_sparse_tex.m`，版权 © 2026 seedds，许可全文同 `graphics/nvn/LICENSE` | 是 | 是 |
 | amiibo 名称、型号与游戏效果（`launchers/macos/frontend/Sources/InGameUI/amiibo.json`） | AmiiboAPI 提交 `6115745c56ff762ce212ced6fbad9ea195d659b3`；动物居民译名取自 ACNHAPI 提交 `6df0d7318a97ab8d0e4a5646bff57180fde1eec5` | MIT | https://github.com/N3evin/AmiiboAPI （© 2017 Nevin Vu）、https://github.com/alexislours/ACNHAPI ；整理成一张表，补上六种语言的名称与效果译文，不含图片和备份数据；许可全文 `launchers/macos/frontend/Sources/InGameUI/LICENSES/` | 是（编进游戏窗口面板库） | 否 |
-| APK v2 签名 / RSA / 自签证书（`android/tools/apk_sign.py`） | nx2android 仓库 `nxnative/dm/android/apk/apksign.py` | MIT | 版权 © 2026 seedds，许可全文同 `graphics/nvn/LICENSE`；改动：签名钥按机器存 `~/.s2arm/android/signing-key.json`、签磁盘上的 ZIP（文件头写明出处与改动）。启动器出安卓包时给组装好的 APK 签名 | 发版带安卓预编引擎时是（引擎树） | 否 |
 | ns2pro-bridge | 基线 `4d7ce092` | MIT | https://github.com/DanielZhangyc/ns2pro-bridge ，`runtime/ns2pro/LICENSE` | 按需编进 framework 时是 | 按需编进 framework 时是 |
 | Vulkan-Headers | 1.4.363 | Apache-2.0 OR MIT | https://github.com/KhronosGroup/Vulkan-Headers ，`graphics/nvn/third_party/vulkan-headers` | 否（只是编译用头） | 否 |
 | SPIRV-Cross | vulkan-sdk-1.4.363.0 | Apache-2.0 | https://github.com/KhronosGroup/SPIRV-Cross ，源码在 `graphics/third_party/spirv_cross`（旧文档写「不进仓库」是错的）。命令行另从 Homebrew 打进 .app | 是（源码在引擎树；`spirv-cross` 在 Runtime/bin） | 是（`graphics/build.mk` 把源码编进 iOS 渲染器静态库 `libnxgal.a`，首遇着色器在机上现编用） |
@@ -50,14 +49,12 @@ S2Arm 本身以 Apache License 2.0 授权（仓库根目录 [LICENSE](LICENSE) �
 | mac-alias | 2.2.3 | MIT | https://github.com/dmgbuild/mac_alias ，DMG 背景文件引用；不修改上游文件，许可随安装包保存在 `mac_alias-2.2.3.dist-info/licenses/LICENSE` | 否 | 否 |
 | .NET 运行时 | 10.x（构建机已装的 10.* 最新补丁） | MIT | https://github.com/dotnet/runtime | 是（NativeAOT 把运行时代码静态编进 Mac 宿主与出包工具：Engine/Binaries 里的读取器 / RomFS 索引 / 着色器烘焙器 / 直连批量进程全为单文件；不带共享运行时目录） | 是（NativeAOT 把运行时代码静态编进 iOS 宿主；不带共享运行时目录） |
 | zstd 命令行与 libzstd | Homebrew 构建时的版本 | BSD-3-Clause | https://github.com/facebook/zstd | 是 | 否 |
-| zstd 单文件解码器（zstddeclib.c） | 1.5.7（官方发行包 `zstd-1.5.7.tar.gz`，sha256 `eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3`，用包内 `build/single_file_libs/combine.py` 生成，未改） | BSD-3-Clause（上游 BSD / GPLv2 二选一，本项目选 BSD） | https://github.com/facebook/zstd ，源码与许可全文在 `runtime/third_party/zstd/`；`runtime/src/pack_apply.c` 整份编入，只解压传输压缩的 game.img 块 | 是（编进 Mac 宿主） | 是（编进 iOS 宿主；安卓同链 pack_apply.c） |
+| zstd 单文件解码器（zstddeclib.c） | 1.5.7（官方发行包 `zstd-1.5.7.tar.gz`，sha256 `eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3`，用包内 `build/single_file_libs/combine.py` 生成，未改） | BSD-3-Clause（上游 BSD / GPLv2 二选一，本项目选 BSD） | https://github.com/facebook/zstd ，源码与许可全文在 `runtime/third_party/zstd/`；`runtime/src/pack_apply.c` 整份编入，只解压传输压缩的 game.img 块 | 是（编进 Mac 宿主） | 是（编进 iOS 宿主） |
 | libvpx | 1.17.0 | BSD-3-Clause（附专利授权） | https://chromium.googlesource.com/webm/libvpx ，由 `services/vpx/build.sh` 按 sha256 取，不入库，构建时打 S2Arm 补丁 `services/vpx/patches/`（Nvdec VP9 作业接口，不改未调用时的解码结果）；VP9 重打包压缩头的写出顺序与默认概率表镜像其 BSD 实现（`Vp9CompressedHeader.cs`、`tests/vp9_native_frame/hdr.c`，出处 `vp9_decodeframe.c::read_compressed_header`/`vp9_entropymode.h`）；发版时 iOS arm64 / macOS arm64 静态库预编进 App（`Engine/Binaries/Prepare/libs/vpx/`），玩家出包只链接 | 是（静态链进 Mac 宿主；预编库随 App） | 是（静态链进 iOS 宿主） |
 | libopus | 1.6.1 | BSD-3-Clause（附专利授权） | https://opus-codec.org ，由 `services/opus/build.sh` 按 sha256 取，不入库 | 是 | 是 |
 | dav1d | 1.5.4 | BSD-2-Clause | https://code.videolan.org/videolan/dav1d ，由 `services/dav1d/build.sh` 按 sha256（与 downloads.videolan.org 同目录 .sha256 一致）取、在开发 / 发版机构建，不入库；发版时 iOS arm64 / macOS arm64 静态库预编进 App（`Engine/Binaries/Prepare/libs/dav1d/`，带许可原文 COPYING），玩家出包只链接。AV1 软件解码（VideoToolbox 不支持 AV1 的机器上 Switch 2 片头用） | 是（静态链进 Mac 宿主；预编库随 App） | 是（静态链进 iOS 宿主） |
 | Noto Sans 字体 | 见 `pack/fonts/LICENSES.md`（Noto Sans 2.015，CJK 2.004） | OFL-1.1 | google/fonts 提交 `45e3d5269e4a17d823f6d84470bc084dc5ae46f6` | 是（生成后放进 Fonts；ttf 本身不入库） | 玩家包若带开源字体则是 |
 | Unihan | Unicode 17.0.0 | Unicode License v3 | https://www.unicode.org/Public/17.0.0/ucd/Unihan.zip | 否（只参与生成字体） | 否 |
-| Gradle Wrapper | 9.8.1 | Apache-2.0 | `android/gradle/wrapper/gradle-wrapper.jar` | 否 | 否 |
-| H.264 测试向量 | 自生成 | CC0-1.0 | `android/codecs/tests/vectors` | 否 | 否 |
 | shader_split 夹具 | 自写 | 0BSD | `tests/fixtures/shader_split_reuse` | 否 | 否 |
 | timeout（perl 实现） | 本仓库源码 | Apache-2.0 | `tools/bin/timeout`，构建 Runtime 时拷成 `Runtime/bin/timeout`；开发机经 `tools/toolchain.sh` 用同一份 | 是 | 否 |
 | nxfmt / yaz0dec | 本仓库源码 | Apache-2.0 | `graphics/tools/nxfmt.py`、`graphics/tools/yaz0dec.c`。出包机有 C 编译器时现编共享库，失败则纯 Python。不预装进 .app | 否（源码在玩家选的源码树里；.app 不另塞一份 .so） | 否 |
@@ -71,27 +68,7 @@ S2Arm 本身以 Apache License 2.0 授权（仓库根目录 [LICENSE](LICENSE) �
 | 社区补丁 | 一律学成我方通用能力；公开发布的包不带上游补丁字节 | 泛化线 |
 | 存档 | 存档不随包分发；玩家出包时可以导入自己的存档 | 出包线 |
 | 字体 | 出包缺省改用开源替代字体（Noto Sans 等）；任天堂原版字体只用玩家从自己机器里导出的，不随包分发 | 出包线 |
-| d2r_vulkan_engine 的 Harmony 来源 | 维护者 自写，MIT，已结案 | 已写入本清单；`SOURCE.json` 随目录于 2026-10-30 删除，来源/许可记录移到 `android/docs/direct-mode-d2r-study.md` §9 |
 | FXAA 3.11 | 换成 SMAA，FXAA 从清单删除 | 画面线：已落地（wire-c/aa-smaa-only 删 FXAA 着色器与开关，Ryujinx 补丁 20261030-1756-no-fxaa） |
-
-## 安卓 APK
-
-| 组件 | 版本 | 许可 | 来源 | 进 APK |
-| --- | --- | --- | --- | --- |
-| libavc（H.264 解码） | AOSP `android-16.0.0_r4`，提交 `d380d04a` | Apache-2.0（源码包内 LICENSE） | `android/codecs/build.sh` 按内容 SHA 取固定源码，不入库 | 是（静态链进单库） |
-| OpenSSL | 3.5.9 | Apache-2.0 | `android/openssl/build.sh` 构建，供 .NET 加密，不入库 | 是 |
-| Capstone / LZ4（安卓改写器） | 同上表 5.0.7 / 1.9.4 | BSD-3-Clause（另含 LLVM 派生部分）/ BSD-2-Clause | `android/core-link/Runtime.cmake` 静态链进游戏库（运行时现场改写 NRO），许可副本 `runtime/rewriter/LICENSES/` | 是（静态链进单库，许可随包） |
-| C 改写器的自旋锁 / 固定写入轮询规则（安卓改写器） | 同上表 nxnative `942c1453` | MIT | 同上表，许可全文 `runtime/rewriter/LICENSES/nxnative-MIT.txt` | 是（随改写器静态链进单库，许可随包） |
-| d2r_vulkan_engine（已删除） | d2r-mobile 导入 | MIT（© 2026 jhaizhou）。原始来源「Harmony NVN-to-Vulkan implementation」为 维护者 自写，MIT（维护者 10-30 确认，原记在 `SOURCE.json` 的 `author` 字段） | 原 `graphics/third_party/d2r_vulkan_engine/`，2026-10-30 整目录删除（PR #1108）；来源/许可记录移到 `android/docs/direct-mode-d2r-study.md` §9 | 否（已删除，本仓不再分发逐字文件） |
-| .NET 运行时（linux-bionic） | 10.x | MIT | https://github.com/dotnet/runtime | 是（NativeAOT 静态编进单库） |
-| libopus / libvpx | 同上表 1.6.1 / 1.17.0 | BSD-3-Clause（附专利授权） | 按 sha256 取固定源码，不入库 | 是 |
-| dav1d（AV1 解码） | 同上表 1.5.4 | BSD-2-Clause | `android/codecs/build.sh`（`dav1d-build.sh`）按 `services/dav1d/build.sh` 的 sha256 取固定源码，不入库；许可原文 COPYING 随包（`assets/licenses/dav1d-COPYING.txt`） | 是（静态链进单库） |
-| Ryujinx 树、Ryujinx 子集、直连图形层等共用组件 | 同上表 | 同上表 | 同上表 | 是（安卓单库共用同一份托管代码与原生层） |
-| libadrenotools / liblinkernsbypass | Eden 分支 `8ba23b42d7` / liblinkernsbypass `aa3975893d`，经 BananaNative `3d43275` vendored | BSD-2-Clause（© 2021 Billy Laws）；`adreno_binder_compat.c` 来自 BananaNative（MIT） | https://github.com/bylaws/libadrenotools 、https://github.com/bylaws/liblinkernsbypass ；源码 `android/third_party/libadrenotools`，许可全文该目录 `LICENSE` 与 `lib/linkernsbypass/LICENSE` | 是（编成 `libadrenotools.so` / `libhook_impl.so` / `libmain_hook.so`；只在选择外挂驱动时加载。驱动二进制本身不进 APK、不入库） |
-| 设备端出包环境组装脚本（`android/builder` 下 12 个文件：`build_payload.sh`、`build_payload_bin.sh`、`prebuilt_host.sh`、`prebuilt_vklib.sh`、`hostguest/{plat_linux,stubs_linux,tool_main}.c`、`shmredirect/libshmredirect.c`、`payload-tools/{fix_globalization,guest_fix,patch_interp,two_piece}.py`） | zFitness/S2Arm-Builder `a419eb1` 的 `packaging/`，其后本仓有修改 | Apache-2.0，作者 zFitness（书面同意直接使用：https://github.com/jhaizhou-ops/S2Arm/issues/2526#issuecomment-7457805209 ） | 本仓 `android/builder/` | 否（构建期出 payload.pkg；`libshmredirect` 与 hostguest 产物进 payload.pkg） |
-| 手机出包环境 rootfs（nixport payload） | `payload-arm64.tar.gz`，sha256 `0650013a14bf47aef8d3da75ac0d863cca07fec6eab55dbfef463bf10d1d6650`，built_from `5efb2209`，libc6 2.41-12+deb13u4 | Debian 13（trixie）原包各自许可（多为 GPL / LGPL / MIT / BSD）；原件已剥掉 `/usr/share/doc`，各包许可与源码按包名版本见 https://sources.debian.org/ 与 snapshot.debian.org；glibc 为 LGPL-2.1+，补丁公开在 https://github.com/NixPort/nixport-rootfs/tree/main/patches/glibc | https://github.com/NixPort/nixport-rootfs/releases/download/payload-latest/payload-arm64.tar.gz ，`android/builder/inputs.lock` 按 sha256 钉死、`fetch_inputs.sh` 下载核对 | 否（进手机出包环境包 payload.pkg，App 首次出包时下载解包） |
-| 手机出包环境 sysroot（nixport base） | `sysroot-arm64.tar.gz`，sha256 `3631bac2242b235656cdd1cd9fdd3a67ae30c7c7e9c987b66b300831f118ad35` | 同上（Debian 原包 + LGPL glibc） | https://github.com/NixPort/nixport-rootfs/releases/download/base-latest/sysroot-arm64.tar.gz ，同上钉死 | 否（只在构建期作交叉编译 sysroot，不进任何产物） |
-| .NET SDK（linux-arm64，glibc 版） | 10.0.403，sha512 `0966aa2b…2baa9b`（全值见 `inputs.lock`） | MIT（另含 `ThirdPartyNotices.txt` 所列组件） | https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.403/dotnet-sdk-10.0.403-linux-arm64.tar.gz ，哈希取自微软 releases.json | 否（进 payload.pkg） |
 
 ## 已经从出包路径拿掉的 GPL
 
@@ -112,7 +89,6 @@ GNU bash 5 继续放在 `Runtime/bin/bash`，并且排在作业 PATH 最前。�
 | --- | --- | --- |
 | ooz（Oodle 解码） | GPL-3.0 | 不入库。用户把自备动态库路径放在 `NXSH_OODLE`。没有就报「Oodle 插件缺」，不当作成功 |
 | BymlLibrary | AGPL-3.0 | 只在研究笔记里作为本机工具被调用过（`docs/研究/直连泛化普查_DanielZhangyc.md`）。仓库没有它的源码或二进制 |
-| FFmpeg | LGPL | 安卓文档写明 H.264 链接方式未定，当前没有链进，也没有放源码。若以后要链进 IPA，得单独决定动态链接或换实现 |
 
 ## 调研过、不带的
 

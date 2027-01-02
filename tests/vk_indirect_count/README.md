@@ -26,4 +26,4 @@ MTL_DEBUG_LAYER=1 GATE_ONLY=vk_indirect bash graphics/gate.sh
 
 本机门禁本次增量构建及运行共13.29秒（门禁报告13秒），低于该子项300秒上限。日志保存在 `build/gate_gfx/vk_indirect.log`；维护者反馈修订的正式验证归档在 `build/vk-indirect-rework/`。
 
-这是本机 Metal GPU 接口回归；不代表具体游戏、iOS 或安卓的运行验证。
+这是本机 Metal GPU 接口回归；不代表具体游戏或 iOS的运行验证。

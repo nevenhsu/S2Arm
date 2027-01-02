@@ -17,8 +17,7 @@
 `build/probe_session_failure capability`。它链接完整生产原生对象，先在没有guest登记、
 尚未prepare时两次调用真实能力入口，再prepare并再次查询；Apple各次支持应为1，prepare为0。
 查询先经原幂等线程键初始化建立实际停止边界，不能因初启尚未登记guest而误报不支持。
-此例不占游戏窗口、不启动游戏/服务/GPU，也不证明Android运行时无owner路径；
-Android按产品合同返回不支持，真实join状态也只返回未join。
+此例不占游戏窗口、不启动游戏/服务/GPU。
 
 ## 帧步状态跨会话退休
 

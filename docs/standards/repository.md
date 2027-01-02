@@ -16,9 +16,8 @@
 | `graphics/loop/`、`graphics/track/`、`graphics/widen/` | `core/gpu/loop/`、`track/`、`widen/` | 显卡公共逻辑；渲染器／画幅对应线 |
 | `runtime/tests/` | `core/tests/` | 原生核心测试；原生层线 |
 | `graphics/metal/` | `backends/metal/` | Metal 后端；渲染器／着色器对应线；iOS 出图层另归外壳 |
-| `graphics/ohos/`（相关平台分支） | `graphics/vulkan/` | Vulkan 后端；鸿蒙／安卓贡献者与显卡对应线 |
 | 苹果与 Linux 系平台调用、现有 `platforms/` | `platform/plat.h`、`apple/`、`linux/` | 公共平台接口与实现；原生层线及对应平台维护者 |
-| `ios/`、Mac 宿主入口及各平台外壳 | `platforms/ios/`、`macos/`、`android/`、`ohos/` | 窗口、输入、生命周期与签名入口；对应平台维护者 |
+| `ios/`、Mac 宿主入口及各平台外壳 | `platforms/ios/`、`macos/` | 窗口、输入、生命周期与签名入口；对应平台维护者 |
 | `graphics/tools/` | `tools/shader/` | 出包期着色器工具；画面·着色器线 |
 | `pack/` | `pack/common/` 与各终端子目录 | 公共出包阶段与终端出包；测试出包线 |
 | `compat/` | 保持 | 锁定上游、补丁、真值工具；按 [Ryujinx 流程](../../compat/README.md)维护 |
