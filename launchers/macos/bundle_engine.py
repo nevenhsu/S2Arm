@@ -371,7 +371,7 @@ def bundle(destination, developer_dir):
         env=dotnet_env,
     )
     # 安卓直连库的 Vulkan 库工具（graphics/tools/direct/vklib/dsh_vklib.py）同 dsh_batch 随发版编成 NativeAOT 单文件（12-04 起；原先玩家机出安卓包时
-    #   要现编，靠 android/cs/build.sh 当场下 .NET SDK + NuGet 还原，没网 / 被拦就没有直连库）
+    #   要现编，靠 tools/dotnet_sdk.sh 当场下 .NET SDK + NuGet 还原，没网 / 被拦就没有直连库）
     c.run(
         [
             "dotnet",

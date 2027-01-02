@@ -19,7 +19,7 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 NVN_DIR = ROOT / "graphics" / "nvn" / "gfx" / "nvn"
 
 
@@ -61,7 +61,7 @@ def entry_classes():
 
 
 def vulkan_semantics():
-    path = ROOT / "android" / "contracts" / "direct" / "nvn-vulkan-semantics-v1.json"
+    path = ROOT / "graphics" / "nvn" / "contracts" / "nvn-vulkan-semantics-v1.json"
     document = json.loads(path.read_text(encoding="utf-8"))
     if document.get("schema") != "s2a-nvn-vulkan-semantics-v1":
         raise SystemExit(f"{path}: wrong schema")

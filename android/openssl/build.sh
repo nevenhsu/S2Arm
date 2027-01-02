@@ -16,7 +16,7 @@ ndk=${ANDROID_HOME:?ANDROID_HOME is required for OpenSSL compilation}/ndk/$S2A_A
 out=$repo_dir/build/android-cs/jniLibs/arm64-v8a
 cache_root=${S2A_BUILD_CACHE:-$HOME/.cache/s2arm-build}
 . "$repo_dir/android/tools/ndk_toolchain.sh"
-. "$repo_dir/android/tools/fetch_source.sh"
+. "$repo_dir/tools/fetch_source.sh"
 # buildinf.h 的 "built on" 时刻固定为常量（2025-10-31 00:00:00 UTC），两路 / 重跑字节一致。
 export SOURCE_DATE_EPOCH=1761868800
 # 缓存键含配方摘要与固定 NDK 版本：改 Configure/CFLAGS 或换 NDK 必须换键，旧缓存不得复用。

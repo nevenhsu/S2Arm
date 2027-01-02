@@ -11,7 +11,7 @@ H=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$H/../../.." && pwd)
 VER=$(sed -n 's/^VER=\([^;]*\);.*/\1/p' "$H/build.sh"); SHA=$(sed -n 's/^VER=[^;]*; *SHA=\([0-9a-f]*\).*/\1/p' "$H/build.sh")
 [ -n "$VER" ] && [ ${#SHA} = 64 ] || { echo "🔴 glslang：$H/build.sh 里读不出 VER / SHA" >&2; exit 1; }
 for t in cmake ninja clang clang++; do command -v $t > /dev/null || { echo "🔴 glslang：PATH 上没有 ${t}（Windows 出包机先 call R:\\s2a\\bin\\tianyan_env.cmd）" >&2; exit 1; }; done
-source "$ROOT/android/tools/fetch_source.sh"
+source "$ROOT/tools/fetch_source.sh"
 C=${S2A_GLSLANG_CACHE:-${S2A_RUN_ROOT:-$HOME/.s2arm/run}/s2arm/cache/glslang}
 # 缓存根可能是 Windows 写法（S2A_RUN_ROOT=D:\s2a\run）：GNU tar 把「D:」当远程主机名，解压报 Cannot open（Windows 出包机首编时撞上；
 #   原先那台出包机的缓存 11-05 手工编过、一直命中，没走到解压）。在 Git Bash 里统一转成 /d/s2a/… 写法；tar 再加 --force-local 兜底

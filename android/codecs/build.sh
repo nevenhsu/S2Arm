@@ -20,7 +20,7 @@ fi
 cache_root=${S2A_BUILD_CACHE:-$HOME/.cache/s2arm-build}
 licenses=$out/assets/licenses
 source "$repo_dir/android/tools/ndk_toolchain.sh"
-source "$repo_dir/android/tools/fetch_source.sh"
+source "$repo_dir/tools/fetch_source.sh"
 source "$repo_dir/android/codecs/cache.sh"
 source "$repo_dir/android/codecs/avc-build.sh"
 source "$repo_dir/android/codecs/opus-build.sh"

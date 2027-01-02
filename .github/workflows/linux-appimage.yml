@@ -356,7 +356,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ${{ runner.temp }}/s2a-build-cache
-          key: build-${{ hashFiles('launchers/linux/build_portable.sh', 'launchers/linux/bundle_prepare_linux.py', 'android/cs/build.sh', 'graphics/third_party/glslang/build.sh', 'pack/devpush/Cargo.lock', 'tools/plumesign_build.py', 'launchers/windows/third_party/impactor/patches/*.patch', '**/*.csproj', 'nuget.config', 'compat/tree/global.json') }}
+          key: build-${{ hashFiles('launchers/linux/build_portable.sh', 'launchers/linux/bundle_prepare_linux.py', 'tools/dotnet_sdk.sh', 'graphics/third_party/glslang/build.sh', 'pack/devpush/Cargo.lock', 'tools/plumesign_build.py', 'launchers/windows/third_party/impactor/patches/*.patch', '**/*.csproj', 'nuget.config', 'compat/tree/global.json') }}
           restore-keys: build-
 
       - name: 安装 appimagetool（解包运行，不依赖 libfuse2）
@@ -365,7 +365,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/tools" "$RUNNER_TEMP/bin"
           curl -fL --retry 3 --connect-timeout 20 -o "$RUNNER_TEMP/tools/appimagetool-x86_64.AppImage" "$APPIMAGETOOL_URL"
           chmod +x "$RUNNER_TEMP/tools/appimagetool-x86_64.AppImage"
-          . android/tools/fetch_source.sh   # 钉了 sha256 的走构建下载缓存（S2A_BUILD_CACHE），命中不联网
+          . tools/fetch_source.sh   # 钉了 sha256 的走构建下载缓存（S2A_BUILD_CACHE），命中不联网
           install -m 755 "$(s2a_source_fetch runtime-x86_64 "$APPIMAGE_RUNTIME_URL" "$APPIMAGE_RUNTIME_SHA256")" "$RUNNER_TEMP/tools/runtime-x86_64"
           cat > "$RUNNER_TEMP/bin/appimagetool" <<EOF
           #!/bin/sh
@@ -463,7 +463,7 @@ jobs:
           [ -d "$PREFIX/libexec/darling" ] || { echo "::error::Darling 前缀里没有 libexec/darling"; exit 1; }
           # proot 不在 build_darling_standalone.sh 里，单独取静态版；缺了 bundle_linux 拒打。
           if [ ! -x "$PREFIX/proot" ]; then
-            . android/tools/fetch_source.sh
+            . tools/fetch_source.sh
             install -m 755 "$(s2a_source_fetch proot "$PROOT_URL" "$PROOT_SHA256")" "$PREFIX/proot"
           fi
           # 源码 + ninja 对象只在这次构建里有意义；安装前缀已经缓存，删掉腾磁盘。

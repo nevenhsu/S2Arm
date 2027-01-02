@@ -50,7 +50,7 @@ class PrepareTest(unittest.TestCase):
             shutil.copy2(HERE / name, docker / name)
         (docker / 'Dockerfile').write_text('FROM scratch\n')
         (self.repo / 'android/tools').mkdir(parents=True)
-        shutil.copy2(HERE.parent / 'tools/fetch_source.sh', self.repo / 'android/tools/fetch_source.sh')
+        shutil.copy2(HERE.parent / 'tools/fetch_source.sh', self.repo / 'tools/fetch_source.sh')
         self.sources = self.base / '.cache/s2arm-build/sources'
         self.pins = pin_sources(self.repo, self.sources)
         for name in identity.REQUIRED['docker']:

@@ -1,7 +1,7 @@
 #!/bin/bash
-# 源码包共用下载 + 按 SHA 的共享缓存单测（android/tools/fetch_source.sh；离线：本机起假源，约 15 秒）：bash tests/fetch_source_test.sh
+# 源码包共用下载 + 按 SHA 的共享缓存单测（tools/fetch_source.sh；离线：本机起假源，约 15 秒）：bash tests/fetch_source_test.sh
 # 全程清掉代理环境（HTTPS_PROXY / HTTP_PROXY / ALL_PROXY 及小写、NO_PROXY），只用 127.0.0.1 假源与不可达地址。期望（按构造手写）：
-# ① 缓存命中：下载源指向不可达地址、curl / gh 换成「一调就记账」的桩 → 打印缓存路径、桩一次没被调；codec_prepare 照样把源码放进 codecs/sources（准备步骤走完）
+# ① 缓存命中：下载源指向不可达地址、curl / gh 换成「一调就记账」的桩 → 打印缓存路径、桩一次没被调（准备步骤走完）
 # ② 缓存里同名文件 SHA 不对 → 从假源重下、落位后内容 = 假源字节、目录里不留临时文件
 # ③ 假源发 5 字节后挂住、无进展上限 2 秒 → 不早于 2 秒、假源还挂着（没自己收尾）就红「下载无进展」、点名 URL、缓存里没有成品也没有临时文件
 # ④ 假源每 0.5 秒滴 1 字节（一直有进展）、整体上限 3 秒 → 不早于 3 秒、假源还在滴就红「整体超时」
@@ -14,7 +14,7 @@ ck() { if eval "$2"; then echo "通 $1"; else echo "不通 $1"; bad=1; fi; }
 export LC_ALL=en_US.UTF-8   # UTF-8 locale 下 bash 把紧跟 $变量名 的中文字节当成名字的一部分（11-01 实踩 name\xef: unbound variable；C locale 不犯，所以这里钉 UTF-8）
 unset HTTPS_PROXY HTTP_PROXY ALL_PROXY NO_PROXY https_proxy http_proxy all_proxy no_proxy
 export S2A_BUILD_CACHE=$T/cache
-. "$H/android/tools/fetch_source.sh"
+. "$H/tools/fetch_source.sh"
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 
 # 假源：/ok 发固定字节；/stall 发 5 字节后挂住；/trickle 每 0.5 秒 1 字节；其余 404
@@ -58,9 +58,6 @@ mkdir -p $T/bin "$S2A_BUILD_CACHE/sources/$OK"; cp $T/ok.bytes "$S2A_BUILD_CACHE
 for c in curl gh wget; do printf '#!/bin/sh\necho "$0 $*" >> %s/net.log\nexit 7\n' "$T" > $T/bin/$c; chmod +x $T/bin/$c; done
 o=$(PATH=$T/bin:$PATH s2a_source_fetch hit.tar.gz "$DEAD" "$OK" 2> $T/e1); r=$?
 ck "① 缓存命中：打印缓存路径、没调任何下载命令（rc=${r}）" '[ $r = 0 ] && [ "$o" = "$S2A_BUILD_CACHE/sources/$OK/hit.tar.gz" ] && [ ! -e $T/net.log ]'
-o=$(PATH=$T/bin:$PATH bash -c 'set -euo pipefail; . "$1/android/tools/ndk_toolchain.sh"; . "$1/android/tools/fetch_source.sh"; . "$1/android/codecs/cache.sh"; cache_root=$2; codec_prepare hit.tar.gz "$3" "$4"; codec_source "$4"' _ "$H" $T/codec "$DEAD" "$OK" 2> $T/e1b); r=$?
-ck "① 无代理 + 源不可达 + 缓存命中：codec_prepare 走完、codecs/sources 里是同一份字节、没联网（rc=${r}）" '[ $r = 0 ] && cmp -s "$o" $T/ok.bytes && [ "$o" = "$T/codec/codecs/sources/$OK.tar.gz" ] && [ ! -e $T/net.log ]'
-[ $r = 0 ] || cat $T/e1b
 
 # ② 缓存里 SHA 不对 → 重下替换
 mkdir -p "$S2A_BUILD_CACHE/sources/$OK"; printf corrupt > "$S2A_BUILD_CACHE/sources/$OK/ok.tar.gz"

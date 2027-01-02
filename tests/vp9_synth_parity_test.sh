@@ -62,7 +62,7 @@ if ! jobgen_complete "$G"; then
     source "$H/tools/plock.sh"; plock_take "$C/.lock-jobgen.flock" - || { echo "✗ 取不到 jobgen 锁"; exit 1; }   # 内核文件锁：持锁者退出（含 kill -9）即放（tools/plock.sh）
     trap 'rm -rf "$W"' EXIT   # 几棵树同时跑时排队
     if ! jobgen_complete "$G"; then   # 没有，或是旧的半套（含 0bbff046 在符号链接根上留下的）：重建
-        source "$H/android/tools/fetch_source.sh"
+        source "$H/tools/fetch_source.sh"
         TGZ=$(s2a_source_fetch "libvpx-$VER.tar.gz" "https://github.com/webmproject/libvpx/archive/refs/tags/v$VER.tar.gz" "$SHA")
         mkdir -p "$W/src" "$W/obj"; tar xzf "$TGZ" -C "$W/src" --strip-components 1
         patch -p1 -s -d "$W/src" < "$H/tests/vp9_synth_parity/jobgen_hook.patch"

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Linux 启动器发版预编件（同 launchers/windows/bundle_prepare_win.py 的口径与目录名，去掉 .exe）：一份同时供出 iPhone 包和安卓包。
-在 x86_64 Linux 出包机上（要 clang / clang++ / make / cmake / ninja / cargo，.NET SDK 由 android/cs/build.sh --prepare-sdk 按钉版引导，
+在 x86_64 Linux 出包机上（要 clang / clang++ / make / cmake / ninja / cargo，.NET SDK 由 tools/dotnet_sdk.sh 按钉版引导，
 改写器另要 S2A_REWRITER_DEPS 或本树 build/rewriter-deps）；发版走 launchers/linux/build_portable.sh，在低 glibc 容器里跑本脚本：
   python3 launchers/linux/bundle_prepare_linux.py <目标>     → <目标>/Binaries/Prepare/（不许已存在：不混旧件）
 出包作业设 S2A_PREBUILT_TOOLS=<目标>/Binaries/Prepare 后各使用方直接用预编件、不现编：
@@ -52,11 +52,11 @@ def run(args, log, env=None):
 
 
 def dotnet():
-    """钉版 .NET SDK（android/cs/build.sh 与安卓构建同一份：S2A_ANDROID_DOTNET，或按 SHA-512 引导到构建缓存）"""
-    p = subprocess.run(["bash", ROOT / "android/cs/build.sh", "--print-dotnet"], capture_output=True, text=True)
+    """钉版 .NET SDK（tools/dotnet_sdk.sh 与安卓构建同一份：S2A_ANDROID_DOTNET，或按 SHA-512 引导到构建缓存）"""
+    p = subprocess.run(["bash", ROOT / "tools/dotnet_sdk.sh"], capture_output=True, text=True)
     out = p.stdout.strip().splitlines()
     if p.returncode or not out or not os.access(out[-1], os.X_OK):
-        raise SystemExit("【红】取不到 .NET SDK（android/cs/build.sh --print-dotnet）：" + (p.stdout + p.stderr).strip()[-400:])
+        raise SystemExit("【红】取不到 .NET SDK（tools/dotnet_sdk.sh）：" + (p.stdout + p.stderr).strip()[-400:])
     return out[-1]
 
 
@@ -68,7 +68,7 @@ def dotnet_publish(dn, project, out, log, aot=True):
 
 def build_glslang(work):
     """OpenGL 款直连库离线翻译要的 glslangValidator（translator/gl_shaders.py 认 GLSLANG）：同 Windows build_cli_win.sh，
-    版本与 sha256 只从 graphics/third_party/glslang/build.sh 读，官方 tag 源码包经 android/tools/fetch_source.sh 取（按 sha256 校验），只编命令行目标。"""
+    版本与 sha256 只从 graphics/third_party/glslang/build.sh 读，官方 tag 源码包经 tools/fetch_source.sh 取（按 sha256 校验），只编命令行目标。"""
     text = (ROOT / "graphics/third_party/glslang/build.sh").read_text(encoding="utf-8")
     m = re.search(r"^VER=([^;\s]+); *SHA=([0-9a-f]{64})", text, re.M)
     if not m:
@@ -76,7 +76,7 @@ def build_glslang(work):
     ver, sha = m.groups()
     url = f"https://github.com/KhronosGroup/glslang/archive/refs/tags/{ver}.tar.gz"
     fetch = subprocess.run(["bash", "-c", 'source "$1" && s2a_source_fetch "$2" "$3" "$4"', "_",
-                            str(ROOT / "android/tools/fetch_source.sh"), f"glslang-{ver}.tar.gz", url, sha],
+                            str(ROOT / "tools/fetch_source.sh"), f"glslang-{ver}.tar.gz", url, sha],
                            capture_output=True, text=True, cwd=ROOT)
     if fetch.returncode:
         raise SystemExit("【红】取不到 glslang 源码包：" + (fetch.stdout + fetch.stderr).strip()[-500:])

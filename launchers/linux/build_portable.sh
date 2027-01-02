@@ -45,10 +45,10 @@ GID_=$(id -g)
 
 say() { echo "[portable] $*"; }
 
-# 外部下载走内容寻址缓存（android/tools/fetch_source.sh，与安卓构建同一份）：钉了 sha256 的文件命中且校验对就不联网，
+# 外部下载走内容寻址缓存（tools/fetch_source.sh，与安卓构建同一份）：钉了 sha256 的文件命中且校验对就不联网，
 #   没命中才下、校验过才落位，每轮不再现下。工具链（.NET SDK、rustup / cargo、NuGet、dnf 包）放同一缓存根的子目录挂进容器。
 export S2A_BUILD_CACHE=${S2A_BUILD_CACHE:-$HOME/.cache/s2arm-build}
-. "$ROOT/android/tools/fetch_source.sh"
+. "$ROOT/tools/fetch_source.sh"
 CACHE=$(realpath -m "$S2A_BUILD_CACHE")
 mkdir -p "$CACHE/sources" "$CACHE/git" "$CACHE/dotnet" "$CACHE/rustup" "$CACHE/cargo" "$CACHE/nuget" "$CACHE/dnf"
 # pin <文件名> <URL> <sha256>：取进缓存（已校验），打印它在容器里的路径（缓存的 sources/ 挂在容器 /cache/sources）
@@ -106,7 +106,7 @@ if ! impactor_ok "$IMPACTOR_CACHE"; then
     mv "$IMPACTOR_CACHE.tmp" "$IMPACTOR_CACHE"
 fi
 
-# 缓存挂载：sources/ 读写（容器里取 glslang 源码也走同一个 s2a_source_fetch）；dotnet/ 是 android/cs/build.sh 放钉版 SDK 的位置；工具链目录跨次复用
+# 缓存挂载：sources/ 读写（容器里取 glslang 源码也走同一个 s2a_source_fetch）；dotnet/ 是 tools/dotnet_sdk.sh 放钉版 SDK 的位置；工具链目录跨次复用
 docker run --rm -v "$OUT:$OUT" -w "$OUT/src" \
     -v "$CACHE/sources:/cache/sources" -v "$CACHE/git:/cache/git:ro" -e S2A_BUILD_CACHE=/cache \
     -v "$CACHE/dotnet:/cache/dotnet" -v "$CACHE/rustup:/root/.rustup" -v "$CACHE/cargo:/root/.cargo" \
@@ -140,7 +140,7 @@ dnf -q install -y epel-release >/dev/null 2>&1 || true
 dnf -q install -y --setopt=install_weak_deps=False libplist-devel libusbx-devel >/dev/null || { echo "[portable] 【红】装不上 libplist-devel / libusbx-devel"; exit 1; }
 
 # .NET SDK 与安卓构建同一份钉版（按 SHA-512 引导，留在挂进来的 /cache/dotnet 里）：启动器、预编件、dsh_vklib 的指纹都用它，不各装各的
-S2A_ANDROID_DOTNET=$(bash android/cs/build.sh --print-dotnet | tail -1)
+S2A_ANDROID_DOTNET=$(bash tools/dotnet_sdk.sh | tail -1)
 [ -x "$S2A_ANDROID_DOTNET" ] || { echo "[portable] 【红】取不到钉版 .NET SDK"; exit 1; }
 export S2A_ANDROID_DOTNET DOTNET="$S2A_ANDROID_DOTNET"
 ln -sf "$DOTNET" /usr/local/bin/dotnet

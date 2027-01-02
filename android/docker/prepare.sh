@@ -85,7 +85,7 @@ fi
 # 固定版本源码包先在宿主按 SHA 取进本机共享缓存（tools/fetch_source.sh：命中不联网，下载按进展判挂死），
 # 再把宿主的 sources/ 挂成容器的 /cache/sources：容器里 codecs/build.sh、openssl/build.sh 走同一个函数、命中同一份。
 # 其余下载（SDK/NuGet、Gradle、libavc）照旧在容器里由各自的客户端与固定校验负责。
-. "$root/android/tools/fetch_source.sh"
+. "$root/tools/fetch_source.sh"
 pin() { sed -n "$2" "$root/$1" | head -1; }
 vpx_ver=$(pin services/vpx/build.sh 's/^VER=\([0-9.]*\); SHA=.*/\1/p')
 vpx_sha=$(pin services/vpx/build.sh 's/^VER=[0-9.]*; SHA=\([0-9a-f]*\)$/\1/p')

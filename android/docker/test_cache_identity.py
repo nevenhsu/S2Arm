@@ -135,10 +135,10 @@ class CacheIdentityTest(unittest.TestCase):
 
     def test_source_fetch_helper_change_invalidates_both_receipts(self):
         # 源码包共用下载 + 共享缓存：两条准备路线都经它取 openssl / libvpx / opus；docker 路线不再有 GitHub curl 垫片。
-        self.assertIn('android/tools/fetch_source.sh', identity.SHARED)
+        self.assertIn('tools/fetch_source.sh', identity.SHARED)
         self.assertNotIn('android/docker/prepare-curl.sh', identity.REQUIRED['docker'])
         first, first_host = self.value(), self.host_value()
-        (self.root / 'android/tools/fetch_source.sh').write_text('changed')
+        (self.root / 'tools/fetch_source.sh').write_text('changed')
         self.assertNotEqual(first['dependencies_sha256'], self.value()['dependencies_sha256'])
         self.assertNotEqual(first_host['dependencies_sha256'], self.host_value()['dependencies_sha256'])
 

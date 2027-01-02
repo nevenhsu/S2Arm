@@ -1,4 +1,4 @@
-# 固定版本源码包的共用下载 + 本机共享缓存（安卓 APK 准备、services/opus|vpx 共用；只定义函数，source 后用）。
+# 固定版本源码包的共用下载 + 本机共享缓存（services/opus|vpx|dav1d、glslang、Linux 啟動器共用；只定义函数，source 后用）。
 # 11-01：准备标记一失效就从 GitHub 重下 openssl / libvpx 等源码包；列车 launchd 环境没代理时直连十几 KB/s、常 0 字节，
 #   curl / gh api 没有进展判据，一次准备挂半小时以上。根修：按 SHA 内容寻址缓存（命中不联网）+ 下载按进展判挂死。
 #

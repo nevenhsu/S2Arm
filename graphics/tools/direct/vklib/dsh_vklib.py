@@ -5,7 +5,7 @@
 #     12-04 起随包（Windows launchers/windows/bundle_prepare_win.py、Mac launchers/macos/bundle_engine.py）：原先只预编 dsh_batch，
 #     玩家 Windows 机出安卓包时这里要 bash + .NET SDK 现编，必失败、安卓包从来不带直连库。
 #   开发机（没给 S2A_PREBUILT_TOOLS）：从仓库源码按需编 S2A.DshVkLib 到 <仓库>/build/dsh_vklib（dotnet 增量编）。dotnet：类 Unix 用安卓构建同一份 SDK
-#     （android/cs/build.sh --print-dotnet：S2A_ANDROID_DOTNET → 私有固定 SDK），Windows 用本机 dotnet（DOTNET / PATH；build.sh 不支持 Windows 宿主）。
+#     （tools/dotnet_sdk.sh：S2A_ANDROID_DOTNET → 私有固定 SDK），Windows 用本机 dotnet（DOTNET / PATH；build.sh 不支持 Windows 宿主）。
 #   拿 dsh_batch 同一把锁 build/dsh_batch/.lock（两边都编 S2A.Dsh 工程、共用它的 obj/）；锁用 translator/xlock（Mac / Linux flock、Windows msvcrt）。
 #   python3 dsh_vklib.py fp                       → 打印 Vulkan 侧指纹的源码部分 VkFp.V（pack/stage_direct.sh 安卓目标进键）：内置件在用时读发版写下的 .vkfpv，
 #                                                    开发机 dotnet msbuild -t:VkFpPrint（只求值不编）
@@ -51,14 +51,14 @@ def need_prebuilt():
 
 
 def dotnet():
-    if os.name == 'nt':   # android/cs/build.sh 不支持 Windows 宿主：用本机 dotnet（开发机 / 发版机有 SDK）
+    if os.name == 'nt':   # tools/dotnet_sdk.sh 不支持 Windows 宿主：用本机 dotnet（开发机 / 发版机有 SDK）
         dn = os.environ.get('DOTNET') or shutil.which('dotnet')
         if not dn: red('no dotnet on PATH (DOTNET=…): building dsh_vklib from source needs the .NET SDK')
     else:
-        r = subprocess.run(['bash', os.path.join(ROOT, 'android', 'cs', 'build.sh'), '--print-dotnet'], capture_output=True, text=True)
+        r = subprocess.run(['bash', os.path.join(ROOT, 'tools', 'dotnet_sdk.sh')], capture_output=True, text=True)
         out = r.stdout.strip().splitlines()
         if r.returncode or not out or not os.access(out[-1], os.X_OK):
-            red('no .NET SDK from the Android build (android/cs/build.sh --print-dotnet): ' + (r.stdout + r.stderr).strip()[-400:])
+            red('no pinned .NET SDK (tools/dotnet_sdk.sh): ' + (r.stdout + r.stderr).strip()[-400:])
         dn = out[-1]
     os.environ.update(DOTNET_CLI_TELEMETRY_OPTOUT='1', DOTNET_NOLOGO='1', DOTNET_SYSTEM_GLOBALIZATION_INVARIANT='1')   # 同 build.sh：安卓构建镜像没有 ICU
     return dn
