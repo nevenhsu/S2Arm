@@ -2586,7 +2586,8 @@ public final class S2ArmLauncherModel: ObservableObject {
                                  body: BackendText.launcherText("play.addrShort.body", language: playLanguage))
         }
         if session.kind == .importGames { updateImportChecks(event) }
-        session.progress.ingest(event)
+        // 预先编译：开工前先备好宿主文件，那一段按字节报到 100%，不是编译的进度（按钮会先闪 100% 再回 0%）
+        if !(session.kind == .precompile && event.fields["unit"] as? String == "B") { session.progress.ingest(event) }
         if !event.message.isEmpty {
             session.message = event.message
             let line = event.ev == "stage" ? "▸ " + event.message : event.message

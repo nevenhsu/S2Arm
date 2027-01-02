@@ -143,6 +143,7 @@ struct LauncherView: View {
                         .animation(pageAnimation, value: showingHome)
                         .allowsHitTesting(false)
                 }
+                .zIndex(1)   // 页里的滚动区会伸到标题栏底下，盖住字标和致谢名单、把点击接走
             ZStack {
                 if let play = model.playSession, !model.playHidden {   // 一局：盖在别的页上面，收起或关掉后露出下面那页
                     PlaySessionView(model: model, covers: covers, session: play, uiLanguage: uiLanguage)
