@@ -2245,6 +2245,24 @@ static NSTimer *esc_hold;
 static BOOL window_fullscreen_now(NSWindow *w) { return w && (w.styleMask & NSWindowStyleMaskFullScreen); }
 static void window_fullscreen_toggle(NSWindow *w) { [w toggleFullScreen:nil]; }
 static BOOL (*window_fullscreen)(NSWindow *) = window_fullscreen_now;   // 单测换桩（launchers/macos/Tests/input_test.m）
+// 全屏时光标放着不动就藏起来，一动鼠标系统自己显示回来。每秒看一次（promptTimer）。锁定视角时光标本来就藏着；
+//   面板、对话框、退出确认开着时不藏；光标在别的显示器上、按着鼠标键时也不藏。点按和滚轮也算在用
+#define CURSOR_IDLE_SECONDS 3.0
+static double mouse_idle_now(void) {
+    static const CGEventType used[] = {kCGEventMouseMoved, kCGEventLeftMouseDown, kCGEventRightMouseDown, kCGEventLeftMouseDragged, kCGEventRightMouseDragged, kCGEventScrollWheel};
+    double idle = HUGE_VAL;
+    for (size_t i = 0; i < sizeof used / sizeof *used; i++) idle = fmin(idle, CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, used[i]));
+    return idle;
+}
+static BOOL mouse_over_now(NSWindow *w) { return !NSEvent.pressedMouseButtons && NSMouseInRect(NSEvent.mouseLocation, w.frame, NO); }
+static void cursor_hide_now(void) { [NSCursor setHiddenUntilMouseMoves:YES]; }
+static double (*mouse_idle)(void) = mouse_idle_now;            // 以下三个单测换桩
+static BOOL (*mouse_over)(NSWindow *) = mouse_over_now;
+static void (*cursor_hide_until_move)(void) = cursor_hide_now;
+static void cursor_idle_tick(NSWindow *w) {
+    if (!focused || mouse_captured || panel_owns_input() || g_hq.open || w.attachedSheet || !window_fullscreen(w) || !mouse_over(w)) return;
+    if (mouse_idle() >= CURSOR_IDLE_SECONDS) cursor_hide_until_move();
+}
 static void (*fullscreen_toggle)(NSWindow *) = window_fullscreen_toggle;
 static BOOL esc_mapped(void) {
     NSDictionary *keyboard = config[@"keyboard"];
@@ -3040,7 +3058,7 @@ void s2a_front_run(void (*guest_main)(void)) {
         delegate.inputGuide = [[S2AMacInputGuide alloc] initWithName:window.title gameID:gameIdentity[@"gameId"] mapping:config gameWindow:window];
         controls.target = delegate.inputGuide;
         delegate.timer = [NSTimer scheduledTimerWithTimeInterval:1.0/120 repeats:YES block:^(NSTimer *t) { (void)t; poll_input(); [amiibo_reader tick:NSProcessInfo.processInfo.systemUptime]; }];
-        delegate.promptTimer = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *t) { (void)t; if (mouse_release_pending) set_mouse_capture(NO); [delegate pollPrompt]; [delegate refreshAmiiboPrompt]; }];
+        delegate.promptTimer = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *t) { (void)t; if (mouse_release_pending) set_mouse_capture(NO); cursor_idle_tick(window); [delegate pollPrompt]; [delegate refreshAmiiboPrompt]; }];
         const char *relaySocket = getenv("S2A_NS2_SOCKET");
         const char *launcherAutoConnect = getenv("S2A_NS2_AUTOCONNECT");
         BOOL shouldAutoConnect = (relaySocket && *relaySocket) ||

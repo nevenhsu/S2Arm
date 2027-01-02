@@ -687,6 +687,25 @@ static BOOL fake_fullscreen; static int fake_toggles;
 static BOOL fake_window_fullscreen(NSWindow *w) { (void)w; return fake_fullscreen; }
 static void fake_fullscreen_toggle(NSWindow *w) { (void)w; fake_toggles++; fake_fullscreen = !fake_fullscreen; }
 static void run_loop_for(double seconds) { [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]]; }
+// 全屏光标放着不动 3 秒就藏；窗口模式、失焦、锁定视角、面板开着、光标不在窗口上都不藏
+static double fake_idle; static BOOL fake_over; static int cursor_idle_hides;
+static double fake_mouse_idle(void) { return fake_idle; }
+static BOOL fake_mouse_over(NSWindow *w) { (void)w; return fake_over; }
+static void fake_cursor_hide(void) { cursor_idle_hides++; }
+static int idle_hides(double idle) { cursor_idle_hides = 0; fake_idle = idle; cursor_idle_tick(nil); return cursor_idle_hides; }
+static void test_cursor_idle(void) {
+    window_fullscreen = fake_window_fullscreen; mouse_idle = fake_mouse_idle; mouse_over = fake_mouse_over; cursor_hide_until_move = fake_cursor_hide;
+    fake_fullscreen = YES; fake_over = YES; focused = YES;
+    expect(idle_hides(2.9) == 0 && idle_hides(3.0) == 1, "full screen: the cursor hides after 3 idle seconds, not before");
+    fake_fullscreen = NO; expect(idle_hides(60) == 0, "windowed: the cursor stays");
+    fake_fullscreen = YES; focused = NO; expect(idle_hides(60) == 0, "unfocused: the cursor stays");
+    focused = YES; fake_over = NO; expect(idle_hides(60) == 0, "cursor elsewhere or button held: the cursor stays");
+    fake_over = YES; mouse_captured = YES; expect(idle_hides(60) == 0, "captured mouse: already hidden, left alone");
+    mouse_captured = NO; g_hq.open = true; expect(idle_hides(60) == 0, "quit confirmation open: the cursor stays"); g_hq.open = false;
+    game_panel = (S2AInGamePanel *)[NSObject new]; expect(idle_hides(60) == 0, "in-game panel open: the cursor stays"); game_panel = nil;
+    expect(idle_hides(60) == 1, "everything closed again: the cursor hides");
+    fake_fullscreen = NO; window_fullscreen = window_fullscreen_now; mouse_idle = mouse_idle_now; mouse_over = mouse_over_now; cursor_hide_until_move = cursor_hide_now;
+}
 static void test_fullscreen_esc(void) {
     window_fullscreen = fake_window_fullscreen; fullscreen_toggle = fake_fullscreen_toggle;
     S2AMetalView *view = [S2AMetalView new]; int32_t sticks[4];
@@ -2416,6 +2435,7 @@ int main(int argc, const char **argv) {
         association_error = kCGErrorSuccess;
         test_capture_key_order();
         test_fullscreen_esc();
+        test_cursor_idle();
         test_capture_held_key(YES);
         test_capture_held_key(NO);
         associate_mouse = CGAssociateMouseAndMouseCursorPosition; set_mouse_visible = cursor_visibility;
