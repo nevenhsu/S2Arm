@@ -24,7 +24,7 @@
 | B | 刪掉安卓、鴻蒙、Vulkan 回放核心與只服務它們的工具、測試（倉庫主人 2027-01-02 同意：「搬完就刪」） | 完成 | 見「B 的讀數」 | 重跑接手步驟 |
 | B2 | 啟動器（macOS / Windows / Linux）拿掉安卓畫面、作業入口與多語系文字 | 完成 | 見「B2 的讀數」 | `swift test` 與 C# 單測 |
 | B3 | 文件、授權清單拿掉安卓內容 | 完成 | 連結檢查 0 處失效；`docs_consistency_test` 17 項全過 | — |
-| P | Mac、iPhone / iPad、Apple TV 分開建置，啟動器可選要帶哪些核心（例如只帶 Mac） | 未開始 | | 三種組合各打包一次 |
+| P | Mac、iPhone / iPad、Apple TV 分開建置，啟動器可選要帶哪些核心（例如只帶 Mac） | 完成，還沒在 Mac 打包過 | 見「P：選平台」 | 「P：選平台」最後的三條命令 |
 | C1 | FSR 的規劃（裁剪、視口、走哪條路、各遍常數）收成純 C 模組 `nvn_present_fsr_plan.h` | 完成 | 見「C1 的讀數」 | `make native-test-present_fsr_plan native-test-present_fsr` |
 | C2 | Metal 裝置 / 佇列 / 駐留集收成一個模組，再把 FSR 的編碼部分拆成獨立編譯單元 | 未開始，等第 9 段在 Mac 編過 | | |
 | D | 手機存檔邏輯移出 `pack/jobs/install.py`；工具失敗標記結構化；訊息改成編號加參數 | 未開始 | | |
@@ -110,6 +110,40 @@ make native-test-thread_wait_diag native-test-nvn2_codec native-test-present_fsr
 - `docs/设计_回放核心共用.md`：契約 `nvn_backend.h` 的由來，程式碼註解引用它，開頭已加註。
 - README 致謝裡對 d2r-mobile 的描述：說的是別人的專案。
 - 授權清單只刪掉「檔案已經不在倉庫」的條目。
+
+## P：選平台
+
+打包啟動器時選要帶哪些平台的核心，缺省全帶：
+
+```sh
+build/venv/bin/python3 launchers/macos/build_app.py --platforms mac        # 只有 Mac
+build/venv/bin/python3 launchers/macos/build_app.py --platforms ios,mac    # iPhone / iPad 加 Mac
+build/venv/bin/python3 launchers/macos/build_app.py --platforms tvos       # 只有 Apple TV
+```
+
+也可以用環境變數 `S2A_APP_PLATFORMS`，命令列優先。名字寫錯會當場停。
+
+| 選擇 | iOS 殼 | tvOS 殼 | 簽名、傳輸工具 | Mac 宿主 |
+|---|---|---|---|---|
+| `mac` | 不帶 | 不帶 | 不帶 | 帶 |
+| `ios` | 帶 | 不帶 | 帶 | 帶 |
+| `tvos` | 帶 | 帶 | 帶 | 帶 |
+
+- 規則只寫在 `pack/jobs/app_platforms.py`，打包、發版簽名和作業層都用它。選擇存在 `engine.json` 的 `platforms`，再抄進 `Info.plist` 的 `S2APlatforms` 給介面讀。
+- 介面只列帶了的平台。只帶 Mac 時，手機總控台和設定的 iPhone 頁也不出現。作業層另外會擋下沒帶的平台。
+- `tvos` 仍要 iOS 殼：Apple TV 包是從 iPhone 包派生的。
+- Mac 宿主一定會帶：部分遊戲出 iPhone 包時，要靠它跑遊戲自帶的解壓與著色器編譯器。不選 `mac` 只是不提供出 Mac 包。
+- Intel Mac 照舊不帶 Mac 宿主。Windows / Linux 安裝包沒有接這個選項，仍是全帶。舊版啟動器介面（`S2A_APP_FRONTEND=launcher`）不會隱藏平台，但作業層照樣擋。
+
+只編單一平台的核心、不打包啟動器：
+
+```sh
+make host                       # Mac
+make ios                        # iPhone / iPad
+make ios S2A_APPLE_OS=tvos      # Apple TV
+```
+
+要在 Mac 驗的：上面三種 `--platforms` 各打包一次、開起來看出包頁列出的平台；`swift test`；再用 `sign_release.sh` 簽一次只有 Mac 的包。
 
 ## 規矩
 

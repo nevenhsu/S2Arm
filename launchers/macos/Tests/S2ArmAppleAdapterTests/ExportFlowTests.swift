@@ -18,6 +18,10 @@ final class ExportFlowTests: XCTestCase {
         ExportPlatform.included = [.mac]
         XCTAssertEqual(ExportPlatform.picked(["mac", "ios", "tvos"]), [.mac])
         XCTAssertEqual(ExportPlatform.allCases.filter(\.released), [.mac])
+        XCTAssertFalse(ExportPlatform.devices)
+        XCTAssertEqual(ExportPlatform.bundled(["mac"]), [.mac])
+        XCTAssertEqual(ExportPlatform.bundled(nil), [.ios, .tvos, .mac])
+        XCTAssertEqual(ExportPlatform.bundled(["tvos", "other"]), [.tvos])
     }
 
     func testToggleIgnoresUnreleased() {

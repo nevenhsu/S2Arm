@@ -11,12 +11,14 @@ import re
 import shutil
 import subprocess
 import sys
+import bundle_engine
 from bundle_engine import bundle, seal_runtime
 from runtime_audit import declared_minimum_macos, verify_minimum_macos, verify_portable_runtime
 import runtime_sources
 from bundle_runtime import TOOLS, runtime_deps_fingerprint
 import frontend_layout
 import toolchain
+import app_platforms
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -88,9 +90,10 @@ def release_identity(engine_json):
     commit = git("rev-parse", "--short=8", "HEAD") or "unknown"
     dirty = "-dirty" if git("status", "--porcelain", "--untracked-files=no") else ""
     try:
-        source = json.loads(engine_json.read_text()).get("source", "")
+        engine = json.loads(engine_json.read_text())
     except (OSError, ValueError):
-        source = ""
+        engine = {}
+    source = engine.get("source", "")
     # 顶栏版本号（11-11 维护者：玩家截图里要看得出是哪一版）：HEAD 正好是发版 tag 且没改动 = 正式版「v0.3.0」；
     #   否则是开发版「v<最近 tag>-dev+<短提交号>」。发版流程先在构建树上打 tag 再构建（release.sh），所以正式包落在 tag 上。同 Windows S2Arm.csproj
     #   测试版（11-19：0.6.0 测试包）：HEAD 落在预发布 tag（v0.6.0-test.1）上 → 顶栏「v0.6.0-test.1」（test 字样即测试版标记，中英文界面共用）；
@@ -102,7 +105,8 @@ def release_identity(engine_json):
     full = f"{short_version}-{pre[1]}" if pre else short_version
     display = f"v{short_version}" if release else f"v{full}" if pre else f"v{short_version}-dev+{commit[:7]}"
     return dict(CFBundleShortVersionString=short_version, CFBundleVersion=build, S2AVersion=full,
-                S2ABuildID=f"{commit}{dirty}-{source[:8]}", S2ADisplayVersion=display)
+                S2ABuildID=f"{commit}{dirty}-{source[:8]}", S2ADisplayVersion=display,
+                S2APlatforms=list(app_platforms.of_engine(engine)))   # 界面只列这几个平台（ExportPlatform.included）
 
 
 def release_shell_sdk(env, sdk_name, label):
@@ -175,7 +179,14 @@ def main():
     # 只出壳（11-19 发版提速）：壳编号按提交算（pack.shell.manifest.current_id，与引擎清单 shellId 同源），把 iOS / tvOS 壳备进出包机壳缓存就退出，
     #   不建 App。发版脚本开局先单独跑它，Windows 拿到壳就能往下走，不必等整个 build_app；之后 build_app 照常跑、壳缓存命中
     parser.add_argument("--shells-only", action="store_true")
+    # 这份 App 带哪些平台的核心（pack/jobs/app_platforms.py）：--platforms mac 只带 Mac；ios,tvos 不带 Mac；缺省全带
+    parser.add_argument("--platforms", default=os.environ.get(app_platforms.ENV, ""), metavar="ios,tvos,mac")
     args = parser.parse_args()
+    try:
+        platforms = app_platforms.parse(args.platforms)
+    except ValueError as error:
+        parser.error(str(error))
+    print(f"带的平台：{' '.join(platforms)}")
     # 出哪个前端（S2A_APP_FRONTEND，缺省 apple = S2Arm × NX2Apple；launcher = 旧启动器，留作回退）：见 frontend_layout.py
     front = frontend_layout.pick()
     print(f"前端：{front['key']}（{front['product']} → {front['app']}）")
@@ -188,7 +199,7 @@ def main():
                SWIFTPM_MODULECACHE_OVERRIDE=str(output / "swift-cache"))
     if args.shells_only:
         sys.path.insert(0, str(ROOT)); from pack.shell.manifest import current_id
-        for apple_os in ("ios", "tvos"):
+        for apple_os in app_platforms.shells(platforms):
             cache = bundle_shell(None, None, env, apple_os, sid=current_id(apple_os))
             print(f"壳已出：{apple_os} {cache.name}")
         return
@@ -234,7 +245,8 @@ def main():
     copy_launcher_resources(Path(bindir), resources)
     if front["nx2apple_resources"]:
         print("前端资源：" + " ".join(frontend_layout.stage_apple_resources(ROOT, resources)))
-    bundle_plumesign(resources)
+    if app_platforms.has_devices(platforms):
+        bundle_plumesign(resources)
     # 补丁库随发版（补丁包部署方案 v2，满屏补丁线 11-04）：S2A_RELEASE_PATCHES 指本机补丁库（不进仓库），只收真机验过的（tools/patch_bundle.py）；
     #   启动器出包时 pack/jobs/core.py 见 Resources/Patches/INDEX.tsv 就把它交给 pack/stage_rewrite.sh。没给就不带、响亮说一行
     lib = os.environ.get("S2A_RELEASE_PATCHES")
@@ -304,9 +316,9 @@ def main():
     verify_portable_runtime(runtime)
     shutil.copytree(runtime, resources / "Runtime", symlinks=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     seal_runtime(resources)   # 预编 .pyc 签进包 + 内置 Python 关写字节码：运行时谁调都写不进包（Engine 在 bundle 里写清单前预编）
-    bundle(resources / "Engine", args.developer_dir)
-    bundle_shell(resources / "Engine/engine.json", resources / "Shell", env)
-    bundle_shell(resources / "Engine/engine.json", resources / "Shell-tvOS", env, "tvos")   # Apple TV 预编壳（0.5.2：0.5.0 发版没带，出 Apple TV 包必败）
+    bundle(resources / "Engine", args.developer_dir, platforms)
+    for apple_os, folder in app_platforms.shells(platforms).items():   # Apple TV 预编壳也要随包（0.5.0 发版没带，出 Apple TV 包必败）
+        bundle_shell(resources / "Engine/engine.json", resources / folder, env, apple_os)
     # 随包程序（Intel 的 MacPorts bash）要求高于编译下限时照实声明，不谎报最低系统。只在 Intel 出包机上抬：Apple 芯片正式包照旧按部署下限声明、
     #   包内有程序要求更高系统由下面的最低系统检查报红（不悄悄把 macOS 15 的玩家挡在外面）
     import platform

@@ -358,7 +358,7 @@ struct MoreMenu: View {
             }
             // 出包页（其它平台 / 重新出包）：首页那颗胶囊收进这里。还没出过包的款也给：主按钮被别的事占着时，这里仍能进出包页
             cardRow(card["export"])
-            if game.appleTvReady, reachable {   // #1429：出好 Apple TV 包的款，游戏库里也有「装到 Apple TV」（原先只在出包页 / 出包结果页，离开就找不到）
+            if game.appleTvReady, reachable, ExportPlatform.tvos.released {   // #1429：出好 Apple TV 包的款，游戏库里也有「装到 Apple TV」（原先只在出包页 / 出包结果页，离开就找不到）
                 row("appleTV", loc.t("home.menu.appleTV"), "appletv")
             }
             if results || card["relink"] != nil || card["export"] != nil { menuLine }

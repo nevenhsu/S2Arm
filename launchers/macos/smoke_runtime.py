@@ -21,6 +21,9 @@ def main():
     )  # 不给 = xcode-select 当前指向（10-25：不写死 Xcode.app）
     args = p.parse_args()
     runtime, tools = args.runtime.resolve(), args.tools.resolve()
+    engine = tools.parents[1] / "engine.json"
+    platforms = json.loads(engine.read_text()).get("platforms") if engine.is_file() else None
+    devices = platforms is None or "ios" in platforms or "tvos" in platforms
     env = dict(
         os.environ,
         PATH=os.pathsep.join(
@@ -85,12 +88,13 @@ def main():
         run([tools / "gal/gal_xc", spv, translated, "1"])
         assert (translated / "gal.idx").stat().st_size > 24
         assert list((translated / "msl").glob("*.metal"))
-        # 内置 s2a-devpush（Mac 推资源包流式写手机，tools/push_pack.py 用；11-06）：本地打一个 pax tar 再核完整性，不连手机
-        (root/'dp').mkdir(); (root/'dp/a.bin').write_bytes(b'S2Arm devpush probe'); (root/'dp.lst').write_text('a.bin\n')
-        run([tools/'devpush/s2a-devpush','-','-','tar-local',root/'dp.lst',root/'dp',root/'dp.tar'])
-        assert run([tools/'devpush/s2a-devpush','-','-','tar-ok-local',root/'dp.tar']).strip()=='ok'
-        # 内置 rcodesign（开发者证书签名，pack/jobs/devcert.py；v0.2.4）：签过发版身份后还能跑、版本对
-        assert run([tools/'rcodesign/rcodesign','--version']).split()[-1]=='0.29.0'
+        if devices:   # 只带 Mac 的 App 没有这两样
+            # 内置 s2a-devpush（Mac 推资源包流式写手机，tools/push_pack.py 用；11-06）：本地打一个 pax tar 再核完整性，不连手机
+            (root/'dp').mkdir(); (root/'dp/a.bin').write_bytes(b'S2Arm devpush probe'); (root/'dp.lst').write_text('a.bin\n')
+            run([tools/'devpush/s2a-devpush','-','-','tar-local',root/'dp.lst',root/'dp',root/'dp.tar'])
+            assert run([tools/'devpush/s2a-devpush','-','-','tar-ok-local',root/'dp.tar']).strip()=='ok'
+            # 内置 rcodesign（开发者证书签名，pack/jobs/devcert.py；v0.2.4）：签过发版身份后还能跑、版本对
+            assert run([tools/'rcodesign/rcodesign','--version']).split()[-1]=='0.29.0'
         src=root/'probe.metal'; air=root/'probe.air'; lib=root/'probe.metallib'
         src.write_text('#include <metal_stdlib>\nusing namespace metal;\nkernel void copy_value(device uint *v [[buffer(0)]], uint i [[thread_position_in_grid]]) { v[i]=i; }\n')
         run(['/usr/bin/xcrun','-sdk','macosx','metal','-mmacosx-version-min=15.0','-c',src,'-o',air])

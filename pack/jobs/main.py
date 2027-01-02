@@ -26,6 +26,7 @@ if os.name == "nt":   # 作业主程序自己也要长路径处理：子 Python 
     sys.path.insert(1, str(Path(__file__).resolve().parents[2]))
     from pack.orch import winlong as _winlong
     _winlong.install()
+import app_platforms
 import apple_login
 import awake
 import community
@@ -55,7 +56,7 @@ import sizes
 import target
 import toolchain
 from core import (make_dirs, library_offline, offline_library_root, KEEP_DAYS, KEEP_FAILED_PER_OPERATION, KEEP_PER_OPERATION, KEEP_TOTAL, Cancelled, Context, Failure, Paused, TERMINAL_STATES, cancel, describe, journal, pid_alive, prune_jobs,
-                  read_events, request_path, status)
+                  read, read_events, request_path, status)
 
 import build
 
@@ -189,6 +190,10 @@ def _run_request(request_path, *, context_class=Context, operation_overrides=Non
             c.import_result = library.initial_import_result(c)
         if c.operation not in saves.OPERATIONS and c.operation not in ORCHESTRATION:
             embedded.install(c)
+            lacking = app_platforms.missing(c.r, read(c.engine / "engine.json", {}))
+            if lacking:
+                raise Failure("这份 S2Arm 没有附带这个平台的核心，没法出这个平台的包。", code="tool_missing",
+                              advice="下载完整版 S2Arm 覆盖安装，然后重试。", internal=lacking)
         if c.operation not in NO_LIBRARY:
             layout.ensure(c)   # 旧布局的库先一次性整理成新结构（layout.py），之后各作业只按新布局找路径
         if c.operation in AUTO_HEAVY or c.operation in LOW_PRIORITY:

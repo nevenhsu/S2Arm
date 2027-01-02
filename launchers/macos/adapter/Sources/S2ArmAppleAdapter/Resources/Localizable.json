@@ -6224,6 +6224,10 @@
   "en": "The resource pack was pushed, but unpacking on the phone did not finish in time. Open the game and keep it in front until the import finishes; it will then start the game."
  },
  {
+  "source": "这份 S2Arm 没有附带这个平台的核心，没法出这个平台的包。",
+  "en": "This copy of S2Arm does not include the core for this platform, so it cannot build for it."
+ },
+ {
   "source": "这份 S2Arm 没有附带 iPhone App，没法导出或装到 iPhone。",
   "en": "This copy of S2Arm doesn't include the iPhone app, so it can't export or install to iPhone."
  },

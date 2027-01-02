@@ -6,8 +6,17 @@ public enum ExportPlatform: String, CaseIterable, Identifiable {
 
     public var id: String { rawValue }
 
-    /// 这份 App 带了哪些平台的引擎。打包时可以只带一部分（例如只做 Mac 版），没带的平台界面上不列、也勾不上。
-    nonisolated(unsafe) public static var included: Set<ExportPlatform> = Set(allCases)
+    /// 这份 App 带了哪些平台的核心。打包时可以只带一部分（build_app.py --platforms mac），没带的平台界面上不列、也勾不上。
+    nonisolated(unsafe) public static var included = bundled(Bundle.main.object(forInfoDictionaryKey: "S2APlatforms") as? [String])
+
+    /// Info.plist 的 S2APlatforms → 平台；没写（开发构建、单测）或一个都认不出 = 全带。
+    public static func bundled(_ ids: [String]?) -> Set<ExportPlatform> {
+        let known = Set((ids ?? []).compactMap(ExportPlatform.init(rawValue:)))
+        return known.isEmpty ? Set(allCases) : known
+    }
+
+    /// 能往 iPhone / iPad / Apple TV 上装：只带 Mac 的 App 不出手机总控台、装机与签名设置。
+    public static var devices: Bool { ios.released || tvos.released }
 
     /// 这份 App 能出这个平台。
     public var released: Bool { Self.included.contains(self) }

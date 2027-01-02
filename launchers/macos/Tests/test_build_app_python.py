@@ -26,7 +26,7 @@ XCODE = "/Applications/Xcode.app/Contents/Developer"   # 只当参数传；bundl
 
 
 class BuildAppChildPythonTest(unittest.TestCase):
-    def shells_only(self, **extra):
+    def shells_only(self, *flags, **extra):
         """跑 build_app.main --shells-only，回 [(apple_os, 交给该次出壳的 S2A_PY)]。"""
         seen = []
 
@@ -34,10 +34,10 @@ class BuildAppChildPythonTest(unittest.TestCase):
             seen.append((apple_os, env.get("S2A_PY")))
             return pathlib.Path(tempfile.gettempdir()) / str(sid)
 
-        environ = {k: v for k, v in os.environ.items() if k not in ("S2A_PY", "S2A_MACHINE_LOCAL", "S2A_MACHINE_NO_LOCAL")}
+        environ = {k: v for k, v in os.environ.items() if k not in ("S2A_PY", "S2A_MACHINE_LOCAL", "S2A_MACHINE_NO_LOCAL", "S2A_APP_PLATFORMS")}
         environ.update(extra)
         with mock.patch.dict(os.environ, environ, clear=True), \
-                mock.patch.object(sys, "argv", ["build_app.py", "--shells-only", "--developer-dir", XCODE]), \
+                mock.patch.object(sys, "argv", ["build_app.py", "--shells-only", "--developer-dir", XCODE, *flags]), \
                 mock.patch.object(build_app, "bundle_shell", side_effect=record), \
                 mock.patch("pack.shell.manifest.current_id", side_effect=lambda apple_os: f"test-{apple_os}"), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -69,6 +69,29 @@ class BuildAppChildPythonTest(unittest.TestCase):
         local = self.machine_local("S2A_PY=/opt/s2a-test/machine-local/bin/python3\n")
         self.assertEqual(self.shells_only(S2A_PY="/opt/s2a-test/env/bin/python3", S2A_MACHINE_LOCAL=local),
                          [("ios", "/opt/s2a-test/env/bin/python3"), ("tvos", "/opt/s2a-test/env/bin/python3")])
+
+    def test_platforms_pick_shells(self):
+        """选平台：只带 Mac 不出壳；只带 iPhone 出一份；Apple TV 从 iPhone 包派生，要两份；命令行盖过环境变量；名字写错当场停。"""
+        def shells(*flags, **extra):
+            return [os_name for os_name, _ in self.shells_only(*flags, S2A_MACHINE_NO_LOCAL="1", **extra)]
+        self.assertEqual(shells("--platforms", "mac"), [])
+        self.assertEqual(shells("--platforms", "ios,mac"), ["ios"])
+        self.assertEqual(shells("--platforms", "tvos"), ["ios", "tvos"])
+        self.assertEqual(shells(S2A_APP_PLATFORMS="mac"), [])
+        self.assertEqual(shells("--platforms", "ios", S2A_APP_PLATFORMS="mac"), ["ios"])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            shells("--platforms", "macos")
+
+    def test_manifest_keeps_platforms_after_signing(self):
+        """选择写进 engine.json；签名后重写清单（不给 platforms）时不变，Info.plist 的 S2APlatforms 同它一致。"""
+        import json
+        with tempfile.TemporaryDirectory() as d:
+            engine = pathlib.Path(d)
+            (engine / "Binaries/Prepare").mkdir(parents=True)
+            build_app.bundle_engine.write_manifest(engine, "f" * 64, snap={}, platforms=("mac",))
+            build_app.bundle_engine.write_manifest(engine, "f" * 64)
+            self.assertEqual(json.loads((engine / "engine.json").read_text(encoding="utf-8"))["platforms"], ["mac"])
+            self.assertEqual(build_app.release_identity(engine / "engine.json")["S2APlatforms"], ["mac"])
 
 
 if __name__ == "__main__":

@@ -12,6 +12,8 @@ import S2ArmAppleAdapter
 
 private enum SettingsTab: String, CaseIterable {
     case general, iphone, environment, updates
+    /// 只带 Mac 的 App 没有 iPhone 这一页
+    static var shown: [SettingsTab] { allCases.filter { $0 != .iphone || ExportPlatform.devices } }
 
     var symbol: String {
         switch self {
@@ -122,8 +124,8 @@ struct EnvironmentView: View {
     }
 
     private func tabBar(failing: [ToolCheck]) -> some View {
-        LauncherTabs(options: SettingsTab.allCases.map { ($0.rawValue, loc.t($0.titleKey)) }, selection: selectedTab.rawValue, idPrefix: "settings.tab.",
-                          symbols: Dictionary(uniqueKeysWithValues: SettingsTab.allCases.map { ($0.rawValue, $0.symbol) }),
+        LauncherTabs(options: SettingsTab.shown.map { ($0.rawValue, loc.t($0.titleKey)) }, selection: selectedTab.rawValue, idPrefix: "settings.tab.",
+                          symbols: Dictionary(uniqueKeysWithValues: SettingsTab.shown.map { ($0.rawValue, $0.symbol) }),
                           dots: failing.isEmpty ? [:] : [SettingsTab.environment.rawValue: model.environmentState == .missing ? LauncherPalette.danger : LauncherPalette.warning]) {
             if let tab = SettingsTab(rawValue: $0) { selectedTab = tab }
         }

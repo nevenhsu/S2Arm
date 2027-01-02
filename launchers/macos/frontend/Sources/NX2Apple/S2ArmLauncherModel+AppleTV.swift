@@ -41,6 +41,7 @@ extension S2ArmLauncherModel {
 
     /// 读配对过的 Apple TV（出包页「Apple TV」一行的下拉）；选过的那台不在了就清掉选择
     func loadAppleTVs() {
+        guard ExportPlatform.tvos.released else { return }
         Task { @MainActor [weak self] in
             guard let self, let rows = try? await self.provider.appleTVDevices() else { return }
             self.appleTVs = rows
@@ -115,7 +116,7 @@ extension S2ArmLauncherModel {
 
     /// 启动器开着时每 30 分钟备份一轮电视上的存档（作业层自己判连没连电视；没连 / 有任务在跑就跳过这一轮）
     func appleTVBackupLoop() {
-        guard !tvBackupStarted else { return }
+        guard ExportPlatform.tvos.released, !tvBackupStarted else { return }
         tvBackupStarted = true
         Task { [weak self] in
             while !Task.isCancelled {

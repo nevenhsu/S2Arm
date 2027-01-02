@@ -70,7 +70,7 @@ struct ExportView: View {
             HStack {
                 Text(loc.t("s2arm.export.platforms")).launcherLabel()
                 Spacer()
-                if game.appleTvReady {   // 已出过 Apple TV 包：装到电视 / 导出 .ipa 都在弹窗里选
+                if game.appleTvReady, ExportPlatform.tvos.released {   // 已出过 Apple TV 包：装到电视 / 导出 .ipa 都在弹窗里选
                     Button(loc.t("export.tv.open"), icon: "appletv") { model.deviceExport = DeviceExportRequest(gameID: game.id) }
                         .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("export.installAppleTV")
                 }
@@ -97,7 +97,7 @@ struct ExportView: View {
     /// Apple TV 设备行和 Xcode 团队行出不出：勾了 Apple TV 要选装到哪台；没勾但这款出过 Apple TV 包（appleTvReady）时，
     /// 右上角「装到 Apple TV」按钮也用这两行选的电视和团队号，所以照出
     static func showsAppleTVRows(targets: [ExportPlatform], appleTvReady: Bool) -> Bool {
-        targets.contains(.tvos) || appleTvReady
+        ExportPlatform.tvos.released && (targets.contains(.tvos) || appleTvReady)
     }
 
     /// 装到哪台 Apple TV：配对过的电视列成下拉（tvDevices 作业）；一台都没有时说怎么配对，装的那一步再报真原因

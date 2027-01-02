@@ -3141,6 +3141,7 @@
   "签名没成：{0}": "Échec de la signature : {0}",
   "解不开 iPhone 包：{0}": "Impossible d'ouvrir le paquet iPhone : {0}",
   "资源包推进去了，但机上解包没在规定时间内完成：请打开这款游戏，保持在前台等它导入完，会自动进入游戏。": "Le pack de ressources a été envoyé, mais la décompression sur le téléphone ne s'est pas terminée à temps. Ouvrez le jeu et gardez-le au premier plan jusqu'à la fin de l'importation ; il lancera ensuite le jeu.",
+  "这份 S2Arm 没有附带这个平台的核心，没法出这个平台的包。": "Cette copie de S2Arm ne contient pas le cœur de cette plateforme : impossible de créer son paquet.",
   "这份 S2Arm 没有附带 iPhone App，没法导出或装到 iPhone。": "Cette copie de S2Arm ne contient pas l'app iPhone : impossible d'exporter ou d'installer sur l'iPhone.",
   "下载完整版 S2Arm 覆盖安装，然后重试。": "Téléchargez la version complète de S2Arm, installez-la par-dessus celle-ci, puis réessayez.",
   "一键出包结束了，但没报告本轮交付的 IPA（或文件不在输出目录），请查看日志。": "La compilation s'est terminée mais n'a pas signalé l'IPA produit (ou le fichier n'est pas dans le dossier de sortie). Consultez le journal.",

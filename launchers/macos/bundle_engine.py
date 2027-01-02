@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "pack/jobs"))
 from core import Context, atomic, digest, tree_hash
 from build import compile_host, nospace
 import toolchain
+import app_platforms
 
 INPUTS = ["runtime", "ios", "graphics", "translator", "services", "compat", "pack", "tools", "Makefile",
           "platform/build.mk", "launchers/macos/build.mk", "macos", "tests/visual/galrec",
@@ -141,9 +142,9 @@ def host_slice():
     return "arm64" if host_arch() == "arm64" else "x86_64"
 
 
-def prebuilt_rids():
-    """iOS 壳始终 arm64；Mac 侧预编库跟出包机架构走（Intel 只出包、不起游戏）。"""
-    return ("ios-arm64", host_rid())
+def prebuilt_rids(platforms=app_platforms.ALL):
+    """iOS 壳始终 arm64（不带 iPhone / Apple TV 的 App 不收）；Mac 侧预编库跟出包机架构走（Intel 只出包、不起游戏）。"""
+    return (("ios-arm64",) if app_platforms.has_devices(platforms) else ()) + (host_rid(),)
 
 
 def _probe_wanted(script, extra_env):
@@ -192,7 +193,7 @@ def prebuilt_libs(want_dav1d, want_vpx):
     return libs
 
 
-def bundle_prebuilt_libs(tools, source_root=ROOT, env=None, developer_dir=None):
+def bundle_prebuilt_libs(tools, source_root=ROOT, env=None, developer_dir=None, platforms=app_platforms.ALL):
     import re
     env = dict(env if env is not None else os.environ)
     env.pop("S2A_PREBUILT_TOOLS", None)
@@ -202,7 +203,7 @@ def bundle_prebuilt_libs(tools, source_root=ROOT, env=None, developer_dir=None):
         pin = re.search(r"^VER=([0-9.]+); SHA=([0-9a-f]{64})$", script.read_text(), re.M)
         if not pin:
             raise RuntimeError("%s 的版本 / sha256 钉行认不出" % script)
-        for rid in prebuilt_rids():
+        for rid in prebuilt_rids(platforms):
             key = subprocess.check_output(["bash", str(script), rid, "--key"], env=env, text=True).strip()
             built = Path(subprocess.check_output(["bash", str(script), rid], env=env, text=True).strip().splitlines()[-1])
             out = tools / "libs" / name / rid
@@ -267,7 +268,10 @@ def rust_job_env(c, rust_pin):
     return rust_pin.env(c.env())
 
 
-def bundle(destination, developer_dir):
+def bundle(destination, developer_dir, platforms=app_platforms.ALL):
+    """platforms：这份 App 带哪些平台的核心（app_platforms.py）。Mac 宿主不论选不选 mac 都带：出 iPhone / Apple TV 包时
+    Oodle / LZ5 解压和游戏自带的 GLSLC 都跑在它里面（core.py 的 DM_OODLE_HOST / DM_GLSLC_HOST），拿掉它这些款就出不了包"""
+    devices = app_platforms.has_devices(platforms)
     c = Context(dict(schema=1, taskId="bundle-engine", operation="prepareEngine", engineDir=str(ROOT),
                      privateRoot=str(ROOT / "build/macos/engine-build"), developerDir=developer_dir))
     fingerprint = source_fingerprint(ROOT)
@@ -349,19 +353,20 @@ def bundle(destination, developer_dir):
         c.logs / "dsh_batch.log",
         env=dotnet_env,
     )
-    # 推资源包流式写手机（pack/devpush，Rust，只依赖 idevice MIT；11-06 维护者：玩家 Mac / Windows 两端都要）：tools/push_pack.py 见 S2A_PREBUILT_TOOLS/devpush/s2a-devpush 就用，
-    #   不在就退回 devicectl copy。--locked：按仓库里的 Cargo.lock 取依赖，发版间不漂
-    cargo = find_cargo() or str(Path.home() / ".cargo/bin/cargo")   # PATH → $HOME → 真实用户家目录（门禁步 HOME 是沙箱家目录；12-12）
-    # 12-23：显式按钉的 Rust 版本编（tools/rust_pin.py；RUSTUP_TOOLCHAIN 优先于机器的 rustup default），对不上就红，不吃缺省工具链
-    sys.path.insert(0, str(ROOT / "tools")); import rust_pin
-    rust_env = rust_job_env(c, rust_pin)
-    if (why := rust_pin.verify(cargo, rust_env)):
-        raise SystemExit(f"【红】编 devpush / selfsign：{why}")
-    c.run([cargo, "build", "--release", "--locked", "--manifest-path", ROOT / "pack/devpush/Cargo.toml", "--target-dir", ROOT / "build/devpush"],
-          c.logs / "devpush.log", env=rust_env)
-    # 电脑侧签程序库（pack/selfsign，Rust，只依赖 ring；0.6.0 通用壳：免费团队认的 dylib 签名系统 codesign 签不出，program_pack 用它签）
-    c.run([cargo, "build", "--release", "--locked", "--manifest-path", ROOT / "pack/selfsign/Cargo.toml", "--target-dir", ROOT / "build/selfsign"],
-          c.logs / "selfsign.log", env=rust_env)
+    if devices:   # 往 iPhone / Apple TV 上签名、传输用的工具，只带 Mac 时不编、不收
+        # 推资源包流式写手机（pack/devpush，Rust，只依赖 idevice MIT；11-06 维护者：玩家 Mac / Windows 两端都要）：tools/push_pack.py 见 S2A_PREBUILT_TOOLS/devpush/s2a-devpush 就用，
+        #   不在就退回 devicectl copy。--locked：按仓库里的 Cargo.lock 取依赖，发版间不漂
+        cargo = find_cargo() or str(Path.home() / ".cargo/bin/cargo")   # PATH → $HOME → 真实用户家目录（门禁步 HOME 是沙箱家目录；12-12）
+        # 12-23：显式按钉的 Rust 版本编（tools/rust_pin.py；RUSTUP_TOOLCHAIN 优先于机器的 rustup default），对不上就红，不吃缺省工具链
+        sys.path.insert(0, str(ROOT / "tools")); import rust_pin
+        rust_env = rust_job_env(c, rust_pin)
+        if (why := rust_pin.verify(cargo, rust_env)):
+            raise SystemExit(f"【红】编 devpush / selfsign：{why}")
+        c.run([cargo, "build", "--release", "--locked", "--manifest-path", ROOT / "pack/devpush/Cargo.toml", "--target-dir", ROOT / "build/devpush"],
+              c.logs / "devpush.log", env=rust_env)
+        # 电脑侧签程序库（pack/selfsign，Rust，只依赖 ring；0.6.0 通用壳：免费团队认的 dylib 签名系统 codesign 签不出，program_pack 用它签）
+        c.run([cargo, "build", "--release", "--locked", "--manifest-path", ROOT / "pack/selfsign/Cargo.toml", "--target-dir", ROOT / "build/selfsign"],
+              c.logs / "selfsign.log", env=rust_env)
     c.run(["clang", "-ffile-prefix-map=%s=." % ROOT, "-fobjc-arc", "-O1", ROOT / "graphics/tools/shbake/gpu_arch.m", "-o", prepare / "gpu_arch",
            "-framework", "Metal", "-framework", "Foundation"], c.logs / "gpu-arch.log")
     destination.mkdir(parents=True)
@@ -398,7 +403,7 @@ def bundle(destination, developer_dir):
     shutil.copy2(prepare / "gpu_arch", tools / "shbake/gpu_arch")
     (tools / "romfs").mkdir(parents=True)
     shutil.copy2(prepare / "romfs/romfs_index", tools / "romfs/romfs_index")
-    bundle_prebuilt_libs(tools, env=c.env(), developer_dir=developer_dir)
+    bundle_prebuilt_libs(tools, env=c.env(), developer_dir=developer_dir, platforms=platforms)
     (tools / "dsh_batch").mkdir(parents=True)
     shutil.copy2(prepare / "dsh_batch/dsh_batch", tools / "dsh_batch/dsh_batch")
     # 摘要按 App 里这份源码算（dsh_batch.py 同一函数）：玩家那边摘要相同才用内置件，不同（App 装坏了）报重装、不现编
@@ -424,23 +429,24 @@ def bundle(destination, developer_dir):
     if xfp_out != xfp_bin:
         raise RuntimeError(f"Bundled dsh_batch reports translator fingerprint {xfp_bin}, the bundled sources give {xfp_out}")
     (tools / "dsh_batch/.xfp").write_text(xfp_out + "\n", encoding="utf-8")
-    (tools / "devpush").mkdir()
-    shutil.copy2(ROOT / "build/devpush/release/s2a-devpush", tools / "devpush/s2a-devpush")
-    (tools / "selfsign").mkdir()
-    shutil.copy2(ROOT / "build/selfsign/release/s2a-selfsign", tools / "selfsign/s2a-selfsign")
-    # 开发者证书签名工具 rcodesign（apple-codesign 官方发布件，版本 / SHA-256 钉在 pack/jobs/devcert.py，不符拒打；v0.2.4）
-    import devcert
-    devcert.fetch_rcodesign(tools / "rcodesign", "mac")
-    # 官方只发 universal（arm64 + x86_64，51.8 MB）；只留当前出包机那一片（各片签名各自独立，抽出来仍有效）。
-    # Intel 出包机要用 x86_64 那片，不能像 Apple Silicon 那样只留 arm64。
-    exe = tools / "rcodesign/rcodesign"
-    archs = subprocess.check_output(["lipo", "-archs", str(exe)], text=True).split()
-    if host_slice() not in archs:
-        raise RuntimeError(f"rcodesign 没有 {host_slice()} 分片（实际 {archs}）：这台 Mac 上签不了")
-    if len(archs) > 1:
-        thin = str(exe) + "." + host_slice()
-        subprocess.run(["lipo", str(exe), "-thin", host_slice(), "-output", thin], check=True)
-        os.replace(thin, exe)
+    if devices:   # 往 iPhone / Apple TV 上签名、传输用的工具，只带 Mac 时不编、不收
+        (tools / "devpush").mkdir()
+        shutil.copy2(ROOT / "build/devpush/release/s2a-devpush", tools / "devpush/s2a-devpush")
+        (tools / "selfsign").mkdir()
+        shutil.copy2(ROOT / "build/selfsign/release/s2a-selfsign", tools / "selfsign/s2a-selfsign")
+        # 开发者证书签名工具 rcodesign（apple-codesign 官方发布件，版本 / SHA-256 钉在 pack/jobs/devcert.py，不符拒打；v0.2.4）
+        import devcert
+        devcert.fetch_rcodesign(tools / "rcodesign", "mac")
+        # 官方只发 universal（arm64 + x86_64，51.8 MB）；只留当前出包机那一片（各片签名各自独立，抽出来仍有效）。
+        # Intel 出包机要用 x86_64 那片，不能像 Apple Silicon 那样只留 arm64。
+        exe = tools / "rcodesign/rcodesign"
+        archs = subprocess.check_output(["lipo", "-archs", str(exe)], text=True).split()
+        if host_slice() not in archs:
+            raise RuntimeError(f"rcodesign 没有 {host_slice()} 分片（实际 {archs}）：这台 Mac 上签不了")
+        if len(archs) > 1:
+            thin = str(exe) + "." + host_slice()
+            subprocess.run(["lipo", str(exe), "-thin", host_slice(), "-output", thin], check=True)
+            os.replace(thin, exe)
     (tools / "gal").mkdir()
     shutil.copy2(ROOT / "build/gal/gal_xc", tools / "gal/gal_xc")
     (tools / "dsx").mkdir()   # 直连翻译库（pack/stage_direct.sh 认 dsx/libdsx.dylib，11-08 从 libnxgal 拆出）
@@ -450,7 +456,7 @@ def bundle(destination, developer_dir):
     if source_fingerprint(ROOT) != fingerprint:
         raise RuntimeError("Engine sources changed during packaging; retry with stable inputs")
     precompile(destination, destination.parent / RUNTIME_PYTHON)   # 先于清单：.pyc 和源码一起进 engine.json、一起签
-    return seal_snapshot(destination, fingerprint)
+    return seal_snapshot(destination, fingerprint, platforms)
 
 
 # 快照不带 .git（瘦身约 28 MB）：出包各阶段原先在快照库里用 git 取的值，打包时（快照库已 commit + gc、文件都放齐、签名之前）用 git 算好写进 engine.json，
@@ -545,16 +551,16 @@ def _rmtree_writable(path):
         shutil.rmtree(path, onerror=retry)
 
 
-def seal_snapshot(destination, fingerprint):
+def seal_snapshot(destination, fingerprint, platforms=app_platforms.ALL):
     """快照库已 commit + gc、引擎目录里的文件都放齐之后调：git 算快照字段写进 engine.json → 删 .git → 各读方新旧两种读法逐项比对，不一致就停、不出包"""
     destination = Path(destination)
-    write_manifest(destination, fingerprint, snap={})   # engine.json / prepare.json 先落盘：玩家副本里 git ls-files 会列出它们，listed 要算进去
+    write_manifest(destination, fingerprint, snap={}, platforms=platforms)   # engine.json / prepare.json 先落盘：玩家副本里 git ls-files 会列出它们，listed 要算进去
     before = reader_values(destination)                 # 旧读法（git）
     fields = snapshot_fields(destination)
     _rmtree_writable(destination / ".git")
     for rel in BUILD_ONLY:   # 键已按它们算进 engine.json：从包里拿掉不改任何键
         (destination / rel).unlink(missing_ok=True)
-    write_manifest(destination, fingerprint, snap=fields)
+    write_manifest(destination, fingerprint, snap=fields, platforms=platforms)
     after = reader_values(destination)                  # 新读法（engine.json）
     failed = [k for k, v in before.items() if k.startswith("sh_") and v[0]]
     diff = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
@@ -662,15 +668,18 @@ def removed_paths(root, files, since=REMOVED_SINCE):
     return {p: sorted({sums[o] for o in oids[p]}) for p in sorted(oids)}
 
 
-def write_manifest(destination, fingerprint, snap=None):
+def write_manifest(destination, fingerprint, snap=None, platforms=None):
     """按引擎目录里文件的最终字节写 prepare.json 与 engine.json（逐文件大小 + sha256，启动时 embedded.artifact 校验）。
     打包时（seal_snapshot）调；发版签名（sign_release.sh）重签了里面的二进制、字节变了，签完整包之前再调一次（不重算会报「准备产物缺失或大小不符」）。
-    snap = 快照字段（SNAP_KEYS）；不给 = 沿用已有 engine.json 里的，这时文件集合不许变（listed 是按打包时的文件集合算的）"""
+    snap = 快照字段（SNAP_KEYS）；不给 = 沿用已有 engine.json 里的，这时文件集合不许变（listed 是按打包时的文件集合算的）。
+    platforms = 带哪些平台的核心；不给 = 沿用已有 engine.json 里的（签名后重写时选择不变）"""
     destination = Path(destination)
     old = {}
     if snap is None:
         old = json.loads((destination / "engine.json").read_text(encoding="utf-8"))
         snap = {k: old[k] for k in SNAP_KEYS if k in old}
+    if platforms is None:
+        platforms = app_platforms.of_engine(old)
     tools = destination / "Binaries/Prepare"
     tool_files = {str(p.relative_to(tools)): [p.stat().st_size, digest(p)] for p in tools.rglob("*") if p.is_file() and p.name != "prepare.json"}
     atomic(tools / "prepare.json", dict(schema=1, source=fingerprint, files=tool_files))
@@ -688,6 +697,7 @@ def write_manifest(destination, fingerprint, snap=None):
     #   显示版本（v0.3.0 / v0.2.6-dev+ba0ef07）同理在开发树算好写进来——快照是全新单提交 Git 库，在快照里现算会得到快照自己的提交号（core.display_version）
     from core import display_version, release_version
     atomic(destination / "engine.json", dict(schema=1, id=identity, source=fingerprint, version=release_version(ROOT), displayVersion=display_version(ROOT),
-                                           memoryRequirementsVersion=2, shellId=shell_manifest.current_id(), shellIdTvos=shell_manifest.current_id("tvos"), **snap, files=files,
+                                           memoryRequirementsVersion=2, shellId=shell_manifest.current_id(), shellIdTvos=shell_manifest.current_id("tvos"),
+                                           platforms=list(platforms), **snap, files=files,
                                            removed=removed))
     return identity

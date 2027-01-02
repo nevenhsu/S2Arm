@@ -191,6 +191,9 @@ build/venv/bin/python3 launchers/macos/build_app.py     # --developer-dir <Xcode
 open build/macos/S2Arm.app
 ```
 
+Add `--platforms mac` (or `ios`, `tvos`, or a comma-separated mix) to ship only those platforms; the default is all
+three. See `docs/apple-architecture.md`.
+
 `build_app.py` rebuilds `build/macos/Runtime` through `bundle_runtime.py` whenever it is missing or stale.
 For command-line packaging and tests, point `S2A_PY` at the same interpreter (environment variable or a
 `S2A_PY=` line in `tools/machine.local`, see `tools/machine.local.example`). `build_app.py` hands the same

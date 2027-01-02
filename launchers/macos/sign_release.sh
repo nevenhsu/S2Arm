@@ -66,8 +66,11 @@ for name, (size, sha) in json.load(open(root / "engine.json"))["files"].items():
 if bad:
     sys.exit("【红】引擎清单与签名后的文件对不上：" + "、".join(bad[:5]))
 PY
-python3 -I "$HERE/../../pack/shell/manifest.py" verify --root "$APP/Contents/Resources/Shell/root" --manifest "$APP/Contents/Resources/Shell/manifest.json" > /dev/null || { echo "【红】壳清单与签名后的文件对不上" >&2; exit 3; }
-python3 -I "$HERE/../../pack/shell/manifest.py" verify --root "$APP/Contents/Resources/Shell-tvOS/root" --manifest "$APP/Contents/Resources/Shell-tvOS/manifest.json" > /dev/null || { echo "【红】Apple TV 壳清单与签名后的文件对不上" >&2; exit 3; }
+# 该有哪些壳看引擎清单的 platforms（只带 Mac 的 App 没有壳）；选了却缺壳，下面核清单时照样报红
+shells=$(python3 -I "$HERE/../../pack/jobs/app_platforms.py" shells "$APP/Contents/Resources/Engine/engine.json") || { echo "【红】读不出这份 App 带哪些平台" >&2; exit 3; }
+for s in $shells; do
+  python3 -I "$HERE/../../pack/shell/manifest.py" verify --root "$APP/Contents/Resources/$s/root" --manifest "$APP/Contents/Resources/$s/manifest.json" > /dev/null || { echo "【红】$s 壳清单与签名后的文件对不上" >&2; exit 3; }
+done
 codesign -d -r- "$APP" 2>&1 | grep -q 'designated => .*certificate leaf' || { echo "【红】指定要求不是证书形式" >&2; exit 3; }
 echo "签名：$n 个 Mach-O + 整包，Developer ID，强化运行时，校验通过"
 Z=$(dirname "$APP")/S2Arm.zip; rm -f "$Z"

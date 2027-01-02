@@ -24,7 +24,7 @@ extension S2ArmLauncherModel {
     }
 
     /// 总控台出不出：有 iPhone 总览（作业 phoneOverview 回了）或配对过 Apple TV，任一就出
-    var consoleShown: Bool { phoneOverview != nil || !appleTVs.isEmpty }
+    var consoleShown: Bool { ExportPlatform.devices && (phoneOverview != nil || !appleTVs.isEmpty) }
     enum ConsolePlatform { case iphone, appleTV }
 
     /// 页顶切换器的一项：iPhone、Apple TV 排在同一张单子里
@@ -62,7 +62,7 @@ extension S2ArmLauncherModel {
 
     /// App 起来后开始看数据线插拔（可以重复叫）
     public func watchPhones() {
-        guard phoneUSB == nil else { return }
+        guard ExportPlatform.devices, phoneUSB == nil else { return }
         let watch = PhoneUSBWatch(); phoneUSB = watch
         watch.start { [weak self] kind, attached in MainActor.assumeIsolated { self?.phoneCable(kind, attached: attached) } }
     }
@@ -112,6 +112,7 @@ extension S2ArmLauncherModel {
     }
 
     func loadPhoneOverview(probe: Bool) async {
+        guard ExportPlatform.devices else { return }
         let online = Set(Self.onlinePhones(phoneOverview))
         // 读不到不弹框（首位卡是附带的入口），但不吞：记日志，保持上次的值
         do {
