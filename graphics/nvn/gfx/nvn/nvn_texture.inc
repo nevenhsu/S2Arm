@@ -2290,7 +2290,7 @@ static id<MTLBuffer> up_tex_src(uint64_t addr, uint64_t len, uint64_t *off) {
     uintptr_t pg = (uintptr_t)getpagesize(), a = (uintptr_t)addr & ~(pg - 1), b = ((uintptr_t)addr + len + pg - 1) & ~(pg - 1), ha = host + (a - base);
     id<MTLBuffer> buf = nocopy_buf((void *)ha, b - a, nil);
     if (!buf) return nil;
-    res_add(buf); up_keep_add(buf); *off = (uint64_t)addr - a;
+    res_add_tmp(buf); up_keep_add(buf); *off = (uint64_t)addr - a;
     g_up_src_n++; g_up_src_bytes += b - a;
     return buf;
 }
@@ -2318,7 +2318,7 @@ static uint64_t stex_backing(void *c, uint64_t a) { return nvn_sparse_backing(((
 static id<MTLBuffer> stex_stage(void *c, size_t n, size_t *off) {
     (void)c; id<MTLBuffer> b = [g_dev newBufferWithLength:n ? n : 16 options:MTLResourceStorageModeShared];
     if (!b) return nil;
-    res_add(b); up_keep_add(b); *off = 0; return b;
+    res_add_tmp(b); up_keep_add(b); *off = 0; return b;
 }
 static id stex_encoder(void *c) { (void)c; return g_up_ce; }
 static void stex_resident(void *c, id<MTLAllocation> a) { (void)c; res_add((id<MTLResource>)a); }   // 新放置堆常驻（堆建了就不删）
@@ -2514,7 +2514,7 @@ static id<MTLTexture> pkg_upload_(const tex_t *t, uint64_t *stamp, id<MTLTexture
         up_begin();
         if (src_override) {
             upsrc = [g_dev newBufferWithBytes:src_override length:t->L.size ? t->L.size : 16 options:MTLResourceStorageModeShared];
-            if (upsrc) { res_add(upsrc); up_keep_add(upsrc); mb = (__bridge void *)upsrc; mo = 0; }
+            if (upsrc) { res_add_tmp(upsrc); up_keep_add(upsrc); mb = (__bridge void *)upsrc; mo = 0; }
         } else {
             upsrc = up_tex_src((uint64_t)t->mem, tex_rd_size(t), &mo); if (upsrc) mb = (__bridge void *)upsrc;   // a pool that holds only textures stays out of the residency set (up_tex_src)
         }
@@ -2597,7 +2597,7 @@ static id<MTLTexture> pkg_upload_(const tex_t *t, uint64_t *stamp, id<MTLTexture
         // The shared buffer owns the source. Keep the target in this batch and issue every blit even on reuse.
         [g_up_texs addObject:mt];
         if (!g_sparse_zero_uploads++) MLOG("sparse upload: shared zero staging after full comparison (DM_NVN_SPARSE_ZERO=0 turns it off)");
-    } else { res_add(stg); up_keep_add(stg); }
+    } else { res_add_tmp(stg); up_keep_add(stg); }
     size_t off = 0;
     int zb = zblock_on() && t->d.format >= 0x79 && t->d.format <= 0x94; if (zb) { g_zb_ser = t->serial; g_zb_n = (int)MIN(d.mipmapLevelCount, 16u); memset(g_zb, 0, sizeof g_zb); memset(g_zb_tot, 0, sizeof g_zb_tot); }
     for (unsigned l = 0; l < d.mipmapLevelCount; l++) {

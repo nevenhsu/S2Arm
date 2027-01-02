@@ -30,7 +30,7 @@ class T(unittest.TestCase):
                 for k, pat in (('end', r'\bendCommandBuffer\]'), ('attach', r'\baddResidencySet:'), ('make', r'\[g_(?:sp_)?q commandBuffer')):
                     hit[k] += [(p.name, code.split('(')[0].strip())] * len(re.findall(pat, code))
         self.assertEqual(sorted(hit['end']), [('nvn_mtl.m', 'static void cb_end'), ('nvn_rec.h', 'case RO_CB_END: if')])
-        self.assertEqual(hit['attach'], [('nvn_mtl.m', 'static void res_attach'), ('nvn_mtl.m', 'if')])   # 後一處：開關關著時的圖層集合
+        self.assertEqual(hit['attach'], [('nvn_mtl.m', 'static void res_attach')] * 2 + [('nvn_mtl.m', 'if')])   # 主集合和上傳的小集合；最後一處：開關關著時的圖層集合
         self.assertEqual(hit['make'], [])
 
     def test_every_part_is_joined_once(self):

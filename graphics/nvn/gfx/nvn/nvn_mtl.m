@@ -269,16 +269,20 @@ static int g_present_latency = 1;
 static uint64_t g_pq_done;
 static uint64_t g_pq_read;
 static id<MTLResidencySet> g_res;
+// 短命緩衝自己的駐留集（DM_NVN_RES_TMP，缺省關；參考 nxnative e238f9e64，MIT）：上傳批的零拷貝來源與暫存（res_add_tmp）每批進出一次，和幾千個長駐資源同一個集合時，
+//   每次 commit 都重整整個大集合。開：它們進 g_tmp_res，兩個集合各自只在有改動時 commit。關、或 Metal 3：g_tmp_res 是 nil，全部照舊進 g_res
+static id<MTLResidencySet> g_tmp_res;
+static char g_tmp_res_key;   // 掛在物件上 = 它屬於 g_tmp_res。只在進集之前標，之後不改：移出時照它找對集合
 static int g_res_dirty;
 // 驻留集改动排队（马车世界缺口 ④，照上游参考实现（MIT）0c078130）：res_add / res_remove 只在 g_res_mu 里把改动排进 g_res_q（每条持有它的对象），res_commit 在 g_res_commit_mu 里
 //   把队列整个取走、在 g_res_mu 之外逐条应用并 commit。原先 commit 也在 g_res_mu 里：一次加几百 MB 要 10–25 ms，上传批的完成回调在自己的线程上提交暂存的移除，
 //   提交线程加这一帧的新贴图就等那次 commit（上游读数：一款游戏首帧 res_add 合计 42–56 → 1.5–1.7 ms）。锁序：g_res_commit_mu 在 g_res_mu 之前，从不在它里面取
-typedef struct { void *o; int add; } res_op;
+typedef struct { void *o; int add, tmp; } res_op;   // tmp：改的是 g_tmp_res
 static res_op *g_res_q; static size_t g_res_qn, g_res_qcap;   // 都在 g_res_mu 下
 static pthread_mutex_t g_res_commit_mu = PTHREAD_MUTEX_INITIALIZER;
 static void res_q_put(id<MTLAllocation> a, int add) {   // 调用方持 g_res_mu
     if (g_res_qn == g_res_qcap) { size_t c = g_res_qcap ? 2 * g_res_qcap : 256; res_op *q = realloc(g_res_q, c * sizeof *q); if (!q) { MLOG("FATAL residency change queue: out of memory"); abort(); } g_res_q = q; g_res_qcap = c; }
-    g_res_q[g_res_qn++] = (res_op){(void *)CFBridgingRetain(a), add};
+    g_res_q[g_res_qn++] = (res_op){(void *)CFBridgingRetain(a), add, objc_getAssociatedObject(a, &g_tmp_res_key) != nil};
 }
 static id<MTLSharedEvent> g_ev;
 static uint64_t g_fence;                        // Highest committed fence value (incremented exclusively by the submit thread)
@@ -457,13 +461,14 @@ __attribute__((weak)) void s2a_wg_member_leave(void);   // 退出的成员线程
 //   原因不明，蘋果文件說兩種掛法等價，所以這是繞路，不是根修。
 // 指名的是集合本身，之後 res_commit 的增刪照樣算數：它在每次交給佇列之前跑。指名和集合的 commit 用同一把鎖隔開（駐留集的方法不能多執行緒同時呼叫），計時含等鎖。
 static int res_cb_on(void) { return !g_m3 && s2a_port_sw(S2A_SW_RES_CB); }
+static _Atomic uint64_t g_rs_big_commits, g_rs_tmp_commits;   // 上次駐留統計行以來，兩個集合各 commit 幾次（DM_NVN_RES_TMP）
 static _Atomic uint64_t g_res_names, g_res_name_ns, g_res_name_max;   // 上次駐留統計行以來：指名次數、合計時間、最長一次
-static void res_attach(id q) { if (!res_cb_on()) [q addResidencySet:g_res]; }   // 每條佇列建好後呼叫一次
+static void res_attach(id q) { if (!res_cb_on()) { [q addResidencySet:g_res]; if (g_tmp_res) [q addResidencySet:g_tmp_res]; } }   // 每條佇列建好後呼叫一次
 static void res_name(id cb, id<MTLResidencySet> also) {   // cb：真的命令緩衝（新舊都有 useResidencySet:）；also：上屏畫布所屬圖層的集合，可空
     if (!res_cb_on()) return;
     uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     hl_mutex_lock(&g_res_commit_mu);
-    [cb useResidencySet:g_res]; if (also) [cb useResidencySet:also];
+    [cb useResidencySet:g_res]; if (g_tmp_res) [cb useResidencySet:g_tmp_res]; if (also) [cb useResidencySet:also];
     pthread_mutex_unlock(&g_res_commit_mu);
     uint64_t d = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t0, m = atomic_load(&g_res_name_max);
     atomic_fetch_add(&g_res_name_ns, d); atomic_fetch_add(&g_res_names, 1);
@@ -629,6 +634,9 @@ static void res_add_at_body(id<MTLResource> r, int line, const char *fn) {
     g_res_dirty = 1;
     pthread_mutex_unlock(&g_res_mu);
 }
+// 上傳批專用的新緩衝（批做完就移出）。只給剛建好、還沒進過駐留集的緩衝用
+#define res_add_tmp(r) res_add_tmp_at((r), __LINE__, __func__)
+static void res_add_tmp_at(id<MTLBuffer> b, int line, const char *fn) { if (b && g_tmp_res) objc_setAssociatedObject(b, &g_tmp_res_key, @1, OBJC_ASSOCIATION_RETAIN); res_add_at(b, line, fn); }
 static int pool_pin_retire(void *r);   // a pool table names it (pool_ent_put): it stays resident until no entry does
 static void res_remove_body(id<MTLResource> r);
 static void res_remove(id<MTLResource> r) { @autoreleasepool { res_remove_body(r); } }
@@ -842,7 +850,11 @@ static void res_commit(void) { @autoreleasepool {
     uint64_t rc_out = 0, rc_absent = 0, rc_all = 0, rc_d = 0, rc_cpu = 0;
     if (rc_log_on() && nq) { rc_paged_out(q, nq, &rc_out, &rc_absent, &rc_all); rc_d = rc_decomp(); rc_cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID); }
     uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-    if (dirty || nq) { for (size_t i = 0; i < nq; i++) { if (q[i].add) [g_res addAllocation:(__bridge id<MTLAllocation>)q[i].o]; else [g_res removeAllocation:(__bridge id<MTLAllocation>)q[i].o]; } [g_res commit]; }
+    size_t ntmp = 0;
+    for (size_t i = 0; i < nq; i++) { id<MTLResidencySet> set = q[i].tmp ? g_tmp_res : g_res; ntmp += q[i].tmp != 0;
+        if (q[i].add) [set addAllocation:(__bridge id<MTLAllocation>)q[i].o]; else [set removeAllocation:(__bridge id<MTLAllocation>)q[i].o]; }
+    if (ntmp) { [g_tmp_res commit]; g_rs_tmp_commits++; }
+    if (g_tmp_res ? nq > ntmp : dirty || nq) { [g_res commit]; g_rs_big_commits++; }   // 沒有第二個集合時照舊：標了 dirty 就 commit
     hl_mutex_lock(&g_res_mu);
     if (dirty || nq) { g_rs_commits++;
         // DM_NVN_RC_LOG=1 (diagnostic): every commit of 1 ms or more, with what changed since the last commit (objects / MB added by kind, objects removed); at most 3000 lines
@@ -865,8 +877,8 @@ static void res_drop_all(void) { @autoreleasepool {
     free(g_res_q); g_res_q = NULL; g_res_qn = g_res_qcap = 0; g_res_dirty = 0;
     [g_res_objects removeAllObjects];   // 记账与驻留集一致：之后再 res_add 同一个对象照常进
     pthread_mutex_unlock(&g_res_mu);
-    uint64_t b = g_res.allocatedSize; NSUInteger n = g_res.allocationCount;
-    [g_res removeAllAllocations]; [g_res commit];
+    uint64_t b = g_res.allocatedSize + g_tmp_res.allocatedSize; NSUInteger n = g_res.allocationCount + g_tmp_res.allocationCount;
+    [g_res removeAllAllocations]; [g_res commit]; [g_tmp_res removeAllAllocations]; [g_tmp_res commit];
     pthread_mutex_unlock(&g_res_commit_mu);
     MLOG("【红】 GPU 内存用满安全停：驻留集清空，放掉 %lu 个对象、%llu MB", (unsigned long)n, (unsigned long long)(b >> 20));
 } }
@@ -911,6 +923,7 @@ void nvn_be_res_stats(char *out, size_t n) {
       for (int i = 0; i < 4 && o < n; i++) { int best = -1; for (int k = 0; k < RS_SITES; k++) if (!used[k] && g_rs_live[k].line && g_rs_live[k].n > 0 && (best < 0 || g_rs_live[k].n > g_rs_live[best].n)) best = k;
           if (best < 0) break; used[best] = 1; o += snprintf(out + o, n - o, "%sline %d: %lld, %.1f MB", i ? ", " : "", g_rs_live[best].line, (long long)g_rs_live[best].n, g_rs_live[best].bytes / 1048576.0); } }
     if (o < n) o += snprintf(out + o, n - o, ")");
+    if (g_tmp_res && o < n) o += snprintf(out + o, n - o, ", set commits: long-lived %llu, upload %llu", (unsigned long long)atomic_exchange(&g_rs_big_commits, 0), (unsigned long long)atomic_exchange(&g_rs_tmp_commits, 0));
     uint64_t nn = atomic_exchange(&g_res_names, 0), ns = atomic_exchange(&g_res_name_ns, 0), nx = atomic_exchange(&g_res_name_max, 0);
     if (nn && o < n) snprintf(out + o, n - o, ", named on %llu command buffers in %.2f ms, longest %.3f ms", (unsigned long long)nn, ns / 1e6, nx / 1e6);
     memset(g_rs_site, 0, sizeof g_rs_site); memset(g_rs_rmsite, 0, sizeof g_rs_rmsite); g_rs_rm = g_rs_commits = g_rs_commit_ns = 0;
@@ -1202,6 +1215,7 @@ void mtl_init(void) {
     NSError *re = nil;
     g_res = [g_dev newResidencySetWithDescriptor:rd error:&re];
     if (!g_res) MDIE("failed to create the MTLResidencySet");
+    if (!g_m3 && s2a_port_sw(S2A_SW_RES_TMP)) { rd.initialCapacity = 64; g_tmp_res = [g_dev newResidencySetWithDescriptor:rd error:&re]; if (!g_tmp_res) MLOG("【紅】 建不出上傳緩衝的駐留集：照舊放進主集合"); }
     res_attach(g_q);
     { void crash_set_wait_dump(void (*fn)(void)); void mtl_wait_state_dump(void); crash_set_wait_dump(mtl_wait_state_dump); }
     if (g_m3) {
