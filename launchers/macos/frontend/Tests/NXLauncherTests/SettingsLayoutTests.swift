@@ -94,15 +94,14 @@ import S2ArmAppleAdapter
                 let playerRect = window.convertFromScreen(players[player].frame)
                 try press(players[player].id, navigation)
                 // 等选中态真画出来再判：固定等 180 ms 在整套负载下偶发取到旧色。每 50 ms 截一次取色，选中即停，最多等 3 秒
-                let point = host.convert(CGPoint(x: playerRect.midX, y: playerRect.minY - 9), from: nil)   // 分页名下面那条线
+                let line = (-12...3).map { host.convert(CGPoint(x: playerRect.midX, y: playerRect.minY + CGFloat($0)), from: nil) }   // 分页名下面那条线：在这一段里找，不写死离字多远
                 var red: CGFloat = 0
                 let deadline = Date().addingTimeInterval(3)
                 repeat {
                     try await Task.sleep(for: .milliseconds(50))
                     let px = try XCTUnwrap(TestPixels(view: host, space: .deviceRGB))
                     let scale = CGFloat(px.width) / host.bounds.width
-                    let sampleY = host.isFlipped ? point.y : host.bounds.maxY - point.y
-                    red = try XCTUnwrap(px[Int(point.x * scale), Int(sampleY * scale)]).red
+                    red = line.compactMap { px[Int($0.x * scale), Int((host.isFlipped ? $0.y : host.bounds.maxY - $0.y) * scale)]?.red }.max() ?? 0
                 } while red <= 0.6 && Date() < deadline
                 XCTAssertGreaterThan(red, 0.6, "必须实际选中玩家\(player + 1)，不能重复验证玩家 1")
                 for target in ["A", "B", "Y", "X", "L"] {
@@ -2915,7 +2914,10 @@ private struct SearchControlPreview: View {
     let runner = SettingsRunner()
     /// 模型想弹的提示框（标题：内容）：走记录不走真 NSAlert（runAlert 注入）
     private(set) var alerts: [String] = []
+    /// 任务清单（排着 / 暂停 / 做完的）存在偏好设置里，整个测试进程共用：每个夹具前后清掉，不把上一个用例的任务带进来
+    private static func forgetTasks() { for key in ["S2APersistedTasksV1", "S2APersistedTaskHistoryV1"] { UserDefaults.standard.removeObject(forKey: key) } }
     init() throws {
+        Self.forgetTasks()
         root = FileManager.default.temporaryDirectory.appendingPathComponent("s2arm-settings-layout-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root.appendingPathComponent("Engine/pack/jobs"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: root.appendingPathComponent("library"), withIntermediateDirectories: true)
@@ -2926,7 +2928,7 @@ private struct SearchControlPreview: View {
     }
     /// 这个夹具里建的模型（含重启后新建的）一律接上：提示框记下来，不弹真窗
     func quiet(_ m: S2ArmLauncherModel) { m.runAlert = { [weak self] a in self?.alerts.append(a.messageText + "：" + a.informativeText); return .alertSecondButtonReturn } }
-    func remove() { try? FileManager.default.removeItem(at: root) }
+    func remove() { Self.forgetTasks(); try? FileManager.default.removeItem(at: root) }
 }
 
 

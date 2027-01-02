@@ -126,6 +126,7 @@ extension LauncherView {
             if let error = model.actionError(for: game.id) {
                 Text(loc.backend(error)).font(LauncherTheme.TypeStyle.caption).foregroundStyle(LauncherPalette.danger).lineLimit(2)
             }
+            HeroUpdateLines(model: model, game: game)
             HStack(spacing: 12) {
                 homePrimaryButton(game)
                 // 0.6.4 维护者：iPhone 这一侧只有「更新」「导出」两件事。更新只在电脑上做（没做过 iPhone 版不出这颗）；导出 = 导出确认页（签名 → 出法 → 设备多选）
@@ -159,7 +160,6 @@ extension LauncherView {
                 .accessibilityAddTraits(favorited ? .isSelected : [])
             }.padding(.top, LauncherTheme.Space.xSmall)
             deviceSigningStatus(game)
-            HeroUpdateLines(model: model, game: game)
         }
         .frame(maxWidth: min(920, size.width - LauncherTheme.Metrics.libraryInset * 2), alignment: .leading)
         .accessibilityElement(children: .contain).accessibilityIdentifier("home.preview")

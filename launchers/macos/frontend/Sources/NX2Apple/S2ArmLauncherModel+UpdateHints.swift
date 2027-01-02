@@ -105,7 +105,7 @@ extension S2ArmLauncherModel {
         let hint = updatePlatformHints[id]
         let runs = gamePlatformUpdates[id] ?? [:]
         return Self.updatePlatformOrder.filter { p in
-            if runs[p] != nil { return true }
+            if runs[p] != nil || (p == "mac" && updatePrecompile(game) != nil) { return true }
             if let reasons = hint?.platformReasons[p], !reasons.isEmpty { return true }
             if hint?.platforms.contains(p) == true { return true }
             return false
@@ -125,6 +125,38 @@ extension S2ArmLauncherModel {
             if let run = runs[p], run.isRunning { return (p, run) }
         }
         return nil
+    }
+
+    /// Mac 更新完自動接著的預先編譯（更新會換掉管線清單，先前編好的不算數）：在跑或排著才有值
+    func updatePrecompile(_ game: GameSummary) -> PrecompileButton? {
+        guard updatePrecompiling.contains(game.id.uppercased()) else { return nil }
+        let state = precompileButton(game)
+        switch state { case .running, .queued: return state; default: return nil }
+    }
+
+    /// 這款的更新正在做（含接著的預先編譯）：按鈕轉圈
+    func isUpdating(_ game: GameSummary) -> Bool {
+        if case .running = updatePrecompile(game) { return true }
+        return activePlatformUpdate(game) != nil
+    }
+
+    /// 這款的更新有排著的
+    func updateQueued(_ game: GameSummary) -> Bool {
+        updatePrecompile(game) == .queued || gamePlatformUpdates[game.id.uppercased()]?.values.contains(where: \.isQueued) == true
+    }
+
+    /// 點「更新遊戲」：還沒開始就全部排進去（Mac → 預先編譯 → iPhone）。已經在做或排著時不動；失敗的留著原因，由玩家按重試
+    func startUpdates(_ game: GameSummary) {
+        guard !isUpdating(game), !updateQueued(game) else { return }
+        for p in pendingPlatforms(game) where platformUpdateRun(game, platform: p) == nil { updateGame(game, platform: p) }
+    }
+
+    /// Mac 更新完：接著預先編譯，排在 iPhone 更新前面。清單沒變、之前編好的還算數就不用再編
+    private func precompileAfterUpdate(_ gameID: String) {
+        syncPrecompile()
+        guard let game = games.first(where: { $0.id.uppercased() == gameID }), !precompiled.contains(game.id) else { return }
+        startPrecompile(game)
+        updatePrecompiling.insert(gameID)
     }
 
     /// 這款是否有任一平台更新失敗
@@ -189,7 +221,6 @@ extension S2ArmLauncherModel {
         for p in pendingPlatforms(game) {
             let cur = platformUpdateRun(game, platform: p)
             if cur?.isRunning == true || cur?.isQueued == true { continue }
-            if p == "mac" && playHolds(game.id) { continue }
             updateGame(game, platform: p)
         }
     }
@@ -215,12 +246,13 @@ extension S2ArmLauncherModel {
     func updateGame(_ game: GameSummary, platform: String) {
         let id = game.id.uppercased()
         if let cur = gamePlatformUpdates[id]?[platform], cur.isRunning || cur.isQueued { return }
-        if platform == "mac" && playHolds(game.id) { return }
 
         let taskName = Self.platformUpdateTaskName(game.name, platform)
         let session = JobSession(kind: .updateGame, gameID: game.id, name: taskName)
+        pausedTasks.removeAll { $0.id == Self.platformUpdateTaskID(game.id, platform) }   // 暫停過的接著做：不留一張同號的「已暫停」蓋住排隊的這一件
 
-        let busyNow = mainBusy || sideBusy || batchRunning || hasAnyRunningPlatformUpdate
+        // 正在玩這款：Mac 那份等遊戲關閉再更新（pumpNextPlatformUpdate 跳過它，先做 iPhone）
+        let busyNow = mainBusy || sideBusy || batchRunning || hasAnyRunningPlatformUpdate || (platform == "mac" && playHolds(game.id))
         if busyNow {
             var byPlatform = gamePlatformUpdates[id] ?? [:]
             byPlatform[platform] = PlatformUpdateRun(state: .queued, session: session)
@@ -304,6 +336,7 @@ extension S2ArmLauncherModel {
                 // 更新完成後立刻從選單移除該平台
                 self.gamePlatformUpdates[id]?[platform] = nil
                 if self.gamePlatformUpdates[id]?.isEmpty == true { self.gamePlatformUpdates[id] = nil }
+                if platform == "mac" { self.precompileAfterUpdate(id) }
             } catch is CancellationError {
                 finishedSession = self.gamePlatformUpdates[id]?[platform]?.session ?? finishedSession
                 finishedSession.phase = .finished(.cancelled)

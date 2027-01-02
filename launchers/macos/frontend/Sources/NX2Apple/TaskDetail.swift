@@ -156,7 +156,7 @@ struct TaskDetail: View {
                 }
                 if task.place == .playCompile { Text(loc.t("task.precompile.autoPause")).font(LauncherTheme.TypeStyle.detail).foregroundStyle(.secondary) }
             } else if let s, s.export == nil || task.device != nil {
-                let stageText = (s.stages.last ?? (s.stage.isEmpty ? nil : s.stage)).map { JobRunningView.short(loc.backend($0)) }
+                let stageText = s.progress.readingFiles ? loc.t("task.step.readingFiles") : (s.stages.last ?? (s.stage.isEmpty ? nil : s.stage)).map { JobRunningView.short(loc.backend($0)) }
                 let countText = s.progress.countText.isEmpty ? nil : s.progress.countText + (s.progress.unit == "MB" ? " MB" : "")
                 let line = [stageText, countText].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                 if !line.isEmpty {

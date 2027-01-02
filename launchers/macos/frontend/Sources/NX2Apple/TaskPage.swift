@@ -539,7 +539,7 @@ struct TaskConfirmSheet: View {
                 if isClearFlow {
                     Button(loc.t("action.close"), icon: "xmark") { model.taskConfirm = nil }
                         .controllerButtonStyle(LauncherSecondaryButtonStyle()).keyboardShortcut(.cancelAction).controllerID("task.goOn").controllerShortcut(.back)
-                    Button { let id = task.id; model.taskConfirm = nil; model.removeTask(id) } label: {
+                    Button { model.confirmRemoveTask(task.id) } label: {
                         Label(loc.t("task.remove"), systemImage: "eraser")
                     }
                     .controllerButtonStyle(LauncherSecondaryButtonStyle()).controllerID("task.end")

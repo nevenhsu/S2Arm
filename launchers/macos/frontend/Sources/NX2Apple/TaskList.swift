@@ -583,6 +583,13 @@ extension S2ArmLauncherModel {
         }
     }
 
+    /// 确认框里的「清除」：框关上、那一列没了之后，手柄停在接着的那一列，不跳回页面默认那颗
+    func confirmRemoveTask(_ id: String) {
+        let next = taskAfter(id)
+        taskConfirm = nil
+        removeTask(id)
+        if let next { gamepad.place("task." + next) }
+    }
     /// 清除任務（已暫停 / 排隊 / 失敗 / 取消 / 完成）：從清單移除，不留殘影
     func removeTask(_ id: String) {
         guard let task = tasks.first(where: { $0.id == id }) else { return }
@@ -731,7 +738,7 @@ extension S2ArmLauncherModel {
             : nil
         let elapsed = t.session.map { max(0, now.timeIntervalSince($0.started)) } ?? (t.paused?.elapsed ?? 0)
         var stageText = t.session?.stage ?? t.paused?.stage ?? ""
-        if let p = t.session?.progress, !p.countText.isEmpty {
+        if let p = t.session?.progress, !p.countText.isEmpty, !p.readingFiles {   // 文件数接在「着色器库」后面会被当成着色器数
             let suffix = p.countText + (p.unit == "MB" ? " MB" : "")
             stageText = stageText.isEmpty ? suffix : "\(stageText) · \(suffix)"
         }

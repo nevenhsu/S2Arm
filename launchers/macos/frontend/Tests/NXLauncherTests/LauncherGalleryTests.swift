@@ -475,7 +475,7 @@ import S2ArmAppleAdapter
         try await open("held", canPick: false, canDelete: false)
     }
 
-    /// 任务清单：确认键停在列上只看详情，停在右边那颗才会问；停止一直看得到
+    /// 任务清单：确认键停在列上只看详情，停在右边那颗才会暂停；暂停一直看得到
     func testTaskRowAndItsButtonAreApart() async throws {
         let fixture = try SettingsFixture(); defer { fixture.remove() }
         let m = fixture.model, pad = m.gamepad
@@ -499,20 +499,20 @@ import S2ArmAppleAdapter
             }) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
         }
         try await show("R40-6-press", fixture, size: CGSize(width: 1440, height: 500), act: { window in
-            m.recordTask(old); m.taskConfirm = nil; m.taskSelection = live
+            m.pausedTasks = []; m.session = run; m.recordTask(old); m.taskConfirm = nil; m.taskSelection = live
             try await waitForUI { Set(["task." + live, "task.end." + live, "task." + done]).isSubset(of: pad.controlTargets(in: window).map(\.id)) }
             pad.focus("task." + done); pad.handle(.confirm)
             XCTAssertEqual(m.taskSelection, done); XCTAssertNil(m.taskConfirm); XCTAssertTrue(m.tasks.contains { $0.id == done }, "确认键停在列上不会清掉它")
             pad.focus("task." + live); pad.handle(.confirm)
             XCTAssertEqual(m.taskSelection, live); XCTAssertNil(m.taskConfirm, "确认键停在列上不会去停它")
             pad.focus("task.end." + live); pad.handle(.confirm)
-            XCTAssertEqual(m.taskConfirm, live, "停在停止上才问"); XCTAssertNotNil(m.session)
-            m.taskConfirm = nil
+            XCTAssertNil(m.taskConfirm, "暂停不用问，可以继续")
+            try await waitForUI { !m.tasks.contains { $0.action == .pause } }
         }) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
     }
 
     /// 清单照状态分区，区内新的在上；一个平台没出成整件就在失败区；清掉一列轮到下一列
-    func testTasksAreGroupedByStateNewestFirst() async throws {
+    func testTasksAreGroupedByStateOldestFirst() async throws {
         let fixture = try SettingsFixture(); defer { fixture.remove() }
         let m = fixture.model, now = Date()
         func done(_ id: String, _ end: JobOutcome.State, _ ago: TimeInterval, _ platforms: [ExportPlatform: JobOutcome.State] = [:]) {
@@ -529,13 +529,13 @@ import S2ArmAppleAdapter
         push.pushes = [PushItem(id: "x", name: "x", state: .running), PushItem(id: "y", name: "y"), PushItem(id: "z", name: "z")]
         m.phoneSession = push
         let pack = LauncherTask.sections(m.tasks.filter { $0.page == .pack }), device = LauncherTask.sections(m.tasks.filter { $0.page == .device })
-        XCTAssertEqual(pack.map(\.section), [.failed, .done, .cancelled]); XCTAssertEqual(pack.map { $0.tasks.map(\.name) }, [["half"], ["c", "a"], ["b"]])
+        XCTAssertEqual(pack.map(\.section), [.failed, .done, .cancelled]); XCTAssertEqual(pack.map { $0.tasks.map(\.name) }, [["half"], ["a", "c"], ["b"]])
         XCTAssertEqual(pack[0].tasks[0].state(of: .ios), .done); XCTAssertEqual(pack[0].tasks[0].state(of: .android), .failed)
         XCTAssertEqual(device.map(\.section), [.running, .queued]); XCTAssertEqual(device[1].tasks.map(\.name), ["y", "z"], "同一刻加进来的照先后")
         let added = device[1].tasks[0].added
         XCTAssertLessThan(abs(added.timeIntervalSince(now)), 10); XCTAssertEqual(m.tasks.first { $0.name == "y" }?.added, added, "加入时间不会每次重算")
-        let c = pack[1].tasks[0].id
-        m.taskSelection = c; m.clearTask(c); XCTAssertEqual(m.selectedTask(m.tasks)?.name, "a")
+        let a = pack[1].tasks[0].id
+        m.taskSelection = a; m.clearTask(a); XCTAssertEqual(m.selectedTask(m.tasks)?.name, "c")
         XCTAssertEqual(m.taskAfter(pack[2].tasks[0].id), pack[1].tasks[1].id, "最后一列清掉，轮到上一列")
     }
 
@@ -566,8 +566,11 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
             pad.handle(.down); XCTAssertTrue(["task." + ids[1], "task.end." + ids[1]].contains(pad.focusedID ?? ""), pad.focusedID ?? "-")
             pad.focus("task.end." + ids[1]); pad.handle(.left); XCTAssertEqual(pad.focusedID, "task." + ids[1])
             pad.handle(.right); pad.handle(.confirm)
-            try await waitForUI { m.tasks.count == 2 }
-            XCTAssertEqual(pad.focusedID, "task." + ids[2])
+            XCTAssertEqual(m.taskConfirm, ids[1], "× 先问一句"); XCTAssertEqual(m.tasks.count, 3, "确认之前还在")
+            m.confirmRemoveTask(ids[1])   // 确认框里的「清除」
+            try await waitForUI { !pad.controlTargets(in: window).contains { $0.id == "task." + ids[1] } }
+            XCTAssertNil(m.taskConfirm); XCTAssertEqual(pad.focusedID, "task." + ids[2])
+            XCTAssertEqual(Set(m.tasks.map(\.id)), [ids[0], ids[2]])
         }) { AnyView(LauncherView(model: m, brand: "S2ARM")) }
     }
 
@@ -1590,12 +1593,11 @@ func fill() { m.clearFinishedTasks(); for (i, name) in ["a", "b", "c"].enumerate
         fixture.runner.overrides["communitySave"] = ["failCode": "disk_full", "message": "磁盘空间不足"]
         try await show("R06-X11-launch-unsaved", fixture, act: { window in   // 拨一个开关，没存成
             // 开关等设置读回来才有：机器忙时读取晚到（12-26 八进程并跑时红过一次），等它出现，不按画面落定猜
-            @MainActor func findToggle() -> LauncherPadTarget? { fixture.navigation.controlTargets(in: window).first { $0.frame.width < 50 && !$0.id.hasSuffix(".info") } }
+            @MainActor func findToggle() -> LauncherPadTarget? { fixture.navigation.controlTargets(in: window).first { $0.frame.width < 50 && !$0.id.hasSuffix(".info") && !$0.id.hasPrefix("launch.tab.") } }
             try await waitForUI { findToggle() != nil }
             let toggle = try XCTUnwrap(findToggle())
             fixture.navigation.focus(toggle.id); fixture.navigation.handle(.confirm)
-            for _ in 0..<100 where m.hints["磁盘空间不足"] == nil { try await Task.sleep(for: .milliseconds(10)) }
-            XCTAssertNotNil(m.hints["磁盘空间不足"], "存不成要走到失败那一步")
+            try await waitForUI { m.hints["磁盘空间不足"] != nil }   // 存不成要走到失败那一步
         }) { AnyView(LaunchSettingsSheet(model: m, gameID: "fixture")) }
         fixture.runner.overrides["communitySave"] = nil
         try await show("R06-01-launch", fixture) { AnyView(LaunchSettingsSheet(model: m, gameID: "fixture")) }
