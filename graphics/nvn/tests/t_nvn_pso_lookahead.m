@@ -16,6 +16,7 @@
 //   ⑨ 后面换画布的目标还没有宿主贴图，存储上又有 GPU 画过、没落回的内容（010074F013262000，v0.8.3 几何分道里中止）：前瞻不建、不登记、不落回、不开上传批，后面那条照样按
 //   目标的格式 / 采样数踢出；几何分道开着时（分道 2）同样走完。对照：真正解析这个目标时落回一次（场景确实会触发落回）。反证：前瞻换回 tex_mtl → ⑨ 的不落回、不登记和对照判红（第一轮已把内容落回，分道那一轮不再中止）
 //   ⑩ 逐种格式：前瞻按描述给的格式 / 采样数 / 类型 = 真正解析时建出的那张。反证：tex_peek 丢掉采样数 → ⑩ 红（写死格式的话 ⑨ 先红）
+//   ⑪（2027-01-02）关标记变体只是同一画面的加速版：没编好时用保留标记的管线画、不等，编好后换上。反证：去掉 pso_get_vs_ptr 里那一段 → ⑪ 第一、三项红
 //   ⑥（12-08）往前看重放绑程序只用已加载的程序：没加载的不解析（不在提交线程上加载、现编）、不为它新建合成槽；已加载的照样往前踢。
 //   反证：bind_stages 去掉 g_la_bind 分支（前瞻也走 prog_get）→ ⑥ 前两项红
 #include "nvn_mtl_view.h"   // nvn_mtl.m 的声明视图（tools/nvn_mtl_view.py）：nvn_mtl.m 编一次、各单测共用，链 $(NVN_MTL_VIEW_LIB)
@@ -298,6 +299,24 @@ int main(void) {
             VERIFY(got8 && !g_first_skipped && pso_pend_state(&k8) == 0 && g_fuw_last == FUW_FULL, "⑧ 后台表满：同步建、拿到管线、不进表，归 (c)（实得 %s）", g_fuw_last >= 0 ? g_fuw_tag[g_fuw_last] : "无");
             pthread_mutex_lock(&g_pp_mu); for (int i = 0; i < PSO_PEND_MAX; i++) g_pp[i].used = 0; pthread_mutex_unlock(&g_pp_mu);
             fuw_report(atomic_load(&g_cur_frame));   // 只为日志里看得到两行汇总的样子（不判）
+        }
+
+        {   // ⑪ 关标记变体（PSO_FC_PM_OFF）没编好：这一笔用保留标记的管线、不等；编好后换上
+            NvShader *f11 = shader(lib, @"fa", "bbbb0000bbbb0000_b", 1), *f12 = shader(lib, @"fb", "bbbb1111bbbb1111_b", 1); f11->pm_fc = f12->pm_fc = 1;
+            NvProg *p11 = [NvProg new]; p11->sh[0] = vs; p11->sh[1] = f11; NvProg *p12 = [NvProg new]; p12->sh[0] = vs; p12->sh[1] = f12;
+            pso_key on, off; pso_key_fill(&on, vs, f11, g_pass.cfmt, 0, 0, 1, 0); off = on; off.fc = PSO_FC_PM_OFF;
+            S.prog = NULL; g_exec_next = NULL; g_sub_serial++; g_first_skipped = 0;
+            g_pso_fc = 0; id base = pso_get_(p11, nil); REQUIRE(base);
+            g_pp_test_hold = dispatch_semaphore_create(0);   // 后台编译停在开编前：「还在编」这一刻确定成立
+            uint64_t w0 = g_pp_wait_n; g_pso_fc = PSO_FC_PM_OFF; id a11 = pso_get_(p11, nil), b11 = pso_get_(p11, nil);
+            VERIFY(a11 == base && b11 == base && g_pp_wait_n == w0 && !g_first_skipped && pso_pend_state(&off) == 1, "⑪ 变体在编：两次都拿到保留标记的那条、没等（等待 +%llu）、不跳，变体在后台（状态 %d，期望 1）", (unsigned long long)(g_pp_wait_n - w0), pso_pend_state(&off));
+            dispatch_semaphore_signal(g_pp_test_hold); for (int i = 0; i < 2000 && pso_pend_state(&off) != 2; i++) usleep(5000);
+            g_pp_test_hold = nil; w0 = g_pp_wait_n; id c11 = pso_get_(p11, nil), d11 = pso_get_(p11, nil);
+            VERIFY(c11 && c11 != base && d11 == c11 && g_pp_wait_n == w0 && hm_get_id(&g_pso, &off) == c11, "⑪ 变体编好：换成变体那条（与原来那条不同 %d）、没等", c11 != base);
+            pso_key on2; pso_key_fill(&on2, vs, f12, g_pass.cfmt, 0, 0, 1, 0); g_sub_serial++; id a12 = pso_get_(p12, nil);
+            VERIFY(a12 && hm_get_id(&g_pso, &on2) == a12, "⑪ 两条都没建过、变体不在清单：建保留标记的那条给这一笔");
+            g_pso_fc = 0;
+            pso_key o2 = on2; o2.fc = PSO_FC_PM_OFF; for (int i = 0; i < 2000 && pso_pend_state(&o2) == 1; i++) usleep(5000);
         }
 
         unlink(user); unlink(map);

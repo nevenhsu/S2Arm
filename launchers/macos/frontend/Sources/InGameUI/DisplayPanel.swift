@@ -48,32 +48,24 @@ struct DisplayPanel: View {
     }
 }
 
-/// 画面右上角的数字：帧率自己一颗胶囊；其余一项一行，名称靠左、数值靠右，宽度固定，数字变动不会推挤。不接鼠标
+/// 画面右上角的数字：纯文字，没有底板，一项一行靠右对齐；字的四周有一圈细暗影，亮的画面上也看得清。不接鼠标
 struct InGameHud: View {
     let state: [String: Any]
     var body: some View {
         let fps = state["fps"] as? String ?? "", rows = state["rows"] as? [[String]] ?? []
-        VStack(alignment: .trailing, spacing: 6) {
-            if !fps.isEmpty { glass(Text(fps).font(LauncherTheme.TypeStyle.captionStrong).padding(.horizontal, 11).frame(height: 28), radius: 14).accessibilityIdentifier("hud.fps") }
-            if !rows.isEmpty {
-                glass(VStack(spacing: 2) {
-                    ForEach(rows, id: \.first) { row in
-                        HStack(spacing: LauncherTheme.Space.small) {
-                            Text(row.first ?? "").font(LauncherTheme.TypeStyle.caption).opacity(0.85)
-                            Spacer(minLength: 0)
-                            Text(row.last ?? "").font(LauncherTheme.TypeStyle.captionStrong)
-                        }
-                        .frame(height: 18)
-                    }
+        VStack(alignment: .trailing, spacing: 3) {
+            if !fps.isEmpty { Text(fps).font(LauncherTheme.TypeStyle.captionStrong).accessibilityIdentifier("hud.fps") }
+            ForEach(rows, id: \.first) { row in
+                HStack(spacing: 6) {
+                    Text(row.first ?? "").font(LauncherTheme.TypeStyle.caption)
+                    Text(row.last ?? "").font(LauncherTheme.TypeStyle.captionStrong)
                 }
-                .padding(.horizontal, 11).padding(.vertical, 8).frame(minWidth: 128), radius: 10).accessibilityIdentifier("hud.rows")
+                .accessibilityElement(children: .combine).accessibilityIdentifier("hud.rows")
             }
         }
         .foregroundStyle(LauncherTheme.Colors.text).monospacedDigit().lineLimit(1).fixedSize()
+        .shadow(color: .black.opacity(0.9), radius: 1).shadow(color: .black.opacity(0.5), radius: 3)
+        .padding(4)   // 暗影不被视图边界切掉
         .allowsHitTesting(false).environment(\.colorScheme, .dark)
-    }
-    private func glass<V: View>(_ view: V, radius: CGFloat) -> some View {
-        view.launcherFloatingSurface(radius: radius)
-            .overlay { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(LauncherTheme.Colors.border) }
     }
 }
