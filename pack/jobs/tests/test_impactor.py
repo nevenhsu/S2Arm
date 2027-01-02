@@ -178,18 +178,8 @@ class UnselectedAccountTests(unittest.TestCase):
 
 
 class Bundled(unittest.TestCase):
-    """随包目录认哪一套：Windows 两份 / Linux 只有 plumesign（登录、签名走命令行，不打开 Impactor 的窗口）/ Mac 只有 plumesign。
-    按目录里实际有的认，不按运行平台分——单测在 Linux 上模拟 Windows 的包也能认（test_win_jobs / bundle_win 的夹具就是）。"""
-
-    def test_linux_bundle_needs_only_plumesign(self):
-        with tempfile.TemporaryDirectory() as t:
-            d = Path(t) / impactor.BUNDLE_DIR; d.mkdir(parents=True)
-            (d / impactor.PLUMESIGN_LINUX).write_bytes(b"x")
-            self.assertEqual(set(impactor.bundled(t)), {"plumesign"})
-            st = impactor.status(resources=t)
-            self.assertTrue(st["bundled"])
-            self.assertEqual(st["verdict"], "ok")
-            self.assertEqual(st["path"], str(d / impactor.PLUMESIGN_LINUX))   # 没有 AppImage 也报 ok：签名工具就是它
+    """随包目录认哪一套：Windows 两份 / Mac 只有 plumesign。
+    按目录里实际有的认，不按运行平台分——单测在 Linux 上模拟 Windows 的包也能认（test_win_jobs 的夹具就是）。"""
 
     def test_windows_bundle_names_still_win(self):
         with tempfile.TemporaryDirectory() as t:
@@ -199,19 +189,12 @@ class Bundled(unittest.TestCase):
             self.assertEqual(set(impactor.bundled(t)), {"impactor", "plumesign"})
             self.assertEqual(impactor.status(resources=t)["path"], str(d / impactor.IMPACTOR_EXE))
 
-    def test_linux_bundle_with_appimage(self):
-        with tempfile.TemporaryDirectory() as t:
-            d = Path(t) / impactor.BUNDLE_DIR; d.mkdir(parents=True)
-            (d / impactor.PLUMESIGN_LINUX).write_bytes(b"x")
-            (d / impactor.IMPACTOR_LINUX).write_bytes(b"x")
-            self.assertEqual(set(impactor.bundled(t)), {"impactor", "plumesign"})
-
 
 class BuiltPatchesRegistered(unittest.TestCase):
     """防「改了 patches/ 却没重编随包二进制」：BUILT_PATCHES / BUILT_PATCHES_SHA256 登记本 OWN_BUILD 产物编入的补丁集，
     与实际 patches/ 不符即红（s2a9 的产物只含 0001~0009，patches/ 却多出 0010/0012/0013 没重编，三端随包二进制都不含）。"""
     def _patches_dir(self):
-        return Path(J).parent.parent / 'launchers/windows/third_party/impactor/patches'
+        return Path(J).parent.parent / 'launchers/macos/third_party/impactor/patches'
 
     def test_registered_set_matches_tree(self):
         actual = sorted(p.name for p in self._patches_dir().glob('*.patch'))

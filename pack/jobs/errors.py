@@ -840,7 +840,7 @@ def said_cause(log=None, texts=()):
 
 
 def missing_prebuilt(env=None):
-    """随包预编件清单（S2A_PREBUILT_TOOLS/prepare.json，launchers/windows/bundle_prepare_win.py：逐文件大小 + sha256）里列着、盘上却没有或大小不对的文件
+    """随包预编件清单（S2A_PREBUILT_TOOLS/prepare.json：逐文件大小 + sha256）里列着、盘上却没有或大小不对的文件
     → 相对路径列表；没有清单 / 读不了 → []。只在失败归因时查（启动前不做文件校验）。D-VPXS / #1912（Windows 0.6.3）：随包的 rewriter\\s2a-rewrite.exe
     不在了，改写阶段退回现编、报「CMake 未就绪」；同一台机器上另一个随包工具起进程被拒（D-GVDA）——杀毒软件隔离 / 清空了随包工具"""
     tools = (env or os.environ).get("S2A_PREBUILT_TOOLS")

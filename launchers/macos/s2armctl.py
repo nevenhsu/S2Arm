@@ -80,12 +80,10 @@ USAGE = """s2armctl —— 让 AI 助手操作 S2Arm（每条命令 = 玩家点�
 """
 
 WINDOWS = os.name == 'nt'
-LINUX = sys.platform.startswith('linux')
 
 def standard_root():
-    # 与启动器缺省数据目录同一取法：Windows launchers/windows/launcher/Protocol/LibraryPaths.cs StandardPrivateRoot（Linux 走 XDG），Mac Store.dataRoot
+    # 与启动器缺省数据目录同一取法（Mac Store.dataRoot）；Windows 只供本机开发与单测
     if WINDOWS: return os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'S2Arm', 'WindowsLauncher')
-    if LINUX: return os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'S2Arm')
     return os.path.expanduser('~/Library/Application Support/S2Arm')
 
 def root(argv=None):
@@ -140,10 +138,6 @@ def default_app():
     # 在 App 里运行（Contents/Resources/s2armctl.py）就用这个 App；否则 /Applications，再退到 ~/Applications
     here = os.path.abspath(__file__)
     if WINDOWS: return os.path.join(os.path.dirname(here), 'S2Arm.exe')
-    # AppImage 里：挂载点随本命令退出就没了，要另起那个 .AppImage 文件（APPIMAGE / APPDIR 是 AppImage 运行时给的；别的 AppImage 起的终端里也带着，所以核本文件在不在 APPDIR 下）
-    image, mount = os.environ.get('APPIMAGE'), os.environ.get('APPDIR')
-    if LINUX and image and mount and here.startswith(os.path.abspath(mount) + os.sep): return image
-    if LINUX: return os.path.join(os.path.dirname(here), 'AppRun')   # Linux 发版目录：s2armctl.py 与 AppRun 同在目录根（launchers/linux/bundle_linux.py）
     if '/Contents/Resources/' in here: return here.split('/Contents/Resources/')[0]
     for a in ('/Applications/S2Arm.app', os.path.expanduser('~/Applications/S2Arm.app')):
         if os.path.isdir(a): return a
@@ -152,7 +146,7 @@ def default_app():
 def launch_args(app, root=None, custom=None):
     # 数据目录用整体写法 --data-root=<目录>：分开写时 macOS 把落单的 <目录> 当成要打开的文件交给 App，App 就不建窗口（11-02 坑记录）
     root, custom = (ROOT if root is None else root), (CUSTOM_ROOT if custom is None else custom)
-    if WINDOWS or LINUX: return [app, '--control'] + ([f'--data-root={root}'] if custom else [])
+    if WINDOWS: return [app, '--control'] + ([f'--data-root={root}'] if custom else [])
     # open -g：开在后台、不抢焦点（App 是普通 App，open 默认会把它带到前台）
     # 重活锁的持锁标记 HEAVY_HELD_BY（持锁者 pid）用 open --env 带进 App：经 LaunchServices 起的 App 不继承本命令的环境、也不在持锁进程树里，
     #   开发机的占用巡查靠这个标记认出它和它起的游戏宿主是持锁作业的一部分。只认纯数字，没有就不带
@@ -181,7 +175,6 @@ def start(app):
     # 不加 -n：玩家的 S2Arm 已经开着就不再开第二个（已开着但没打开 AI 开关时，--control 不会生效，下面超时会提示）
     args = launch_args(app)
     if WINDOWS: subprocess.Popen(args, cwd=os.path.dirname(app), creationflags=0x00000008 | 0x00000200, close_fds=True)   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP：窗口不随本命令退出
-    elif LINUX: subprocess.Popen(args, cwd=os.path.dirname(app), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)   # 新会话：启动器不随本命令所在终端退出
     else: subprocess.run(args, check=True)
     t = time.time()
     while time.time() - t < 60:

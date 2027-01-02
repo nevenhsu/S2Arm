@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Windows 启动器预编件（launchers/windows/bundle_prepare_win.py → S2A_PREBUILT_TOOLS）各使用方单测：python3 tests/prebuilt_win_test.py
+"""Windows 启动器预编件（S2A_PREBUILT_TOOLS）各使用方单测：python3 tests/prebuilt_win_test.py
 不连Windows 出包机、不用真编译器：假预编目录 + 假可执行文件。期望按规则写：
   ① nx_unpack / gamedec（pack/orch/oneclick_win.py）：预编件在且 .src_digest = 源码身份（nx_unpack 身份按「*.cs + *.csproj 排序拼接的 sha256 前 12 位」在这里另算）
      → 直接用预编件、一次 dotnet build 都不调；身份不符 / 没设 → 照旧 dotnet build
@@ -20,9 +20,7 @@ from unittest import mock
 R = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(R)); sys.path.insert(0, str(R / 'translator')); sys.path.insert(0, str(R / 'graphics/tools')); sys.path.insert(0, str(R / 'graphics/widen/scan')); sys.path.insert(0, str(R / 'graphics/tools/shbake'))
 from pack.orch import oneclick_win, stages   # noqa: E402
-oneclick_win.LINUX = False   # 本文件的用例按 Windows / Mac 两支写（门禁机是 Linux 也一样）；Linux 出包机的用例自己显式打开（LinuxAndroid）
-# 环境自检子进程按 Windows / Mac 两支跑：门禁机是 Linux 时 oneclick_win.LINUX 为真、会走只出安卓那支，子进程里先关掉再进 main（同本文件导入后那行）
-ONECLICK_NONLINUX = [sys.executable, '-X', 'utf8', '-c', 'import sys; from pack.orch import oneclick_win as o; o.LINUX = False; sys.exit(o.main())']
+ONECLICK = [sys.executable, '-X', 'utf8', '-c', 'import sys; from pack.orch import oneclick_win as o; sys.exit(o.main())']
 from pack import rewriter   # noqa: E402
 import spvc_inproc, nxfmt, ui_lyt, dsh_batch, nxsh_extract   # noqa: E402
 
@@ -45,7 +43,7 @@ class Recorder:
 
 
 def make_pre(d, skip=()):
-    """完整的假预编目录（布局同 bundle_prepare_win.py）；skip 里的相对路径不建"""
+    """完整的假预编目录（布局同 Binaries/Prepare）；skip 里的相对路径不建"""
     d = Path(d)
     def put(rel, ident=None, body='#!/bin/sh\nexit 0\n'):
         if rel in skip: return
@@ -226,7 +224,7 @@ class Check(Base):   # ⑨
         exe(b / 'dotnet', f'#!/bin/sh\n[ "$1" = --list-runtimes ] && echo "{runtimes}"\nexit 0\n')
         env = dict(os.environ, PATH=f'{b}:/usr/bin:/bin', PYTHONUTF8='1', DOTNET=str(b / 'dotnet'))
         if pre: env['S2A_PREBUILT_TOOLS'] = str(pre)
-        p = subprocess.run([*ONECLICK_NONLINUX, '--check', '--target', 'mac'], cwd=R, capture_output=True, text=True, env=env)
+        p = subprocess.run([*ONECLICK, '--check', '--target', 'mac'], cwd=R, capture_output=True, text=True, env=env)
         return {l[2:].split('：', 1)[0]: l[:1] for l in p.stdout.splitlines() if l[:1] in '✅❌'}
 
     def test_prebuilt_items(self):

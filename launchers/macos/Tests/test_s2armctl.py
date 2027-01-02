@@ -646,7 +646,7 @@ class LaunchArgsTests(unittest.TestCase):
 
     # 12-22 持锁标记：环境里有 HEAVY_HELD_BY=<数字> → open --env 带进 App（经 LaunchServices 起的 App 不继承环境）；不是纯数字 → 不带
     def test_held_marker_passed_with_open_env(self):
-        with mock.patch.object(ctl, "WINDOWS", False), mock.patch.object(ctl, "LINUX", False):
+        with mock.patch.object(ctl, "WINDOWS", False):
             with mock.patch.dict(os.environ, {"HEAVY_HELD_BY": "4242"}):
                 self.assertEqual(ctl.launch_args("/A/S2Arm.app", root="/d", custom=False),
                                  ["open", "-g", "--env", "HEAVY_HELD_BY=4242", "/A/S2Arm.app", "--args", "--control"])
@@ -659,21 +659,6 @@ class LaunchArgsTests(unittest.TestCase):
         self.assertTrue(all(a.startswith("-") for a in args[3:]))
         self.assertEqual(ctl.launch_args("/A/S2Arm.app", root="/d", custom=False), ["open", "-g", "/A/S2Arm.app", "--args", "--control"])
 
-    # 12-08 Linux 端到端：Linux 发版目录带 s2armctl，拉起同目录的 AppRun（不用 macOS 的 open），数据目录整体传
-    def test_linux_launches_apprun_with_one_token_root(self):
-        with mock.patch.object(ctl, "WINDOWS", False), mock.patch.object(ctl, "LINUX", True):
-            self.assertEqual(ctl.launch_args("/opt/S2Arm/AppRun", root="/d/数据 目录", custom=True), ["/opt/S2Arm/AppRun", "--control", "--data-root=/d/数据 目录"])
-            self.assertEqual(ctl.launch_args("/opt/S2Arm/AppRun", root="/d", custom=False), ["/opt/S2Arm/AppRun", "--control"])
-
-    # AppImage 里 start：挂载点随命令退出消失，要另起 .AppImage 文件；在别的 AppImage 起的终端里跑解开的目录版，APPIMAGE 是别人的，不认
-    def test_linux_appimage_restarts_the_image_file(self):
-        here = os.path.dirname(os.path.abspath(ctl.__file__))
-        with mock.patch.object(ctl, "WINDOWS", False), mock.patch.object(ctl, "LINUX", True):
-            with mock.patch.dict(os.environ, {"APPIMAGE": "/家/S2Arm.AppImage", "APPDIR": here}):
-                self.assertEqual(ctl.default_app(), "/家/S2Arm.AppImage")
-            with mock.patch.dict(os.environ, {"APPIMAGE": "/x/Terminal.AppImage", "APPDIR": "/tmp/.mount_Term"}):
-                self.assertEqual(ctl.default_app(), os.path.join(here, "AppRun"))
-
     # --data-root 两种写法等价（同三个前端）；开关后面没目录就报红退出，不悄悄落回缺省目录
     def test_data_root_both_forms_and_missing_value(self):
         for argv in (["s2armctl", "--data-root", "/d/x", "state"], ["s2armctl", "--data-root=/d/x", "state"]):
@@ -685,13 +670,6 @@ class LaunchArgsTests(unittest.TestCase):
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
                 ctl.root(list(argv))
             self.assertIn("--data-root", str(caught.exception.code))
-
-    def test_linux_standard_root_follows_xdg(self):
-        with mock.patch.object(ctl, "WINDOWS", False), mock.patch.object(ctl, "LINUX", True):
-            with mock.patch.dict(os.environ, {"XDG_DATA_HOME": "/x/data"}):
-                self.assertEqual(ctl.standard_root(), "/x/data/S2Arm")
-            with mock.patch.dict(os.environ, {"XDG_DATA_HOME": ""}):
-                self.assertEqual(ctl.standard_root(), os.path.expanduser("~/.local/share/S2Arm"))
 
     def test_uninstall_posts_to_uninstall_endpoint(self):
         """uninstall <游戏号> 走 POST /uninstall {gameId}（与 install 对称）"""

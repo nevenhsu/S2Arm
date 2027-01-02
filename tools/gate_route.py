@@ -28,7 +28,7 @@ NOHOOK = ()
 # 不归任何门禁钩子的路径（12-10：表外路径会让「钩子 10/10 + iOS 编译」全跑，而全跑的钩子根本不编不测它们）：
 #   仓库元数据（许可 / 署名 / 属性 / 代码属主 / CI 工作流）不是代码；Linux / Windows 启动器由各自平台 CI（.github/workflows）与点名它们的
 #   tests/*_test.sh 管，Mac 钩子不碰。单测照旧按改动清单选（tests 档读原始清单，不受这里影响）
-OTHER = re.compile(r'^(LICENSE|NOTICE|\.gitattributes|\.github/CODEOWNERS)$|^\.github/workflows/|^launchers/(linux|windows)/')
+OTHER = re.compile(r'^(LICENSE|NOTICE|\.gitattributes|\.github/CODEOWNERS)$|^\.github/workflows/')
 
 
 def is_code(f):

@@ -5,9 +5,9 @@
 > [!NOTE]
 > **[s2arm.com](https://s2arm.com) est le site officiel de S2Arm.** S2Arm est gratuit et open source, et n'accepte jamais aucun don ; procurez-vous S2Arm uniquement sur [s2arm.com](https://s2arm.com) ou dans ce dépôt GitHub.
 
-**Vos propres jeux Switch, en natif sur iPhone, iPad et Mac.** Le code du jeu est réécrit en ARM64 natif et s'exécute directement sur le processeur de l'appareil ; les graphismes passent directement par Metal. Depuis la 0.6.0, il n'y a qu'une seule App S2Arm sur le téléphone et tous les jeux sont dans sa bibliothèque : dans le lanceur Mac ou Windows, envoyez les jeux un par un avec « Envoyer sur l'iPhone » et jouez.
+**Vos propres jeux Switch, en natif sur iPhone, iPad et Mac.** Le code du jeu est réécrit en ARM64 natif et s'exécute directement sur le processeur de l'appareil ; les graphismes passent directement par Metal. Depuis la 0.6.0, il n'y a qu'une seule App S2Arm sur le téléphone et tous les jeux sont dans sa bibliothèque : dans le lanceur Mac, envoyez les jeux un par un avec « Envoyer sur l'iPhone » et jouez.
 
-Plateformes : iPhone / iPad (iOS / iPadOS 18 et plus) · Mac (puce Apple, macOS 15 et plus) · Lanceur Mac ou Windows · Licence : Apache-2.0 · **Jeux à fournir vous-même**
+Plateformes : iPhone / iPad (iOS / iPadOS 18 et plus) · Mac (puce Apple, macOS 15 et plus) · Lanceur Mac · Licence : Apache-2.0 · **Jeux à fournir vous-même**
 
 [Télécharger le lanceur](https://s2arm.com) · [Toutes les versions](https://github.com/jhaizhou-ops/S2Arm/releases) · [Preuves](docs/validation/EVIDENCE.md)
 
@@ -59,11 +59,11 @@ De la 0.5.0 à la 0.6.0 (la façon de compter chaque chiffre est dans le tableau
 | Temps de rendu GPU | **−50%** | Scène en éclairage différé, 4.8–5.9 ms → 2.7 ms |
 | Pic de mémoire à l'export | **−35%** | Pic de mémoire lors de l'export de gros jeux |
 
-Et aussi : plusieurs types de problèmes de shaders corrigés à la racine, chargements et sauvegardes plus fiables, interpolation d'images plus fluide, et installation de l'App, signature et envoi plus stables sur Windows et Mac. Merci à chaque joueur qui nous a signalé un problème.
+Et aussi : plusieurs types de problèmes de shaders corrigés à la racine, chargements et sauvegardes plus fiables, interpolation d'images plus fluide, et installation de l'App, signature et envoi plus stables. Merci à chaque joueur qui nous a signalé un problème.
 
 ## Pour commencer
 
-1. Téléchargez le lanceur Mac ou Windows sur [s2arm.com](https://s2arm.com) et ouvrez-le.
+1. Téléchargez le lanceur Mac sur [s2arm.com](https://s2arm.com) et ouvrez-le.
 2. Importez vos propres clés et vos jeux ; mettez le jeu de base, les mises à jour et les DLC dans un même dossier et importez-les en une fois.
 3. Branchez l'iPhone, cliquez sur « Installer S2Arm » dans la vignette « S2Arm », la première de la bibliothèque du lanceur, connectez-vous et signez avec votre identifiant Apple : S2Arm s'installe sur le téléphone.
 4. Choisissez un jeu et cliquez sur « Envoyer sur l'iPhone ».
@@ -85,9 +85,9 @@ Attention : gérez chaque identifiant Apple depuis AltServer sur un seul ordinat
 
 Les jeux, sauvegardes et données de jeu déjà présents sur votre téléphone restent tous là. Pas besoin de réexporter ni de renvoyer les données de jeu.
 
-1. Sur Mac, connectez-vous une fois avec votre identifiant Apple dans S2Arm (la 0.5 utilisait le compte connecté dans Xcode ; la 0.6.0 se connecte directement dans S2Arm. Les joueurs Windows n'ont pas cette étape à faire).
+1. Sur Mac, connectez-vous une fois avec votre identifiant Apple dans S2Arm (la 0.5 utilisait le compte connecté dans Xcode ; la 0.6.0 se connecte directement dans S2Arm.).
 2. Branchez le téléphone et cliquez sur « Mettre à jour S2Arm » dans la vignette « S2Arm », la première de la bibliothèque : les sauvegardes de chaque jeu sont d'abord copiées sur l'ordinateur, puis la nouvelle App remplace l'ancienne. Avec le même identifiant Apple, elle s'installe par-dessus.
-3. Juste après, la même page indique combien d'anciens jeux du téléphone doivent être mis à jour une fois pour être jouables ; ils sont tous cochés, cliquez sur « Mettre à jour ces N jeux » (ou plus tard, cochez dans le tableau de bord les jeux marqués « Mise à jour conseillée » et cliquez sur « Mettre à jour la sélection »). Jeu par jeu, les sauvegardes reviennent sur l'ordinateur, le nouveau programme est envoyé et seules les ressources modifiées sont transférées ; chaque jeu prend environ 1 à 2 minutes. Pour les jeux dont la bibliothèque de shaders a été faite par l'ancienne version, l'ordinateur la refait avec la nouvelle à cette étape (les fichiers du jeu ou sa version Mac doivent encore être dans votre bibliothèque) ; la première fois prend de quelques minutes à quelques dizaines de minutes. Inutile de lancer l'optimisation de rang S. Sur un PC Windows sans les outils de développement Metal, cette étape envoie l'ancienne bibliothèque et indique pourquoi ; le jeu fonctionne quand même, et une fois les outils installés dans « Préparer ce PC », renvoyez-le pour avoir la nouvelle bibliothèque.
+3. Juste après, la même page indique combien d'anciens jeux du téléphone doivent être mis à jour une fois pour être jouables ; ils sont tous cochés, cliquez sur « Mettre à jour ces N jeux » (ou plus tard, cochez dans le tableau de bord les jeux marqués « Mise à jour conseillée » et cliquez sur « Mettre à jour la sélection »). Jeu par jeu, les sauvegardes reviennent sur l'ordinateur, le nouveau programme est envoyé et seules les ressources modifiées sont transférées ; chaque jeu prend environ 1 à 2 minutes. Pour les jeux dont la bibliothèque de shaders a été faite par l'ancienne version, l'ordinateur la refait avec la nouvelle à cette étape (les fichiers du jeu ou sa version Mac doivent encore être dans votre bibliothèque) ; la première fois prend de quelques minutes à quelques dizaines de minutes. Inutile de lancer l'optimisation de rang S.
 
 Tant que l'étape 3 n'est pas faite, ces jeux s'affichent sur le téléphone avec « À mettre à jour une fois sur l'ordinateur » et ne s'ouvrent pas, mais ils ne sont pas perdus. Les jeux installés depuis un autre ordinateur apparaissent sur une ligne à part de la même page ; mettez-les à jour sur cet ordinateur. Si vous avez supprimé le pack de ressources iPhone d'un jeu avec « Libérer de l'espace », refaites le paquet iPhone de ce jeu.
 
@@ -95,7 +95,7 @@ Si vous signez vous-même avec AltStore ou un outil semblable : connectez l’iP
 
 ## Une IA peut piloter
 
-Les lanceurs Mac et Windows proposent tous deux une interface de contrôle, `s2armctl` : un assistant IA peut importer des jeux, exporter, installer, suivre la progression et lire les erreurs, et chaque étape est visible dans la fenêtre du lanceur. La boîte à outils d'autodiagnostic, d'autoréparation et de retour qui l'accompagne permet à l'IA de localiser elle-même un problème, de le corriger selon la marche à suivre et, si elle n'y arrive pas, de préparer un paquet de diagnostic que vous n'aurez plus qu'à envoyer. Voyez le compte rendu complet d'une IA qui diagnostique et corrige un vrai problème : [Preuves](docs/validation/EVIDENCE.md#ai-at-the-wheel)
+Le lanceur Mac propose une interface de contrôle, `s2armctl` : un assistant IA peut importer des jeux, exporter, installer, suivre la progression et lire les erreurs, et chaque étape est visible dans la fenêtre du lanceur. La boîte à outils d'autodiagnostic, d'autoréparation et de retour qui l'accompagne permet à l'IA de localiser elle-même un problème, de le corriger selon la marche à suivre et, si elle n'y arrive pas, de préparer un paquet de diagnostic que vous n'aurez plus qu'à envoyer. Voyez le compte rendu complet d'une IA qui diagnostique et corrige un vrai problème : [Preuves](docs/validation/EVIDENCE.md#ai-at-the-wheel)
 
 ### Laisser une IA le faire pour vous
 
@@ -111,7 +111,7 @@ Il avancera pas à pas avec ces commandes, et vous verrez chaque étape dans la 
 /Applications/S2Arm.app/Contents/Resources/s2armctl diag export ~/Desktop/S2Arm-diagnostics.zip   # exporte un paquet de diagnostic s'il n'arrive pas à corriger
 ```
 
-Pour ce que vous seul pouvez faire (autorisations du système, connexion avec votre identifiant Apple, toucher « Se fier » sur le téléphone), l'IA s'arrête et vous le dit. Sous Windows, utilisez `s2armctl.cmd` dans le dossier du lanceur, avec les mêmes commandes. Windows ne produit que des paquets iPhone / iPad ; pour un problème en jeu, signalez-le depuis le téléphone : touchez le bouton de signalement à droite de la roue dentée, en haut à gauche en jeu, et indiquez quel jeu, ce que vous avez fait et ce que vous avez vu. Le diagnostic est envoyé avec le signalement.
+Pour ce que vous seul pouvez faire (autorisations du système, connexion avec votre identifiant Apple, toucher « Se fier » sur le téléphone), l'IA s'arrête et vous le dit. Pour un problème en jeu, signalez-le depuis le téléphone : touchez le bouton de signalement à droite de la roue dentée, en haut à gauche en jeu, et indiquez quel jeu, ce que vous avez fait et ce que vous avez vu. Le diagnostic est envoyé avec le signalement.
 
 **Un problème en jeu** (graphismes, fréquence d'images, saccades, plantages) ? Envoyez ceci à l'IA :
 
@@ -139,7 +139,6 @@ Un jeu Switch 2 mesuré sur un vrai iPhone 17 Pro Max : **60 fps constants** tan
 |---|---|
 | iPhone / iPad | iOS / iPadOS 18 et plus ; tous les jeux dans une seule App S2Arm |
 | Mac | Puce Apple, macOS 15 et plus ; le lanceur installe l'App et envoie les jeux, et vous pouvez aussi jouer directement sur le Mac |
-| Windows | Lanceur graphique : installer l'App, envoyer des jeux, exporter en .s2arm |
 
 [Preuves](docs/validation/EVIDENCE.md#platforms)
 
@@ -169,7 +168,7 @@ S2Arm se tient sur les épaules de sa communauté.
 - **[NX2Apple](https://github.com/LNPANDY/NX2Apple)** (LNPANDY, MIT) : projet amont de l'interface du lanceur.
 - **[nxnative](https://github.com/seedds/nxnative)** (seedds, MIT, Copyright (c) 2026 seedds) : l'œuvre originale de la couche graphique directe ; la couche par laquelle S2Arm relie directement les graphismes du jeu à Metal vient de ce travail. Sans cette publication open source généreuse, la voie directe d'aujourd'hui n'existerait pas. Son fork **[kartnative](https://github.com/pahorema/kartnative)** (MIT) est à l'origine du partage des pages du tas par blocs pour les grandes textures creuses.
 - **[d2r-mobile](https://github.com/jhaizhou-ops/d2r-mobile)** (MIT) : a ouvert cette voie technique en amenant pour la première fois son propre jeu Switch en natif sur iPhone, iPad, Mac, Android et HarmonyOS.
-- **Impactor** (Samara M, MIT) et **apple-codesign** (MPL-2.0) : signature et installation depuis Windows.
+- **Impactor** (Samara M, MIT) et **apple-codesign** (MPL-2.0) : signature et installation avec l'identifiant Apple.
 - **LNPANDY** ainsi que les auteurs originaux et contributeurs du shell de bibliothèque iOS : le shell et son sous-système d'archives RomFS.
 - **ns2pro-bridge** (DanielZhangyc, MIT), **MacNativeGames** (MIT), **LumaDock** (MIT), **deko3d** (fincs, zlib), **nvn.h** (h1k421, MIT), **bcdec** (Sergii Kudlai, MIT / Unlicense), **SPIRV-Cross** et **Vulkan-Headers** (The Khronos Group), **SMAA** (Jorge Jimenez et al., MIT), le tessellateur de **Mesa** (Microsoft, MIT), **Capstone**, **LZ4**, **.NET**, **libvpx**, **libopus**, **dav1d** et les polices **Noto**.
 

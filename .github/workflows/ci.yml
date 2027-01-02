@@ -64,8 +64,6 @@ jobs:
           python3 -m pip install "ruff==$RUFF_VERSION"
       - name: 改写器固定依赖（钉版 Capstone / LZ4 源码；构建本身不下载）
         run: python3 runtime/rewriter/prepare_deps.py build/rewriter-deps
-      - name: Windows 启动器离线门禁要的 NuGet 包
-        run: python3 tools/nuget_prefetch.py launchers/windows/launcher
       - name: 钉版时区源码（服务层单测生成 tzdata 用）
         run: bash services/systemdata/make_tzdata.sh --prepare-sources
       # 字体源（google/fonts、unicode.org）不每次现下：下载缓存按 make_open_fonts.py 里钉的 8 个 sha256 做键——源没换就命中，

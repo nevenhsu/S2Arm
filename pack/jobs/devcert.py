@@ -65,16 +65,14 @@ REQUEST_TEXT_NO_UDID = ("请提供 Apple Development 开发证书（.p12，附�
 EXPIRY_WARN_DAYS = 30
 KEYCHAIN_SERVICE = "io.s2arm.devcert"
 PASSWORD_ENV = "S2A_DEVCERT_PASSWORD"
-LINUX = sys.platform.startswith("linux")
 
 # rcodesign 官方发布件（github.com/indygreg/apple-platform-rs，标签 apple-codesign/0.29.0）：SHA-256 与发布页 .sha256 一致（11-09 核）。
-#   发版打包（launchers/macos/bundle_engine.py、launchers/windows/bundle_prepare_win.py、launchers/linux/bundle_linux.py）按这里下载、核哈希、不符拒打，放进引擎 Binaries/Prepare/rcodesign/
+#   发版打包（launchers/macos/bundle_engine.py）按这里下载、核哈希、不符拒打，放进引擎 Binaries/Prepare/rcodesign/
 RCODESIGN_VERSION = "0.29.0"
 RCODESIGN_DOWNLOAD = f"https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/{RCODESIGN_VERSION}/"
 RCODESIGN_RELEASE = {
     "mac": (f"apple-codesign-{RCODESIGN_VERSION}-macos-universal.tar.gz", "d98372d5524226ccf9dc0eda03d4e4f5826182dabb2fc3f2bd303ed9113a748d", "rcodesign"),
     "win": (f"apple-codesign-{RCODESIGN_VERSION}-x86_64-pc-windows-msvc.zip", "54bb500e2da7a8de02fcae0f331d1cac6e6d7173b4281042ff9c528ba3159aaa", "rcodesign.exe"),
-    "linux": (f"apple-codesign-{RCODESIGN_VERSION}-x86_64-unknown-linux-musl.tar.gz", "dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002", "rcodesign"),
 }
 RCODESIGN_SOURCE = f"https://github.com/indygreg/apple-platform-rs/tree/apple-codesign/{RCODESIGN_VERSION}/apple-codesign"
 
@@ -84,7 +82,7 @@ def rcodesign_cache():
 
 
 def fetch_rcodesign(dest, side, cache=None):
-    """发版打包用：取 side（mac / win / linux）的官方发布包（cache 里有就用，没有下载），核 SHA-256，解出 rcodesign 与许可原文 COPYING 到 dest"""
+    """发版打包用：取 side（mac / win）的官方发布包（cache 里有就用，没有下载），核 SHA-256，解出 rcodesign 与许可原文 COPYING 到 dest"""
     import hashlib as _h, tarfile
     name, want, member = RCODESIGN_RELEASE[side]
     cache, dest = Path(cache or rcodesign_cache()), Path(dest)
@@ -300,13 +298,8 @@ def normalize_p12(src, dest, password):
     else:
         # 系统自带 LibreSSL：读得了 PBES2，导出缺省就是老式 3DES。导出时私钥和证书要分两路读（同一路标准输入它会读两遍、第二遍空），
         #   解出的 PEM 只在内存里拆成私钥 / 证书两段，各走一根管道（/dev/fd/3、/dev/fd/4），不落盘
-        # Linux 是 OpenSSL：3.x 缺省读不了老式 RC2 加密的（要 -legacy，1.1 没有这个开关、不加也读得了），导出缺省又是 AES，要点名 3DES（#3161）
         osl = "/usr/bin/openssl"
         a = subprocess.run([osl, "pkcs12", "-in", str(src), "-passin", "env:S2A_P12_PW", "-nodes"], env=env, capture_output=True)
-        if LINUX and a.returncode:
-            legacy = subprocess.run([osl, "pkcs12", "-legacy", "-in", str(src), "-passin", "env:S2A_P12_PW", "-nodes"], env=env, capture_output=True)
-            a = legacy if legacy.returncode == 0 else a
-        old_style = ["-keypbe", "PBE-SHA1-3DES", "-certpbe", "PBE-SHA1-3DES", "-macalg", "sha1"] if LINUX else []
         pem = a.stdout.decode("ascii", errors="replace")
         blocks = re.findall(r"-----BEGIN ([A-Z ]+)-----.*?-----END \1-----\n?", pem, re.S)
         keys = "".join(m.group(0) for m in re.finditer(r"-----BEGIN ([A-Z ]*PRIVATE KEY)-----.*?-----END \1-----\n?", pem, re.S))
@@ -319,7 +312,7 @@ def normalize_p12(src, dest, password):
                 os.write(w, text.encode("ascii"))
                 os.close(w)
             try:
-                b = subprocess.run([osl, "pkcs12", "-export", "-inkey", f"/dev/fd/{kr}", "-in", f"/dev/fd/{cr}", "-passout", "env:S2A_P12_PW", "-out", str(dest), *old_style],
+                b = subprocess.run([osl, "pkcs12", "-export", "-inkey", f"/dev/fd/{kr}", "-in", f"/dev/fd/{cr}", "-passout", "env:S2A_P12_PW", "-out", str(dest)],
                                    env=env, capture_output=True, pass_fds=(kr, cr))
             finally:
                 os.close(kr)
@@ -355,7 +348,7 @@ def _dpapi(data, protect):
 class Secrets:
     """密码保管：Mac 钥匙串通用密码项（服务 io.s2arm.devcert，账户 = 证书 SHA-1；security -i 从标准输入读命令，密码不上命令行；
     存的是密码 UTF-8 的 base64：security find-generic-password -w 遇到非 ASCII 会改吐十六进制，和本来就像十六进制的密码分不开），
-    Windows DPAPI 当前用户加密存 <devcert>/password.dpapi，Linux 存 <条目目录>/password（目录 0700、文件建出来就是 0600）。单测换成内存里的"""
+    Windows DPAPI 当前用户加密存 <devcert>/password.dpapi。单测换成内存里的"""
 
     def __init__(self, folder):
         self.folder = Path(folder)
@@ -363,18 +356,6 @@ class Secrets:
     def save(self, account, password):
         if os.name == "nt":
             (self.folder / "password.dpapi").write_bytes(_dpapi(password.encode("utf-8"), True))
-            return
-        if LINUX:
-            make_dirs(self.folder, mode=0o700)
-            os.chmod(self.folder, 0o700)   # 条目目录可能已按缺省权限建好
-            tmp = self.folder / "password.tmp"
-            tmp.unlink(missing_ok=True)   # 上次中断留下的
-            try:
-                with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
-                    f.write(password.encode("utf-8"))
-                os.replace(tmp, self.folder / "password")
-            finally:
-                tmp.unlink(missing_ok=True)
             return
         encoded = base64.b64encode(password.encode("utf-8")).decode("ascii")
         r = subprocess.run(["/usr/bin/security", "-i"], input=f'add-generic-password -U -s {KEYCHAIN_SERVICE} -a {account} -l "S2Arm developer certificate" -w {encoded}\n',
@@ -386,9 +367,6 @@ class Secrets:
         if os.name == "nt":
             f = self.folder / "password.dpapi"
             return _dpapi(f.read_bytes(), False).decode("utf-8") if f.is_file() else None
-        if LINUX:
-            f = self.folder / "password"
-            return f.read_bytes().decode("utf-8") if f.is_file() else None
         r = subprocess.run(["/usr/bin/security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"], capture_output=True, text=True)
         if r.returncode == 44:   # errSecItemNotFound：真没有这一项 → 调用方报「要重新导入」
             return None
@@ -405,8 +383,6 @@ class Secrets:
     def delete(self, account):
         if os.name == "nt":
             (self.folder / "password.dpapi").unlink(missing_ok=True)
-        elif LINUX:
-            (self.folder / "password").unlink(missing_ok=True)
         else:
             subprocess.run(["/usr/bin/security", "delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account], capture_output=True)
 
@@ -995,7 +971,7 @@ def operation(c):
                 for k, v in s["entries"].items():   # 同一张证书的别的条目：换成这次规整的 p12（都用最新的密码打得开）
                     if k != eid and v.get("certSha1") == sha:
                         _put(entry_dir(c, k) / "cert.p12", norm)
-                        if os.name == "nt" or LINUX:   # 密码按条目目录存
+                        if os.name == "nt":   # 密码按条目目录存
                             secrets(c, k).save(sha, password)
                 os.replace(norm, to / "cert.p12")
                 _put(to / "profile.mobileprovision", data=prof)

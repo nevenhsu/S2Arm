@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 S2Arm contributors
 """写死机器路径检查（11-27）：代码里（注释、Python 文档字符串不算）不许把某一台出包机的路径当缺省值或常量写死，要走环境变量或配置。
-起因：launchers/windows/bundle_runtime_win.py 的 zstd 目录缺省写死一台出包机的 R: 盘，换出包机后发版 Windows 组装整段红；只给那一个文件加断言防不住下一处。
+起因：（已删的）Windows 运行时打包脚本里 zstd 目录缺省写死一台出包机的 R: 盘，换出包机后发版 Windows 组装整段红；只给那一个文件加断言防不住下一处。
 规则：
   ① 全仓：盘符 + 出包机布局目录 s2a（如 D:\\s2a、R:/s2a、U:\\s2a_resident）；macOS 本机用户临时目录 /private/var/folders/<两位>/<随机段>
      （每台机器、每个用户不同；11-28 私有工具 safe_rm 18 处写死换机前那台的，换机后临时目录清扫与测试沙箱里的删除全被拒）

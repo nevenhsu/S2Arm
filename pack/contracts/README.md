@@ -32,7 +32,7 @@ python3 -I -S -B pack/jobs/target_main.py --request <0600-请求文件>
 
 ## 缺 Metal 工具（12-15）
 
-出 iPhone / iPad 包要的 Metal 工具（Windows：Metal Developer Tools；Linux：Darling + Apple Metal Toolchain）
+出 iPhone / iPad 包要的 Metal 工具（Windows 开发机：Metal Developer Tools）
 没就绪时，出包开工前（解包之前）就停，错误码 `metal_unavailable`，原因写缺什么、去哪装
 （`pack/orch/oneclick_win.py metal_gate`，作业层经 `--metal-check` 先问）。没有「不带着色器库也出」：
 启动器在点出包时就提示安装，装好回来接着出。
@@ -103,7 +103,7 @@ caps / romfsidx / direct`。前四段同属 `refresh.independent` 并行组；�
 不退成通用包。
 `direct` 声明 `stage_direct.sh` 的实际出库；`direct.library` 声明现有 App 静态链接；
 `direct.shader.package` 只声明实际已有的 shaders/direct 子目录随包。
-Windows / Linux 宿主变体由 J05 / #179 接续，清单 `host.variants` 明列
+Windows / Linux 宿主变体不再做（本分支只支持苹果平台），清单 `host.variants` 明列
 `windows` / `linux` 两个 `available:false` 占位；当前适配器仍直接拒绝这两种宿主。
 
 ## 产物账本与证据边界

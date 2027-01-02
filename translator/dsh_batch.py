@@ -100,7 +100,7 @@ def check_prebuilt_digest():
 def prebuilt(
     dg,
 ):  # 启动器内置的一份（launchers/macos/bundle_engine.py 发版时编进 <App>/…/Binaries/Prepare/dsh_batch，并写下按 App 内源码算的摘要）：摘要相同才用，不同（源码被改过）不用。
-    #   → 内置件程序的路径：Mac / Windows 发版都是 NativeAOT 单文件（直接执行、不要 .NET 运行时；Windows 是 dsh_batch.exe，launchers/windows/bundle_prepare_win.py）
+    #   → 内置件程序的路径：Mac / Windows 发版都是 NativeAOT 单文件（直接执行、不要 .NET 运行时；Windows 是 dsh_batch.exe）
     #   手机：同一份摘要判据，只是那份预编件是进程内库（见 INPROC）。
     #   摘要判据只走 check_prebuilt_digest（唯一的判断处）：这里读它的缓存结果，不自己重读 .src_digest。
     p = _prebuilt_dir()

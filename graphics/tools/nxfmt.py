@@ -132,7 +132,7 @@ def _lib_name():   # 按源码摘要命名：现编缓存与预编件同名
 
 
 def prebuilt_lib():
-    """启动器随发版预编的一份（S2A_PREBUILT_TOOLS/codecs/libyaz0dec_<摘要>，launchers/windows/bundle_prepare_win.py）：同名在就用，不现编"""
+    """启动器随发版预编的一份（S2A_PREBUILT_TOOLS/codecs/libyaz0dec_<摘要>）：同名在就用，不现编"""
     tools = os.environ.get('S2A_PREBUILT_TOOLS')
     if not tools or not os.path.isfile(_YAZ0_C):
         return None

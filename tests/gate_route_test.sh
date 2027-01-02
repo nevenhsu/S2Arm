@@ -35,10 +35,9 @@ o=$(r hooks services/S2A.Services/A.cs); ck "改服务 → 服务钩子，不跑
 o=$(r hooks compat/tree/src/Ryujinx.Graphics.Vulkan/Effects/Textures/SmaaAreaTexture.bin); ck "改 SMAA 查表数据（graphics/nvn 生成 nvn_aa_lut.h、NVN 单测链它）→ 跑原生钩子（实得：${o}）" '[[ "$o" == *runtime/gate.sh* ]]'
 o=$(r hooks compat/tree/src/Ryujinx.HLE/HOS/Services/Hid/IHidServer.cs); ck "改 Ryujinx 服务代码 → 不跑原生钩子、跑服务钩子（实得：${o}）" '[[ "$o" != *runtime/gate.sh* ]] && [[ "$o" == *services/gate.sh* ]]'
 o=$(r hooks runtime/src/svc_mem.c newdir/x.c); ck "改 runtime/src + 表外路径 → 全跑（实得：${o}）" '[[ "$o" == *runtime/gate.sh* ]] && [[ "$o" == *graphics/gate.sh* ]] && [[ "$o" == *services/gate.sh* ]]'
-# 12-10：不归任何钩子的路径（仓库元数据、CI 工作流、Linux / Windows 启动器）不让钩子全跑、不起 iOS 编译（原先改 NOTICE 也跑 10/10 钩子）
-o=$(r hooks NOTICE LICENSE .github/workflows/linux-appimage.yml launchers/linux/main.py launchers/windows/bundle_runtime_win.py); ck "改仓库元数据 / CI 工作流 / Linux、Windows 启动器 → 不跑钩子（实得：${o}）" '[ -z "$o" ]'
-o=$(r ios NOTICE launchers/linux/main.py); ck "同上 → 不跑 iOS 编译（实得：${o}）" '[ "$(echo $o)" = no ]'
-o=$(r hooks launchers/windows/launcher/x.c); ck "Windows 启动器里有自己钩子的那块照旧路由到它（实得：${o}）" '[ "$(echo $o)" = "launchers/windows/launcher/gate.sh" ]'
+# 12-10：不归任何钩子的路径（仓库元数据、CI 工作流）不让钩子全跑、不起 iOS 编译（原先改 NOTICE 也跑 10/10 钩子）
+o=$(r hooks NOTICE LICENSE .github/workflows/ci.yml); ck "改仓库元数据 / CI 工作流 → 不跑钩子（实得：${o}）" '[ -z "$o" ]'
+o=$(r ios NOTICE .github/workflows/ci.yml); ck "同上 → 不跑 iOS 编译（实得：${o}）" '[ "$(echo $o)" = no ]'
 o=$(r hooks runtime/rewriter/rewriter.c); ck "改改写器（runtime/rewriter/rewriter.c）→ 原生 + gfx 钩子（实得：${o}）" '[ "$(echo $o)" = "graphics/gate.sh runtime/gate.sh" ]'
 o=$(r hooks weird/x.c); ck "表外代码路径 → 钩子全跑（实得：${o}）" '[ "$(wc -w <<< "$o" | tr -d " ")" = "$(find . -mindepth 2 -maxdepth 4 -name gate.sh -not -path "./tools/*" -not -path "./.git/*" | wc -l | tr -d " ")" ]'
 o=$(r hooks launchers/macos/Sources/S2ArmLauncher/Store.swift); ck "改 Mac 前端 → 仅 Mac 钩子、iOS 不跑" '[ "$o" = "launchers/macos/gate.sh " ] && [ "$(r ios launchers/macos/Sources/S2ArmLauncher/Store.swift)" = "no " ]'

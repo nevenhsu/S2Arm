@@ -25,6 +25,7 @@
 | B2 | 啟動器（macOS / Windows / Linux）拿掉安卓畫面、作業入口與多語系文字 | 完成 | 見「B2 的讀數」 | `swift test` 與 C# 單測 |
 | B3 | 文件、授權清單拿掉安卓內容 | 完成 | 連結檢查 0 處失效；`docs_consistency_test` 17 項全過 | — |
 | P | Mac、iPhone / iPad、Apple TV 分開建置，啟動器可選要帶哪些核心（例如只帶 Mac） | 完成，還沒在 Mac 打包過 | 見「P：選平台」 | 「P：選平台」最後的三條命令 |
+| W | 拿掉 Windows、Linux 的啟動器、安裝包與只服務它們的程式碼（倉庫主人 2027-01-02 同意；Windows 開發、測試要用的保留） | 完成，還沒在 Mac 編過 | 見「W：拿掉 Windows / Linux」 | 該節最後的三條命令 |
 | C1 | FSR 的規劃（裁剪、視口、走哪條路、各遍常數）收成純 C 模組 `nvn_present_fsr_plan.h` | 完成 | 見「C1 的讀數」 | `make native-test-present_fsr_plan native-test-present_fsr` |
 | C2 | Metal 裝置 / 佇列 / 駐留集收成一個模組，再把 FSR 的編碼部分拆成獨立編譯單元 | 未開始，等第 9 段在 Mac 編過 | | |
 | D | 手機存檔邏輯移出 `pack/jobs/install.py`；工具失敗標記結構化；訊息改成編號加參數 | 未開始 | | |
@@ -101,7 +102,7 @@ make native-test-thread_wait_diag native-test-nvn2_codec native-test-present_fsr
 - 拿掉：安卓平台卡、首頁與批量頁的安卓欄、總控台的安卓手機區、安卓結果頁、控制口 `/android-update` 與 `target=android/harmony`、`s2armctl` 的對應參數、打包腳本裡的安卓引擎、GUI 作業容器 `launchers/macos/gui_jobs/`，以及六種語言裡只給它們用的文字。
 - 平台入口收成 `ExportPlatform`（`ios`、`tvos`、`mac`）；`ExportPlatform.included` 決定這個 App 露出哪幾個，P 段會用它。
 - 文字鍵：程式碼用到的鍵全部查得到；`check_experience.py` 10485 項全過；占位符不一致 0。
-- **沒有編譯過**：這台沒有 Swift 也沒有 .NET SDK。Swift 與 C# 只做過語法解析，以及「刪掉的成員沒有別處還在用」的檢查。Mac 上先跑 `launchers/macos/test.sh`；C# 在有 .NET 10 SDK 的機器跑 `python3 launchers/windows/launcher/tests/run.py`。
+- **沒有編譯過**：這台沒有 Swift 也沒有 .NET SDK。Swift 與 C# 只做過語法解析，以及「刪掉的成員沒有別處還在用」的檢查。Mac 上先跑 `launchers/macos/test.sh`。
 
 ## B3：文件裡還會看到安卓字樣的地方
 
@@ -133,7 +134,7 @@ build/venv/bin/python3 launchers/macos/build_app.py --platforms tvos       # 只
 - 介面只列帶了的平台。只帶 Mac 時，手機總控台和設定的 iPhone 頁也不出現。作業層另外會擋下沒帶的平台。
 - `tvos` 仍要 iOS 殼：Apple TV 包是從 iPhone 包派生的。
 - Mac 宿主一定會帶：部分遊戲出 iPhone 包時，要靠它跑遊戲自帶的解壓與著色器編譯器。不選 `mac` 只是不提供出 Mac 包。
-- Intel Mac 照舊不帶 Mac 宿主。Windows / Linux 安裝包沒有接這個選項，仍是全帶。舊版啟動器介面（`S2A_APP_FRONTEND=launcher`）不會隱藏平台，但作業層照樣擋。
+- Intel Mac 照舊不帶 Mac 宿主。舊版啟動器介面（`S2A_APP_FRONTEND=launcher`）不會隱藏平台，但作業層照樣擋。
 
 只編單一平台的核心、不打包啟動器：
 
@@ -144,6 +145,51 @@ make ios S2A_APPLE_OS=tvos      # Apple TV
 ```
 
 要在 Mac 驗的：上面三種 `--platforms` 各打包一次、開起來看出包頁列出的平台；`swift test`；再用 `sign_release.sh` 簽一次只有 Mac 的包。
+
+## W：拿掉 Windows / Linux
+
+使用者能裝的只剩蘋果平台。Windows 只當開發與測試機。
+
+**刪掉的**
+
+| 內容 | 說明 |
+| --- | --- |
+| `launchers/windows`、`launchers/linux`、`launchers/shared/launcher_client` | 兩個啟動器、安裝程式、打包腳本 |
+| `pack/metal`、`tools/darling-metal` | 在 Linux 上用 Darling 跑蘋果著色器工具 |
+| `pack/jobs/linuxenv.py`、`usbmuxd.py` 與各模組裡的 Linux 出包、裝機、簽名分支 | 只給 Linux 安裝包用 |
+| `linux-appimage.yml`、`windows-launcher.yml`、`tools/nuget_prefetch.py`、`tools/dotnet_sdk.sh` | 只給兩個啟動器用 |
+| 只測上面這些的單測，和只有它們會說的多語系文字（21 條） | |
+| README（七種語言）、教學、下載頁、授權清單裡的 Windows / Linux 內容 | |
+
+**搬家**：Impactor 的授權與補丁從 `launchers/windows/third_party/impactor` 搬到 `launchers/macos/third_party/impactor`。Mac 包的 `plumesign` 就是用它編的。
+
+**保留的 Windows 部分（開發、測試要用）**
+
+| 檔案 | 為什麼留 |
+| --- | --- |
+| `pack/orch/`（含 `oneclick_win.py`、`install_win.py`、`winlong.py`） | 不靠 bash 的出包流程，Windows 上能直接跑；Mac 端的程式也引用它 |
+| `pack/jobs/winproc.py`、`winenv.py`、`win_diag.py`，以及作業層裡判斷 `os.name == "nt"` 的分支 | 作業層單測要在 Windows 上跑 |
+| `graphics/dsx/dsx_win.py`、`translator/spvc_cli/win`、`build_cli_win.sh` | 在 Windows 編著色器翻譯工具 |
+| `tools/win_py_lint.py`、`tools/winsign_probe`、`windows-cleanup.yml` | Windows 上的檢查 |
+
+**保留的 Linux 部分**：CI 的 Ubuntu 機、`tests/vulkan*` 與 `tests/shader_cases` 的容器、讀 `/proc` 和檔案系統的小分支。它們驗的是 Mac 也在用的共用程式碼，不產出 Linux 版本。
+
+**注意**：`Binaries/Prepare` 預編件原本由 Windows 打包腳本產生，現在沒有了。在 Windows 上直接跑 `oneclick_win.py` 會現編，要自備 .NET 10 SDK 與 clang；作業層的 `toolchain.reader` 在 Windows 上仍只認預編的讀取器。
+
+**W 的讀數**
+
+- 作業層單測和刪除前的同一棵樹在同一台 Windows 上對照：170 支，沒有新增的失敗項（少掉的 3 支只測 Linux）。
+- 改過的門禁單測逐支在兩棵樹各跑一次對照：沒有新增的失敗項。這台 Windows 本來就紅的（路徑分隔符、沒有 C 編譯器、暫存檔被占用）照舊。
+- 體驗規格 10485 / 10485；文件一致性 17 項；分層地圖未覆蓋 0；未登記的越界邊 0；`apple_only_test` 0 紅。
+- **沒有編譯過、沒有打包過**：這台沒有 Swift、.NET SDK 與 Mac。
+
+要在 Mac 驗的：
+
+```sh
+bash launchers/macos/test.sh
+build/venv/bin/python3 launchers/macos/build_app.py --platforms ios,mac
+python3 tools/plumesign_build.py build/plumesign
+```
 
 ## 規矩
 

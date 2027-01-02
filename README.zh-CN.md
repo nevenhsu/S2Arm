@@ -5,9 +5,9 @@
 > [!NOTE]
 > **[s2arm.com](https://s2arm.com) 是 S2Arm 的官方网站。** S2Arm 免费开源，从不接受任何捐赠；请只从 [s2arm.com](https://s2arm.com) 或本 GitHub 仓库获取 S2Arm。
 
-**把你自己的 Switch 游戏，原生带到 iPhone、iPad 和 Mac。** 游戏代码改写成原生 ARM64，直接在设备的处理器上执行；图形直连 Metal。0.6.0 起，手机上只装一个 S2Arm App，所有游戏都在它的游戏库里；在 Mac 或 Windows 的启动器里把游戏一款一款「推到 iPhone」就能玩。
+**把你自己的 Switch 游戏，原生带到 iPhone、iPad 和 Mac。** 游戏代码改写成原生 ARM64，直接在设备的处理器上执行；图形直连 Metal。0.6.0 起，手机上只装一个 S2Arm App，所有游戏都在它的游戏库里；在 Mac 的启动器里把游戏一款一款「推到 iPhone」就能玩。
 
-平台：iPhone / iPad（iOS / iPadOS 18 起）· Mac（Apple 芯片，macOS 15 起）· Mac 或 Windows 启动器 · 许可：Apache-2.0 · **游戏原件自备**
+平台：iPhone / iPad（iOS / iPadOS 18 起）· Mac（Apple 芯片，macOS 15 起）· Mac 启动器 · 许可：Apache-2.0 · **游戏原件自备**
 
 [下载启动器](https://s2arm.com) · [全部版本](https://github.com/jhaizhou-ops/S2Arm/releases) · [证据页](docs/validation/证据.md)
 
@@ -59,11 +59,11 @@
 | GPU 渲染耗时 | **−50%** | 延迟光照场景，4.8–5.9 ms → 2.7 ms |
 | 出包内存峰值 | **−35%** | 大型游戏出包时的内存峰值 |
 
-另外还有：多类着色器问题根修、读档存档更可靠、补帧更顺，Windows 和 Mac 上装 App、签名、推送更稳。感谢每一位反馈问题的玩家。
+另外还有：多类着色器问题根修、读档存档更可靠、补帧更顺，装 App、签名、推送更稳。感谢每一位反馈问题的玩家。
 
 ## 开始使用
 
-1. 从 [s2arm.com](https://s2arm.com) 下载 Mac 或 Windows 启动器，打开即用。
+1. 从 [s2arm.com](https://s2arm.com) 下载 Mac 启动器，打开即用。
 2. 导入你自己的密钥和游戏；本体、更新和 DLC 放在同一个文件夹里一次导入。
 3. 连上 iPhone，在启动器游戏库第一格的「S2Arm」里点「安装 S2Arm」，用你的 Apple ID 登录、签名，把 S2Arm 装到手机上。
 4. 选一款游戏，点「推到 iPhone」。
@@ -85,9 +85,9 @@
 
 你手机上原来的游戏、存档和游戏数据都会留着，不用重新出包，也不用重传游戏数据。
 
-1. Mac 玩家先在 S2Arm 里用 Apple ID 登录一次（0.5 用的是 Xcode 里的账号，0.6.0 改成直接在 S2Arm 里登录；Windows 玩家不用多做这一步）。
+1. Mac 玩家先在 S2Arm 里用 Apple ID 登录一次（0.5 用的是 Xcode 里的账号，0.6.0 改成直接在 S2Arm 里登录）。
 2. 连上手机，在游戏库第一格的「S2Arm」里点「更新 S2Arm」：会先把各款存档备份到电脑，再换成新 App。用同一个 Apple ID 就是覆盖安装。
-3. 装完后同一页会提示「这台手机上有 N 款旧游戏，要更新一次才能玩」，默认全勾，点「更新这 N 款」（之后也可以在总控台勾上标着「建议更新」的游戏，点「更新所选」）：每款依次把存档拉回电脑、推上新版程序，资源只补变了的，每款约 1–2 分钟。着色器库还是旧版做的游戏，电脑会在这一步按新版重做（要游戏库里还有这款的游戏文件或 Mac 版），第一次要几分钟到几十分钟。不用点 S 级优化。Windows 电脑没装 Metal 开发工具时，这一步照推旧库并写明原因，游戏照样能玩；在「准备这台电脑」里装好后再推一次就换上新库。
+3. 装完后同一页会提示「这台手机上有 N 款旧游戏，要更新一次才能玩」，默认全勾，点「更新这 N 款」（之后也可以在总控台勾上标着「建议更新」的游戏，点「更新所选」）：每款依次把存档拉回电脑、推上新版程序，资源只补变了的，每款约 1–2 分钟。着色器库还是旧版做的游戏，电脑会在这一步按新版重做（要游戏库里还有这款的游戏文件或 Mac 版），第一次要几分钟到几十分钟。不用点 S 级优化。
 
 第 3 步做完之前，这些游戏在手机上会显示「在电脑上更新一次」，点不进去，但没丢。别的电脑装的游戏，同一页会另起一行列出，到装它们的那台电脑上更新。用「释放空间」删过 iPhone 资源包的游戏，要重新打这款的 iPhone 包。
 
@@ -95,7 +95,7 @@
 
 ## AI 可以直接驾驶
 
-Mac 和 Windows 启动器都开放了控制接口 `s2armctl`：AI 助手可以导入游戏、出包、装机、查进度、读错误，每一步都在启动器窗口里看得见。配套的自查、自修与反馈工具包让 AI 自己定位问题、按处方修复，修不好就整理出诊断包交给你提交。看 AI 诊断并修好一个真实问题的完整实录：[证据](docs/validation/证据.md#ai-驾驶)
+Mac 启动器开放了控制接口 `s2armctl`：AI 助手可以导入游戏、出包、装机、查进度、读错误，每一步都在启动器窗口里看得见。配套的自查、自修与反馈工具包让 AI 自己定位问题、按处方修复，修不好就整理出诊断包交给你提交。看 AI 诊断并修好一个真实问题的完整实录：[证据](docs/validation/证据.md#ai-驾驶)
 
 ### 让 AI 帮你操作
 
@@ -111,7 +111,7 @@ Mac 和 Windows 启动器都开放了控制接口 `s2armctl`：AI 助手可以�
 /Applications/S2Arm.app/Contents/Resources/s2armctl diag export ~/Desktop/S2Arm-诊断.zip   # 修不好时导出诊断包
 ```
 
-需要你本人做的事（系统授权、登录 Apple ID、在手机上点「信任」），AI 会停下来告诉你。Windows 上用启动器文件夹里的 `s2armctl.cmd`，命令相同。Windows 只出 iPhone / iPad 包，游戏里的问题请在手机上报：点游戏里左上角齿轮右边的报修按钮，写清哪款游戏、做了什么、看到了什么，诊断包会一起传上来。
+需要你本人做的事（系统授权、登录 Apple ID、在手机上点「信任」），AI 会停下来告诉你。iPhone / iPad 上，游戏里的问题请在手机上报：点游戏里左上角齿轮右边的报修按钮，写清哪款游戏、做了什么、看到了什么，诊断包会一起传上来。
 
 **游戏里出了问题**（画面、帧率、卡顿、闪退）？把这句话发给 AI：
 
@@ -139,7 +139,6 @@ Mac 和 Windows 启动器都开放了控制接口 `s2armctl`：AI 助手可以�
 |---|---|
 | iPhone / iPad | iOS / iPadOS 18 起；一个 S2Arm App 里装所有游戏 |
 | Mac | Apple 芯片，macOS 15 起；启动器装 App、推游戏，也能直接在 Mac 上玩 |
-| Windows | 图形启动器：装 App、推游戏、导出 .s2arm |
 
 [证据](docs/validation/证据.md#平台与系统)
 
@@ -169,7 +168,7 @@ S2Arm 站在社区的肩膀上。
 - **[NX2Apple](https://github.com/LNPANDY/NX2Apple)**（LNPANDY，MIT）：启动器界面的上游。
 - **[nxnative](https://github.com/seedds/nxnative)**（seedds，MIT，Copyright (c) 2026 seedds）：直连图形层的原作，S2Arm 把游戏图形直接接到 Metal 的这一层源自这份工作。没有这份慷慨的开源，就没有今天的直连路线。它的分支 **[kartnative](https://github.com/pahorema/kartnative)**（MIT）是大稀疏贴图按块共享堆页做法的来源。
 - **[d2r-mobile](https://github.com/jhaizhou-ops/d2r-mobile)**（MIT）：开拓了这条技术路线，第一次把自己的 Switch 游戏原生带到 iPhone、iPad、Mac、安卓和鸿蒙。
-- **Impactor**（Samara M，MIT）与 **apple-codesign**（MPL-2.0）：Windows 端的签名装机。
+- **Impactor**（Samara M，MIT）与 **apple-codesign**（MPL-2.0）：Apple ID 签名装机。
 - **LNPANDY** 及 iOS 游戏库外壳的原作者与贡献者：外壳与 RomFS 归档子系统。
 - **ns2pro-bridge**（DanielZhangyc，MIT）、**MacNativeGames**（MIT）、**LumaDock**（MIT）、**deko3d**（fincs，zlib）、**nvn.h**（h1k421，MIT）、**bcdec**（Sergii Kudlai，MIT / Unlicense）、**SPIRV-Cross** 与 **Vulkan-Headers**（Khronos Group）、**SMAA**（Jorge Jimenez 等，MIT）、**Mesa** 的细分器（Microsoft，MIT）、**Capstone**、**LZ4**、**.NET**、**libvpx**、**libopus**、**dav1d** 和 **Noto** 字体。
 

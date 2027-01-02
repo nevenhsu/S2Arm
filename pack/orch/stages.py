@@ -569,7 +569,7 @@ class Stages:
             listing.write_text(''.join(f'{over.get(r.split(chr(9), 1)[1], r.split(chr(9), 1)[0])}\t{r.split(chr(9), 1)[1]}\n'
                                        for r in rows if '\t' in r), encoding='utf-8', newline='\n')
         prebuilt = os.environ.get('S2A_PREBUILT_TOOLS')
-        if prebuilt:   # 发版件：NativeAOT 单文件，直接执行（玩家机不带 .NET；launchers/windows/bundle_prepare_win.py）
+        if prebuilt:   # 发版件：NativeAOT 单文件，直接执行（玩家机不带 .NET）
             exe = Path(prebuilt) / ('romfs/romfs_index.exe' if os.name == 'nt' else 'romfs/romfs_index')
             if not exe.is_file():
                 raise StageError(f'winenv：缺预编 RomFS 索引 {exe}', 75)

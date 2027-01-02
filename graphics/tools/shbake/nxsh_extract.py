@@ -809,7 +809,7 @@ def cri_lib_name():   # 按源码摘要命名：现编缓存与预编件同名
     src = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'crilayla.c')
     return f"libcrilayla_{hashlib.sha256(open(src, 'rb').read()).hexdigest()[:12]}.dylib"
 def cri_prebuilt():
-    """启动器随发版预编的一份（S2A_PREBUILT_TOOLS/codecs/libcrilayla_<摘要>，launchers/windows/bundle_prepare_win.py）：同名在就用，不现编。
+    """启动器随发版预编的一份（S2A_PREBUILT_TOOLS/codecs/libcrilayla_<摘要>）：同名在就用，不现编。
     玩家的 Windows 机器没有 clang：现编报 WinError 2，CRI 压缩的游戏（#95 女神异闻录4）抽取整单红"""
     tools = os.environ.get('S2A_PREBUILT_TOOLS')
     lib = os.path.join(tools, 'codecs', cri_lib_name()) if tools else None

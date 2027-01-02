@@ -11,7 +11,7 @@ S2Arm 下载页（GitHub Pages）。由 .github/workflows/pages.yml 发布，说
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>下载 S2Arm</title>
-<meta name="description" content="下载 S2Arm 启动器（Mac / Windows），把你自己的 Switch 游戏原生带到 iPhone、iPad 和 Mac。">
+<meta name="description" content="下载 S2Arm 启动器（Mac），把你自己的 Switch 游戏原生带到 iPhone、iPad 和 Mac。">
 <link rel="icon" href="images/icon.png">
 <style>
 :root {
@@ -156,8 +156,8 @@ footer p { margin: 6px 0; }
     <span class="zh">始终提供最新正式版。</span><span class="en">Always the latest release.</span>
   </div>
   <div class="mobile-hint" id="mobile-hint">
-    <span class="zh">你正在用手机或平板浏览。启动器需要装在 Mac 或 Windows 电脑上，再由它把游戏装到 iPhone / iPad。请在电脑上打开本页下载。</span>
-    <span class="en">You are on a phone or tablet. The launcher runs on a Mac or Windows PC, which then installs games onto your iPhone / iPad. Open this page on your computer to download.</span>
+    <span class="zh">你正在用手机或平板浏览。启动器需要装在 Mac 上，再由它把游戏装到 iPhone / iPad。请在电脑上打开本页下载。</span>
+    <span class="en">You are on a phone or tablet. The launcher runs on a Mac, which then installs games onto your iPhone / iPad. Open this page on your computer to download.</span>
   </div>
 </section>
 
@@ -184,38 +184,6 @@ footer p { margin: 6px 0; }
     </ol>
   </article>
 
-  <article class="card" id="card-win" data-os="win">
-    <span class="badge"><span class="zh">适合这台电脑</span><span class="en">For this computer</span></span>
-    <h2>
-      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.5l7.4-1v7.1H3V5.5zm0 13l7.4 1v-7H3v6zm8.3 1.1L21 21v-8.4h-9.7v7zm0-15.2v7.2H21V3l-9.7 1.4z"/></svg>
-      Windows
-    </h2>
-    <p class="req">
-      <span class="zh">64 位 Windows。用来为 iPhone / iPad 出包并装机。</span>
-      <span class="en">64-bit Windows. Builds and installs packages for iPhone / iPad.</span>
-    </p>
-    <a class="btn" id="dl-win" href="https://github.com/jhaizhou-ops/S2Arm/releases/latest/download/S2Arm-windows-x64.zip">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
-      <span class="zh">下载 Windows 版</span><span class="en">Download for Windows</span>
-    </a>
-    <div class="meta" id="meta-win">S2Arm-windows-x64.zip</div>
-    <ol id="win-steps-zip">
-      <li><span class="zh">解压到任意文件夹（路径别太深），整个文件夹都要留着。</span><span class="en">Unzip to any folder (keep the path short) and keep the whole folder.</span></li>
-      <li><span class="zh">双击 <code>S2Arm.exe</code> 启动。</span><span class="en">Double-click <code>S2Arm.exe</code>.</span></li>
-    </ol>
-    <ol id="win-steps-setup" hidden>
-      <li><span class="zh">双击下载的安装程序，点「安装」。不需要管理员权限，装好后开始菜单和桌面都有 S2Arm。</span><span class="en">Run the downloaded installer and click Install. No admin rights needed; S2Arm appears in the Start menu and on the desktop.</span></li>
-      <li><span class="zh">以后在「设置 → 应用」里能卸载；卸载只删程序，游戏库和存档都保留。</span><span class="en">Uninstall from Settings → Apps; it removes only the program, your library and saves stay.</span></li>
-    </ol>
-    <p class="note" id="win-portable" hidden>
-      <span class="zh">不想安装？下载便携版：</span><span class="en">Prefer no installer? Get the portable version:</span>
-      <a id="dl-win-zip" href="https://github.com/jhaizhou-ops/S2Arm/releases/latest/download/S2Arm-windows-x64.zip">S2Arm-windows-x64.zip</a>
-    </p>
-    <p class="note">
-      <span class="zh">程序暂未代码签名，首次打开若弹出「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」。</span>
-      <span class="en">The exe is not code-signed yet. If "Windows protected your PC" appears, click "More info → Run anyway".</span>
-    </p>
-  </article>
 </div>
 
 <p class="req" style="margin-top:12px">
@@ -229,10 +197,6 @@ footer p { margin: 6px 0; }
     <figure>
       <img src="images/launcher-welcome.png" alt="S2Arm 启动器欢迎页" loading="lazy" width="1600" height="1125">
       <figcaption><span class="zh">Mac 启动器：准备电脑、添加游戏、放入密钥，三步开始出包。</span><span class="en">Mac launcher: prepare the Mac, add a game, add keys.</span></figcaption>
-    </figure>
-    <figure>
-      <img src="images/launcher-windows.png" alt="S2Arm Windows 启动器" loading="lazy" width="1600" height="1125">
-      <figcaption><span class="zh">Windows 启动器：同样的流程，为 iPhone / iPad 出包。</span><span class="en">Windows launcher: the same flow, building for iPhone / iPad.</span></figcaption>
     </figure>
   </div>
 </section>
@@ -277,9 +241,7 @@ footer p { margin: 6px 0; }
 (function () {
   'use strict';
   var REPO = 'jhaizhou-ops/S2Arm';
-  var ASSETS = { mac: 'S2Arm-mac-arm64.dmg', win: 'S2Arm-windows-x64.zip' };
-  // Windows 安装程序（v0.3.0 起）：最新正式版里有它就把主按钮换成它、压缩包降为「便携版」链接；没有（老版本）就照旧给压缩包，按钮不会指向不存在的文件
-  var WIN_SETUP = 'S2Arm-windows-x64-setup.exe';
+  var ASSETS = { mac: 'S2Arm-mac-arm64.dmg' };
   var body = document.body;
 
   // 语言：?lang= 优先，其次记住的选择，再看浏览器语言。
@@ -306,12 +268,11 @@ footer p { margin: 6px 0; }
   var plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
   var mobile = /iPhone|iPad|iPod|Android|HarmonyOS/i.test(ua) ||
     (/Mac/i.test(plat) && navigator.maxTouchPoints > 1);
-  var os = mobile ? '' : /Win/i.test(plat + ua) ? 'win' : /Mac/i.test(plat + ua) ? 'mac' : '';
+  var os = mobile ? '' : /Mac/i.test(plat + ua) ? 'mac' : '';
   if (mobile) document.getElementById('mobile-hint').className += ' show';
   if (os) {
-    var card = document.getElementById(os === 'mac' ? 'card-mac' : 'card-win');
+    var card = document.getElementById('card-mac');
     card.className += ' recommended';
-    if (os === 'win') card.parentNode.insertBefore(card, card.parentNode.firstChild);
   }
 
   // 版本信息：只做展示。接口不可用（限流、断网）时按钮照常可用。
@@ -342,14 +303,7 @@ footer p { margin: 6px 0; }
       if (rel.html_url) document.getElementById('notes-link').href = rel.html_url;
       var byName = {};
       (rel.assets || []).forEach(function (a) { byName[a.name] = a; });
-      if (byName[WIN_SETUP]) {
-        document.getElementById('dl-win').href = 'https://github.com/' + REPO + '/releases/latest/download/' + WIN_SETUP;
-        ASSETS.win = WIN_SETUP;
-        document.getElementById('win-steps-zip').hidden = true;
-        document.getElementById('win-steps-setup').hidden = false;
-        document.getElementById('win-portable').hidden = false;
-      }
-      ['mac', 'win'].forEach(function (k) {
+      ['mac'].forEach(function (k) {
         var a = byName[ASSETS[k]];
         if (!a) return;
         var sha = (a.digest || '').replace(/^sha256:/, '');

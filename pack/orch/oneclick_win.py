@@ -29,12 +29,10 @@ from pathlib import Path
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 from pack.orch import shortroot   # noqa: E402
 from pack.multi_program import programs_of   # noqa: E402
-from pack.metal import toolchain as metal_toolchain   # noqa: E402  Metal 工具链目录与版本的唯一来源
 
 R = Path(__file__).resolve().parents[2]
 PY = sys.executable
 WIN = os.name == 'nt'
-LINUX = sys.platform.startswith('linux')   # Linux 与 Windows 同走本文件的 Python 编排；iPhone 包的 Metal 出库走 Darling
 SRC_EXT = ('.nsp', '.xci', '.nsz', '.xcz')
 
 
@@ -173,20 +171,17 @@ def metal_bin():
     return metal_exe().parent
 
 
-ROMFS_EXE = 'romfs/' + ('romfs_index.exe' if WIN else 'romfs_index')   # 预编 RomFS 索引：NativeAOT 单文件（launchers/windows/bundle_prepare_win.py），玩家机不要 .NET
+ROMFS_EXE = 'romfs/' + ('romfs_index.exe' if WIN else 'romfs_index')   # 预编 RomFS 索引：NativeAOT 单文件，玩家机不要 .NET
 
 
-def dsx_rel():   # 预编直连翻译库（Windows bundle_prepare_win.py / Linux launchers/linux/bundle_prepare_linux.py）在预编目录里的相对路径；Mac 不走本文件的编排，非 Linux 照旧 dsx.dll
-    return 'dsx/libdsx.so' if LINUX else 'dsx/dsx.dll'
+def dsx_rel():   # 预编直连翻译库在预编目录里的相对路径
+    return 'dsx/dsx.dll'
 
 
 def prebuilt(rel, ident=None):
-    """启动器随发版预编的件（S2A_PREBUILT_TOOLS = Binaries/Prepare，launchers/windows/bundle_prepare_win.py 编；同 dsh_batch.py prebuilt 的口径）：
+    """启动器随发版预编的件（S2A_PREBUILT_TOOLS = Binaries/Prepare；同 dsh_batch.py prebuilt 的口径）：
     文件在、且给了身份时与同目录 .src_digest 相同 → 路径；没设 / 不在 / 身份不符（引擎源码比预编件新）→ None，调用方照旧现编"""
-    # 只有 Linux 发版走这条兜底（引擎目录里真随包了 Prepare）。Windows / Mac 保持「没变量就现编」：
-    #   那边变量一定被作业层设上，兜底只会在开发树里命中旧件，而 ident=None 的几处只判文件在不在、不核身份
-    fallback = str(R / 'Binaries/Prepare') if sys.platform.startswith('linux') else None
-    d = os.environ.get('S2A_PREBUILT_TOOLS') or fallback
+    d = os.environ.get('S2A_PREBUILT_TOOLS')   # 没变量就现编
     if not d: return None
     p = Path(d, rel)
     if ident is not None:
@@ -196,7 +191,7 @@ def prebuilt(rel, ident=None):
     return p if p.is_file() else None
 
 
-PINS = R / 'launchers/macos/requirements-runtime.txt'   # 出包运行时的第三方包锁定清单：玩家 Mac（bundle_runtime.py）与 Windows（bundle_runtime_win.py）包都按它带
+PINS = R / 'launchers/macos/requirements-runtime.txt'   # 出包运行时的第三方包锁定清单：玩家 Mac 包（bundle_runtime.py）按它带
 
 
 def python_pins():
@@ -223,7 +218,7 @@ def env_items(target, shell):
     状态：ok / missing / mismatch（有、但版本或身份不符，给了 found 为真的）；官方下载页（第 5 项）只给玩家要自己装、不能随包带的件（许可不许再分发），现无（Metal 由 winenv 核，下载页在 winenv.OFFICIAL）"""
     out = []
     def add(name, ok, why, found=False, url=None): out.append((name, bool(ok), why, 'ok' if ok else 'mismatch' if found else 'missing', url))
-    pre = os.environ.get('S2A_PREBUILT_TOOLS')   # 启动器随发版预编（launchers/windows/bundle_prepare_win.py）：编译器 / 构建工具 / .NET SDK 各项改核对应预编件在不在
+    pre = os.environ.get('S2A_PREBUILT_TOOLS')   # 启动器随发版预编：编译器 / 构建工具 / .NET SDK 各项改核对应预编件在不在
     bad = python_pins()
     add('python', sys.version_info >= (3, 12) and not bad,
         f'{sys.version.split()[0]}（要 ≥ 3.12）' + (f'；第三方包与锁定清单不符：{"、".join(bad)}（按 launchers/macos/requirements-runtime.txt 装同一版本，玩家 Mac / Windows 包都按它带）' if bad else ''), found=True)
@@ -244,18 +239,8 @@ def env_items(target, shell):
         add('clang', not miss, f'预编直连翻译库 dsx / Yaz0 / CRI 小库（{pre}）' + (f'缺 {"、".join(miss)}' if miss else '齐'))
     else:
         add('clang', os.environ.get('S2A_CLANG') or shutil.which('clang'), '直连翻译库 dsx / Yaz0 小库现编')
-    if LINUX:
-        # Linux 的 Metal 走 Darling + 设置里一键下载的工具链（不在随包预编件里）。
-        root = metal_toolchain.default_root()
-        shim = Path(os.environ.get('S2A_METAL_SHIM') or R / 'tools/darling-metal')
-        install = Path(os.environ.get('S2A_DARLING_INSTALL') or Path.home() / '.local/share/S2Arm/darling')
-        bad = metal_toolchain.mismatches(root)
-        ok = (not bad and (shim / 'xcrun').is_file()
-              and (install / 'bin/darling-run').is_file() and (install / 'libexec/darling').is_dir())
-        add('metal', ok, f'Darling（{install}）+ Apple Metal Toolchain {metal_toolchain.VERSION}（{root}）' + (f'；版本不符：{"、".join(bad)}' if bad else '') + '；设置里可一键安装工具链', found=(root / 'bin/metal').is_file())
-    elif not LINUX:
-        metal = metal_exe()
-        add('metal', metal.is_file() if WIN else True, f'Metal Developer Tools（{metal.parent}；S2A_METAL_BIN 可指定，否则查 PATH / 官方安装目录）')
+    metal = metal_exe()
+    add('metal', metal.is_file() if WIN else True, f'Metal Developer Tools（{metal.parent}；S2A_METAL_BIN 可指定，否则查 PATH / 官方安装目录）')
     sys.path.insert(0, str(R / 'graphics/tools/shbake')); import zstd_lib
     try: zstd_lib._lib(); zok, zwhy = True, 'libzstd 已装上'
     except zstd_lib.ZstdError as e: zok, zwhy = False, f'{e}（zstd 官方发行包加进 PATH）'
@@ -272,21 +257,19 @@ def env_items(target, shell):
     else:
         add('rewriter-deps', os.environ.get('S2A_REWRITER_DEPS') and os.path.isdir(os.environ['S2A_REWRITER_DEPS']), '改写器固定依赖（Capstone / LZ4，S2A_REWRITER_DEPS）')
         add('cmake', shutil.which('cmake') and shutil.which('ninja'), '改写器现编（cmake + ninja）')
-    # OpenGL 款 glslang / spirv-cross 只给苹果离线库用：Linux 的 glslangValidator 随包带（Binaries/Prepare/glslang），不核
-    if not LINUX:
-        # 按接口才用的工具也在起单前核（11-05 维护者：缺就报红停单，不到直连库那步才发现）：OpenGL 款要 glslangValidator，版本与 Mac（Homebrew）同、钉在 glslang/build.sh；
-        #   spirv-cross 由直连库按仓库源码现编（translator/spvc_inproc.py cli，要 clang++），不另装
-        gv_want = re.search(r'^VER=([^;\s]+)', (R / 'graphics/third_party/glslang/build.sh').read_text(encoding='utf-8'), re.M).group(1)
-        gv = prebuilt('glslang/glslangValidator.exe') or shutil.which('glslangValidator')
-        gv_have = subprocess.run([gv, '--version'], capture_output=True, text=True).stdout.splitlines()[:1] if gv else []
-        add('glslang', gv_have and re.fullmatch(rf'Glslang Version: \d+:{re.escape(gv_want)}', gv_have[0].strip()),
-            f'OpenGL 款直连库要 glslangValidator {gv_want}（现有：{gv_have[0].strip() if gv_have else "PATH 上没有"}；Windows 上 bash graphics/third_party/glslang/build_cli_win.sh 编，放进机器环境 PATH）', found=bool(gv_have))
-        if pre:
-            sys.path.insert(0, str(R / 'translator')); import spvc_inproc
-            add('spirv-cross', spvc_inproc.prebuilt(spvc_inproc.LIB) and spvc_inproc.prebuilt('cli', 'bin', spvc_inproc.CLI),
-                f'预编 spirv-cross 进程内库 + 命令行（{pre}\\spvc，源码身份与本引擎相同才用）')
-        else:
-            add('clang++', shutil.which('clang++'), '直连库现编 spirv-cross 命令行（spvc_inproc.py cli）')
+    # 按接口才用的工具也在起单前核（11-05 维护者：缺就报红停单，不到直连库那步才发现）：OpenGL 款要 glslangValidator，版本与 Mac（Homebrew）同、钉在 glslang/build.sh；
+    #   spirv-cross 由直连库按仓库源码现编（translator/spvc_inproc.py cli，要 clang++），不另装
+    gv_want = re.search(r'^VER=([^;\s]+)', (R / 'graphics/third_party/glslang/build.sh').read_text(encoding='utf-8'), re.M).group(1)
+    gv = prebuilt('glslang/glslangValidator.exe') or shutil.which('glslangValidator')
+    gv_have = subprocess.run([gv, '--version'], capture_output=True, text=True).stdout.splitlines()[:1] if gv else []
+    add('glslang', gv_have and re.fullmatch(rf'Glslang Version: \d+:{re.escape(gv_want)}', gv_have[0].strip()),
+        f'OpenGL 款直连库要 glslangValidator {gv_want}（现有：{gv_have[0].strip() if gv_have else "PATH 上没有"}；Windows 上 bash graphics/third_party/glslang/build_cli_win.sh 编，放进机器环境 PATH）', found=bool(gv_have))
+    if pre:
+        sys.path.insert(0, str(R / 'translator')); import spvc_inproc
+        add('spirv-cross', spvc_inproc.prebuilt(spvc_inproc.LIB) and spvc_inproc.prebuilt('cli', 'bin', spvc_inproc.CLI),
+            f'预编 spirv-cross 进程内库 + 命令行（{pre}\\spvc，源码身份与本引擎相同才用）')
+    else:
+        add('clang++', shutil.which('clang++'), '直连库现编 spirv-cross 命令行（spvc_inproc.py cli）')
     from pack.orch.stages import LAYOUT_ZSTD   # 布局阶段钉的 zstd 命令行版本（11-05 一次成功线 ty4 01009B500007C000：Windows 出包机 1.5.6，轻阶段才报「布局需要钉版zstd 1.5.7」）
     zc = shutil.which('zstd'); zv = subprocess.run([zc, '--version'], capture_output=True, text=True).stdout.strip() if zc else ''
     add('zstd-cli', re.search(rf'\bv{re.escape(LAYOUT_ZSTD)}\b', zv), f'布局阶段要 zstd 命令行 {LAYOUT_ZSTD}（现有：{zv or "PATH 上没有"}；' + (f'官方发行包 zstd-v{LAYOUT_ZSTD}-win64 放进机器环境 PATH' if WIN else f'装 zstd {LAYOUT_ZSTD}（发行版包管理器或官方源码编）') + '）', found=bool(zv))
@@ -673,16 +656,13 @@ def mem_avail_mb():
 #   （bin\metal.exe 外壳 + metal\<版本>\bin\metal.exe 编译器同名都计入）：峰值工作集 max 93、p99 84；活过 1 秒以上的 71 个 p90 84。
 #   向上取整留余量。原先沿用 Mac 的 1065 / 420，Windows 上把路数压到 1–3 路（32 线程机器空闲 2.5 GB 时只开 1 路）
 WIN_METAL_PEAK_MB, WIN_METAL_P90_MB = 128, 96
-# Linux（Darling 里跑 Apple 的 metal）：12-10 实测编批库段 1503 个进程 /proc VmHWM max 196、p99 136、p90 120（活过 1.5 秒的 p90 130），向上取整
-LINUX_METAL_PEAK_MB, LINUX_METAL_P90_MB = 256, 160
 # Mac：同 tools/cores.sh 缺省（12-10 重量 RSS 最大 189、p90 102，向上取整；原 1065 / 420 是编批库每批源码封顶 0.5 MB 之前量的）
 MAC_METAL_PEAK_MB, MAC_METAL_P90_MB = 256, 128
 
 
 def metal_mb():
-    """(单个 metal 编译进程峰值 MB, 每路 p90 MB)：Windows、Linux、Mac 各用上面实测值"""
+    """(单个 metal 编译进程峰值 MB, 每路 p90 MB)：Windows、Mac 各用上面实测值"""
     if WIN: return WIN_METAL_PEAK_MB, WIN_METAL_P90_MB
-    if LINUX: return LINUX_METAL_PEAK_MB, LINUX_METAL_P90_MB
     return MAC_METAL_PEAK_MB, MAC_METAL_P90_MB
 
 
@@ -707,12 +687,6 @@ def parallel(jobs, gb, avail_mb=None):
     return max(1, env('S2A_CPU_BAKE', bake)), max(1, env('S2A_DIRECT_J', direct_j))
 
 
-def linux_metal_env(env):
-    """Linux 没有 xcrun：把 tools/darling-metal/xcrun 放到 PATH 最前，要调 Metal 工具的子进程（抽取 + 直连库、随包管线）都用这份环境"""
-    env['S2A_METAL_BACKEND'] = 'darling'
-    env['PATH'] = (os.environ.get('S2A_METAL_SHIM') or str(R / 'tools/darling-metal')) + os.pathsep + env['PATH']
-
-
 def direct(run, cur, target, jobs, tid=None, name='direct'):
     """直连库。缓存：S2A_DIRECT_CACHE（整条路径）> S2A_DIRECT_CACHE_ROOT/<程序号>（常驻，按款共用，11-06 出包速度线：Windows 出包机原先每单私有、成功即删，同款再出从零翻译 + 编 Metal）
     > <工作目录>/dcache（本单私有）。常驻时同款两单按文件锁串行（日志 logs/、跑局知识快照同目录），出完把本次 logs/ 拷回 <工作目录>/dcache/logs
@@ -720,9 +694,8 @@ def direct(run, cur, target, jobs, tid=None, name='direct'):
     out = run.out / name   # 多程序合集序号 n：direct_p<n>（sub_programs）
     metal_gate(target)   # 开头已核过（main / 作业层 --metal-check）；直调本函数的也不许没 Metal 往下走
     # 直连翻译库：启动器随发版预编的在就用（同 Mac pack/stage_direct.sh 内置 dsx/libdsx.dylib）；源码树现编（Windows dsx_win.py，Linux graphics/dsx/Makefile 的 linux/libdsx.so）
-    dsx = (prebuilt(dsx_rel()) or R / ('build/dsx/win/dsx.dll' if WIN else 'build/dsx/linux/libdsx.so')) if WIN or LINUX else None
+    dsx = (prebuilt(dsx_rel()) or R / 'build/dsx/win/dsx.dll') if WIN else None
     if WIN and not prebuilt(dsx_rel()): run.step('编 dsx', lambda: run.sh([PY, '-X', 'utf8', str(R / 'graphics/dsx/dsx_win.py'), str(dsx)], 'dsx_build.log'))
-    if LINUX and not prebuilt(dsx_rel()): run.step('编 dsx', lambda: run.sh(['make', '-s', '-C', str(R / 'graphics/dsx'), f'ROOT={R}', str(dsx)], 'dsx_build.log'))
     dp = cur / 'direct_profile.json'   # 配置推导阶段写的档（零配置生成的在产物根 direct-profile/<键>/，手写档在仓库 graphics/nvn/games）
     prof = json.loads(dp.read_text(encoding='utf-8')) if dp.is_file() else {}
     games = cur / prof['DM_GAMES_DIR'] if prof.get('DM_GAMES_DIR') else R / 'graphics/nvn/games'
@@ -733,11 +706,8 @@ def direct(run, cur, target, jobs, tid=None, name='direct'):
                S2A_PY=sys.executable, S2A_PYTHON=sys.executable)
     # Python / C# 编译器包装都读这个目录，metal 与 metallib 必须来自同一安装。
     if WIN: env['S2A_METAL_BIN'] = mixed(metal_bin())
-    if LINUX and not WIN:
-        linux_metal_env(env)
     if dsx: env['DSX_LIB'] = mixed(dsx)
-    gv = ((prebuilt('glslang/glslangValidator') or shutil.which('glslangValidator')) if LINUX and not WIN
-          else prebuilt('glslang/glslangValidator.exe'))   # OpenGL 款离线翻译（gl_shaders.py 认 GLSLANG）：预编的在、调用方没另给就用它
+    gv = prebuilt('glslang/glslangValidator.exe')   # OpenGL 款离线翻译（gl_shaders.py 认 GLSLANG）：预编的在、调用方没另给就用它
     if gv and 'GLSLANG' not in env: env['GLSLANG'] = mixed(gv)
     src = None if os.environ.get('S2A_PSO_SOURCES') else pso_sources(tid)
     if src: env['S2A_PSO_SOURCES'] = src
@@ -787,27 +757,6 @@ def built_lib(run, out):
     return None
 
 
-def _linux_metal_ready():
-    """Linux 离线着色器：Darling + Apple Metal 工具链是否就绪（s2arm_env.sh / LinuxHost 会设这些变量）。
-    工具链在、但件不是钉死版本（旧版 / 手拼混装）→ 抛 Fail 写明哪件什么版本，不当「没装」静默出无着色器包；
-    核过的目录写回 S2A_METAL_TOOLCHAIN，出包子进程与 xcrun 垫片只用这一份"""
-    if os.environ.get('S2A_METAL_BACKEND') != 'darling':
-        return False
-    root = metal_toolchain.default_root()
-    shim = Path(os.environ.get('S2A_METAL_SHIM') or R / 'tools/darling-metal')
-    install = Path(os.environ.get('S2A_DARLING_INSTALL') or Path.home() / '.local/share/S2Arm/darling')
-    launcher = install / 'bin/darling-run'
-    if not ((root / 'bin/metal').is_file() and (shim / 'xcrun').is_file()
-            and launcher.is_file() and (install / 'libexec/darling').is_dir()):
-        return False
-    bad = metal_toolchain.mismatches(root, translator=(root / 'bin/air-nt').is_file())
-    if bad:
-        raise Fail(f'Metal 工具链 {root} 不是钉死的 MetalToolchain {metal_toolchain.VERSION}（{metal_toolchain.FRONTEND}）：'
-                   f'{"、".join(bad)}；在设置里重装离线着色器后再出包')
-    os.environ['S2A_METAL_TOOLCHAIN'] = str(root)
-    return True
-
-
 def metal_missing(target):
     """出 iPhone / iPad 包要的 Metal 工具没就绪 → 给玩家的一句（缺什么、去哪装、装好接着出）；就绪或不出苹果包 → None。
     12-15 维护者拍板（#3235 D-BE46）：「没装 Metal 开发工具就提示用户安装」——只留这一种方案：开工前就停、不解包不白等；
@@ -817,10 +766,6 @@ def metal_missing(target):
         if metal_exe().is_file(): return None
         return (f'需要先安装 Metal 开发工具：出 iPhone / iPad 包要用它编着色器（没找到 {metal_exe().parent}）。'
                 '在 S2Arm「准备这台电脑」装好 Metal 开发工具，回来接着出包。')
-    if LINUX:
-        if _linux_metal_ready(): return None
-        return ('需要先安装离线着色器（Darling + Apple Metal Toolchain）：出 iPhone / iPad 包要用它编着色器。'
-                '在 S2Arm「设置 → 离线着色器」点「下载并安装离线着色器」，装好回来接着出包。')
     return None
 
 
@@ -872,7 +817,6 @@ def cpso(run, dlib, jobs, tid, plat='ios'):
     croot, own = os.environ.get('S2A_DIRECT_CACHE_ROOT'), os.environ.get('S2A_DIRECT_CACHE')
     cache = (Path(own) if own else Path(croot) / tid.upper() if croot and tid else run.out / 'dcache') / 'store' / 'cpso'
     env = dict(os.environ, PYTHONUTF8='1', S2A_METAL_BIN=mixed(metal_bin()))
-    if LINUX and not WIN: linux_metal_env(env)
     for d in Path(dlib).glob('pipelines*'): rmtree_loud(d)
     # 按系统大版本分目录（同 Mac pack/stage_direct_cpso.sh：iOS 27 设备不认 26 目标的归档）；Metal 工具出不了的大版本（12-02 Windows 出包机上的
     #   32023.850 不认 iOS 27、不认 g19p）这一份就没有，记事件，作业层完成页按缺的大版本明说（pack/jobs/ipa.py base_pipelines_note）
@@ -1010,7 +954,7 @@ def sub_programs(run, a, x, w, src_dir):
     if a.from_extract and not a.source: raise Fail(f'多程序合集（{n} 支）：--from-extract 只给了序号 0 的解包目录，其余序号要从原件解，原件没一起给')
     for i in range(1, n):
         xi, tid_i, _ = unpack(run, a.source, a.title_id, i)
-        if WIN or LINUX: host_decoder_gate(run, xi); glslc_gate(run, xi)
+        if WIN: host_decoder_gate(run, xi); glslc_gate(run, xi)
         cur_i = stages(run, 't' + tid_i.lower(), xi, src_dir)
         dlib_i = direct(run, cur_i, a.target, a.jobs, tid_i, name=f'direct_p{i}')
         (w / 'programs').mkdir(exist_ok=True)
@@ -1031,7 +975,7 @@ def ipa(run, w, game, shell, bundle_id, suffix=''):
     title = subprocess.run([PY, '-X', 'utf8', str(R / 'pack/display_name.py'), str(w), '--title'], capture_output=True, text=True, encoding='utf-8').stdout.strip()
     env = dict(os.environ, PYTHONUTF8='1')
     run.step('ipa 收尾', lambda: run.sh([PY, '-X', 'utf8', str(R / 'pack/ipa_tail.py'), '--work', str(w), '--game', game, '--shell', str(shell),
-                                        '--bundle-id', bundle_id or f'io.github.s2arm.{game}', '--suffix', suffix, '--key', f'{"win" if WIN else ("linux" if LINUX else "mac")} {game}',
+                                        '--bundle-id', bundle_id or f'io.github.s2arm.{game}', '--suffix', suffix, '--key', f'{"win" if WIN else "mac"} {game}',
                                         '--title', title, '--sign', 'none', *save_identity_args()], 'ipa_tail.log', env=env))
     return w / 'pkg' / f'{game}.ipa', title
 
@@ -1109,7 +1053,7 @@ def share_walk_dir(out):
 # POSIX：Python multiprocessing 的套接字落在 <TMPDIR>/pymp-<8 位>/sock-<12 位>（多 32 字），整条要短于 sun_path（Linux 108、macOS 104，含结尾 0）。
 #   CPython 3.14 太长时本应退回 /tmp，但它按 sock-<8 位> 算、少算 4 字：TMPDIR 76–79 字时 Linux 起进程池（forkserver）bind 报 AF_UNIX path too long
 #   （12-10 Linux 出包直连抽取 0/127 失败，TMPDIR 正好 79 字）。不依赖解释器修没修：超了就给 TMPDIR 一个短入口
-SUN_PATH_RESERVED, SUN_PATH_MAX = 32, (108 if sys.platform.startswith('linux') else 104)
+SUN_PATH_RESERVED, SUN_PATH_MAX = 32, 104
 TEMP_MAX = 200   # TMP / TEMP 的上限：超过 MAX_PATH 时 CreateProcess 的兼容性查询（BasepQueryAppCompat）在 GetTempPath 上无限循环，子进程永远起不来
 
 
@@ -1234,14 +1178,14 @@ def main(argv=None):
         if a.rt_shaders:
             if a.from_extract: raise Fail('--rt-shaders 不和 --from-extract 同用（那是别人的解包目录，不往里写）：把转储放进解包目录的 rt_shaders/')
             run.say(f'现编转储 {put_rt(x, a.rt_shaders)} 支并进解包目录 rt_shaders/（内部验证包；转储是游戏内容、不分发）')
-        if WIN or LINUX: host_decoder_gate(run, x); glslc_gate(run, x)   # 两处都没有 Mac 宿主工具模式：游戏解码器与 GLSLC 离线编都用 gamedec
+        if WIN: host_decoder_gate(run, x); glslc_gate(run, x)   # 两处都没有 Mac 宿主工具模式：游戏解码器与 GLSLC 离线编都用 gamedec
         if a.patches: community_patches(run, x, tid, a.target)
         game = 't' + tid.lower()
         run.span = [0, refresh_units()]
         cur = stages(run, game, x, src_dir, own=not a.from_extract)   # 本单自己解的包（下次解包整目录重建）：播种整目录搬 RomFS；--from-extract 是别人的目录，照旧克隆
         early = Early(run, a, cur, game).start() if a.install and a.target == 'ios' else None
         dlib = direct(run, cur, a.target, a.jobs, tid)
-        if (WIN or LINUX) and a.target in ('ios', 'mac'): cpso(run, dlib, a.jobs, tid, 'ios' if a.target == 'ios' else 'macos')
+        if WIN and a.target in ('ios', 'mac'): cpso(run, dlib, a.jobs, tid, 'ios' if a.target == 'ios' else 'macos')
         w = run.step('组工作根', lambda: product(run, cur, dlib))
         if (run.out / 'cpso.count').is_file(): shutil.copy2(run.out / 'cpso.count', w / '.stage_direct_cpso.count')   # 完成页读（pack/jobs/ipa.py base_pipelines_note）
         if (run.out / 'cpso.fail.log').is_file(): shutil.copy2(run.out / 'cpso.fail.log', w / '.stage_direct_cpso.fail.log')   # 作业层收尾拷进任务日志（pack/jobs/ipa.py pipeline_failures）

@@ -413,7 +413,7 @@ REMOVE_WAIT = SWEEP_WAIT + ((1.0, 2.0, 3.0, 4.0, 5.0) if os.name == 'nt' else ()
 
 
 def _holders(files):
-    """Windows：哪些进程开着这些文件 → ['名（进程号）']；查不了 → []（只是附注，不许盖住原错误）。用系统的重启管理器，同 launchers/windows/installer/dir_holders.ps1"""
+    """Windows：哪些进程开着这些文件 → ['名（进程号）']；查不了 → []（只是附注，不许盖住原错误）。用系统的重启管理器"""
     class Info(C.Structure):
         _fields_ = [('pid', W.DWORD), ('start', W.FILETIME), ('app', W.WCHAR * 256), ('service', W.WCHAR * 64),
                     ('kind', C.c_int), ('status', W.ULONG), ('session', W.DWORD), ('restartable', W.BOOL)]

@@ -300,7 +300,7 @@ def check_v3(path):
 
 
 def stage_snapshot(dest_dir, url='https://dl.s2arm.com/patches/v2/' + SNAPSHOT):
-    """启动器打包（launchers/macos/build_app.py、launchers/windows/bundle_win.py）：快照放进 <资源>/CommunityPatches/。
+    """启动器打包（launchers/macos/build_app.py）：快照放进 <资源>/CommunityPatches/。
     来源 S2A_PATCH_SNAPSHOT（本机文件）> 下载站；核过自洽才放。取不到 / 不自洽 → 不放、回原因（出包时照样向下载站要，只是离线没有本地库）"""
     import urllib.request
     os.makedirs(dest_dir, exist_ok=True)

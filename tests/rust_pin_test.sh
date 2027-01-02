@@ -1,10 +1,9 @@
 #!/bin/bash
-# 门禁覆盖：tools/rust_pin.py tools/plumesign_build.py tools/push_pack.py launchers/macos/bundle_engine.py launchers/windows/bundle_prepare_win.py launchers/linux/bundle_prepare_linux.py launchers/linux/build_portable.sh tests/pc_selfsign_test.sh
+# 门禁覆盖：tools/rust_pin.py tools/plumesign_build.py tools/push_pack.py launchers/macos/bundle_engine.py tests/pc_selfsign_test.sh
 # 编 Rust 的地方不吃机器的缺省工具链（12-23：一台发版机 rustup 缺省 stable = 1.100.0，darwin 钉的是 1.94.0）。期望手写，不跑真 cargo：
 #   假 rustup 代理：rustc / cargo 按 RUSTUP_TOOLCHAIN 报版本，没设 = 缺省 1.200.0（模拟机器缺省漂到与哪个钉值都不同的版本）
 #   ① rust_pin.verify：带 rust_pin.env() → 通（空串）；不带（吃缺省）→ 红，报出 1.200.0 和钉的版本
 #   ② plumesign_build.py 在缺省 1.200.0 的机器上：问 rustc 时 RUSTUP_TOOLCHAIN = 钉的版本、不报「Rust 版本」红（改前红 1.200.0）
-#   ③ build_portable.sh 的 RUSTC_WANT / RUSTC_PLUMESIGN 取自 rust_pin.py 的 linux 钉值（不另写一份）
 #   ⑤ 钉值 = 0.8.5 发版件里各组件实际的编译器（手写：发版件 Rust 程序里 /rustc/<提交> 路径认的版本，
 #      Mac s2a-devpush / s2a-selfsign 0ef1bc386 = 1.100.0、Mac plumesign 4a4ef493e = 1.94.0、Windows 三件与 Linux 58cf8f9c3 = 1.99.1）
 #   ⑥ Mac 作业层 c.run 起 cargo：env 以 c.env() 为底（带 DEVELOPER_DIR），见文末
@@ -30,9 +29,6 @@ o=$(env -u RUSTUP_TOOLCHAIN PATH="$T/bin:$PATH" python3 tools/plumesign_build.py
 ck "② plumesign_build 问 rustc 时按 plumesign 钉的 $PPIN 走（问到：$(head -1 "$T/asked")）" '[ "$(head -1 "$T/asked")" = "rustc $PPIN" ]'
 ck "② 缺省 1.200.0 的机器上不报「Rust 版本」红" '! grep -q "Rust 版本" <<< "$o"'
 
-w=$(ROOT=. ; eval "$(grep '^rust_pin_of() {\|^RUSTC_WANT=\$(rust_pin_of' launchers/linux/build_portable.sh)"; echo "$RUSTC_WANT $RUSTC_PLUMESIGN")
-ck "③ build_portable.sh 的 RUSTC_WANT / RUSTC_PLUMESIGN（${w}）= rust_pin.py linux 的 engine / plumesign 钉值" '[ "$w" = "$(python3 tools/rust_pin.py engine linux) $(python3 tools/rust_pin.py plumesign linux)" ]'
-
 PYRX='^[^#]*("cargo"|\bcargo)\s*,\s*"(build|run|vendor|install)"'
 SHRX='^[^#]*(\bcargo|\$CARGO"?|\$\{CARGO\}"?)\s+(-q\s+)?(build|run|vendor|install)\b'
 scan() {   # scan <根> → 起 cargo 却不引用 rust_pin 的文件
@@ -42,14 +38,14 @@ scan() {   # scan <根> → 起 cargo 却不引用 rust_pin 的文件
 }
 n=$( { git ls-files '*.py' | grep -vE '(^|/)(tests|Tests)/|_test\.py$' | xargs grep -lE "$PYRX"; git ls-files '*.sh' | grep -vx 'tests/rust_pin_test.sh' | xargs grep -lE "$SHRX"; } 2> /dev/null | wc -l | tr -d ' ')
 miss=$(scan .)
-ck "④ 起 cargo 的 ${n} 个文件都引用 rust_pin（漏的：${miss:-无}）" '[ "$n" -ge 6 ] && [ -z "$miss" ]'
+ck "④ 起 cargo 的 ${n} 个文件都引用 rust_pin（漏的：${miss:-无}）" '[ "$n" -ge 4 ] && [ -z "$miss" ]'
 echo "【负对照开始】"
 git init -q "$T/neg" && printf 'import subprocess\nsubprocess.run(["cargo", "build", "--release"])\n' > "$T/neg/b.py" && printf 'cargo build --release\n' > "$T/neg/b.sh" && git -C "$T/neg" add -A
 neg=$(scan "$T/neg" | sort | tr '\n' ' ')
 ck "④ 负对照：不引用 rust_pin 的 b.py / b.sh 被认出（${neg}）" '[ "$neg" = "b.py b.sh " ]'
 echo "【负对照结束】"
 
-for row in "engine darwin 1.100.0" "engine win32 1.99.1" "engine linux 1.99.1" "plumesign darwin 1.94.0" "plumesign win32 1.99.1" "plumesign linux 1.99.1"; do
+for row in "engine darwin 1.100.0" "engine win32 1.99.1" "engine linux 1.99.1" "plumesign darwin 1.94.0" "plumesign win32 1.99.1"; do
     read -r cp pl real <<< "$row"; g=$(python3 tools/rust_pin.py "$cp" "$pl")
     ck "⑤ $cp / ${pl}：钉 ${g}，0.8.5 发版实际 ${real}" '[ "$g" = "$real" ]'
 done

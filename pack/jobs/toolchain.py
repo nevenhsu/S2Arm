@@ -179,11 +179,10 @@ def reader_key(c):
 
 
 def reader(c):
-    linux = sys.platform.startswith("linux")
     exe = c.engine / "Binaries/Prepare/nx_unpack" / ("nx_unpack.exe" if os.name == "nt" else "nx_unpack")
-    # Windows / Linux 发版只带预编件（launchers/windows/bundle_prepare_win.py、launchers/linux/bundle_prepare_linux.py）：引擎 Binaries/Prepare/nx_unpack，源码身份同 oneclick_win 才用。
+    # Windows / Linux 发版只带预编件：引擎 Binaries/Prepare/nx_unpack，源码身份同 oneclick_win 才用。
     #   Linux 引擎里没有它（源码树开发）就照 Mac 源码树往下现编
-    if os.name == "nt" or (linux and exe.is_file()):
+    if os.name == "nt":
         sys.path.insert(0, str(c.engine))
         from pack.orch import oneclick_win
         d = c.engine / "Binaries/Prepare/nx_unpack"
@@ -191,7 +190,7 @@ def reader(c):
             same = (d / ".src_digest").read_text(encoding="utf-8").strip() == oneclick_win.nx_unpack_id()
         except OSError:
             same = False
-        # nx_unpack.exe 是 NativeAOT 单文件（v0.5.0 Windows 去 .NET，bundle_prepare_win.py），调用方直接执行，作业环境不带 .NET
+        # nx_unpack.exe 是 NativeAOT 单文件（v0.5.0 Windows 去 .NET），调用方直接执行，作业环境不带 .NET
         #   维护者 11-17：校验不过不再整个拒绝——源码身份对不上但读取工具在，就黄字提示后照常用（读取器只读原件、只产出这款的产物）；工具根本不在才停
         if exe.is_file():
             if not same:

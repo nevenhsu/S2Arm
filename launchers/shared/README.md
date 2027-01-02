@@ -1,6 +1,6 @@
 # 四端共享体验规格（launchers/shared/）
 
-「一套体验」的数据文件：状态机、文案、错误码、任务事件到界面的映射只在这里定义一次。Mac（SwiftUI）、iOS、Windows / Linux 各前端只负责画，不各写一套措辞。任务单：[#187](https://github.com/jhaizhou-ops/S2Arm/issues/187)。
+「一套体验」的数据文件：状态机、文案、错误码、任务事件到界面的映射只在这里定义一次。Mac（SwiftUI）、iOS 各前端只负责画，不各写一套措辞。任务单：[#187](https://github.com/jhaizhou-ops/S2Arm/issues/187)。
 
 ## 文件
 

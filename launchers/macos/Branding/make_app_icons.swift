@@ -2,8 +2,8 @@
 //   AppIcon-1024.png        方块里面的深色区域铺满 1024（裁掉外描边）：应用内品牌图标（自己按连续圆角裁）、网站
 //   AppIcon-iOS.png         同上，512：iPhone 图标（系统自动裁圆角，所以不能带外描边和投影，否则裁出双层边）
 //   AppIcon-macOS-1024.png  抠掉浅色底、保留圆角主体和投影的透明图，主体缩到 824 / 1024 居中（macOS 图标网格）：
-//                           Mac icns（make_icns.sh）、Windows / Linux 的 S2Arm.ico（make_ico.py）、Linux 窗口与桌面图标。
-//                           不会给图标套形状的系统（旧版启动台、Windows、Linux）原样显示它，满版直角图在那里是一块方贴图
+//                           Mac icns（make_icns.sh）。
+//                           不会给图标套形状的系统（旧版启动台）原样显示它，满版直角图在那里是一块方贴图
 // 抠图：从四边泛洪只走亮度 > 0.55 的像素 = 主体外（深色方块边框把亮的 S 围在里面，泛洪进不去）；主体内全不透明、保留原色；
 //   主体外按「黑投影叠在底色上」反算 α = 1 - 最暗通道 / 底色（底色取四角 40×40 平均），预乘颜色为 0。
 // 用法：cd launchers/macos/Branding && swift make_app_icons.swift AppIcon-source.jpg .

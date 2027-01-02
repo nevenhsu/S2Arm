@@ -530,12 +530,12 @@ class ScanTests(unittest.TestCase):
         base = self.commit({'pack/a.py': 'x = 1\n', 'pack/display_names.tsv': 'k\tv\n'})
         self.commit({'pack/jobs/core.py': f'# {title} 需要这个开关\n',
                      'pack/jobs/tests/test_x.py': f'NAME = "{title}"\n',
-                     'launchers/linux/bundle.py': f'print("{title}")\n',
+                     'launchers/macos/bundle.py': f'print("{title}")\n',
                      'pack/display_names.tsv': f'{title}\tSample\n'})
         proc, report = self.scan('--base', base)
         self.assertEqual(proc.returncode, 1)
         hits = sorted(f['path'] for f in report['findings'] if f['category'] == 'compliance_copy')
-        self.assertEqual(hits, ['launchers/linux/bundle.py', 'pack/jobs/core.py', 'pack/jobs/tests/test_x.py'])
+        self.assertEqual(hits, ['launchers/macos/bundle.py', 'pack/jobs/core.py', 'pack/jobs/tests/test_x.py'])
         self.assertNotIn(title, proc.stdout)
         # 存量不追溯：整仓扫描时代码里已有的游戏名不阻断（上游游戏 ID 表这类）；docs 里照旧全量判
         proc, report = self.scan()

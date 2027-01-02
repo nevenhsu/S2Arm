@@ -5,11 +5,10 @@
 
 出包 / 门禁里所有 cargo、rustc 都按它走（经 rustup 的 RUSTUP_TOOLCHAIN 显式选，优先于 rustup default 与 rust-toolchain 文件），
 不吃机器的缺省工具链——缺省会随 `rustup update` / 别人 `rustup default` 悄悄变（12-23：一台发版机缺省成了 1.100.0，钉的是 1.94.0）。
-读它的：tools/plumesign_build.py、launchers/linux/build_portable.sh、launchers/macos/bundle_engine.py、
-launchers/windows/bundle_prepare_win.py、launchers/linux/bundle_prepare_linux.py、tests/pc_selfsign_test.sh。
+读它的：tools/plumesign_build.py、launchers/macos/bundle_engine.py、tests/pc_selfsign_test.sh。
 钉值按组件分开（12-23：发版用什么，钉的就是什么），各取自 0.8.5 发版件里实际的编译器（Rust 程序里 /rustc/<提交> 路径认版本）：
-  plumesign（自编 Impactor，ThirdParty/Impactor/）：Mac 1.94.0、Windows / Linux 1.99.1
-  engine（引擎组件 Binaries/Prepare 的 s2a-devpush、s2a-selfsign）：Mac 1.100.0、Windows / Linux 1.99.1
+  plumesign（自编 Impactor，ThirdParty/Impactor/）：Mac 1.94.0、Windows 1.99.1
+  engine（引擎组件 Binaries/Prepare 的 s2a-devpush、s2a-selfsign）：Mac 1.100.0、Windows / Linux（开发机、CI）1.99.1
 换版本要重核随包产物（plumesign 另要改 pack/jobs/impactor.py 的 BUNDLED 哈希）。
 
   python3 tools/rust_pin.py [engine|plumesign] [win32|darwin|linux]   # 打印钉的版本（缺省 engine、本机平台）
@@ -19,7 +18,7 @@ import subprocess
 import sys
 
 PINS = {
-    "plumesign": {"win32": "1.99.1", "darwin": "1.94.0", "linux": "1.99.1"},
+    "plumesign": {"win32": "1.99.1", "darwin": "1.94.0"},
     "engine": {"win32": "1.99.1", "darwin": "1.100.0", "linux": "1.99.1"},
 }
 RUSTC = PINS["plumesign"]   # tools/plumesign_build.py 按平台读

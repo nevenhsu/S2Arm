@@ -28,7 +28,7 @@ tests/space_path_test.sh ^services/.*\.mk$|^graphics/.*\.mk$
 tests/reglist_test.py ^launchers/.*\.json$
 tests/tt_env_test.sh ^tools/[^/]*\.py$
 tests/stage_deps_test.py ^pack/[^/]+/.*\.sh$
-tests/report_button_test.py ^launchers/windows/launcher/.*\.cs$
+tests/report_button_test.py ^launchers/macos/frontend/Sources/NX2Apple/.*\.swift$
 L
 # 负对照：去掉 dotnet_lock_test 的门禁输入
 echo "【负对照开始】"

@@ -418,7 +418,7 @@ def derive(c, gid, extraction):
     except Failure:
         have = False
     if not have:
-        if sys.platform != "darwin" or c.r.get("engineBundle"):   # 现出壳要 Xcode 和开发树：Windows 与发版应用只能用安装包带的 Shell-tvOS（launchers/macos/build_app.py、launchers/windows/bundle_win.py --tv-shell）
+        if sys.platform != "darwin" or c.r.get("engineBundle"):   # 现出壳要 Xcode 和开发树：Windows 与发版应用只能用安装包带的 Shell-tvOS（launchers/macos/build_app.py --tv-shell）
             raise Failure("这个 S2Arm 安装包没带 Apple TV 预编壳，这台电脑出不了 Apple TV 包：请更新到带 Apple TV 支持的 S2Arm 版本。", code="engine_incomplete")
         c.begin("出 Apple TV 预编壳（本版第一次）")
         tmp = shell.parent / (".tmp." + sid + "." + str(os.getpid()))

@@ -1329,12 +1329,9 @@ class Context:
         if (patches / "INDEX.tsv").is_file():
             env["S2A_PATCH_DIR"] = str(patches)
         runtime = Path(self.r.get("resources") or self.private) / "Runtime"
-        if os.name == "nt" and (runtime / "s2arm_env.cmd").is_file():   # Windows 随包运行时（launchers/windows/bundle_runtime_win.py）
+        if os.name == "nt" and (runtime / "s2arm_env.cmd").is_file():   # Windows 随包运行时
             env.update(win_runtime_env(runtime, self.engine, env.get("SystemRoot") or r"C:\Windows"))
             env["S2A_METAL_BIN"] = win_metal_dir(os.environ)
-            return _hdd_env(self, env)
-        if sys.platform.startswith("linux") and (runtime / "s2arm_env.sh").is_file():   # Linux 随包运行时（launchers/linux/bundle_runtime_linux.py）
-            env.update(linux_runtime_env(runtime, self.engine))
             return _hdd_env(self, env)
         # 3、4、5 都是「作业 PATH 只有 Runtime + 系统目录」的便携运行环境。4 起不再带 oead / GNU timeout；5 起不再带 .NET 运行时；
         # 旧 schema 3 仍走这条 PATH（构建侧 build_app 会因 schema / runtimeDeps 不符而重打，不在这里改 PATH）。
@@ -1367,13 +1364,7 @@ class Context:
                 env["DM_GLSLC_HOST"] = str(bundled_host / "Contents/MacOS/s2arm-host")
                 env["DM_OODLE_HOST"] = str(bundled_host / "Contents/MacOS/s2arm-host")  # LZ5 / OodleLZ 解码器（uepak.oodle_host_find，缺省回退 build/s2arm-host 在发版包里不存在）
         else:
-            # 源码树 / 没有 versions.json 的运行环境：只有 Linux 发版走这条且引擎里随包了 Prepare。
-            #   上面统一摘掉了所有 S2A_ 前缀的变量，不补回来的话子进程（改写器 / 解包工具）会把随包件当缺件、改去现场编
-            #   —— 12-07 01008F6008C5E000：light 阶段 rc=75「自动源码改写器固定依赖/CMake 未就绪」。
-            #   Mac / Windows 源码树保持不设（它们没有 Binaries/Prepare，照旧现编；给了变量却缺件会被判成「App 装坏了」）
-            prebuilt_tools = self.engine / "Binaries/Prepare"
-            if sys.platform.startswith("linux") and prebuilt_tools.is_dir():
-                env["S2A_PREBUILT_TOOLS"] = str(prebuilt_tools)
+            # 源码树 / 没有 versions.json 的运行环境：不设 S2A_PREBUILT_TOOLS，照旧现编（给了变量却缺件会被判成「App 装坏了」）
             paths = [str(Path(os.sys.executable).parent), str(runtime / "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", env.get("PATH", "")]
         env["PATH"] = os.pathsep.join(dict.fromkeys(paths))
         return _hdd_env(self, env)
@@ -1816,7 +1807,7 @@ def same_process(pid, recorded, birth=""):
     return process_identity(pid, recorded, birth) != "other"
 
 
-WIN_RUNTIME_PATH = ["python", r"python\Scripts", r"git\usr\bin", "zstd"]   # 同 bundle_runtime_win.env_cmd 的 PATH（tests 核两处一致）
+WIN_RUNTIME_PATH = ["python", r"python\Scripts", r"git\usr\bin", "zstd"]   # Windows 开发机的作业 PATH
 
 
 def win_metal_dir(environ):   # 应用布局：只在 Windows 上调（env() 里 os.name == "nt" 那支），Windows 的作业层就在引擎快照的 pack/jobs 里，__file__ 往上两级是引擎根
@@ -1839,25 +1830,10 @@ def win_runtime_env(runtime, engine, system_root):
                 LC_ALL="C.UTF-8",   # 机器上设了 LANG=C / en_US 时 cygpath -m 在第一个中文字符处截断路径（#85：D:/浏览器下载/… → D:/）；与 MSYS 无语言变量时的缺省相同
                 S2A_PREBUILT_TOOLS=ntpath.join(str(engine), r"Binaries\Prepare"),
                 PYTHONPATH=ntpath.join(str(engine), r"pack\orch\site"),   # 子 Python 进程的长路径处理（pack/orch/winlong.py）
-                # 随包 Python 的 ._pth 隔离下只认 S2A_ENGINE 之下的 PYTHONPATH 条目（bundle_runtime_win.py ENGINE_SITE）。启动器设的 S2A_ENGINE 是安装目录，
+                # 随包 Python 的 ._pth 隔离下只认 S2A_ENGINE 之下的 PYTHONPATH 条目。启动器设的 S2A_ENGINE 是安装目录，
                 #   作业实际跑的是库里 hosts\engine.noindex 那份副本（经短入口），钩子目录不在安装目录下、被当成引擎外条目丢掉，子进程没有 winlong（#2892）。
                 #   子进程的引擎就是这一份：一并设成它
                 S2A_ENGINE=str(engine))
-
-
-LINUX_RUNTIME_PATH = ["python/bin", "tools", "zstd"]   # 同随包 launchers/linux/s2arm_env.sh 的 PATH（tests 核两处一致）
-
-
-def linux_runtime_env(runtime, engine):
-    """Linux 出包作业的环境（同随包 s2arm_env.sh）：随包 Python / zstd + 系统目录（bash 用系统 /bin/bash；不带 .NET：C# 件是 NativeAOT 单文件），预编件在引擎 Binaries/Prepare"""
-    paths = [str(Path(runtime) / d) for d in LINUX_RUNTIME_PATH] + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
-    # 出 iPhone 包的随包 spirv-cross 命令行（同 launchers/linux/s2arm_env.sh：预编件里有就放 PATH 最前）：
-    #   translator/dmsh_chain.py 按 PATH 上的 spirv-cross 核链号，这里重建 PATH 时漏了它，Linux 编着色器库报「spirv-cross: actual missing」
-    spvc = Path(engine) / "Binaries/Prepare/spvc/cli/bin"
-    if spvc.is_dir():
-        paths.insert(0, str(spvc))
-    return dict(PATH=os.pathsep.join(paths), S2A_BASH="/bin/bash", PYTHONUTF8="1", LC_ALL="C.UTF-8",
-                S2A_PREBUILT_TOOLS=str(Path(engine) / "Binaries/Prepare"))
 
 
 def pid_alive(pid):
@@ -2087,17 +2063,6 @@ def status(private):
     if oldest:
         result["oldest"] = oldest[1]
     return result
-
-
-def carry_darling(env, source=None):
-    """Context.env() 会清掉所有 S2A_*：Linux 离线着色器的 Darling / Metal 工具链配置（s2arm_env.sh 设的 S2A_DARLING_* / S2A_METAL_*）
-    从作业进程环境整组带回来——导出编排起子作业（export_plan）、iPhone 出包起 oneclick_win（ipa）两处都要。按前缀带、不列名单：
-    原先只在 ipa 按名单带，漏了 S2A_DARLING_INSTALL / S2A_DARLING_GUEST，编排起的子作业更是一项都没带，随包 Darling 判成没装、
-    Linux 出的 iPhone 包一份着色器库都不带"""
-    source = os.environ if source is None else source
-    env.update({k: v for k, v in source.items() if k.startswith(("S2A_DARLING_", "S2A_METAL_"))})
-    return env
-
 
 
 def reap_session(sid, grace=2.0):

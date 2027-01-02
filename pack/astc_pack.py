@@ -93,7 +93,7 @@ def lib_name():
 
 
 def prebuilt():
-    """启动器随发版预编的一份（S2A_PREBUILT_TOOLS/astc/<lib_name>，launchers/windows/bundle_prepare_win.py）：同名在就用，玩家机不要编译器"""
+    """启动器随发版预编的一份（S2A_PREBUILT_TOOLS/astc/<lib_name>）：同名在就用，玩家机不要编译器"""
     tools = os.environ.get('S2A_PREBUILT_TOOLS')
     p = os.path.join(tools, 'astc', lib_name()) if tools else ''
     return p if p and os.path.isfile(p) else None

@@ -110,18 +110,6 @@ class ExportPlanTests(JobCase):
     def two(self, location=None):
         return [{"gameId": A, "name": "甲", "platforms": ["iphone", "mac"]}, {"gameId": B, "name": "乙", "platforms": ["mac", "iphone"]}]
 
-    # Linux 离线着色器：s2arm_env.sh 给作业进程设的 Darling / Metal 工具链配置要传到出 iPhone 包的子作业（c.env() 清 S2A_*，
-    #   原先子作业一项都拿不到，随包 Darling 判成没装、Linux 出的包不带着色器库）；别的 S2A_* 照旧不传
-    def test_iphone_step_gets_darling_env(self):
-        task, path = self.new_request({"source": "inline", "items": [{"gameId": A, "name": "甲", "platforms": ["iphone"]}]})
-        darling = {"S2A_DARLING_INSTALL": "/app/darling", "S2A_DARLING_GUEST": "/opt/s2arm-darling", "S2A_METAL_TOOLCHAIN": "/opt/toolchain"}
-        with mock.patch.dict(os.environ, dict(darling, S2A_UNRELATED="x")):
-            self.assertEqual(self.run_inline(path), 0)
-        seen = self.seen(f"{task}-1")["_s2a"]
-        self.assertEqual({k: seen.get(k) for k in darling}, darling)
-        # 只传这三项：无关的 S2A_* 不传
-        self.assertNotIn("S2A_UNRELATED", seen)
-
     # ① 单款就地出、全成功
     def test_inline_runs_mac_then_iphone_per_game_and_passes_request_fields(self):
         task, path = self.new_request({"source": "inline", "items": self.two(), "location": str(self.root / "loc"),

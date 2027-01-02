@@ -690,11 +690,10 @@ def _cache_put(c, gid, key, new):
 
 
 def _metal_here(c):
-    """这台电脑能不能离线编随包管线：Windows 看 Metal 开发工具在不在、Linux 看 Darling 与 Metal 工具链备没备好（都按作业环境，同出包子进程）；Mac 由出包阶段自己报"""
-    from ipa import LINUX
-    if not (WIN or LINUX):
+    """这台电脑能不能离线编随包管线：Windows 看 Metal 开发工具在不在（按作业环境，同出包子进程）；Mac 由出包阶段自己报"""
+    if not WIN:
         return True
-    code = "from pack.orch import oneclick_win as ow; import sys; sys.exit(0 if (ow.metal_exe().is_file() if ow.WIN else ow._linux_metal_ready()) else 3)"
+    code = "from pack.orch import oneclick_win as ow; import sys; sys.exit(0 if ow.metal_exe().is_file() else 3)"
     return subprocess.run([sys.executable, "-X", "utf8", "-c", code], cwd=c.engine, env=c.env(), capture_output=True).returncode == 0
 
 

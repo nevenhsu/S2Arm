@@ -66,7 +66,6 @@ launchers/macos/adapter/	平台壳	苹果前端适配层	终端壳
 launchers/shared/	平台接口	体验规格	共用层
 macos/	平台壳	Mac原生	终端壳
 launchers/macos/	平台壳	Mac	终端壳
-launchers/linux/	平台壳	Linux启动器	终端壳
 pack/	核心	公共出包	共用层
 pack/targets/	平台壳	终端出包	按目标
 pack/ipa.sh	平台壳	iOS出包	终端壳
@@ -106,4 +105,3 @@ LICENSE	文档与约定	许可	工具与文档
 NOTICE	文档与约定	许可	工具与文档
 LLM_POLICY.md	文档与约定	总说明	工具与文档
 THIRD_PARTY_LICENSES.md	文档与约定	许可	工具与文档
-launchers/windows/	平台壳	Windows启动器	终端壳

@@ -86,7 +86,7 @@ def prebuilt_id():   # 预编件身份：输出身份 + Windows 胶水（同 _bu
 
 
 def prebuilt(*rel):
-    """启动器随发版预编的一份（S2A_PREBUILT_TOOLS/spvc/，launchers/windows/bundle_prepare_win.py 编，.src_digest 记 prebuilt_id）：身份相同且文件在 → 路径；否则 None（照旧现编）"""
+    """启动器随发版预编的一份（S2A_PREBUILT_TOOLS/spvc/，.src_digest 记 prebuilt_id）：身份相同且文件在 → 路径；否则 None（照旧现编）"""
     d = os.environ.get('S2A_PREBUILT_TOOLS')
     if not d: return None
     p = os.path.join(d, 'spvc')

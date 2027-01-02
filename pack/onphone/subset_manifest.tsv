@@ -757,12 +757,10 @@
 文件	pack/jobs/trash_bg.py
 文件	pack/jobs/tvos.py
 文件	pack/jobs/upgrade_budget.py
-文件	pack/jobs/usbmuxd.py
 文件	pack/jobs/win_diag.py
 文件	pack/jobs/winenv.py
 文件	pack/jobs/winproc.py
 文件	pack/jobs/xlate_affected.py
-文件	pack/metal/toolchain.py
 文件	pack/miniyaml.py
 文件	pack/multi_program.py
 文件	pack/ns2_dump.py

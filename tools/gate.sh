@@ -52,7 +52,7 @@ export S2A_ROMFS_SEAL=1   # 门禁出包把 RomFS 共享存储设只读：阶段
 GPF=$(git rev-parse --absolute-git-dir 2> /dev/null)/s2a_gate.pid; echo $$ > "$GPF" 2> /dev/null || GPF=/dev/null
 # 统一工具链（tools/toolchain.env）：各步编译 / 单测都用这一套。只有带这份文件的仓库才引入（列车 / 门禁单测的假仓库只拷了 gate.sh，没有工具链，也不编东西）
 # 多宿主（10-30 维护者 / 维护者：自检要证明的是「这台宿主能证明的那部分」，剩下的交列车在 gate-host 上证）：
-#   没有苹果工具链的宿主（Linux、WSL 等非 macOS）照样跑门禁——平台无关的步和本宿主平台的钩子（launchers/linux …）本机跑、照判红绿；
+#   没有苹果工具链的宿主（Linux、WSL 等非 macOS）照样跑门禁——平台无关的步和本宿主平台的钩子本机跑、照判红绿；
 #   需要苹果工具链的步（tools/contrib_tools.tsv 里依赖 Xcode 的）不跑、不算红，逐条列为「交 Mac 门禁」，结论分「本机已证 / 待 Mac 证」两段，退出码只看本机跑的步。
 #   仍加载工具链的公共 PATH（timeout 垫片等），容忍 Apple 探测失败。远端计划（GATE_PLAN）与派 gate-host（GATE_HOST=gate-host）只在 macOS 上成立，照旧要工具链。
 LINUX_LOCAL=

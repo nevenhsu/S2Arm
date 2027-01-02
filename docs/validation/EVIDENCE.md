@@ -28,7 +28,6 @@ Every highlight on the README has a section here: what it claims, the number, ho
 
 **Code**:
 - Mac launcher: `launchers/macos/`; bundled runtime (Python, .NET, shader tools and more): `launchers/macos/bundle_runtime.py`
-- Windows launcher: `launchers/windows/launcher/`; ships the official Impactor and plumesign builds, SHA-256 checked at packaging time: `pack/jobs/impactor.py`, `launchers/windows/bundle_win.py`
 - Job layer shared by both: `pack/jobs/main.py`
 
 ## AI at the wheel
@@ -94,7 +93,6 @@ Over the same 240-second measurement window: **43.3 fps** on average, 6.63 W for
 **Code**:
 - Minimum OS: `MACOSX_DEPLOYMENT_TARGET=15.0` and `IPHONEOS_DEPLOYMENT_TARGET=18.0` in `tools/toolchain.env`, read by the host, codec libraries, Metal renderer and offline shader libraries; the iOS library UI `shell/Package.swift` also targets iOS 18
 - Mac launcher: `launchers/macos/Package.swift`
-- Windows launcher: `launchers/windows/launcher/`
 
 ## Unsupported games
 

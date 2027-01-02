@@ -87,7 +87,7 @@ def _base():
 
 def _snapshot_path(c):
     """随启动器安装的完整快照（11-13 维护者：补丁库随启动器装在本地、云端兜底）：<启动器资源>/CommunityPatches/patches-v2.tar
-    （launchers/macos/build_app.py、launchers/windows/bundle_win.py 经 tools/patch_pack.py stage_snapshot 放进去）；S2A_PATCH_SNAPSHOT 可指别处（单测）"""
+    （launchers/macos/build_app.py 经 tools/patch_pack.py stage_snapshot 放进去）；S2A_PATCH_SNAPSHOT 可指别处（单测）"""
     e = os.environ.get("S2A_PATCH_SNAPSHOT")
     if e:
         return Path(e)

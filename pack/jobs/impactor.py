@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Windows 签名装机交给玩家自己装的 Impactor（11-04 维护者：「让玩家自己装 impactor，做好引导和体验」）：启动器与命令行共用的这一层。
 我们不自己做签名、不改苹果组件；11-07 起发版启动器随包带 Impactor + plumesign（BUNDLED），玩家零跳转；源码树 / 命令行仍找玩家自己放的。
-11-18 起随包的是自编版：上游 v2.7.3 源码 + launchers/windows/third_party/impactor/patches/（tools/plumesign_build.py 编），
+11-18 起随包的是自编版：上游 v2.7.3 源码 + launchers/macos/third_party/impactor/patches/（tools/plumesign_build.py 编），
 只改 anisette 服务器的选择（默认服务器被 Apple 以 -23782 拒绝的账号才换备用服务器，见 patches/README.md）。
 这一层：找到 / 核对 Impactor、出包后在资源管理器里选中 ipa、分步引导、把 Impactor 报错翻成共用错误码。
-Linux 不打开 Impactor 的窗口：Apple ID 登录、签名、装机全走随包 plumesign 的命令行（apple_login.py 的 appleLogin 作业 +
-  install_win.install_app），启动器只留自己那一个窗口。随包因此只要 plumesign（PLUMESIGN_LINUX），AppImage 可带可不带。
 
   python -m pack.jobs.impactor status [--online]   装没装、版本对不对（--online 再问 GitHub 最新版）；一行 JSON
   python -m pack.jobs.impactor download             用缺省浏览器打开实测版本的官方发布页
@@ -26,18 +24,13 @@ LATEST_API = 'https://api.github.com/repos/claration/impactor/releases/latest'
 PRODUCT = 'plumeimpactor'
 # 随 Windows 启动器下发的 Impactor 与 plumesign（11-07 维护者：「能不能随咱们安装包下发，而不是让玩家再去跳转一次下载」，取代 11-04「不内置」）：
 #   11-18 起是自编版（OWN_BUILD）：上游 v{TESTED} + patches/，tools/plumesign_build.py 在 Windows 实机按钉死的 Rust 版本编（可重复出同样的产物），
-#   SHA-256 钉在 BUNDLED；launchers/windows/bundle_win.py 打包时从自编产物缓存取、核哈希、不符拒打（不再从官方发布页下：官方原版没有补丁）。
+#   SHA-256 钉在 BUNDLED；本分支不出 Windows 安装包，这两份只供 Windows 开发机核对与试装。
 #   放在启动器目录（作业请求 resources）下 BUNDLE_DIR；许可（MIT + 内嵌 apple-codesign 的 MPL-2.0）、补丁与来源说明同目录。升级走我们发版
 BUNDLE_DIR = 'ThirdParty/Impactor'
 IMPACTOR_EXE = 'Impactor-windows-x86_64-portable.exe'
 PLUMESIGN_EXE = 'plumesign-windows-x86_64.exe'
 BUNDLED = {IMPACTOR_EXE: '4fd799be94d16d81453d83064c1e5dc0218d9200398e5e35244d6b1a65f534d0',   # 自编 v2.7.3-s2a11（Windows 实机，rustc 1.99.1；补丁 0001～0014；s2a11：补齐漏编的 0010/0012，加 0013 -29004 兜底、0014 开通状态按源身份分开）
            PLUMESIGN_EXE: 'd7d7f545d7422681c3d40ff5832abb106e5061d5ee9f27dd5cd173d6ba0862f1'}   # s2a11 同批重编
-# Linux 启动器不打开 Impactor 的窗口：Apple ID 登录、签名、装机全走 plumesign 命令行（apple_login.py 的 appleLogin 作业 +
-#   install_win.install_app），窗口只留启动器自己那一个。随包因此只要 plumesign；Impactor 的 AppImage 可带可不带（带 = 诊断页的兜底出口）。
-#   自带产物同一套自编 v2.7.3-s2a9 的 Linux 目标：AppImage 构建在低 glibc 容器里从钉住的源码现编（launchers/linux/build_portable.sh），不钉二进制摘要
-IMPACTOR_LINUX = 'Impactor-linux-x86_64.AppImage'
-PLUMESIGN_LINUX = 'plumesign-linux-x86_64'
 # Mac 启动器随包同版 plumesign（0.6.0 通用壳：Mac 的 Apple ID 改用它登录、签名，自管私钥，免费团队也能签程序库）。
 #   自编 v2.7.3-s2a9 通用版（补丁 0001～0009；0006 按公钥复用证书，导入的 SideStore 证书也认，#2015；0007 多个团队时不弹选单）（Mac 实机，rustc 1.94.0，固定目标目录）；Mac 发版要公证，随包时由 sign_release.sh 用我们的开发者身份重签外层签名，内容不改
 PLUMESIGN_MAC = 'plumesign-macos-universal'
@@ -118,15 +111,12 @@ def own_artifact(name, want, cache, fetch=None):
 
 def bundled(resources):
     """启动器随包的 Impactor / plumesign → {'impactor': 路径, 'plumesign': 路径}；没给启动器目录（源码树开发、命令行）→ None；给了但缺件 → {}（安装包不完整）。
-    按目录里实际有哪一套认（Windows 两份 / Linux 只有 plumesign，Impactor 的 AppImage 可带可不带 / Mac 只有 plumesign）：
+    按目录里实际有哪一套认（Windows 两份 / Mac 只有 plumesign）：
     同一目录不会有两套，不按运行平台分——单测在 Linux 上模拟 Windows 的包也能认。"""
     if not resources: return None
     d = os.path.join(resources, *BUNDLE_DIR.split('/'))
     win = {k: os.path.join(d, n) for k, n in (('impactor', IMPACTOR_EXE), ('plumesign', PLUMESIGN_EXE))}
     if all(os.path.isfile(v) for v in win.values()): return win
-    lin = {k: os.path.join(d, n) for k, n in (('impactor', IMPACTOR_LINUX), ('plumesign', PLUMESIGN_LINUX))}
-    lin = {k: v for k, v in lin.items() if os.path.isfile(v)}
-    if lin.get('plumesign'): return lin   # Linux：窗口不打开，只要有 plumesign 就算齐
     mac = os.path.join(d, PLUMESIGN_MAC)   # Mac 启动器只带 plumesign（0.6.0 通用壳）
     return {'plumesign': mac} if os.path.isfile(mac) else {}
 
@@ -369,7 +359,7 @@ def status(online=False, resources=None):
     没给（源码树 / 命令行）：照旧找玩家自己放的 Impactor"""
     b = bundled(resources)
     if b:   # 随包那份不在就接着找玩家自己装的，都认
-        # Linux 只带 plumesign（不打开 Impactor 窗口）：那一端的「签名工具」就是它，path 报它
+        # Mac 只带 plumesign：那一端的「签名工具」就是它，path 报它
         return {'tested': TESTED, 'download': None, 'path': b.get('impactor') or b.get('plumesign'), 'version': TESTED, 'bundled': True, 'verdict': 'ok', 'code': None}
     found = None
     for c in candidates():

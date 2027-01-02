@@ -4,11 +4,8 @@ id「devcert:install」去驱动，测试绿着、真实清单上没有按钮）
   ① 它的 id 在表里登记过（没登记 = 新清单项忘了定落点，红）；
   ② 表里是动作名：项上的 action 必须是其中之一；表里写 @url：项上带 https 的 url；表里 null：既不带 action 也不带 url（只能人做）；
   ③ 项上的 action 都在 install_landing.actions 动作表里。
-另核 launchers/windows/launcher/UI.Snapshots/landing_items.json（Windows 落点探针的清单）逐项等于后端真实产生的清单：
-  手造的项（如旧的 devcert:install）进不去。改了清单项先跑 S2A_REGEN_LANDING=1 python3 -m unittest test_landing_contract 重新生成。
-负对照（手跑核过）：devcert_items 的 action="devCertSettings" 删掉 → W3 / M1 红；夹具里加一项 devcert:install → 夹具一致性红。"""
+负对照（手跑核过）：devcert_items 的 action="devCertSettings" 删掉 → W3 / M1 红。"""
 import json
-import os
 import sys
 import unittest
 from pathlib import Path
@@ -21,7 +18,6 @@ from test_win_jobs import FakeW  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
 TABLE = json.loads((ROOT / "launchers/shared/experience.v1.json").read_text(encoding="utf-8"))["install_landing"]
-FIXTURE = ROOT / "launchers/windows/launcher/UI.Snapshots/landing_items.json"
 def violations(items, platform):
     table, bad = TABLE["items"][platform], []
     for i in items:
@@ -85,45 +81,6 @@ class Windows(unittest.TestCase):
             with self.subTest(name):
                 self.assertTrue(any(not i["ok"] for i in items), f"{name}：场景没造出没好的项")
                 self.assertEqual(violations(items, "windows"), [])
-
-    def test_probe_fixture_is_real_backend_output(self):
-        got = {k: [{f: i.get(f) for f in ("id", "ok", "waiting", "who", "action", "url")} for i in v] for k, v in self.scenes().items()}
-        if os.environ.get("S2A_REGEN_LANDING"):
-            FIXTURE.write_text(json.dumps(got, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-        self.assertEqual(json.loads(FIXTURE.read_text(encoding="utf-8")), got,
-                         "Windows 落点探针的清单不是后端当前真实产生的（手造的项 / 后端改了没重新生成）：S2A_REGEN_LANDING=1 重新生成")
-
-
-class Linux(unittest.TestCase):
-    """Linux 装机前清单：签名工具 / 登录都走命令行（plumesign），登录项与 Mac 同名 appleId、落在启动器自己的登录面板。"""
-    setUp = test_win_jobs.WinInstall.setUp   # 只借现成的造法（假环境），不继承它的用例
-
-    def real(self, w, pack_ok=True):
-        ps = [patch.object(self.m, "win_install_mod", return_value=w), patch.object(self.m, "host_platform", lambda: "linux")]
-        if not pack_ok:
-            ps.append(patch.object(self.m, "ios_pack", side_effect=self.m.Failure("没做好")))
-        for p in ps:
-            p.start()
-        try:
-            return self.m.readiness_windows(self.c, self.gid, cli_linux=True)["items"]
-        finally:
-            for p in reversed(ps):
-                p.stop()
-
-    def test_items_follow_table(self):
-        import impactor
-        scenes = {}
-        scenes["L1 没出包、随包签名器不在、没连手机"] = self.real(FakeW([], impactor="missing", plume=False), pack_ok=False)
-        res = self.t / "launcher"; d = res / impactor.BUNDLE_DIR; d.mkdir(parents=True, exist_ok=True)
-        (d / impactor.PLUMESIGN_LINUX).write_bytes(b"x")
-        self.c.r["resources"] = str(res)
-        w = FakeW([("U1", "USB", 3)], impactor="missing"); w.logged = False
-        scenes["L2 随包 plumesign 没登录"] = self.real(w)
-        self.c.r.pop("resources", None)
-        for name, items in scenes.items():
-            with self.subTest(name):
-                self.assertTrue(any(not i["ok"] for i in items), f"{name}：场景没造出没好的项")
-                self.assertEqual(violations(items, "linux"), [])
 
 
 class Mac(unittest.TestCase):

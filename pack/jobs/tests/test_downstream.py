@@ -127,7 +127,7 @@ class AppLayoutTest(unittest.TestCase):
 
 
 class EngineSnapshotTest(unittest.TestCase):
-    """v0.3.3 候选导入即红的回归锁：发版引擎快照（launchers/macos/bundle_engine.py，Windows bundle_win 同一份）里要有登记表，
+    """v0.3.3 候选导入即红的回归锁：发版引擎快照（launchers/macos/bundle_engine.py）里要有登记表，
     作业代码不在引擎树里（Resources/Jobs）、快照在 Resources/Engine 时也读得到"""
     def test_snapshot_ships_registry_and_app_layout_reads_it(self):
         import shutil, subprocess

@@ -99,7 +99,6 @@ def ensure_paired(udid, devpush=None, say=lambda m: print(m, flush=True), log=No
 def mux_fail(e):
     """连不上本机苹果设备服务：Windows 是没装 Apple Devices / iTunes（#3267：WinError 10061），直接说缺什么、去哪装（同 pack/jobs/install.py APPLE_DEVICES_MISSING，
     码 win_apple_devices_missing 与「准备这台电脑」那一项同码）；Linux 是 usbmuxd 没起来"""
-    if sys.platform.startswith('linux'): return Fail(f'连不上本机苹果设备服务（{e}）：装 usbmuxd（libimobiledevice）后重试', 75, 'device_pairing_required')
     return Fail('这台电脑缺 Apple 设备支持，认不出 iPhone / iPad：请从微软商店装 Apple Devices（或 iTunes）后重试。', 75, 'win_apple_devices_missing')
 
 

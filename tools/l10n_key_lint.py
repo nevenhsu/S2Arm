@@ -3,7 +3,7 @@
   python3 tools/l10n_key_lint.py [仓库根]   → 每处问题一行「种类<TAB>文件:行<TAB>表<TAB>经由<TAB>拼出的键」，有问题退出 1
 种类：DOUBLE = 拼出的键不在表、去掉前缀在表（前缀重复，界面显示成 [export.export.boost.title]，11-15 v0.4.0 候选出包完成页）；
       MISSING = 拼出的键和原样都不在表（键名打错 / 表里漏加）。
-表：shared = launchers/shared/experience.v1.json 的 id（Mac BackendText.launcherText、Windows T / text.Get）；
+表：shared = launchers/shared/experience.v1.json 的 id（Mac BackendText.launcherText）；
     mac = launchers/macos/frontend/l10n/en.json（Mac loc.t）；ios = ios/l10n/en.lproj/S2ArmHost.strings（iOS S2AL）。
 认得的取法：
   Swift  func NAME(_ id: String…) -> String { …launcherText("前缀." + id… / loc.t(… / 转调本文件别的这类函数 }，调用 NAME("键")；
@@ -111,19 +111,6 @@ def lint(R):
                     for name in labels[comp]:
                         for table, prefix, src in passed.get(comp, {}).get(name, []):
                             if prefix: check(p, ln, table, prefix, lit, f"{comp}.{name} ← {src}")
-
-    # ---------- C#（Windows） ----------
-    for p in sorted((R / "launchers/windows/launcher").rglob("*.cs")):
-        if any(s in str(p) for s in ("/obj/", "/bin/", "Tests", "Snapshots")): continue
-        lines = read(p).splitlines(); hs = {"T": ""}
-        for l in lines:
-            m = re.search(r'string (\w+)\(string (\w+)\)\s*=>\s*T\("([\w.]*\.)"\s*\+\s*\2\)', l)
-            if m: hs[m.group(1)] = m.group(3)
-        for i, l in enumerate(lines):
-            for m in re.finditer(r'(?<![\w.])(\w+)\(' + LIT + r'\s*\)', l):
-                if m.group(1) in hs: check(p, i + 1, "shared", hs[m.group(1)], m.group(2), f"{m.group(1)}()")
-            for m in re.finditer(r'\.Get\(' + LIT, l):
-                check(p, i + 1, "shared", "", m.group(1), "Get")
 
     # ---------- iOS ----------
     for p in sorted((R / "ios").glob("*.m")):

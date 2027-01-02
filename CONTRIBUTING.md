@@ -93,7 +93,7 @@ Copyright 2026 S2Arm contributors
 | `docs/` 或 `*.md` | `python3 tests/docs_consistency_test.py`；本地链接可用 `make lint` 自查（自愿工具，见下文「验证改动」） |
 | 任意改动 | `bash tools/contrib_check.sh --base origin/main`（一级自检，提 PR 必跑） |
 
-Linux 暂不支持。跑不了的步骤写清原因和未测范围，不省略。
+只支持苹果平台，Windows / Linux 只当开发与测试机。跑不了的步骤写清原因和未测范围，不省略。
 
 ## 验证改动
 

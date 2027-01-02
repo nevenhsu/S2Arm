@@ -156,7 +156,7 @@ def yaz0enc_name():   # 编码器文件名（按 yaz0enc.c 源码哈希）：现
     return f'yaz0enc-{h}' + ('.exe' if sys.platform == 'win32' else '')
 
 def yaz0enc_prebuilt():
-    """启动器随发版预编的编码器（S2A_PREBUILT_TOOLS/codecs/<yaz0enc_name>，launchers/windows/bundle_prepare_win.py）：在就用，不现编、不要编译器"""
+    """启动器随发版预编的编码器（S2A_PREBUILT_TOOLS/codecs/<yaz0enc_name>）：在就用，不现编、不要编译器"""
     tools = os.environ.get('S2A_PREBUILT_TOOLS')
     p = tools and os.path.join(tools, 'codecs', yaz0enc_name())
     return p if p and os.path.isfile(p) else None

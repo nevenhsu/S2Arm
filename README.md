@@ -5,9 +5,9 @@
 > [!NOTE]
 > **[s2arm.com](https://s2arm.com) is the official S2Arm website.** S2Arm is free and open source and never accepts donations; get S2Arm only from [s2arm.com](https://s2arm.com) or this GitHub repository.
 
-**Your own Switch games, running natively on iPhone, iPad and Mac.** Game code is rewritten to native ARM64 and runs directly on the device's processor, with graphics going straight to Metal. From 0.6.0 there is a single S2Arm app on your phone and every game lives in its library: in the Mac or Windows launcher, send games to your iPhone one by one and play.
+**Your own Switch games, running natively on iPhone, iPad and Mac.** Game code is rewritten to native ARM64 and runs directly on the device's processor, with graphics going straight to Metal. From 0.6.0 there is a single S2Arm app on your phone and every game lives in its library: in the Mac launcher, send games to your iPhone one by one and play.
 
-Platforms: iPhone / iPad (iOS / iPadOS 18 and later) · Mac (Apple silicon, macOS 15 and later) · Mac or Windows launcher · License: Apache-2.0 · **Bring your own games**
+Platforms: iPhone / iPad (iOS / iPadOS 18 and later) · Mac (Apple silicon, macOS 15 and later) · Mac launcher · License: Apache-2.0 · **Bring your own games**
 
 [Download the launcher](https://s2arm.com) · [All releases](https://github.com/jhaizhou-ops/S2Arm/releases) · [Games verified on real devices](docs/兼容性清单.md) · [Evidence](docs/validation/EVIDENCE.md)
 
@@ -59,11 +59,11 @@ From 0.5.0 to 0.6.0 (how each number is counted is in the table):
 | GPU render time | **−50%** | Deferred-lighting scene, 4.8–5.9 ms → 2.7 ms |
 | Build memory peak | **−35%** | Peak memory while building large games |
 
-Also: several kinds of shader problems fixed at the root, more reliable loading and saving, smoother frame generation, and steadier app install, signing and sending on Windows and Mac. Thank you to every player who reported a problem.
+Also: several kinds of shader problems fixed at the root, more reliable loading and saving, smoother frame generation, and steadier app install, signing and sending. Thank you to every player who reported a problem.
 
 ## Getting started
 
-1. Download the Mac or Windows launcher from [s2arm.com](https://s2arm.com) and open it.
+1. Download the Mac launcher from [s2arm.com](https://s2arm.com) and open it.
 2. Import your own keys and games; put the base game, updates and DLC in one folder and import them together.
 3. Connect your iPhone, click Install S2Arm on the S2Arm tile, first in the launcher's game library, sign in and sign with your Apple ID, and S2Arm goes onto your phone.
 4. Pick a game and click Push to iPhone.
@@ -85,9 +85,9 @@ Note: manage each Apple ID from AltServer on only one computer. Using two makes 
 
 The games, saves and game data already on your phone all stay. No exporting again, no sending game data again.
 
-1. On a Mac, sign in with your Apple ID once in S2Arm (0.5 used the account signed in to Xcode; 0.6.0 signs in inside S2Arm. Windows players skip this step).
+1. On a Mac, sign in with your Apple ID once in S2Arm (0.5 used the account signed in to Xcode; 0.6.0 signs in inside S2Arm.).
 2. Connect your phone and click Update S2Arm on the S2Arm tile, first in the game library. Your saves are backed up to the computer first, then the new app goes on over the old one (same Apple ID).
-3. Right after that, the same page says how many old games on this phone need one update before they play; they are all checked, so click Update these N games (or later, check the games marked Update suggested in the dashboard and click Update selected). One game at a time, it brings the saves back to the computer, pushes the new program and sends only the resources that changed; each game takes about 1–2 minutes. For games whose shader library was built by the old version, the computer rebuilds it with the new one in this step (the game's files or its Mac version must still be in your library); the first time takes from a few minutes to a few tens of minutes. You don't need S-grade optimization for this. On a Windows PC without the Metal developer tools, this step sends the old library and says why; the game still plays, and once you install them under Get this PC ready, push again to get the new library.
+3. Right after that, the same page says how many old games on this phone need one update before they play; they are all checked, so click Update these N games (or later, check the games marked Update suggested in the dashboard and click Update selected). One game at a time, it brings the saves back to the computer, pushes the new program and sends only the resources that changed; each game takes about 1–2 minutes. For games whose shader library was built by the old version, the computer rebuilds it with the new one in this step (the game's files or its Mac version must still be in your library); the first time takes from a few minutes to a few tens of minutes. You don't need S-grade optimization for this.
 
 Until step 3 is done those games show Update once on your computer on the phone and won't open, but they aren't gone. Games installed from another computer are listed on a separate line on the same page; update them on that computer. If you used Free up space to delete a game's iPhone resource pack, build that game's iPhone package again.
 
@@ -95,7 +95,7 @@ If you sign the app yourself with AltStore or similar: connect the phone, click 
 
 ## Let an AI drive
 
-Both the Mac and Windows launchers expose a control interface, `s2armctl`. An AI assistant can import games, build, install, follow progress and read errors, and every step shows up in the launcher window. A companion self-check, self-fix and feedback toolkit lets the AI find a problem, apply the documented fix, and, when it cannot, package a diagnostic bundle for you to file. Watch an AI diagnose and fix a real problem end to end: [Evidence](docs/validation/EVIDENCE.md#ai-at-the-wheel)
+The Mac launcher exposes a control interface, `s2armctl`. An AI assistant can import games, build, install, follow progress and read errors, and every step shows up in the launcher window. A companion self-check, self-fix and feedback toolkit lets the AI find a problem, apply the documented fix, and, when it cannot, package a diagnostic bundle for you to file. Watch an AI diagnose and fix a real problem end to end: [Evidence](docs/validation/EVIDENCE.md#ai-at-the-wheel)
 
 ### Have an AI do it for you
 
@@ -111,7 +111,7 @@ It moves forward with a few commands, and you can watch every step in the launch
 /Applications/S2Arm.app/Contents/Resources/s2armctl diag export ~/Desktop/S2Arm-diagnostics.zip   # export a diagnostic bundle if it cannot fix a problem
 ```
 
-Anything only you can do (system permission prompts, signing in with your Apple ID, tapping Trust on your phone), the AI stops and asks you to do. On Windows, use `s2armctl.cmd` in the launcher folder with the same commands. Windows builds iPhone / iPad packages only, so report problems inside a game from the phone: tap the report button to the right of the gear at the top left in game and say which game, what you did and what you saw. The diagnostic bundle is uploaded with it.
+Anything only you can do (system permission prompts, signing in with your Apple ID, tapping Trust on your phone), the AI stops and asks you to do. Report problems inside a game from the phone: tap the report button to the right of the gear at the top left in game and say which game, what you did and what you saw. The diagnostic bundle is uploaded with it.
 
 **Something wrong inside a game** (graphics, frame rate, stutter, crashes)? Send your AI:
 
@@ -139,7 +139,6 @@ A Switch 2 game, measured on an iPhone 17 Pro Max: a **full 60 fps** while the p
 |---|---|
 | iPhone / iPad | iOS / iPadOS 18 and later; every game in one S2Arm app |
 | Mac | Apple silicon, macOS 15 and later; the launcher installs the app and sends games, and you can also play on the Mac |
-| Windows | Graphical launcher: install the app, send games, export .s2arm |
 
 [Evidence](docs/validation/EVIDENCE.md#platforms)
 
@@ -170,7 +169,7 @@ S2Arm stands on the shoulders of its community.
 - **[nxnative](https://github.com/seedds/nxnative)** (seedds, MIT, Copyright (c) 2026 seedds): the original work behind the direct graphics layer that connects game graphics straight to Metal. That generous release is what made the direct path possible. Its fork **[kartnative](https://github.com/pahorema/kartnative)** (MIT) is where the placement-sparse tile sharing for large sparse textures comes from.
 - **[d2r-mobile](https://github.com/jhaizhou-ops/d2r-mobile)** (MIT): pioneered this technical path, bringing your own Switch game natively to iPhone, iPad, Mac, Android and HarmonyOS for the first time.
 - **Shader and pipeline lists** (all MIT): the per-game prewarm lists that let a first run start with its pipelines already built come from the public lists of **[nxnative](https://github.com/seedds/nxnative)**, **[MacNativeGames](https://github.com/ly05010419/MacNativeGames)**, **[hermit](https://github.com/azmasm/hermit)** (and the players who share their lists there), **[AetherNX](https://github.com/iCosiSenpai/AetherNX)**, **[ffr-on-mac](https://github.com/DeDao2333/ffr-on-mac)**, **[OunceNative](https://github.com/kirakira-dev/OunceNative)**, and the nxnative forks and derivatives plumber-racer-2, nxnative-easy, kartnative, nxnative-oot-framegen, no-lag-kart, nxnative-ultimate, Mighty-Green-Kokiri-Kid, kid-with-sword-remake and the forks by Jhoisaac, UserDerezzed, Aeonitis, AmateurWizrd, iDams, mizukico, yubismartlabs, BorisChubiryaev and forbesfields. Thank you for recording and publishing them; sources and copyright notices are in [NOTICE](NOTICE).
-- **Impactor** (Samara M, MIT) and **apple-codesign** (MPL-2.0): signing and installing from Windows.
+- **Impactor** (Samara M, MIT) and **apple-codesign** (MPL-2.0): signing and installing without Xcode.
 - **LNPANDY** and the original authors and contributors of the iOS library shell: the shell and its RomFS archive subsystem.
 - **ns2pro-bridge** (DanielZhangyc, MIT), **MacNativeGames** (MIT), **LumaDock** (MIT), **deko3d** (fincs, zlib), **nvn.h** (h1k421, MIT), **bcdec** (Sergii Kudlai, MIT / Unlicense), **SPIRV-Cross** and **Vulkan-Headers** (The Khronos Group), **SMAA** (Jorge Jimenez et al., MIT), the **Mesa** tessellator (Microsoft, MIT), **Capstone**, **LZ4**, **.NET**, **libvpx**, **libopus**, **dav1d**, and the **Noto** fonts.
 

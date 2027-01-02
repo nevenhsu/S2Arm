@@ -2,7 +2,7 @@
 //   首页放海报，做成通用的多页点击 / 滚动翻页；iOS 不做）。
 // 内容随包：docs/site/feature.json + feature/ 里的图；弹不弹、每期只弹一次在 pack/jobs/updater.py feature_spotlight / inbox，这里只显示。
 // 每页两种版式：poster = 一张图铺满；detail = 上大图、下标题 + 是什么 / 怎么用 / 在哪用。翻页：下一步 / 上一步、点页点、滚轮或触控板、左右方向键、拖动，横向滑动。
-// 关掉（×、Esc、跳过、去出包）= 这一期看过。Windows 同一份内容与布局：launchers/windows/launcher/App/FeatureSpotlight.cs。
+// 关掉（×、Esc、跳过、去出包）= 这一期看过。
 import AppKit
 import SwiftUI
 import NXModel

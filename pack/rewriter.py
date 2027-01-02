@@ -55,7 +55,7 @@ def app_runtime():
 
 
 def prebuilt_path():
-    # Windows 启动器随发版预编的一份（launchers/windows/bundle_prepare_win.py → S2A_PREBUILT_TOOLS/rewriter/，旁边同样写 .source）
+    # Windows 启动器随发版预编的一份（S2A_PREBUILT_TOOLS/rewriter/，旁边同样写 .source）
     tools = os.environ.get("S2A_PREBUILT_TOOLS")
     return str(Path(tools) / "rewriter" / ("s2a-rewrite.exe" if os.name == "nt" else "s2a-rewrite")) if tools else None
 

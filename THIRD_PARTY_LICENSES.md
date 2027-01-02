@@ -42,7 +42,6 @@ S2Arm 本身以 Apache License 2.0 授权（仓库根目录 [LICENSE](LICENSE) �
 | python-lz4 | 4.4.5 | BSD-3-Clause | https://github.com/python-lz4/python-lz4 | 是 | 否 |
 | NumPy | 2.4.2（.app 钉版） | BSD-3-Clause | https://numpy.org 。开发机文档里出现过 2.5.4，那是另一套环境，不打进 .app | 是 | 否 |
 | Pillow | 12.3.0（与出包机钉版一致） | MIT-CMU | https://github.com/python-pillow/Pillow/blob/12.3.0/LICENSE 。已核许可原文允许使用、修改和分发，要求保留版权及许可声明、不得未经许可使用作者名作宣传，可与本项目 Apache-2.0 自有代码共存；随 Runtime 保留包的 dist-info/licenses（含 wheel 所带库的各自许可）。只用于出包图标缩放 | 是（Runtime Python 包） | 否 |
-| Microsoft Visual C++ 运行库（Windows，Runtime/vcrt） | 14.44.35112，钉 SHA-256 | Visual Studio 可再发行文件条款 | https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files | 是 | 否 |
 | Python | 3.12（python-build-standalone 官方构建） | PSF License | https://www.python.org | 是 | 否 |
 | dmgbuild | 1.6.7 | MIT | https://github.com/dmgbuild/dmgbuild ，仅维护者 DMG 打包用，钉在 `launchers/macos/requirements-dmg.txt`；不修改上游文件，许可随安装包保存在 `dmgbuild-1.6.7.dist-info/licenses/LICENSE` | 否 | 否 |
 | ds-store | 1.3.3 | MIT | https://github.com/dmgbuild/ds_store ，DMG 的 Finder 布局元数据；不修改上游文件，许可随安装包保存在 `ds_store-1.3.3.dist-info/licenses/LICENSE` | 否 | 否 |

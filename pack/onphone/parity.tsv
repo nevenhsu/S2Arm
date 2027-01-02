@@ -146,7 +146,6 @@
 文件	tools/.gitignore	手机用不上	仓库杂项
 文件	tools/bin/*	手机用不上	电脑命令替身
 文件	tools/ccshim/*	手机用不上	电脑命令替身
-文件	tools/darling-metal/*	手机用不上	Linux 出包的命令替身
 文件	tools/diag_contract/*	手机用不上	诊断用例与约定
 文件	tools/fps_truth/*	手机用不上	真值表的取证日志
 文件	tools/machine.local.example	手机用不上	开发机配置样例

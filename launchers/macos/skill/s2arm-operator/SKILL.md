@@ -17,23 +17,13 @@ S2Arm 把玩家**自己的** Switch 游戏导出成能在 iPhone / iPad（同一
 - 删除游戏、清理磁盘这类有破坏性的操作，先问玩家同意。
 - 同一个错误按下面的办法处理后重试一次还不行，就生成诊断包交给玩家反馈（见最后一节），不要反复试、不要猜着改文件。
 
-## 玩家用的是 Windows
-
-命令和主流程相同，差别只有这些：
-
-- 工具是启动器目录里的 `s2armctl.cmd`，用 `s2armctl.cmd start` 打开窗口并接上。也可以请玩家在「环境检查」页打开「允许 AI 操作 S2Arm」。
-- Windows 只出 iPhone / iPad 包：`prepare`、`launch`、`build <游戏号> mac`、`target`、`targets` 会被拒绝，不要用。
-- 装到手机走 Impactor：Apple ID 只能玩家本人在 Impactor 里登录，`install-check` 里没打勾的项照它说的请玩家做。`install` 已包含拷资源包，不用 `device` 和 `push-pack`。
-- 还没有的功能：`delete`、`diag pull`。`diag export <输出.zip>` 可用。排查用 `errors` 和 `logs`。
-- 下文里的 Xcode、App Store、macOS 授权框只适用于 Mac。
-
 ## 更新
 
 启动器发现新版会在后台下载，玩家数据不受影响。`s2armctl update` 看状态，下好后（state = ready）先问玩家，同意了再 `s2armctl update restart`。出包、装机进行中不能重启。
 
 ## 还没装 S2Arm：从 GitHub 开始
 
-1. 从 GitHub Releases 下最新版 `S2Arm-mac-arm64.dmg`：`gh release download --repo jhaizhou-ops/S2Arm --pattern S2Arm-mac-arm64.dmg`（没有 `gh` 就让玩家打开 https://github.com/jhaizhou-ops/S2Arm/releases/latest 下载）。Windows 玩家不走这份手册。
+1. 从 GitHub Releases 下最新版 `S2Arm-mac-arm64.dmg`：`gh release download --repo jhaizhou-ops/S2Arm --pattern S2Arm-mac-arm64.dmg`（没有 `gh` 就让玩家打开 https://github.com/jhaizhou-ops/S2Arm/releases/latest 下载）。
 2. 打开 dmg，把 `S2Arm.app` 拖进「应用程序」（`/Applications`）。已经有旧版就先问玩家是否替换。已公证，不用手动放行。
 3. 运行 `/Applications/S2Arm.app/Contents/Resources/s2armctl start`：它会**打开 S2Arm 窗口**并接上控制口，玩家能看到启动器启动。
 4. 接着按下面的主流程做。
@@ -55,7 +45,7 @@ s2armctl next --json    # 同上，给程序读：{step, who, do, why, game, tas
 
 默认目标是 iOS，流程依次是检查环境、导入密钥和游戏、导出、装到 iPhone、请玩家打开游戏。每做完一步就再运行 `next`。库里有多款游戏时，`next` 按本体大小选主游戏，其余列在 `others`。可以用 `next <游戏号>` 指定另一款。
 
-如果玩家要在这台 Mac 上玩，每次运行 `s2armctl next <游戏号> --target mac`（也可加 `--json`）。未准备的游戏会提示 `s2armctl build <游戏号> mac`，用 `s2armctl wait <游戏号> --op build` 等待。准备好后，按提示运行 `s2armctl launch <游戏号>`。如果返回「运行中」，请玩家查看游戏窗口即可。Windows 只支持 `--target ios`。
+如果玩家要在这台 Mac 上玩，每次运行 `s2armctl next <游戏号> --target mac`（也可加 `--json`）。未准备的游戏会提示 `s2armctl build <游戏号> mac`，用 `s2armctl wait <游戏号> --op build` 等待。准备好后，按提示运行 `s2armctl launch <游戏号>`。如果返回「运行中」，请玩家查看游戏窗口即可。
 
 `next` 收到无法识别的选项或多余的位置参数时，会打印用法并以状态码 `2` 退出。
 
@@ -65,7 +55,7 @@ s2armctl next --json    # 同上，给程序读：{step, who, do, why, game, tas
 s2armctl keys <prod.keys 路径>              # 放密钥，等导入完成才返回
 s2armctl games <游戏文件夹>                  # 放游戏：本体、更新、DLC 放同一个文件夹；等导入完成才返回
 s2armctl build <游戏号> ios                  # 导出 iPhone / iPad 版（同一个包）；mac = 这台 Mac
-s2armctl batch <游戏号>[:mac,iphone] …      # 批量出包：几款一起、每款可同时出 Mac 和 iPhone（缺省 iphone），一款接一款，出完打印每款结果；Windows 暂不支持
+s2armctl batch <游戏号>[:mac,iphone] …      # 批量出包：几款一起、每款可同时出 Mac 和 iPhone（缺省 iphone），一款接一款，出完打印每款结果
 s2armctl customize <游戏号> --name 名字 --cover 图片  # 改游戏显示名 / 封面；--reset-name、--reset-cover 恢复默认；下次装到 iPhone 时带上
 s2armctl wait <游戏号> --op ipa --timeout 7200   # 等导出结束：逐段打进度，结尾打每段耗时；失败退出码 1
 s2armctl install-check <游戏号>              # 装机前清单：iPhone 版、Xcode 登录 Apple ID、数据线连上、信任、开发者模式
@@ -155,7 +145,7 @@ s2armctl state | errors [游戏号] | logs <任务号|游戏号> [--lines N]
 | `team_changed` | human | 这个 Apple ID 进不去手机上原来那个 S2Arm 的团队，继续会多装一个 S2Arm、旧存档留在原来那个里；问玩家要不要继续（带 acceptTeamChange 重发），或换回当初的 Apple ID |
 | `signing_server_unreachable` | human | 连不上 Impactor 签名要用的服务器 mac-ani.jkcoxson.com（已自动重试一次）：请玩家检查网络、换 DNS 或开关代理，然后重装 |
 | `apple_session_expired` | human | Apple ID 登录过期（Apple 1100）：请玩家在 Impactor「设置」里移除账号、再添加账号重新登录，然后重装 |
-| `apple_team_not_chosen` | human | Apple ID 在多个团队里、没定下用哪个：和登录过期无关，重新登录没用；请玩家更新到最新版 S2Arm，Windows 上在 Impactor「设置」里给账号选一次团队，然后重装 |
+| `apple_team_not_chosen` | human | Apple ID 在多个团队里、没定下用哪个：和登录过期无关，重新登录没用；请玩家更新到最新版 S2Arm，再重装 |
 | `apple_no_team` | human | 这个 Apple ID 在苹果那边没有签名团队：重新登录没用；请玩家在 developer.apple.com/account 用它登录一次、同意开发者协议（免费）再装，或换一个 Apple ID |
 | `signing_tool_prompted` | human | 签名工具停在要人选的问题上，重试结果一样：请玩家更新到最新版 S2Arm，仍这样交错误摘要 |
 | `app_id_taken` | human | 包名在苹果那边已被占用（Apple 错误 9401）：请玩家确认登录的是当初装 S2Arm 的 Apple ID，或付费账号到 developer.apple.com 删掉 io.s2arm.games 开头的旧包名 |

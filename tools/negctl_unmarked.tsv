@@ -6,7 +6,6 @@ graphics/tools/direct/tests/t_pool_image.py	11-23 存量，待加标记
 graphics/tools/direct/tests/t_repair_loader.py	11-23 存量，待加标记
 graphics/tools/direct/tests/t_tensor.py	11-23 存量，待加标记
 graphics/tools/tests/nxfmt_golden_test.py	11-23 存量，待加标记
-launchers/windows/launcher/tests/run.py	11-23 存量，待加标记
 tests/addr_need_test.py	11-23 存量，待加标记
 tests/autoplay_test.sh	11-23 存量，待加标记
 tests/caps_apple_compat_test.py	11-23 存量，待加标记

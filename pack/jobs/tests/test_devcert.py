@@ -200,7 +200,7 @@ class Secrets:
 class KeychainLoad(unittest.TestCase):
     """读密码按 security 退出码分开：44 = 没有这一项（要重新导入）；36 = 这个会话读不了（ssh 下钥匙串锁着，重新导入没用）；其他非 0 照实报"""
     def load(self, rc, out=""):
-        with patch.object(devcert, "LINUX", False), patch.object(devcert.subprocess, "run", return_value=types.SimpleNamespace(returncode=rc, stdout=out, stderr="boom")):
+        with patch.object(devcert.subprocess, "run", return_value=types.SimpleNamespace(returncode=rc, stdout=out, stderr="boom")):
             return devcert.Secrets(Path(tempfile.gettempdir())).load(SHA1)
 
     def test_found(self):
@@ -224,41 +224,6 @@ class KeychainLoad(unittest.TestCase):
 
 
 ODD_PASSWORDS = ("证书密码 测试", "p@ss \"'$HOME`\\%;&|#!*")   # 中文；空格、引号和 shell 特殊字符
-
-
-@unittest.skipIf(os.name == "nt", "Windows 走 DPAPI")
-class LinuxSecrets(unittest.TestCase):
-    """Linux 密码存文件（#3161：原先照 Mac 调 /usr/bin/security，Linux 没有它，导入必败）：不起任何外部程序；目录 0700、文件一建出来就是 0600"""
-    def setUp(self):
-        self.t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.t, True)
-        for p in (patch.object(devcert, "LINUX", True), patch.object(devcert.subprocess, "run", side_effect=AssertionError("不该起外部程序"))):
-            p.start(); self.addCleanup(p.stop)
-        old = os.umask(0); self.addCleanup(os.umask, old)   # 最宽的掩码：权限只能来自创建时给的 mode
-
-    def test_round_trip_modes_delete(self):
-        d = self.t / "devcert/entries/a"
-        d.mkdir(parents=True, mode=0o755)
-        for pw in ODD_PASSWORDS:
-            with self.subTest(pw=pw):
-                devcert.Secrets(d).save(SHA1, pw)
-                self.assertEqual(devcert.Secrets(d).load(SHA1), pw)   # 另起一个 = 重开
-                self.assertEqual((d.stat().st_mode & 0o777, (d / "password").stat().st_mode & 0o777), (0o700, 0o600))
-                self.assertEqual([p.name for p in d.iterdir()], ["password"])
-        devcert.Secrets(d).delete(SHA1)
-        self.assertEqual(list(d.iterdir()), [])
-        self.assertIsNone(devcert.Secrets(d).load(SHA1))
-        devcert.Secrets(d).delete(SHA1)   # 没有也不报错
-
-    def test_created_with_mode_not_chmodded(self):
-        seen = []
-        real = os.open
-        def spy(path, flags, mode=0o777, **k):
-            fd = real(path, flags, mode, **k)
-            seen.append((os.fstat(fd).st_mode & 0o777, bool(flags & os.O_EXCL)))
-            return fd
-        with patch.object(devcert.os, "open", spy):
-            devcert.Secrets(self.t / "e").save(SHA1, "pw")
-        self.assertEqual(seen, [(0o600, True)])
 
 
 class Operation(unittest.TestCase):
@@ -902,63 +867,6 @@ def macho_arm64():
     out[:len(head)] = head
     out[0x3000:0x3004] = b"\xc0\x03\x5f\xd6"   # ret
     return bytes(out)
-
-
-@unittest.skipUnless(sys.platform.startswith("linux") and os.environ.get("S2A_RCODESIGN") and Path("/usr/bin/openssl").is_file(), "要 Linux、S2A_RCODESIGN、/usr/bin/openssl")
-class LinuxRealTools(unittest.TestCase):
-    """#3161 全流程，密码保管用真的：导入 → 重开 → 读出来签一个 ipa → 删除后文件没了。证书现场自造"""
-
-    def test_import_reopen_sign_delete(self):
-        osl = "/usr/bin/openssl"
-        modern = b"3." in subprocess.run([osl, "version"], capture_output=True).stdout[:12]
-        for pw in ODD_PASSWORDS:
-            for kind, extra in (("缺省", []), ("老式 RC2", ["-legacy"] if modern else ["-certpbe", "PBE-SHA1-RC2-40"])):
-                with self.subTest(pw=pw, p12=kind):
-                    self.flow(osl, pw, extra)
-
-    def flow(self, osl, pw, extra):
-        t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, t, True)
-        env = dict(os.environ, P=pw)
-        def ssl(*a):
-            return subprocess.run([osl, *map(str, a)], check=True, capture_output=True, env=env).stdout
-        ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", t / "k.pem", "-out", t / "c.pem", "-days", "365",
-            "-subj", f"/UID={TEAM}/CN=iPhone Distribution: S2Arm Test Co ({TEAM})/OU={TEAM}/O=S2Arm Test Co/C=US")
-        der = ssl("x509", "-in", t / "c.pem", "-outform", "DER")
-        ssl("pkcs12", "-export", *extra, "-inkey", t / "k.pem", "-in", t / "c.pem", "-passout", "env:P", "-out", t / "in.p12")
-        (t / "in.mobileprovision").write_bytes(profile(certs=(der,)))
-        logs = []
-        def run(args, log, cwd=None):
-            r = subprocess.run(list(map(str, args)), capture_output=True, text=True, cwd=cwd)
-            logs.append(" ".join(map(str, args)) + r.stdout + r.stderr)
-            self.assertEqual(r.returncode, 0, r.stderr[-500:])
-        def ctx(**r):   # 每次新建 = 重开启动器；不给 devcert_secrets，走真的保管
-            return types.SimpleNamespace(r=r, private=t / "private", engine=t, library=t, devcert_password=pw if r.get("action") == "import" else None,
-                                         begin=lambda *a: None, run=run)
-        got = devcert.operation(ctx(action="import", p12Path=str(t / "in.p12"), profilePath=str(t / "in.mobileprovision")))
-        self.assertEqual((got["blocking"], got["active"], got["certSha1"]), ([], True, hashlib.sha1(der).hexdigest()))
-        self.assertEqual(devcert.stored(ctx())[2], pw)
-        d = t / "private/devcert"
-        held = [p for p in d.rglob("password*")]
-        self.assertEqual([(p.stat().st_mode & 0o777, p.parent.stat().st_mode & 0o777) for p in held], [(0o600, 0o700)])
-        app = t / "Payload/S2Arm.app"
-        app.mkdir(parents=True)
-        (app / "S2Arm").write_bytes(macho_arm64()); (app / "S2Arm").chmod(0o755)
-        (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "io.s2arm.template", "CFBundleExecutable": "S2Arm", "CFBundlePackageType": "APPL"}))
-        bid, _ = devcert.sign_app(ctx(), app, t / "sign.log")
-        self.assertEqual(bid, "io.s2arm.games.abcde12345")
-        info = subprocess.run([os.environ["S2A_RCODESIGN"], "print-signature-info", app / "S2Arm"], capture_output=True, text=True).stdout
-        self.assertIn(f"team_name: {TEAM}", info)
-        self.assertIn(f"{TEAM}.io.s2arm.games.abcde12345", info)
-        def verify(f):   # 验签：改一个代码字节必须验不过，证明真在验（rcodesign 的 verify 只核摘要和签名，不等于苹果认）
-            return subprocess.run([os.environ["S2A_RCODESIGN"], "verify", f], capture_output=True, text=True).returncode
-        raw = bytearray((app / "S2Arm").read_bytes()); raw[0x3000] ^= 1
-        (t / "tampered").write_bytes(raw)
-        self.assertEqual((verify(app / "S2Arm"), verify(t / "tampered") != 0), (0, True))
-        import zipfile
-        self.assertIn("Payload/S2Arm.app/_CodeSignature/CodeResources", zipfile.ZipFile(devcert.export_ipa(ctx(), t / "Payload")).namelist())
-        self.assertNotIn(pw, "".join(logs))
-        devcert.operation(ctx(action="delete"))
-        self.assertEqual(sorted(p.name for p in d.rglob("*")), [".state.lock"])
 
 
 class RcodesignEnts(unittest.TestCase):

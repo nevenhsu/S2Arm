@@ -25,8 +25,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def bundle_plumesign(resources, cache=None, fetch=None):
     """Impactor 同版 plumesign 的 macOS 版随启动器（0.6.0 通用壳：Mac 的 Apple ID 用它登录、签名，pack/jobs/install.py mac_plume）：
-    放 Resources/<impactor.BUNDLE_DIR>/。用的是我们自编的修改版（上游 v{TESTED} + launchers/windows/third_party/impactor/patches/，
-    tools/plumesign_build.py 编，同 Windows 打包 launchers/windows/bundle_win.py impactor_cache 同一个缓存目录）。缓存有就用，没有从固定来源
+    放 Resources/<impactor.BUNDLE_DIR>/。用的是我们自编的修改版（上游 v{TESTED} + launchers/macos/third_party/impactor/patches/，
+    tools/plumesign_build.py 编）。缓存有就用，没有从固定来源
     impactor.OWN_RELEASE（我们公开仓的 Release）下到缓存；SHA-256 不等于 impactor.BUNDLED_MAC 拒打（impactor.own_artifact）。发版时 sign_release.sh 按文件头认 Mach-O、用我们的 Developer ID 重签外层签名（公证要求），内容不改"""
     sys.path.insert(0, str(ROOT / "pack/jobs")); import impactor
     cache = Path(cache or os.environ.get("S2A_IMPACTOR_CACHE") or Path(os.environ.get("S2A_RUN_ROOT") or Path.home() / ".s2arm/run")
@@ -39,7 +39,7 @@ def bundle_plumesign(resources, cache=None, fetch=None):
         except impactor.OwnBuildError as e:
             raise SystemExit(f"【红】{e}")
         shutil.copy2(src, dest / name); (dest / name).chmod(0o755)
-    lic = ROOT / "launchers/windows/third_party/impactor"
+    lic = ROOT / "launchers/macos/third_party/impactor"
     for f in sorted(lic.glob("LICENSE-*.txt")):
         shutil.copy2(f, dest / f.name)
     patches = sorted((lic / "patches").glob("*.patch"))
@@ -124,7 +124,7 @@ def release_shell_sdk(env, sdk_name, label):
 def bundle_shell(engine_json, dest, env, apple_os="ios", sid=None):
     """iOS 预编壳随应用分发（11-07 启动器线：玩家打 iPhone 包不再现出壳 → 不要 .NET SDK；壳里的 NativeAOT C# 库只能用 SDK 编，与游戏无关、按提交编一次）。
     壳编号取引擎清单 shellId；出包机壳缓存（同 pack/ipa.sh：S2A_SHELL_CACHE 或 <运行区>/s2arm/cache/shell/<壳编号>）有就核清单后用，没有就 pack/shell_build.sh 现出进缓存。
-    布局同 Windows 发版（launchers/windows/bundle_win.py）：Resources/Shell/{manifest.json, root/}；作业层 ipa.bundled_shell 交给 S2A_SHELL"""
+    布局：Resources/Shell/{manifest.json, root/}；作业层 ipa.bundled_shell 交给 S2A_SHELL"""
     # Apple TV（0.5.2）：同一套出壳 / 核对，换 tvOS——壳号取 engine.json 的 shellIdTvos，缓存 <运行区>/s2arm/cache/shell-tvos/<壳号>（同 pack/jobs/tvos.py 开发树取法），
     #   SDK 换 appletvos，出壳带 S2A_APPLE_OS=tvos；放 Resources/Shell-tvOS（作业层 tvos.tv_shell 发版时读这里）
     tv = apple_os == "tvos"

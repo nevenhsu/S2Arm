@@ -143,7 +143,7 @@ def es_name():
 
 
 def es_prebuilt():
-    """启动器随发版预编的改写工具（S2A_PREBUILT_TOOLS/codecs/<es_name>，launchers/windows/bundle_prepare_win.py）：在就用，不现编、不要编译器。
+    """启动器随发版预编的改写工具（S2A_PREBUILT_TOOLS/codecs/<es_name>）：在就用，不现编、不要编译器。
     #852：Windows 玩家机没有 C 编译器，原先每支都现编失败、离线库只剩表头，OpenGL 款全部落到运行时现编"""
     tools = os.environ.get("S2A_PREBUILT_TOOLS")
     p = Path(tools) / "codecs" / es_name() if tools else None

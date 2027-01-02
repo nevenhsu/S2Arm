@@ -4,7 +4,7 @@
   "revision": 108,
   "languages": ["zh-Hans", "en"],
   "source_language": "zh-Hans",
-  "note": "Mac / iOS / Windows / Linux的「一套体验」规格。状态、文案、错误码、任务事件到界面的映射只在这里定义一次；各端只负责画，不另写一套措辞。错误码的「下一步」不在本文件里写第二份：一律指向 pack/jobs/errors.py 的 RECOVERY（口径见 README.md）。口径号 revision 改动规则见 README.md。",
+  "note": "Mac / iOS / iPadOS / Apple TV的「一套体验」规格。状态、文案、错误码、任务事件到界面的映射只在这里定义一次；各端只负责画，不另写一套措辞。错误码的「下一步」不在本文件里写第二份：一律指向 pack/jobs/errors.py 的 RECOVERY（口径见 README.md）。口径号 revision 改动规则见 README.md。",
 
   "pack_graphics_mode": {
     "source": ["ios/settings.m#s2a_ios_publish_bundle_info", "launchers/macos/Sources/S2ArmLauncher/PackMode.swift"],
@@ -921,16 +921,14 @@
   },
 
   "install_landing": {
-    "note": "装机前清单按钮落点的唯一来源（11-19 落点契约；Mac / Windows / Linux、作业层、候选验收 landing_check 都读这一处）。actions：动作名 → 按钮文案键（launcher.items 的 id；null = 那一端自画）。items：每端「清单项 id → 没好时该带的 action」；null = 只能人做、不该有按钮（插线 / 解锁）；\"@url\" = 带官方网页（url 字段）。新加清单项要先在这里登记，pack/jobs/tests/test_landing_contract.py 用后端真实产生的清单核",
+    "note": "装机前清单按钮落点的唯一来源（11-19 落点契约；Mac、作业层（windows 那一列只供 Windows 开发机的清单单测）、候选验收 landing_check 都读这一处）。actions：动作名 → 按钮文案键（launcher.items 的 id；null = 那一端自画）。items：每端「清单项 id → 没好时该带的 action」；null = 只能人做、不该有按钮（插线 / 解锁）；\"@url\" = 带官方网页（url 字段）。新加清单项要先在这里登记，pack/jobs/tests/test_landing_contract.py 用后端真实产生的清单核",
     "actions": {"openExport": "nav.build", "openImpactor": "action.open_impactor", "devCertSettings": "install.mode.go_settings",
                 "appleLogin": null, "pickDevice": null, "trustHelp": null, "developerModeHelp": null},
     "items": {
       "mac": {"package": "openExport", "appleId": "appleLogin", "connected": "pickDevice", "trusted": "trustHelp", "developerMode": "developerModeHelp",
               "deviceReady": null, "devcert": "devCertSettings", "devcertDevice": "@url"},
       "windows": {"package": "openExport", "impactor": "openImpactor|@url", "impactor_login": "openImpactor", "connected": null,
-                  "devcert": "devCertSettings", "devcertDevice": "@url"},
-      "linux": {"package": "openExport", "impactor": null, "appleId": "appleLogin", "connected": null,
-                "devcert": "devCertSettings", "devcertDevice": "@url"}
+                  "devcert": "devCertSettings", "devcertDevice": "@url"}
     }
   },
   "update_reasons": {

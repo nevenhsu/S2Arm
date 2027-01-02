@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 S2Arm contributors
 """Windows 作业层打底（启动器线 11-07）：作业环境只用随包运行时、读取器取预编 nx_unpack、探活不用 os.kill(pid, 0)。
-期望按随包布局手写（launchers/windows/bundle_runtime_win.py：Runtime/{python, python/Scripts, dotnet, git/usr/bin, zstd}），不跑被测实现推。"""
+期望按随包布局手写（Runtime/{python, python/Scripts, dotnet, git/usr/bin, zstd}），不跑被测实现推。"""
 import contextlib
 import os
 from pathlib import Path
@@ -77,7 +77,7 @@ class RuntimeEnv(unittest.TestCase):
 
     def test_hook_dir_is_under_engine_env(self):
         # #2892：启动器设 S2A_ENGINE=安装目录，作业实际跑库里 hosts\engine.noindex 的引擎副本（经短入口 %LOCALAPPDATA%\S2A\j\<号>）。
-        #   随包 Python 的 ._pth 隔离下只放行 S2A_ENGINE 之下的 PYTHONPATH 条目（bundle_runtime_win.py ENGINE_SITE 的 _under），
+        #   随包 Python 的 ._pth 隔离下只放行 S2A_ENGINE 之下的 PYTHONPATH 条目，
         #   所以子进程环境里钩子目录必须落在 S2A_ENGINE 之下，否则 winlong 装不上。期望手写
         import ntpath
         hosted = r"D:\Local\S2A\j\qpf2\hosts\engine.noindex\c9c07d8a"
@@ -87,29 +87,6 @@ class RuntimeEnv(unittest.TestCase):
         self.assertEqual(env["PYTHONPATH"], hosted + r"\pack\orch\site")
         self.assertTrue(ntpath.normcase(env["PYTHONPATH"]).startswith(ntpath.normcase(env["S2A_ENGINE"]) + "\\"))
 
-
-    def test_git_usr_bin_keeps_only_named_programs(self):
-        # 安装包瘦身（11-16）：usr/bin 只带引擎脚本文本里叫得出名字的程序 + bash 等必带件；vim 一族照旧不带。期望手写
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("brw", ROOT / "launchers/windows/bundle_runtime_win.py")
-        brw = importlib.util.module_from_spec(spec); spec.loader.exec_module(brw)
-        d = Path(tempfile.mkdtemp()); self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
-        for n in ("sort.exe", "svn.exe", "vim.exe", "bash.exe", "sh.exe", "msys-2.0.dll", "join.exe", "joined.exe"):
-            (d / n).write_bytes(b"not a PE")
-        texts = ["printf 'x' | sort -u | join - other.tsv", "# 编辑用 vim"]
-        self.assertEqual(brw.git_keep(d, texts), {"sort.exe", "join.exe", "bash.exe", "sh.exe", "msys-2.0.dll"})
-        self.assertEqual(brw.pe_imports(d / "sort.exe"), [], "不是 PE：没有导入")
-
-    def test_env_cmd_saves_player_path_before_replacing_it(self):
-        # Metal 工具装在自定义目录、只加进 PATH：s2arm_env.cmd 换 PATH 之前存进 S2A_USER_PATH，作业层按它找（11-09 Windows 出包机实测 #137）
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("brw", ROOT / "launchers/windows/bundle_runtime_win.py")
-        brw = importlib.util.module_from_spec(spec); spec.loader.exec_module(brw)
-        with tempfile.TemporaryDirectory() as d:
-            brw.env_cmd(Path(d)); lines = Path(d, "s2arm_env.cmd").read_text(encoding="utf-8").splitlines()
-        save = lines.index('if not defined S2A_USER_PATH set "S2A_USER_PATH=%PATH%"')
-        reset = next(i for i, l in enumerate(lines) if l.startswith('set "PATH='))
-        self.assertLess(save, reset)
 
     def test_metal_dir_is_chosen_in_parent_and_passed_explicitly(self):
         # 作业进程按玩家环境选一次 Metal 目录（显式 → 玩家 PATH → 官方默认）；显式目录无效也原样传下去，由出包预检报缺
@@ -153,48 +130,6 @@ class RuntimeEnv(unittest.TestCase):
             text = ow.metal_search_text(rows)
             self.assertIn("启动器启动时的 PATH：里面没有 metal.exe", text)
             self.assertIn(str(Path(d, "没装", "ios", "bin", "metal.exe")) + " → 没有", text)
-
-    def test_env_cmd_is_pure_ascii(self):
-        # cmd 按玩家机代码页（中文系统 936）读 .cmd：不带 BOM 的 UTF-8 中文会按 GBK 拆字、吞掉行尾，下一行 set 失效
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("brw", ROOT / "launchers/windows/bundle_runtime_win.py")
-        brw = importlib.util.module_from_spec(spec); spec.loader.exec_module(brw)
-        with tempfile.TemporaryDirectory() as d:
-            brw.env_cmd(Path(d)); raw = Path(d, "s2arm_env.cmd").read_bytes()
-        self.assertEqual([b for b in raw if b > 0x7F], [])
-
-    def test_zstd_dir_not_hardcoded(self):
-        # 钉版 zstd 目录：S2A_RT_ZSTD 优先；否则 PATH 上 zstd 所在目录、目录名须是钉版；都不成立报红（原先缺省写死一台出包机的盘符，换机后整段红）
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("brw", ROOT / "launchers/windows/bundle_runtime_win.py")
-        brw = importlib.util.module_from_spec(spec); spec.loader.exec_module(brw)
-        with tempfile.TemporaryDirectory() as d:
-            good = Path(d, brw.ZSTD_DIR); good.mkdir(); bad = Path(d, "zstd-other"); bad.mkdir()
-            with patch.dict(os.environ, {"S2A_RT_ZSTD": str(bad)}):
-                self.assertEqual(brw.zstd_dir(), bad)                                   # 显式给了就用它
-            with patch.dict(os.environ, {}, clear=False):
-                os.environ.pop("S2A_RT_ZSTD", None)
-                with patch.object(brw.shutil, "which", return_value=str(good / "zstd.exe")):
-                    self.assertEqual(brw.zstd_dir(), good)                              # PATH 上、目录名对
-                with patch.object(brw.shutil, "which", return_value=str(bad / "zstd.exe")):
-                    with self.assertRaises(SystemExit):
-                        brw.zstd_dir()                                                  # PATH 上但不是钉版目录
-                with patch.object(brw.shutil, "which", return_value=None):
-                    with self.assertRaises(SystemExit):
-                        brw.zstd_dir()                                                  # PATH 上没有
-        # 「不写死出包机盘符」由全仓检查 tools/hardcoded_path_lint.py（tests/hardcoded_path_lint_test.sh）管，这里不再单独断言
-
-    def test_same_path_as_bundled_env_cmd(self):
-        # 作业环境与随包 s2arm_env.cmd（启动器 / 手工起出包用）同一份 PATH：两处各写一遍，这里核一致
-        import importlib.util, ntpath
-        spec = importlib.util.spec_from_file_location("brw", ROOT / "launchers/windows/bundle_runtime_win.py")
-        brw = importlib.util.module_from_spec(spec); spec.loader.exec_module(brw)
-        with tempfile.TemporaryDirectory() as d:
-            brw.env_cmd(Path(d)); text = Path(d, "s2arm_env.cmd").read_text(encoding="utf-8")
-        self.assertIn('set "LC_ALL=C.UTF-8"', text.splitlines())
-        line = next(l for l in text.splitlines() if l.startswith('set "PATH='))
-        bundled = [x.replace("%S2A_RT%", "") for x in line[len('set "PATH='):-1].split(";") if x.startswith("%S2A_RT%")]
-        self.assertEqual(bundled, core.WIN_RUNTIME_PATH)
 
 
 class Reader(unittest.TestCase):
@@ -816,42 +751,6 @@ class WinInstall(unittest.TestCase):
         self.assertFalse(impactor.logged_in(str(base)))                                   # 存档空
         (base / "PlumeImpactor/accounts.json").write_text(_j.dumps({"selected_account": "a@b.c", "accounts": {"a@b.c": {}}}))
         self.assertTrue(impactor.logged_in(str(base)))
-
-    def test_bundle_pins_own_build_hashes(self):
-        # 打包（11-18 起自编版）：缓存有就用，没有 / 不对从固定来源（我们公开仓的 Release）下，SHA-256 必须等于钉的值，不符拒打；不去官方发布页下；
-        #   带许可、补丁原文与「基于上游 v2.7.3 的修改版」来源说明
-        import hashlib, impactor
-        sys.path.insert(0, str(ROOT / "launchers/windows")); import bundle_win
-        cache = self.t / "cache"; cache.mkdir()
-        for n in impactor.BUNDLED: (cache / n).write_bytes(n.encode())
-        pins = {n: hashlib.sha256(n.encode()).hexdigest() for n in impactor.BUNDLED}
-        patches = sorted(p.name for p in bundle_win.IMPACTOR_PATCHES.glob("*.patch"))
-        self.assertTrue(patches, "仓库里有自编补丁")
-        with patch.object(impactor, "BUNDLED", pins):
-            bundle_win.bundle_impactor(self.t / "out1", cache=cache)
-            self.assertEqual(sorted(p.name for p in (self.t / "out1").iterdir()),
-                             sorted([*pins, *patches, "LICENSE-Impactor-MIT.txt", "LICENSE-apple-codesign-MPL-2.0.txt", "README-来源与许可.txt"]))
-            readme = (self.t / "out1/README-来源与许可.txt").read_text(encoding="utf-8")
-            for want in ("修改版", patches[0], "3rdparty/apple-codesign-0.29.0", pins[impactor.PLUMESIGN_EXE], impactor.SOURCE_TREE):
-                self.assertIn(want, readme)
-            # 缓存里的被改过：从固定来源重下、核对了才换上（缓存只是加速）
-            (cache / impactor.IMPACTOR_EXE).write_bytes(b"tampered")
-            got = []
-            def fetch(url, to): got.append(url); Path(to).write_bytes(impactor.IMPACTOR_EXE.encode())
-            bundle_win.bundle_impactor(self.t / "out2", cache=cache, fetch=fetch)
-            self.assertEqual(got, [impactor.OWN_RELEASE + impactor.IMPACTOR_EXE])
-            self.assertEqual((cache / impactor.IMPACTOR_EXE).read_bytes(), impactor.IMPACTOR_EXE.encode())
-            # 缓存没有、来源上的也不对：拒打，说清地址与哈希，不留半截文件
-            (cache / impactor.IMPACTOR_EXE).unlink()
-            with self.assertRaises(SystemExit) as e:
-                bundle_win.bundle_impactor(self.t / "out3", cache=cache, fetch=lambda url, to: Path(to).write_bytes(b"other"))
-            self.assertIn("拒打", str(e.exception)); self.assertIn(impactor.OWN_RELEASE, str(e.exception))
-            self.assertEqual(sorted(p.name for p in cache.iterdir()), [impactor.PLUMESIGN_EXE])
-            # 下不来：报真原因（地址 + 错误）
-            def down(url, to): raise OSError("连不上")
-            with self.assertRaises(SystemExit) as e:
-                bundle_win.bundle_impactor(self.t / "out4", cache=cache, fetch=down)
-            self.assertIn("连不上", str(e.exception)); self.assertIn(impactor.OWN_RELEASE + impactor.IMPACTOR_EXE, str(e.exception))
 
     def test_readiness(self):
         with patch.object(self.m, "win_install_mod", return_value=FakeW([("U1", "USB", 3)], impactor="missing")):

@@ -8,9 +8,9 @@
 > [!NOTE]
 > **[s2arm.com](https://s2arm.com), S2Arm'ın resmi web sitesidir.** S2Arm ücretsiz ve açık kaynaklıdır, kesinlikle bağış kabul etmez; S2Arm'ı yalnızca [s2arm.com](https://s2arm.com) adresinden veya bu GitHub deposundan edinin.
 
-**Kendi Switch oyunlarınız iPhone, iPad ve Mac'te yerel olarak çalışır.** Oyun kodu yerel ARM64'e yeniden yazılır ve doğrudan cihazın işlemcisinde çalışır; grafikler doğrudan Metal'e aktarılır. 0.6.0 sürümünden itibaren telefonunuzda tek bir S2Arm uygulaması bulunur ve tüm oyunlar bu uygulamanın kütüphanesinde yer alır: Mac veya Windows başlatıcısından oyunları iPhone'unuza tek tek gönderip oynayabilirsiniz.
+**Kendi Switch oyunlarınız iPhone, iPad ve Mac'te yerel olarak çalışır.** Oyun kodu yerel ARM64'e yeniden yazılır ve doğrudan cihazın işlemcisinde çalışır; grafikler doğrudan Metal'e aktarılır. 0.6.0 sürümünden itibaren telefonunuzda tek bir S2Arm uygulaması bulunur ve tüm oyunlar bu uygulamanın kütüphanesinde yer alır: Mac başlatıcısından oyunları iPhone'unuza tek tek gönderip oynayabilirsiniz.
 
-Platformlar: iPhone / iPad (iOS / iPadOS 18 ve üzeri) · Mac (Apple Silicon, macOS 15 ve üzeri) · Mac veya Windows başlatıcısı · Lisans: Apache-2.0 · **Kendi oyunlarınızı getirin**
+Platformlar: iPhone / iPad (iOS / iPadOS 18 ve üzeri) · Mac (Apple Silicon, macOS 15 ve üzeri) · Mac başlatıcısı · Lisans: Apache-2.0 · **Kendi oyunlarınızı getirin**
 
 [Başlatıcıyı indir](https://s2arm.com) · [Tüm sürümler](https://github.com/jhaizhou-ops/S2Arm/releases) · [Doğrulama verileri](docs/validation/EVIDENCE.md)
 
@@ -62,11 +62,11 @@ Not: iPhone'da önceden derlenmiş ardışık düzenler (pipeline) yalnızca ilg
 | GPU işleme süresi | **−50%** | Ertelenmiş aydınlatmalı sahne, 4,8–5,9 ms → 2,7 ms |
 | Derleme bellek zirvesi | **−35%** | Büyük oyunları derlerken ulaşılan en yüksek bellek kullanımı |
 
-Ayrıca: Çeşitli gölgelendirici sorunları kök nedeninden çözüldü; yükleme ve kaydetme daha güvenilir hale geldi; kare üretimi daha akıcı oldu; Windows ve Mac'te uygulama kurulumu, imzalama ve gönderme süreçleri daha kararlı hale getirildi. Sorun bildiren her oyuncuya teşekkürler.
+Ayrıca: Çeşitli gölgelendirici sorunları kök nedeninden çözüldü; yükleme ve kaydetme daha güvenilir hale geldi; kare üretimi daha akıcı oldu; Uygulama kurulumu, imzalama ve gönderme süreçleri daha kararlı hale getirildi. Sorun bildiren her oyuncuya teşekkürler.
 
 ## Başlarken
 
-1. Mac veya Windows başlatıcısını [s2arm.com](https://s2arm.com) adresinden indirip açın.
+1. Mac başlatıcısını [s2arm.com](https://s2arm.com) adresinden indirip açın.
 2. Kendi anahtarlarınızı ve oyunlarınızı içe aktarın; ana oyunu, güncellemeleri ve DLC'leri tek bir klasöre koyup birlikte içe aktarın.
 3. iPhone'unuzu bağlayın, başlatıcının oyun kütüphanesinde ilk sırada yer alan S2Arm kartındaki "Install S2Arm" düğmesine tıklayın, Apple ID'nizle oturum açıp imzalayın; S2Arm telefonunuza kurulacaktır.
 4. Bir oyun seçin ve "Push to iPhone" düğmesine tıklayın.
@@ -88,9 +88,9 @@ Not: Her Apple ID'yi yalnızca tek bir bilgisayardaki AltServer üzerinden yöne
 
 Telefonunuzda halihazırda bulunan oyunlar, kayıt dosyaları ve oyun verileri olduğu gibi kalır. Yeniden dışa aktarma veya oyun verilerini tekrar gönderme gerekmez.
 
-1. Mac'te S2Arm içinde Apple ID'nizle bir kez oturum açın (0.5 sürümü Xcode'da oturum açılmış hesabı kullanıyordu; 0.6.0 sürümünde oturum doğrudan S2Arm içinde açılır. Windows oyuncuları bu adımı atlayabilir).
+1. Mac'te S2Arm içinde Apple ID'nizle bir kez oturum açın (0.5 sürümü Xcode'da oturum açılmış hesabı kullanıyordu; 0.6.0 sürümünde oturum doğrudan S2Arm içinde açılır.).
 2. Telefonunuzu bağlayın ve oyun kütüphanesinde ilk sırada yer alan S2Arm kartındaki "Update S2Arm" düğmesine tıklayın. Önce kayıt dosyalarınız bilgisayara yedeklenir, ardından yeni uygulama eskisinin üzerine kurulur (aynı Apple ID ile).
-3. Hemen ardından aynı sayfa, bu telefondaki kaç eski oyunun oynanmadan önce tek seferlik güncelleme gerektirdiğini gösterir; hepsi seçili gelir, bu yüzden "Update these N games" düğmesine tıklayın (veya daha sonra panoda "Update suggested" olarak işaretlenen oyunları seçip "Update selected" düğmesine tıklayın). Oyunlar tek tek işlenir: kayıtlar bilgisayara alınır, yeni program gönderilir ve yalnızca değişen kaynaklar aktarılır; her oyun yaklaşık 1–2 dakika sürer. Gölgelendirici kütüphanesi eski sürümle oluşturulmuş oyunlarda bilgisayar bu adımda kütüphaneyi yeni sürümle yeniden oluşturur (oyun dosyalarının veya Mac sürümünün kütüphanenizde hâlâ bulunması gerekir); ilk sefer birkaç dakikadan birkaç on dakikaya kadar sürebilir. Bunun için S-sınıfı optimizasyon gerekmez. Metal geliştirici araçlarının kurulu olmadığı bir Windows bilgisayarda bu adım eski kütüphaneyi gönderir ve nedenini bildirir; oyun yine de çalışır ve "Get this PC ready" altından bu araçları kurduktan sonra tekrar göndererek yeni kütüphaneyi alabilirsiniz.
+3. Hemen ardından aynı sayfa, bu telefondaki kaç eski oyunun oynanmadan önce tek seferlik güncelleme gerektirdiğini gösterir; hepsi seçili gelir, bu yüzden "Update these N games" düğmesine tıklayın (veya daha sonra panoda "Update suggested" olarak işaretlenen oyunları seçip "Update selected" düğmesine tıklayın). Oyunlar tek tek işlenir: kayıtlar bilgisayara alınır, yeni program gönderilir ve yalnızca değişen kaynaklar aktarılır; her oyun yaklaşık 1–2 dakika sürer. Gölgelendirici kütüphanesi eski sürümle oluşturulmuş oyunlarda bilgisayar bu adımda kütüphaneyi yeni sürümle yeniden oluşturur (oyun dosyalarının veya Mac sürümünün kütüphanenizde hâlâ bulunması gerekir); ilk sefer birkaç dakikadan birkaç on dakikaya kadar sürebilir. Bunun için S-sınıfı optimizasyon gerekmez.
 
 3. adım tamamlanana kadar bu oyunlar telefonda "Update once on your computer" uyarısı gösterir ve açılmaz, ancak silinmiş değillerdir. Başka bir bilgisayardan kurulmuş oyunlar aynı sayfada ayrı bir satırda listelenir; bunları o bilgisayardan güncelleyin. Bir oyunun iPhone kaynak paketini silmek için "Free up space" kullandıysanız o oyunun iPhone paketini yeniden oluşturun.
 
@@ -98,7 +98,7 @@ Uygulamayı AltStore veya benzeri bir araçla kendiniz imzalıyorsanız: telefon
 
 ## Yapay zekâ yönetsin
 
-Hem Mac hem de Windows başlatıcıları `s2armctl` adlı bir denetim arayüzü sunar. Bir yapay zekâ asistanı oyunları içe aktarabilir, derleyebilir, kurabilir, ilerlemeyi takip edebilir ve hataları okuyabilir; her adım başlatıcı penceresinde görünür. Eşlik eden kendi kendini kontrol, onarım ve geri bildirim araç seti, yapay zekânın bir sorunu bulmasını, belgelenmiş düzeltmeyi uygulamasını ve çözemediği durumlarda bildirim açmanız için bir tanılama paketi hazırlamasını sağlar. Bir yapay zekânın gerçek bir sorunu uçtan uca teşhis edip çözmesini izleyin: [Doğrulama verileri](docs/validation/EVIDENCE.md#ai-at-the-wheel)
+Mac başlatıcısı `s2armctl` adlı bir denetim arayüzü sunar. Bir yapay zekâ asistanı oyunları içe aktarabilir, derleyebilir, kurabilir, ilerlemeyi takip edebilir ve hataları okuyabilir; her adım başlatıcı penceresinde görünür. Eşlik eden kendi kendini kontrol, onarım ve geri bildirim araç seti, yapay zekânın bir sorunu bulmasını, belgelenmiş düzeltmeyi uygulamasını ve çözemediği durumlarda bildirim açmanız için bir tanılama paketi hazırlamasını sağlar. Bir yapay zekânın gerçek bir sorunu uçtan uca teşhis edip çözmesini izleyin: [Doğrulama verileri](docs/validation/EVIDENCE.md#ai-at-the-wheel)
 
 ### İşi yapay zekânıza devredin
 
@@ -114,7 +114,7 @@ Asistan birkaç komutla ilerler ve her adımı başlatıcı penceresinden izleye
 /Applications/S2Arm.app/Contents/Resources/s2armctl diag export ~/Desktop/S2Arm-diagnostics.zip   # sorunu çözemezse tanılama paketi dışa aktar
 ```
 
-Yalnızca sizin yapabileceğiniz işlemlerde (sistem izin istemleri, Apple ID ile oturum açma, telefonunuzda Güven seçeneğine dokunma) yapay zekâ durur ve sizden yapmanızı ister. Windows'ta başlatıcı klasöründeki `s2armctl.cmd` dosyasını aynı komutlarla kullanın. Windows yalnızca iPhone / iPad paketleri oluşturur; bu nedenle oyun içi sorunları telefondan bildirin: oyun içindeyken sol üstteki dişli simgesinin sağındaki bildirim düğmesine dokunun ve hangi oyun olduğunu, ne yaptığınızı ve ne gördüğünüzü yazın. Tanılama paketi bildirimle birlikte yüklenir.
+Yalnızca sizin yapabileceğiniz işlemlerde (sistem izin istemleri, Apple ID ile oturum açma, telefonunuzda Güven seçeneğine dokunma) yapay zekâ durur ve sizden yapmanızı ister. Oyun içi sorunları telefondan bildirin: oyun içindeyken sol üstteki dişli simgesinin sağındaki bildirim düğmesine dokunun ve hangi oyun olduğunu, ne yaptığınızı ve ne gördüğünüzü yazın. Tanılama paketi bildirimle birlikte yüklenir.
 
 **Oyun içinde bir sorun mu var** (grafikler, kare hızı, takılma, çökme)? Yapay zekânıza şunu gönderin:
 
@@ -142,7 +142,6 @@ Bir Switch 2 oyunu, iPhone 17 Pro Max üzerinde ölçüldü: telefon serinken **
 |---|---|
 | iPhone / iPad | iOS / iPadOS 18 ve üzeri; tüm oyunlar tek bir S2Arm uygulamasında |
 | Mac | Apple Silicon, macOS 15 ve üzeri; başlatıcı uygulamayı kurar, oyunları gönderir ve Mac'te de oynamanızı sağlar |
-| Windows | Grafik başlatıcı: uygulamayı kurar, oyunları gönderir, `.s2arm` dışa aktarır |
 
 [Doğrulama verileri](docs/validation/EVIDENCE.md#platforms)
 
@@ -173,7 +172,7 @@ S2Arm, topluluğunun omuzları üzerinde yükselir.
 - **[nxnative](https://github.com/seedds/nxnative)** (seedds, MIT, Copyright (c) 2026 seedds): Oyun grafiklerini doğrudan Metal'e bağlayan doğrudan grafik katmanının arkasındaki özgün çalışma. Bu cömert paylaşım, doğrudan yolu mümkün kıldı. Çatalı olan **[kartnative](https://github.com/pahorema/kartnative)** (MIT) ise büyük seyrek dokular için placement-sparse karo paylaşımının kaynağıdır.
 - **[d2r-mobile](https://github.com/jhaizhou-ops/d2r-mobile)** (MIT): Kendi Switch oyununuzu ilk kez iPhone, iPad, Mac, Android ve HarmonyOS'ta yerel olarak çalıştırarak bu teknik yola öncülük etti.
 - **Gölgelendirici ve ardışık düzen listeleri** (tümü MIT): İlk çalıştırmada ardışık düzenlerin önceden oluşturulmuş olarak başlamasını sağlayan oyun bazlı ön ısıtma listeleri **[nxnative](https://github.com/seedds/nxnative)**, **[MacNativeGames](https://github.com/ly05010419/MacNativeGames)**, **[hermit](https://github.com/azmasm/hermit)** (ve listelerini orada paylaşan oyuncular), **[AetherNX](https://github.com/iCosiSenpai/AetherNX)**, **[ffr-on-mac](https://github.com/DeDao2333/ffr-on-mac)**, **[OunceNative](https://github.com/kirakira-dev/OunceNative)** ile nxnative çatalları ve türevleri olan plumber-racer-2, nxnative-easy, kartnative, nxnative-oot-framegen, no-lag-kart, nxnative-ultimate, Mighty-Green-Kokiri-Kid, kid-with-sword-remake ve Jhoisaac, UserDerezzed, Aeonitis, AmateurWizrd, iDams, mizukico, yubismartlabs, BorisChubiryaev ile forbesfields'in çatallarındaki herkese açık listelerden gelmektedir. Bunları kaydedip yayınladığınız için teşekkürler; kaynaklar ve telif hakkı bildirimleri [NOTICE](NOTICE) dosyasında yer alır.
-- **Impactor** (Samara M, MIT) ve **apple-codesign** (MPL-2.0): Windows üzerinden imzalama ve kurulum.
+- **Impactor** (Samara M, MIT) ve **apple-codesign** (MPL-2.0): Apple ID ile imzalama ve kurulum.
 - **LNPANDY** ve iOS kütüphane kabuğunun özgün yazarları ile katkıda bulunanları: Kabuk ve RomFS arşiv alt sistemi.
 - **ns2pro-bridge** (DanielZhangyc, MIT), **MacNativeGames** (MIT), **LumaDock** (MIT), **deko3d** (fincs, zlib), **nvn.h** (h1k421, MIT), **bcdec** (Sergii Kudlai, MIT / Unlicense), **SPIRV-Cross** ve **Vulkan-Headers** (The Khronos Group), **SMAA** (Jorge Jimenez vd., MIT), **Mesa** mozaikleyicisi (Microsoft, MIT), **Capstone**, **LZ4**, **.NET**, **libvpx**, **libopus**, **dav1d** ve **Noto** yazı tipleri.
 
