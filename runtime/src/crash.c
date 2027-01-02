@@ -9,16 +9,7 @@
 #include <sys/ucontext.h>
 #include <unistd.h>
 #include <fcntl.h>
-#if defined(__APPLE__)
 #include <mach/mach.h>
-#else
-#include <sys/uio.h>
-#endif
-#if (defined(__ANDROID__) || defined(__OHOS__))
-#include "../../android/native/runtime/fault/fault.h"
-#include <fcntl.h>
-#include <stdatomic.h>
-#endif
 
 __attribute__((weak)) int s2a_trap_brk(void *ctx);   // traps.c；只编 crash.c 的单测 / 安卓测试壳里没有它
 static void where(uint64_t a, char *b, size_t n) {   // 地址 → 「模块+偏移」或宿主符号
@@ -38,13 +29,8 @@ static void where(uint64_t a, char *b, size_t n) {   // 地址 → 「模块+偏
 void s2a_where(uint64_t a, char *b, size_t n) { where(a, b, n); }
 // 读一帧 {上一帧 fp, 返回地址}：经内核读，帧指针坏了（未映射 / 不可读）回 0，不在崩溃处理里二次缺页（二次缺页 = 处理函数自己 _exit，后面现场全丢）。信号里可调
 static int frame_read(uint64_t fp, uint64_t rec[2]) {
-#if defined(__APPLE__)
     vm_size_t got = 0;
     return vm_read_overwrite(mach_task_self(), (vm_address_t)fp, 16, (vm_address_t)rec, &got) == KERN_SUCCESS && got == 16;
-#else
-    struct iovec l = {rec, 16}, r = {(void *)(uintptr_t)fp, 16};
-    return process_vm_readv(getpid(), &l, 1, &r, 1, 0) == 16;
-#endif
 }
 // 帧指针链 → 返回地址（至多 max 个）：8 对齐、逐帧往高处走、每帧经 frame_read 读、返回地址非 0
 static int s2a_frames(uint64_t fp, uint64_t *lr, int max) {
@@ -60,13 +46,8 @@ void s2a_code_words(uint64_t a, int before, int after, char *b, size_t n) {
     uint32_t w[32]; int k = before + after + 1; size_t o = 0; b[0] = 0;
     if (before < 0 || after < 0 || k > 32 || (a & 3)) { snprintf(b, n, "（参数不对）"); return; }
     uint64_t from = a - 4ull * (uint64_t)before;
-#if defined(__APPLE__)
     vm_size_t got = 0;
     int ok = vm_read_overwrite(mach_task_self(), (vm_address_t)from, 4 * (vm_size_t)k, (vm_address_t)w, &got) == KERN_SUCCESS && got == 4 * (vm_size_t)k;
-#else
-    struct iovec l = {w, 4 * (size_t)k}, r = {(void *)(uintptr_t)from, 4 * (size_t)k};
-    int ok = process_vm_readv(getpid(), &l, 1, &r, 1, 0) == (ssize_t)(4 * k);
-#endif
     if (!ok) { snprintf(b, n, "读不到"); return; }
     for (int i = 0; i < k && o + 12 < n; i++)
         o += (size_t)snprintf(b + o, n - o, i == before ? "%s[%08x]" : "%s%08x", i ? " " : "", w[i]);
@@ -75,17 +56,11 @@ void s2a_code_words(uint64_t a, int before, int after, char *b, size_t n) {
 //   而且只有指令字，看不出 bl 进的 PLT 是哪个导入、绑到宿主接管还是 sdk）。site 那条是 bl：目标是 PLT 桩（adrp x16 / ldr x17, [x16, #o]）时
 //   回 GOT 槽地址（*slot）；目标本身也回。不是 bl 回 0。只经内核读，不二次缺页；信号里可调
 static int mem_read(uint64_t a, void *out, size_t n) {
-#if defined(__APPLE__)
     vm_size_t got = 0;
     return vm_read_overwrite(mach_task_self(), (vm_address_t)a, (vm_size_t)n, (vm_address_t)out, &got) == KERN_SUCCESS && got == n;
-#else
-    struct iovec l = {out, n}, r = {(void *)(uintptr_t)a, n};
-    return process_vm_readv(getpid(), &l, 1, &r, 1, 0) == (ssize_t)n;
-#endif
 }
 #include "reg_raw.inc"   // 崩溃时寄存器指向的原始内存（三端共用：苹果在下面完整报告里调 s2a_reg_raw，安卓 / 鸿蒙在 crash_android_fatal.inc 致命行之后）
 static int s2a_rr_in_module(uint64_t a) { return module_of((void *)(uintptr_t)a) != NULL; }
-#if !(defined(__ANDROID__) || defined(__OHOS__))
 static int s2a_rr_mem_read(uint64_t a, void *out, size_t n) { return mem_read(a, out, n); }
 // 苹果没有 /proc/self/maps：可读性由内核读（vm_read_overwrite）本身判，读不到回失败、不缺页
 void s2a_reg_raw(const uint64_t x[29], uint64_t sp) {
@@ -93,7 +68,6 @@ void s2a_reg_raw(const uint64_t x[29], uint64_t sp) {
     size_t n = s2a_reg_raw_fmt(b, sizeof b, x, sp, s2a_rr_in_module, NULL, s2a_rr_mem_read);
     if (n) { ssize_t w = write(g_s2a_logfd, b, n); (void)w; }
 }
-#endif
 uint64_t s2a_call_target(uint64_t site, uint64_t *slot) {
     uint32_t w, st[2]; *slot = 0;
     if ((site & 3) || !mem_read(site, &w, 4) || (w & 0xFC000000u) != 0x94000000u) return 0;
@@ -147,7 +121,6 @@ uint64_t s2a_vcall_target(uint64_t site, const uint64_t *x, int *base, uint64_t 
     }
     return 0;
 }
-#if defined(__APPLE__)
 // 一段代码原文：from 起 words 条指令字，每行 32 条（首条带 [ ]，行头写那一行的「模块+偏移」）；读不到的行写「读不到」
 static void code_block(const char *what, uint64_t from, int words) {
     char b[400], at[160];
@@ -186,7 +159,6 @@ static void code_note(uint64_t pc, uint64_t lr0, uint64_t fp, const uint64_t *x)
         if (!big++) { char w[24]; snprintf(w, sizeof w, "#%d 调用点前", i); code_block(w, ((lr[i] - 4) & ~3ull) - 4 * 63, 64); }
     }
 }
-#endif
 void s2a_backtrace(uint64_t fp) {
     uint64_t lr[32]; int k = s2a_frames(fp, lr, 32);
     for (int i = 0; i < k; i++) { char b[160]; where(lr[i], b, sizeof b); LOG("  #%d %s", i, b); }
@@ -196,149 +168,6 @@ void s2a_thread_dump(void);
 // 切栈桩拷栈参数读到不可读页（xstack.c / entry.S xs_argcopy_ld，D-PNN6）：弱引用——只链 crash.c 的单测没有 xstack.c
 extern int sw_xstack_argcopy_cut(uint64_t *pc) __attribute__((weak));
 #include "fatal_pipe_ring.inc"   // 最近绑定的管线环（三端共用一份）：苹果接在崩溃原始现场第一行尾，安卓 / 鸿蒙接在致命行尾（crash_android_fatal.inc）
-#if (defined(__ANDROID__) || defined(__OHOS__))
-// The existing dispatcher remains the only owner. Managed/ART handlers may
-// subsequently chain to it, so readiness is proved by fault_probe after managed
-// attachment, never by comparing the top-level sigaction function pointer.
-static atomic_int android_installed;
-static pthread_once_t android_install_once = PTHREAD_ONCE_INIT;
-static int android_install_error;
-#include "crash_android_fatal.inc"
-// SIGABRT 现场：fatal 行的 pc 通常落在 libc 的 abort/raise 里，guest 调用方只能看 lr。
-// 这里在链回旧处置之前额外落一行（同一 fd），带 pc/lr/sp/fp/x0 与 pc/lr 是否在 guest 模块里；
-// guest=1 说明 abort 由重编译的 guest 代码直接调用（游戏自己 assert），0 说明来自宿主/libc。
-// 全部用 s2a_w_* 有界拼接 + 一次 write，与 fatal 行同一异步信号安全口径。
-static void android_sigabrt_ctx(const ucontext_t *context) {
-#if defined(__aarch64__)
-    const mcontext_t *m = &context->uc_mcontext;
-    char message[256];
-    s2a_w_t w = {message, 0, sizeof message};
-    s2a_w_raw(&w, "[s2a] Android SIGABRT ctx pc="); s2a_w_hex(&w, (uint64_t)m->pc);
-    s2a_w_raw(&w, " lr="); s2a_w_hex(&w, (uint64_t)m->regs[30]);
-    s2a_w_raw(&w, " sp="); s2a_w_hex(&w, (uint64_t)m->sp);
-    s2a_w_raw(&w, " fp="); s2a_w_hex(&w, (uint64_t)m->regs[29]);
-    s2a_w_raw(&w, " x0="); s2a_w_hex(&w, (uint64_t)m->regs[0]);
-    s2a_w_raw(&w, " guest_pc="); s2a_w_dec(&w, module_of((void *)(uintptr_t)m->pc) != NULL);
-    s2a_w_raw(&w, " guest_lr="); s2a_w_dec(&w, module_of((void *)(uintptr_t)m->regs[30]) != NULL);
-    s2a_w_ch(&w, '\n');
-    int flags = fcntl(g_s2a_logfd, F_GETFL);
-    if (flags >= 0 && !fcntl(g_s2a_logfd, F_SETFL, flags | O_NONBLOCK)) {
-        ssize_t ignored = write(g_s2a_logfd, message, w.n); (void)ignored;
-    }
-#else
-    (void)context;
-#endif
-}
-// SIGABRT 栈扫描：abort 的帧指针链常在 libc 里断掉（chain=broken@0），看不出谁调的 abort。
-// 这里把 sp 起 4 KB 栈经内核读出，逐字找落在宿主库 / guest 模块代码里的值，按「库名+相对库基址偏移」
-// 打印（离线 addr2line 可还原），至多 24 条。只在进程已决定死亡时跑，不追求异步信号安全。
-static void android_sigabrt_scan(const ucontext_t *context) {
-#if defined(__aarch64__)
-    uint64_t buf[512];
-    struct iovec l = {buf, sizeof buf}, r = {(void *)(uintptr_t)context->uc_mcontext.sp, sizeof buf};
-    ssize_t got = process_vm_readv(getpid(), &l, 1, &r, 1, 0);
-    if (got <= 0) return;
-    int shown = 0;
-    for (size_t i = 0; i < (size_t)got / 8 && shown < 24; i++) {
-        uint64_t v = buf[i];
-        if (v < 0x10000) continue;
-        char b[200];
-        if (module_of((void *)(uintptr_t)v)) { where(v, b, sizeof b); LOG("[s2a] abort 栈扫描 sp+%#zx: %s", i * 8, b); shown++; continue; }
-        Dl_info di;
-        if (!dladdr((void *)(uintptr_t)v, &di) || !di.dli_fname || !di.dli_fbase) continue;
-        const char *base = strrchr(di.dli_fname, '/'); base = base ? base + 1 : di.dli_fname;
-        char fn[96]; const char *nm = s2a_func_name(&di, (uintptr_t)v, fn, sizeof fn, NULL);   // 越过最近有名符号时给真正所在的无符号函数
-        LOG("[s2a] abort 栈扫描 sp+%#zx: %s+%#llx %s", i * 8, base, (unsigned long long)(v - (uint64_t)(uintptr_t)di.dli_fbase),
-            nm ? nm : "");
-        shown++;
-    }
-#else
-    (void)context;
-#endif
-}
-// android/native/direct/compile_request.c：崩溃线程正在现编时把那份请求落盘（#1501 D②，同苹果侧 s2a_dsh_crash_dump）。
-//   链接期弱引用（安卓单库导出被 --exclude-libs 藏起，dlsym(RTLD_DEFAULT) 取不到）；只链运行时的单测没有它 = 空。
-extern void s2a_compile_inflight_dump(void) __attribute__((weak));
-static void android_crash_fatal(int sig, siginfo_t *si, const ucontext_t *context) {
-    if (sig == SIGABRT) { android_sigabrt_ctx(context); android_sigabrt_scan(context); }
-    if (s2a_compile_inflight_dump) s2a_compile_inflight_dump();   // 只 open / write / close；排在 fatal 行与链回之前（链回后可能不再回来）
-    s2a_android_fatal(sig, si, context->uc_mcontext.pc, context->uc_mcontext.sp, (void *)context);
-}
-static _Atomic uint64_t g_sp_unaligned;   // 替游戏模拟的「栈指针未对齐」读写条数（收局汇总报，s2a_sp_unaligned_count；同苹果段）
-uint64_t s2a_sp_unaligned_count(void) { return atomic_load(&g_sp_unaligned); }
-// 我们自己能认领的信号（brk 兜底点、替游戏模拟的读写、写跟踪 / 直连缺页、切栈桩拷参越界）：1 = 已处理，返回后重执行；0 = 不是我们的
-static int android_claim(int sig, siginfo_t *si, void *context) {
-    ucontext_t *u = context;
-    // 双补丁岛 brk 兜底点（traps.c）：两岛都够不着的必改点，按原语义模拟后 pc += 4
-    if (sig == SIGTRAP && s2a_trap_brk && s2a_trap_brk(context)) return 1;
-    // 栈指针未对齐（ESR 类别 0x26）：Switch 不查、安卓内核查，替游戏做这一条读写（emul_sp.c 安卓段）。范围同苹果：
-    //   游戏代码（含补丁区）+ 系统调用门进出两头（entry.S [sw_gate, sw_gate_end) 用客体 sp 借 32 字节）
-    if (sig == SIGBUS) {
-        unsigned ec;
-        if (s2a_android_fault_ec(context, &ec) && ec == 0x26) {
-            int s2a_emul_sp_unaligned(void *); extern void sw_gate(void); extern char sw_gate_end[];
-            uint64_t pc0 = (uint64_t)u->uc_mcontext.pc;
-            int gate = pc0 >= (uint64_t)(uintptr_t)sw_gate && pc0 < (uint64_t)(uintptr_t)sw_gate_end;
-            if ((gate || module_of((void *)(uintptr_t)pc0)) && s2a_emul_sp_unaligned(context)) {
-                atomic_fetch_add_explicit(&g_sp_unaligned, 1, memory_order_relaxed); return 1;
-            }
-        }
-    }
-    if (sig == SIGBUS || sig == SIGSEGV) {
-        int write;
-        if (s2a_android_fault_esr(context, &write)) {
-            // Preserve the incoming direct-mode hook; no provider means zero.
-            int s2a_direct_fault(void *, int, void *); void s2a_thread_fault_scope(int);   // 钩子里走宿主阻塞原语不放核（s2a_hlock.h）
-            s2a_thread_fault_scope(1); int took = s2a_direct_fault(si->si_addr, write, context); s2a_thread_fault_scope(-1);
-            if (took) return 1;
-        }
-    }
-    int guest = (sig == SIGBUS || sig == SIGSEGV) && module_of((void *)(uintptr_t)u->uc_mcontext.pc) != NULL;
-    int handled = s2a_android_fault_handle(sig, si->si_addr, context, guest);
-    if (handled == 1) return 1;
-    // 切栈桩拷栈参数越过栈顶读到不可读页（D-PNN6，同苹果段）：没人认领时参数已拷完，改 pc 到拷完处照常调用
-    if ((sig == SIGBUS || sig == SIGSEGV) && handled == 0 && sw_xstack_argcopy_cut && sw_xstack_argcopy_cut((uint64_t *)&u->uc_mcontext.pc)) return 1;
-    // Zero is unclaimed; negative means a required readback could not safely
-    // run. Neither may fall back to tracker unprotect and return to guest.
-    return 0;
-}
-static void on_crash(int sig, siginfo_t *si, void *context) {
-    if (android_claim(sig, si, context)) return;
-    android_crash_fatal(sig, si, (ucontext_t *)context);
-}
-// 平台信号链挂点：有的平台在 sigaction 装的处理函数之前，先跑自己登记的一串处理函数（系统崩溃收集器等）。
-//   它们对每一次缺页都先处理一遍（抓栈、写崩溃记录、写系统日志），而写跟踪 / 读时等 / 缺页自检的缺页都是我们故意制造、随后接住的。
-//   平台层提供 s2a_platform_fault_chain_install 时，把认领函数交给它登记到链的最前面：认领了返回非 0、链到此为止；
-//   认领不了返回 0，链上其余处理函数照常记录真崩溃，再到 on_crash 走致命路径。没有提供就照旧（只有 sigaction 这一层）。
-void s2a_platform_fault_chain_install(int (*claim)(int sig, siginfo_t *si, void *context)) __attribute__((weak));
-static void android_install(void) {
-    s2a_fatal_in_module = s2a_rr_in_module;   // 寄存器原始内存一段：排除游戏模块地址、且只在 pc 落在游戏模块时打（crash_android_fatal.inc）
-    s2a_fatal_guest_pc = s2a_rr_in_module;
-    s2a_android_fault_dispatch_reset();
-    for (size_t i = 0; i < S2A_ANDROID_FATAL_SIGNAL_COUNT; ++i) {
-        s2a_android_fatal_remember(s2a_android_fatal_signals[i], on_crash);
-        int error = plat_fault_install(s2a_android_fatal_signals[i], on_crash, PLAT_FAULT_ONSTACK);
-        if (error) { android_install_error = error; return; }
-    }
-    if (s2a_platform_fault_chain_install) s2a_platform_fault_chain_install(android_claim);   // 只认领 SIGSEGV / SIGBUS / SIGTRAP（android_claim）
-    atomic_store_explicit(&android_installed, 1, memory_order_release);
-}
-int s2a_android_fault_dispatch_installed(void) {
-    return atomic_load_explicit(&android_installed, memory_order_acquire);
-}
-void s2a_crash_thread_init(void) {
-    int error = s2a_android_fault_thread_init();
-    if (error) die("Android 缺页线程初始化失败 errno=%d", error);
-}
-void s2a_crash_install(void) {
-    int error = pthread_once(&android_install_once, android_install);
-    if (error || android_install_error) die("Android 信号安装失败 errno=%d", error ? error : android_install_error);
-    s2a_crash_thread_init();
-}
-// Android currently uses the full-readback path. The Mach context instruction
-// emulation benchmark is not an Android capability or readiness check.
-void s2a_emul_store_bench(void) { LOG("Android 使用完整读回；未运行 Mach 指令模拟 benchmark"); }
-#else
 #include "s2a_emul_st.h"
 #include <mach/mach_time.h>
 #include <sys/mman.h>
@@ -805,4 +634,3 @@ void s2a_crash_install(void) {
     }
     s2a_crash_thread_init();
 }
-#endif

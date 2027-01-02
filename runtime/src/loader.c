@@ -10,9 +10,7 @@
 #include "s2a_gfx_mode.h"
 #include "ro_find.h"
 #include "../../platform/plat.h"
-#if (!defined(__ANDROID__) && !defined(__OHOS__))
 #include <TargetConditionals.h>
-#endif
 #include <fcntl.h>
 #include <errno.h>
 #include "s2a_init_fail.h"
@@ -20,18 +18,10 @@ void s2a_init_failed(int code);   // host_main.c：初启失败出口（iOS 人�
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#if (defined(__ANDROID__) || defined(__OHOS__))
-#include "../../android/native/module.h"
-#endif
-#if defined(__ANDROID__)   // 只给安卓：另一 Linux 宿主走签名映射、不装 NRO（见 #else 支）
-#include "../include/s2a_nro_rt.h"   // 契约头（实现在安卓平台 nro_rewrite.c）： 运行时现场改写的 NRO 与它的缓存（包里没有的 NRO，s2a_nro_keep / s2a_nro_map）
-#endif
-#if (!defined(__ANDROID__) && !defined(__OHOS__))
 #include <mach/mach.h>
 #include <mach-o/getsect.h>
 #include <mach-o/ldsyms.h>
 #include <dirent.h>
-#endif
 
 module_t *g_mod;
 int g_nmod, g_mod_cap;
@@ -40,7 +30,6 @@ int g_nmod, g_mod_cap;
 static _Thread_local FILE *g_boot_file;
 static _Thread_local int g_boot_fd = -1;
 static _Thread_local uint8_t *g_boot_raw;
-#if defined(__APPLE__)
 // try_boot owns an empty loader until the complete native boot returns. No
 // guest, managed session or graphics consumer has been started in this scope.
 static _Thread_local int g_boot_owned;
@@ -62,13 +51,6 @@ static int boot_map_slot(module_t *m) {
 static void boot_map_record(int slot, uint64_t at, uint64_t length) {
     if (slot >= 0) { g_boot_maps[slot].at = at; g_boot_maps[slot].length = length; }
 }
-#elif !defined(__ANDROID__) && !defined(__OHOS__)
-// 非苹果没有失败装载持有（s2a_loader_begin_boot 只在苹果宿主上调）：同苹果上「没进持有」那条路，不占槽、不记账。
-//   桌面映射分支（下面 FAR 那段的 #else）在 Linux 上也编（Linux 门禁的 loader 单测），缺这两个就是隐式声明；
-//   安卓 / 鸿蒙走自己的映射分支、用不到，不给（-Werror 下未用函数会红）
-static inline int boot_map_slot(module_t *m) { (void)m; return -1; }
-static inline void boot_map_record(int slot, uint64_t at, uint64_t length) { (void)slot; (void)at; (void)length; }
-#endif
 void s2a_loader_abort_boot_inputs(void) {
     FILE *file = g_boot_file; g_boot_file = NULL;
     int fd = g_boot_fd; g_boot_fd = -1;
@@ -82,9 +64,7 @@ static void mod_table_alloc(int cap) {
     if (g_mod || g_nmod) die("模块表已分配（上一局没有复位）");
     if (cap <= 0) die("模块表容量 %d 无效", cap);
     if (!(g_mod = calloc((size_t)cap, sizeof *g_mod))) die("模块表 %d 项分配失败", cap);
-#if defined(__APPLE__)
     if (g_boot_owned && !(g_boot_maps = calloc((size_t)cap, sizeof *g_boot_maps))) die("失败装载所有权表 %d 项分配失败", cap);
-#endif
     g_mod_cap = cap;
 }
 pthread_key_t g_key18, g_keytls, g_keytlr, g_keygate;
@@ -200,9 +180,6 @@ static int text_line(struct loader_text *text, char *line, size_t capacity) {
             if (ferror(text->file)) die("读 %s 失败", text->what);
             return 0;
         }
-#if (defined(__ANDROID__) || defined(__OHOS__))
-        if (!strchr(line, '\n') && !feof(text->file)) die("%s: 表行过长", text->what);
-#endif
         return 1;
     }
     if (text->cursor == text->length) return 0;
@@ -219,41 +196,17 @@ static int text_line(struct loader_text *text, char *line, size_t capacity) {
 }
 static int far_cmp(const void *a, const void *b) { int64_t x = ((const struct s2a_far *)a)->from, y = ((const struct s2a_far *)b)->from; return x < y ? -1 : x > y; }
 // 改写产物的目标与 ABI：鸿蒙用 S2A_TARGET=ohos 出（线程槽取法不同，见 runtime/rewriter/rewriter.c），与 android/native/module.c 同一口径
-#if defined(__OHOS__)
-#define S2A_LOADER_TARGET "ohos"
-#define S2A_LOADER_ABI "ohos-sp-safe-v1"
-#else
 #define S2A_LOADER_TARGET "android"
 #define S2A_LOADER_ABI "android-sp-safe-v1"
-#endif
 static void read_layout_text(module_t *m, struct loader_text *text) {
     const char *path = text->what;
     char line[256], key[32]; unsigned long v; unsigned seen = 0, trap_cap = 0, far_cap = 0; int have_traps = 0, have_fars = 0;
-#if (defined(__ANDROID__) || defined(__OHOS__))
-    int android_target = 0, android_abi = 0;
-#endif
     while (text_line(text, line, sizeof line)) {
         if (!strncmp(line, "# BUILD_ID\t", 11)) { if (!strcmp(m->name, "main")) { strlcpy(g_main_build_id, line + 11, sizeof g_main_build_id); g_main_build_id[strcspn(g_main_build_id, "\r\n")] = 0; } continue; }
         // 非苹果目标（S2A_TARGET=android 等）的产物线程槽取法不同：补丁代码读 tpidr_el0，在这里跑会读错槽。苹果产物没有这一行
         if (!strncmp(line, "# TARGET\t", 9)) {
-#if (defined(__ANDROID__) || defined(__OHOS__))
-            size_t len = strcspn(line + 9, "\r\n");
-            if (android_target || len != sizeof S2A_LOADER_TARGET - 1 || memcmp(line + 9, S2A_LOADER_TARGET, len))
-                die("%s: 必须是唯一 TARGET " S2A_LOADER_TARGET " 产物", path);
-            android_target = 1; continue;
-#else
             die("%s: 改写目标是 %.*s，不是苹果，用缺省 S2A_TARGET 重出", path, (int)strcspn(line + 9, "\r\n"), line + 9);
-#endif
         }
-#if (defined(__ANDROID__) || defined(__OHOS__))
-        if (!strncmp(line, "# REWRITE_ABI\t", 14)) {
-            static const char expected[] = S2A_LOADER_ABI;
-            size_t len = strcspn(line + 14, "\r\n");
-            if (android_abi || len != sizeof expected - 1 || memcmp(line + 14, expected, sizeof expected - 1))
-                die("%s: 必须是唯一 REWRITE_ABI " S2A_LOADER_ABI " 产物", path);
-            android_abi = 1; continue;
-        }
-#endif
         if (sscanf(line, "# %31s %lx", key, &v) != 2) die("%s: 表头以外有内容（旧改写器产物），用 runtime/rewriter 重出", path);
         if (!strcmp(key, "PATCH_OFF")) m->patch_off = strtoll(line + 2 + strlen(key), NULL, 16);
         else if (!strcmp(key, "PATCH2_OFF")) m->patch2_off = strtoll(line + 2 + strlen(key), NULL, 16);
@@ -297,10 +250,6 @@ static void read_layout_text(module_t *m, struct loader_text *text) {
         }
     }
     // The caller owns the file or APK asset lease.
-#if (defined(__ANDROID__) || defined(__OHOS__))
-    if (!android_target) die("%s: 缺 TARGET " S2A_LOADER_TARGET "，不能执行苹果线程槽代码", path);
-    if (!android_abi) die("%s: 缺 REWRITE_ABI " S2A_LOADER_ABI, path);
-#endif
     if (!m->patch_off || (m->key_page_off + m->load_bias) % 0x4000 || !m->key_page_size || m->key_page_size % 0x4000 || seen != (1u << KEY_N) - 1 || m->load_bias % 0x1000 || m->load_bias >= 0x4000)   // 键页按宿主页网格（基址前移 load_bias）对齐；键区 = 键页 + 宽屏续块，16 KB 整数倍（runtime/src/widen.c wval）
         die("%s: 表头不全（PATCH_OFF / 键页 / 四把键），用 runtime/rewriter 重出", path);
     if (m->patch_off < 0 && (!m->image_size || !m->file_image_len || m->file_image_len % 0x4000 || m->patch_off % 0x4000 || m->key_page_off + m->key_page_size > m->image_size))
@@ -382,7 +331,6 @@ static void read_layout(module_t *m, const char *dir) {
     read_layout_text(m, &text);
     fclose(f); g_boot_file = NULL;
 }
-#if (!defined(__ANDROID__) && !defined(__OHOS__))
 int s2a_key_page_writable(module_t *m) {
     if (!m || !m->base || !m->key_page_size) return -1;
     return mprotect(m->base + m->key_page_off, m->key_page_size, PROT_READ | PROT_WRITE);
@@ -399,8 +347,7 @@ static void install_key_page(module_t *m) {
     for (unsigned i = 0; i < KEY_N; i++) if (!page[m->key_idx[i]]) die("%s: 键页 %s 为 0（会读到 TSD 0 号槽）", m->name, k_keyname[i]);
     if (mprotect(page, m->key_page_size, PROT_READ)) die("%s 键页 mprotect", m->name);
 }
-#endif
-#if !defined(__ANDROID__) && !defined(__OHOS__) && !defined(S2A_UNIT_TEST)   // 即时存档（只苹果平台）；单测用桩 mach 头（tests/support/hoststub），没有 vm_region_64
+#if !defined(S2A_UNIT_TEST)   // 即时存档（只苹果平台）；单测用桩 mach 头（tests/support/hoststub），没有 vm_region_64
 // 即时存档恢复：游戏内存整块写回后，各模块键页里的线程键 TSD 偏移是 A 进程的（跨版本时宿主线程键的编号可能不同），按本进程重写；
 //   键页里别的槽（宽屏 / 补丁开关等玩家设置写的值）随快照照旧，不动
 int s2a_snap_keypages_reapply(void) {
@@ -425,14 +372,6 @@ static void register_gates_text(module_t *m, struct loader_text *text) {
     unsigned long ret, orig; char kind[16]; int arg;
     while (text_line(text, line, sizeof line)) {
         int count = sscanf(line, "%lx %15s %d %lx", &ret, kind, &arg, &orig);
-#if (defined(__ANDROID__) || defined(__OHOS__))
-        char tail; int used = 0;
-        if (sscanf(line, "%lx %15s %d %lx %n%c", &ret, kind, &arg, &orig, &used, &tail) != 4)
-            die("%s: 门表行格式错误", text->what);
-        // 返回点在任一补丁岛里；原址在只读段之前：代码段尾到只读段之间的填充也算代码，社区补丁往这里写新函数，里面的读计时器 / svc 改写器照常走门（rewriter.c 的 w 行尾巴）
-        if (!s2a_in_patch(m, (uint64_t)m->base + ret) || orig >= (m->ro_off > m->text_end ? m->ro_off : m->text_end) || (ret & 3) || (orig & 3))
-            die("%s: 门返回点或原址越界", text->what);
-#endif
         if (count == 4) {
             gate_register((uint64_t)m->base + ret, kind, arg, (uint64_t)m->base + orig);
             ng++;
@@ -525,17 +464,10 @@ int s2a_module_order_ok(const char *const *names, int n) {
 #if defined(__aarch64__)
 __attribute__((visibility("hidden"))) uint64_t s2a_ro_direct_fn = 0, s2a_ro_sdk_fn = 0;   // 跳板读：宿主查询（已套切栈桩）、sdk 原定义（或 ro_not_found）
 void s2a_ro_lookup_tramp(void);
-#if defined(__APPLE__)
 #define RO_S(x) "_" #x
 #define RO_PG(x) "_" #x "@PAGE"
 #define RO_LO(x) "_" #x "@PAGEOFF"
 #define RO_VIS ".private_extern"
-#else
-#define RO_S(x) #x
-#define RO_PG(x) #x
-#define RO_LO(x) ":lo12:" #x
-#define RO_VIS ".hidden"
-#endif
 __asm__(".text\n.p2align 2\n.globl " RO_S(s2a_ro_lookup_tramp) "\n" RO_VIS " " RO_S(s2a_ro_lookup_tramp) "\n" RO_S(s2a_ro_lookup_tramp) ":\n"
         "    stp x29, x30, [sp, #-32]!\n    mov x29, sp\n    stp x0, x1, [sp, #16]\n"   // x0 = out，x1 = name；不碰 x18
         "    mov x0, x1\n    adrp x16, " RO_PG(s2a_ro_direct_fn) "\n    ldr x16, [x16, " RO_LO(s2a_ro_direct_fn) "]\n    blr x16\n"
@@ -681,11 +613,7 @@ static void relocate(module_t *m) {
                     if (g_npend == g_cpend) { size_t c = g_cpend ? g_cpend * 2 : 256; pend_t *n = realloc(g_pend, c * sizeof *n); if (!n) die("未解析导入表扩到 %zu 项时内存不足", c); g_pend = n; g_cpend = c; }
                     g_pend[g_npend++] = (pend_t){where, nm, r->r_addend, type == R_AARCH64_JUMP_SLOT, 0, 0}; }
             }
-#if (defined(__ANDROID__) || defined(__OHOS__)) || defined(__OHOS__)
-            uint64_t fb = v;   // Android does not provide the far-window binding.
-#else
             uint64_t fb = type == R_AARCH64_JUMP_SLOT ? s2a_far_bind(nm, v) : v;   // 远端开着时 SDK 内存函数族换成远端感知版（far.c）
-#endif
             if (type == R_AARCH64_JUMP_SLOT && !jump_slot_addend()) { *where = fb; cnt[2]++; }   // 缺省：只存 far_bind(S)（改前）
             else if (type == R_AARCH64_JUMP_SLOT) {   // S2A_JUMP_SLOT_ADDEND=1：S + A；换了桩时桩没有 +A 这个入口，加数非 0 就不换桩、报红（#743）
                 if (fb == v || !r->r_addend) *where = fb == v ? v + r->r_addend : fb;
@@ -731,7 +659,6 @@ void s2a_loader_test_relocate(module_t *m) {   // 单测：内存里的合成模
 }
 #endif
 
-#if (!defined(__ANDROID__) && !defined(__OHOS__))
 // ---------- 模块在窗口里的位置（10-25 马力欧银河 2：main 映像 2.86 GB、bss 约 2.6 GB）----------
 // 模块原先在窗口之外另 mmap（落低区）；iPhone 地址约束下窗口外低区最大一块只有约 723 MB，装不下大 bss 的款（Mac 开约束时 FATAL main mmap 0xaa5cc000，iPhone 同样起不来）。
 // 现在窗口跨度 = Horizon 各区 + 本函数算的模块跨度；模块段落点由布局定（layout.c），不再另找低区。
@@ -856,42 +783,9 @@ static uint64_t mod_slot(module_t *m, uint64_t len) {
     return at;
 }
 
-#else
-uint64_t s2a_module_span(const char *dir) { (void)dir; return 0; }
-#endif
 
 // ---------- 映射 ----------
-#if (defined(__ANDROID__) || defined(__OHOS__))
-// 目录与 APK 输入共用 mapper、表头一致性检查和进程期映射所有权。
-static void adopt_mapping(module_t *m, struct s2a_module *mapped) {
-    const struct s2a_module_layout *l = &mapped->l;
-    if (l->patch_off != m->patch_off || l->key_page_off != m->key_page_off ||
-        l->key_page_size != m->key_page_size || l->text_end != m->text_end ||
-        l->image_size != m->image_size || l->file_image_len != m->file_image_len ||
-        l->patch2_off != m->patch2_off || l->patch2_len != m->patch2_len || l->load_bias != m->load_bias ||
-        memcmp(l->key_idx, m->key_idx, sizeof m->key_idx)) {
-        s2a_module_unmap(mapped);
-        die("%s: 装载期间映射表头发生变化", m->name);
-    }
-    m->base = mapped->base;
-    m->size = mapped->map_size - (size_t)(mapped->base - mapped->map);
-    m->patch_len = mapped->patch_size;
-    // 映射归进程期模块表；失败不能清掉正被 guest/服务使用的窗口。
-}
-static void mapping_offsets(module_t *m, uint64_t offsets[KEY_N]) {
-    for (unsigned i = 0; i < KEY_N; i++)
-        if (plat_tsd_offset((uint32_t)key_value(i), &offsets[i]) || !offsets[i])
-            die("%s: %s 的实际 TSD 偏移不可用", m->name, k_keyname[i]);
-}
-static void map_image(module_t *m, const char *dir) {
-    uint64_t offsets[KEY_N]; mapping_offsets(m, offsets);
-    struct s2a_module mapped; char err[512];
-    int rc = s2a_module_map(dir, m->name, offsets, &mapped, err, sizeof err);
-    if (rc) die("%s: Android 映射失败 rc=%d %s", m->name, rc, err);
-    adopt_mapping(m, &mapped);
-}
-
-#elif TARGET_OS_IPHONE
+#if TARGET_OS_IPHONE
 // iOS：映像在外置镜像包 Frameworks/S2AImages.dylib（imgpack.c；代码块 x0 / x1 / x2 与 W 块，位置查包里的偏移表）。保留一块连续地址，按原相对位置
 //   文件 mmap 回去（MAP_FIXED | MAP_PRIVATE：代码 R|X 且最大权限压到 R|X，W 写时复制）；主程序不含游戏镜像，不占宿主低区
 // 本进程签名带不带 get-task-allow（内核签名状态位 CS_GET_TASK_ALLOW 0x4，csops CS_OPS_STATUS 0）→ 1 带 / 0 不带 / -1 读不到。
@@ -1234,9 +1128,7 @@ static int gpu_driver_skip(const char *dir, const char *name) {
     if (rerr) die("【红】直连：GPU 驱动模块名单 %s 读失败：%s", p, strerror(rerr));
     return hit;
 }
-#if !defined(__OHOS__)
 static int nro_table_count(void);   // 读 NRO 表（苹果 g_moddir/nro_modules.tsv，安卓读面 nro/nro_modules.tsv；只读一次），回行数（nn::ro 一节）
-#endif
 void load_modules(const char *dir, const char **names_in, int n_in) {
     if (!s2a_module_order_ok(names_in, n_in)) die("【红】装载：模块名单不是 Horizon 序（main → subsdk0..N → sdk）");
     strlcpy(g_moddir, dir, sizeof g_moddir);
@@ -1247,14 +1139,11 @@ void load_modules(const char *dir, const char **names_in, int n_in) {
         names[n++] = names_in[i];
     }
     int cap = n;
-#if (!defined(__ANDROID__) && !defined(__OHOS__))
     cap += nro_table_count();   // nn::ro 能装的 NRO 全在 nro_modules.tsv：模块表一次留够
-#endif
     mod_table_alloc(cap);
     for (int i = 0; i < n; i++) { strlcpy(g_mod[i].name, names[i], sizeof g_mod[i].name); read_layout(&g_mod[i], dir); }
     create_keys();
     if (plat_tsd_init()) die("TSD 初始化失败");
-#if (!defined(__ANDROID__) && !defined(__OHOS__))
     if (s2a_window_ok()) {   // 模块段起点由布局定（layout.c：标准布局在各区之后，窗口放不下标准布局时在窗口最前）
         uint64_t s2a_mem_mod_base(const char *npdm); char np[1100]; snprintf(np, sizeof np, "%s/main.npdm", dir);
         uint64_t wb, ws, span = s2a_module_span(dir);
@@ -1262,7 +1151,6 @@ void load_modules(const char *dir, const char **names_in, int n_in) {
         g_modcur = s2a_mem_mod_base(np); s2a_window_get(&wb, &ws);
         LOG("模块段：窗口 %#llx 起第 %llu MB 处，%llu MB（各模块按 2 MB 对齐排）", (unsigned long long)wb, (unsigned long long)((g_modcur - wb) >> 20), (unsigned long long)(span >> 20));
     }
-#endif
     for (int i = 0; i < n; i++) {   // 先全部映射并解析符号表，再统一重定位（跨模块符号要先都在位）
         module_t *m = &g_mod[i];
         map_image(m, dir);
@@ -1280,119 +1168,6 @@ void load_modules(const char *dir, const char **names_in, int n_in) {
     if (g_deferred) LOG("装载：%u 个导入延迟到 nn::ro 装载（romfs NRO 导出，游戏用 nn::ro 装进来时才解析；起局前没装就被调到照旧报红中止）", g_deferred);
     free(names);
 }
-#if (defined(__ANDROID__) || defined(__OHOS__))
-#if defined(__ANDROID__)   // 只给安卓：另一 Linux 宿主走签名映射、不装 NRO（见 #else 支）
-static const struct s2a_loader_source *g_src;   // 起局交进来的读面（宿主进程期有效）：nn::ro 运行中装 NRO 时再读 nro/…
-// 模块表给运行时现场改写的 NRO（包里没有、nro_rewrite.c 现做进缓存）留的位：模块表起局一次分配、别的线程按 g_nmod 无锁遍历，不能事后扩
-#define S2A_NRO_RT_SLOTS 32
-// 读面上的 nro/<名>.<后缀>：0 = 成功（用完 g_src->release）；ENOENT = 没有；其余 = 读失败。不 die：运行中装 NRO 失败回 rc 给游戏
-static int nro_read(const char *name, const char *suffix, struct s2a_loader_blob *blob) {
-    char f[64];
-    *blob = (struct s2a_loader_blob){0};
-    if (snprintf(f, sizeof f, "nro/%s.%s", name, suffix) >= (int)sizeof f) return ENAMETOOLONG;
-    if (!g_src) return ENOENT;
-    int e = g_src->read(g_src->context, f, blob);
-    if (!e && !blob->bytes && blob->length) { g_src->release(g_src->context, blob); return EIO; }
-    return e;
-}
-#endif
-static struct s2a_loader_blob read_asset(const struct s2a_loader_source *source, const char *name, const char *suffix) {
-    char filename[128];
-    if (snprintf(filename, sizeof filename, "%s.%s", name, suffix) >= (int)sizeof filename)
-        die("APK 模块文件名过长");
-    struct s2a_loader_blob blob = {0};
-    int error = source->read(source->context, filename, &blob);
-    if (error || (!blob.bytes && blob.length)) die("APK 读取 %s 失败 rc=%d", filename, error);
-    return blob;
-}
-void load_modules_from_source(const struct s2a_loader_source *source, const char **names, int n) {
-    if (!source || !source->read || !source->release || !names || n <= 0 || g_nmod)
-        die("APK 装载输入无效或进程已经装载过模块");
-    if (!s2a_module_order_ok(names, n)) die("【红】APK 装载：模块名单不是 Horizon 序（main → subsdk0..N → sdk）");
-    struct s2a_loader_blob *fixups = calloc((size_t)n, sizeof *fixups);
-    if (!fixups) die("APK 随行表数组分配失败");
-#if defined(__ANDROID__)   // 只给安卓：另一 Linux 宿主走签名映射、不装 NRO（见 #else 支）
-    g_src = source;   // 宿主进程期有效（bridge.cpp g_game_host 不释放）：nn::ro 运行中装 NRO 时经同一读面再读
-    mod_table_alloc(n + nro_table_count() + S2A_NRO_RT_SLOTS);   // 同苹果 load_modules：起局模块 + nro/nro_modules.tsv 行数 + 运行时现场改写的 NRO 留位
-#else
-    mod_table_alloc(n);   // 鸿蒙不装 NRO（签名映射路径，s2a_nro_map 回 5）：模块表 = 起局模块数
-#endif
-    for (int i = 0; i < n; i++) {
-        if (!names[i] || !*names[i] || strlen(names[i]) >= sizeof g_mod[i].name ||
-            strspn(names[i], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != strlen(names[i]))
-            die("APK 模块名无效");
-        for (int j = 0; j < i; j++) if (!strcmp(names[i], names[j])) die("APK 模块名重复：%s", names[i]);
-        strlcpy(g_mod[i].name, names[i], sizeof g_mod[i].name);
-        fixups[i] = read_asset(source, names[i], "fixups.tsv");
-        struct loader_text text = {.bytes = fixups[i].bytes, .length = fixups[i].length, .what = names[i]};
-        read_layout_text(&g_mod[i], &text);
-    }
-    // Policy bytes and module sidecars are read through the same authenticated source.
-    void s2a_widen_source_begin(void);
-    void s2a_widen_source_policy(unsigned, const void *, size_t);
-    void s2a_widen_load_source(module_t *, const void *, size_t);
-    static const char *const policies[] = {"widen_enable.handheld.tsv", "widen_enable.docked.tsv", "widen_full.handheld.tsv", "widen_full.docked.tsv", "widen_verified.tsv"};
-    s2a_widen_source_begin();
-    for (unsigned i = 0; i < sizeof policies / sizeof policies[0]; i++) {
-        struct s2a_loader_blob blob = {0};
-        int rc = source->read(source->context, policies[i], &blob);
-        if (rc == ENOENT) continue;
-        if (rc || (!blob.bytes && blob.length)) die("APK 读取 %s 失败 rc=%d", policies[i], rc);
-        s2a_widen_source_policy(i, blob.bytes, blob.length);
-        source->release(source->context, &blob);
-    }
-    // 社区补丁表（#48 D2，make_pack 放在 modules/，与宽屏表同一读面验签）：整包一张表，读一次，每个模块各装一遍，全部装完再还
-    void s2a_cpatch_load_source(module_t *, const void *, size_t);
-    struct s2a_loader_blob cpatch = {0};
-    int cpatch_rc = source->read(source->context, "cpatch.tsv", &cpatch);
-    if (cpatch_rc != ENOENT && (cpatch_rc || (!cpatch.bytes && cpatch.length))) die("APK 读取 cpatch.tsv 失败 rc=%d", cpatch_rc);
-    // 随包金手指原文（同目录装载 s2a_cpatch_load 里的 seed_cheats）：读面不能列目录，按名单 cheat-src.list 放进金手指目录（runtime/src/cpatch.c）
-    { void s2a_cheats_seed_source(const struct s2a_loader_source *); s2a_cheats_seed_source(source); }
-    // 补丁优先（widen.c ws_yield）：读面没有模块目录，装模块前按这张表判好本款开没开社区满屏补丁（装宽屏点时就读屏幕宽）；没有这张表 = 没开
-    void s2a_cpatch_ws_source(const void *, size_t);
-    s2a_cpatch_ws_source(cpatch_rc == ENOENT ? NULL : cpatch.bytes, cpatch_rc == ENOENT ? 0 : cpatch.length);
-    // 运行模式（同苹果 host_main.c）：开着只改主机档渲染宽高的社区宽屏补丁 → 主机模式；要在宽屏装表（下面装模块）、服务层、档位梯子读 S2A_DOCKED 之前。
-    //   服务层的起局档位由安卓 runtime.c 装完模块后按同一结论改成主机
-    { int s2a_cpatch_ws_source_needs_docked(void); int s2a_cpatch_docked_follow(int needs); s2a_cpatch_docked_follow(s2a_cpatch_ws_source_needs_docked()); }
-    create_keys();
-    if (plat_tsd_init()) die("TSD 初始化失败");
-    for (int i = 0; i < n; i++) {
-        module_t *m = &g_mod[i];
-        struct s2a_loader_blob image = read_asset(source, names[i], "patched.bin");
-        uint64_t offsets[KEY_N]; mapping_offsets(m, offsets);
-        struct s2a_module mapped; char err[512];
-        int rc = s2a_module_map_mem(names[i], fixups[i].bytes, fixups[i].length, image.bytes, image.length,
-                                    offsets, &mapped, err, sizeof err);
-        source->release(source->context, &image);
-        source->release(source->context, &fixups[i]);
-        if (rc) die("%s: APK 映射失败 rc=%d %s", names[i], rc, err);
-        adopt_mapping(m, &mapped);
-        if (!i) tsd_check();
-        parse_dynamic(m);
-        struct s2a_loader_blob gates = read_asset(source, names[i], "gates.tsv");
-        struct loader_text text = {.bytes = gates.bytes, .length = gates.length, .what = names[i]};
-        register_gates_text(m, &text);
-        source->release(source->context, &gates);
-        char widen_name[128];
-        if (snprintf(widen_name, sizeof widen_name, "%s.widen.tsv", names[i]) >= (int)sizeof widen_name)
-            die("APK 宽屏表文件名过长");
-        struct s2a_loader_blob widen = {0};
-        int widen_rc = source->read(source->context, widen_name, &widen);
-        if (widen_rc != ENOENT) {
-            if (widen_rc || (!widen.bytes && widen.length)) die("APK 读取 %s 失败 rc=%d", widen_name, widen_rc);
-            s2a_widen_load_source(m, widen.bytes, widen.length);
-            source->release(source->context, &widen);
-        }
-        if (cpatch_rc != ENOENT) s2a_cpatch_load_source(m, cpatch.bytes, cpatch.length);   // 同目录装载：宽屏之后、统一重定位之前
-        LOG("%s: APK 基址 %p 大小 %#zx", names[i], m->base, m->size);
-        g_nmod++;
-    }
-    if (cpatch_rc != ENOENT) source->release(source->context, &cpatch);
-    free(fixups);
-    g_nboot = g_nmod;   // 金手指「main」区换算（s2a_main_region_va）按起局模块走；安卓包的程序模块全装、不剔 GPU 驱动，g_boot_cut 保持缺省（#3163：漏了这行，金手指读写全落空）
-    finish_modules();
-}
-#endif
 unsigned s2a_unresolved_count(void) { return g_unresolved; }
 
 // ---------- nn::ro 装 NRO（ldr:ro LoadNro / UnloadNro；services 的 IRoInterface 经 S2AHooks 调这里）----------
@@ -1403,7 +1178,6 @@ unsigned s2a_unresolved_count(void) { return g_unresolved; }
 typedef struct { char name[16]; uint8_t sha[32]; uint64_t size, bss; int mod, loaded, rt; } nro_mod_t;   // rt：1 = 安卓运行时现场改写、产物在缓存（nro_rewrite.c），不在包里   // loaded：0 没装、1 已装、2 即时存档恢复时按快照预装、等服务层重放 LoadNro 来认领（不另加字段：关着时表项大小不变）
 static nro_mod_t *g_nro; static int g_nnro = -1, g_cnro;   // nro_modules.tsv 的行，按需增长（无上限）
 static pthread_mutex_t g_nro_mu = PTHREAD_MUTEX_INITIALIZER;
-#if !defined(__OHOS__)   // NRO 映射表：苹果读模块目录的 nro_modules.tsv；安卓经起局读面读 nro/nro_modules.tsv（另一平台不装 NRO：签名映射路径，s2a_nro_map 回 5）
 static int hexbyte(const char *p) { int v = 0; for (int i = 0; i < 2; i++) { char c = p[i]; v = v * 16 + (c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1000); } return v; }
 static void nro_table_line(const char *l) {   // 一行：名 SHA-256 NRO 大小 bss（其后各列不读：安卓表另带改写产物的哈希，给准入用）
     char name[16], sha[65]; unsigned long long size, bss; int bad = 0;
@@ -1421,126 +1195,36 @@ static void nro_table_line(const char *l) {   // 一行：名 SHA-256 NRO 大小
 static void nro_table(void) {   // 锁内调：起局（定模块表容量）时读 NRO 表（没有 = 本款没有 NRO），之后不再读
     if (g_nnro >= 0) return;
     g_nnro = 0;
-#if defined(__ANDROID__)   // 只给安卓：另一 Linux 宿主走签名映射、不装 NRO（见 #else 支）
-    struct s2a_loader_blob b;
-    int e = nro_read("nro_modules", "tsv", &b);
-    if (e == ENOENT) return;
-    if (e) { LOG("【红】nn::ro：读 nro/nro_modules.tsv 失败 rc=%d，本局装不了 NRO", e); return; }
-    char l[2048];
-    for (const char *p = b.bytes, *end = p + b.length; p < end;) {
-        const char *nl = memchr(p, '\n', (size_t)(end - p));
-        size_t len = nl ? (size_t)(nl - p) : (size_t)(end - p);
-        if (len < sizeof l) { memcpy(l, p, len); l[len] = 0; nro_table_line(l); }
-        p = nl ? nl + 1 : end;
-    }
-    g_src->release(g_src->context, &b);
-#else
     char p[1100], l[2048]; snprintf(p, sizeof p, "%s/nro_modules.tsv", g_moddir); FILE *f = fopen(p, "r"); if (!f) return;
     while (fgets(l, sizeof l, f)) nro_table_line(l);
     fclose(f);
-#endif
     LOG("nn::ro：nro_modules.tsv %d 个 NRO 模块", g_nnro);
 }
 static int nro_table_count(void) { pthread_mutex_lock(&g_nro_mu); nro_table(); int n = g_nnro; pthread_mutex_unlock(&g_nro_mu); return n; }
-#endif
 // 0 = 成功（*base = 映射基址）；1 = 包里没有这个 NRO（出包时 romfs 里没有 / 没改写进包）；2 = 大小或 bss 与包里不符；3 = 已经装着；4 = 模块表满；5 = 本平台未支持
 // 这个 NRO（按文件 SHA-256）在不在包里（nro_modules.tsv）：1 = 在。即时存档的请求日志据此只记哈希 + 头、不抄整个模块（services SnapLog.cs）
 __attribute__((visibility("default"), used)) int s2a_nro_known(const uint8_t sha[32]) {
-#if defined(__OHOS__)
-    (void)sha; return 0;
-#else
     pthread_mutex_lock(&g_nro_mu); nro_table(); int hit = 0;
     for (int i = 0; i < g_nnro && !hit; i++) hit = !memcmp(g_nro[i].sha, sha, 32);
     pthread_mutex_unlock(&g_nro_mu); return hit;
-#endif
 }
-#if defined(__ANDROID__)   // 只给安卓：另一 Linux 宿主走签名映射、不装 NRO（见 #else 支）
-// 安卓第一次装（同起局 load_modules_from_source 的单个模块那几步，输入换成读面上的 nro/<名>.*）：读布局 → 映射（复制进匿名页、代码封 R|X）→
-//   建符号表 → 登记门。读 / 映射失败回 6、不 die（运行中装不上只让这次 LoadNro 失败，游戏按它的结果处理）
-// 一个 NRO 表项的一份产物：包里的经起局读面（nro/<名>.<后缀>），运行时现场改写的从缓存读（nro_rewrite.c，读时核摘要）。用完 nro_put
-static int nro_get(const nro_mod_t *e, const char *suffix, struct s2a_loader_blob *b) {
-    return e->rt ? s2a_nro_rt_read(e->sha, suffix, b) : nro_read(e->name, suffix, b);
-}
-static void nro_put(const nro_mod_t *e, struct s2a_loader_blob *b) {
-    if (e->rt) { free(b->lease); *b = (struct s2a_loader_blob){0}; } else g_src->release(g_src->context, b);
-}
-static int nro_map_android(module_t *m, const nro_mod_t *n) {
-    struct s2a_loader_blob fx, img, gt; int e;
-    if ((e = nro_get(n, "fixups.tsv", &fx))) { LOG("【红】nn::ro 装 NRO %s：读 fixups 失败 rc=%d", m->name, e); return 6; }
-    struct loader_text text = {.bytes = fx.bytes, .length = fx.length, .what = m->name};
-    read_layout_text(m, &text);
-    if ((e = nro_get(n, "patched.bin", &img))) { nro_put(n, &fx); LOG("【红】nn::ro 装 NRO %s：读映像失败 rc=%d", m->name, e); return 6; }
-    uint64_t offsets[KEY_N]; mapping_offsets(m, offsets);
-    struct s2a_module mapped; char err[512];
-    int r = s2a_module_map_mem(m->name, fx.bytes, fx.length, img.bytes, img.length, offsets, &mapped, err, sizeof err);
-    nro_put(n, &img); nro_put(n, &fx);
-    if (r) { LOG("【红】nn::ro 装 NRO %s：映射失败 rc=%d %s", m->name, r, err); return 6; }
-    adopt_mapping(m, &mapped);
-    parse_dynamic(m);
-    if ((e = nro_get(n, "gates.tsv", &gt))) { LOG("【红】nn::ro 装 NRO %s：读 gates 失败 rc=%d（映像已映射、不再用）", m->name, e); return 6; }
-    struct loader_text gtext = {.bytes = gt.bytes, .length = gt.length, .what = m->name};
-    register_gates_text(m, &gtext);
-    nro_put(n, &gt);
-    return 0;
-}
-// 安卓卸了再装：代码页、符号表、门不变，可写的数据段 / bss 重填成包里的干净副本（同 iOS remap_writable 的语义），基址不变
-static int nro_reset_android(module_t *m, const nro_mod_t *n) {
-    struct s2a_loader_blob fx, img; int e; char err[512];
-    if ((e = nro_get(n, "fixups.tsv", &fx))) { LOG("【红】nn::ro 重装 NRO %s：读 fixups 失败 rc=%d", m->name, e); return 6; }
-    if ((e = nro_get(n, "patched.bin", &img))) { nro_put(n, &fx); LOG("【红】nn::ro 重装 NRO %s：读映像失败 rc=%d", m->name, e); return 6; }
-    int r = s2a_module_reset_writable(m->name, fx.bytes, fx.length, img.bytes, img.length, m->base, err, sizeof err);
-    nro_put(n, &img); nro_put(n, &fx);
-    if (r) { LOG("【红】nn::ro 重装 NRO %s：数据段复原失败 rc=%d %s", m->name, r, err); return 6; }
-    return 0;
-}
-// 包里没有这份 NRO：查运行时现场改写的缓存（nro_rewrite.c s2a_nro_rt_find，核过摘要），命中就登记成一个表项（名字 nrort<序号>）。锁内调。
-//   没命中回 NULL：ro 服务随后经 s2a_nro_keep 把游戏解开的字节交来现场改写，再调 s2a_nro_map
-static nro_mod_t *nro_rt_adopt(const uint8_t sha[32], uint64_t size, uint64_t bss) {
-    if (s2a_nro_rt_find(sha, size, bss)) return NULL;
-    int k = 0; for (int i = 0; i < g_nnro; i++) k += g_nro[i].rt;
-    if (g_nnro == g_cnro) {
-        int nc = g_cnro ? g_cnro * 2 : 16; nro_mod_t *q = realloc(g_nro, (size_t)nc * sizeof *q);
-        if (!q) { LOG("【红】nn::ro：NRO 表扩容失败，现场改写的 NRO 登记不上"); return NULL; }
-        g_nro = q; g_cnro = nc;
-    }
-    nro_mod_t *e = &g_nro[g_nnro++];
-    memset(e, 0, sizeof *e); snprintf(e->name, sizeof e->name, "nrort%d", k); memcpy(e->sha, sha, 32);
-    e->size = size; e->bss = bss; e->mod = -1; e->rt = 1;
-    return e;
-}
-#endif
 __attribute__((visibility("default"), used)) int s2a_nro_map(const uint8_t sha[32], uint64_t size, uint64_t bss, uint64_t *base) {
-#if defined(__OHOS__)
-    (void)sha; (void)size; (void)bss; (void)base;
-    LOG("【红】nn::ro 装 NRO：鸿蒙未支持（模块走签名映射路径）"); return 5;
-#else
     pthread_mutex_lock(&g_nro_mu); nro_table();
     nro_mod_t *e = NULL; for (int i = 0; i < g_nnro; i++) if (!memcmp(g_nro[i].sha, sha, 32)) e = &g_nro[i];
     int rc = 0;
-#if defined(__ANDROID__)   // 只给安卓：另一 Linux 宿主走签名映射、不装 NRO（见 #else 支）
-    if (!e && !(e = nro_rt_adopt(sha, size, bss))) { rc = 1; LOG("nn::ro 装 NRO：哈希 %02x%02x%02x%02x… 包里没有、现场改写缓存里也没有：交 ro 服务把游戏解开的这份送来现场改写（s2a_nro_keep）", sha[0], sha[1], sha[2], sha[3]); }
-#else
     if (!e) { rc = 1; LOG("【红】nn::ro 装 NRO：哈希 %02x%02x%02x%02x… 不在 nro_modules.tsv（包里没有这个 NRO 的改写映像：出包时 romfs 里没有它？）", sha[0], sha[1], sha[2], sha[3]); }
-#endif
     else if (e->size != size || e->bss != bss) { rc = 2; LOG("【红】nn::ro 装 NRO：%s 大小 %#llx / bss %#llx 与包里 %#llx / %#llx 不符", e->name, (unsigned long long)size, (unsigned long long)bss, (unsigned long long)e->size, (unsigned long long)e->bss); }
     else if (e->loaded == 2) { e->loaded = 1; *base = (uint64_t)g_mod[e->mod].base; LOG("即时存档恢复：服务层重放装 NRO %s，认领快照预装的同址映像 %p", e->name, (void *)*base); }
     else if (e->loaded) rc = 3;
     else if (e->mod < 0 && g_nmod >= g_mod_cap) { rc = 4; LOG("【红】nn::ro 装 NRO：模块表满（%d）装不下 %s（模块表按起局模块 + nro_modules.tsv 行数分配，不该发生）", g_mod_cap, e->name); }
     else if (e->mod < 0) {   // 第一次装：读布局、映射、建符号表、登记门，最后才把模块数加一（别的线程按 g_nmod 遍历模块表）
         module_t *m = &g_mod[g_nmod]; memset(m, 0, sizeof *m); strlcpy(m->name, e->name, sizeof m->name);
-#if defined(__ANDROID__)   // 只给安卓：另一 Linux 宿主走签名映射、不装 NRO（见 #else 支）
-        if ((rc = nro_map_android(m, e))) { memset(m, 0, sizeof *m); pthread_mutex_unlock(&g_nro_mu); return rc; }
-#else
         read_layout(m, g_moddir); map_image(m, g_moddir); parse_dynamic(m); register_gates(m, g_moddir);
-#endif
         e->mod = g_nmod; __atomic_store_n(&g_nmod, g_nmod + 1, __ATOMIC_RELEASE);
         e->loaded = 1; *base = (uint64_t)m->base;
         size_t nb = 0, left = 0, nfail = 0;   // 起局没解析、这个 NRO 定义了的导入：改指过来（符号地址 = 基址 + 值，与 NRO 自己的重定位无关，映射完就定）
         //   槽可能已被游戏设成只读（DT_INIT 后 SetMemoryPermission 把 RELRO 收紧）：经 svc_mem.c s2a_loader_store64 写（只读数据页临时加写再恢复），写不进就留着报错桩、打红，不崩整个进程
         int s2a_loader_store64(uint64_t *where, uint64_t v);
-#if defined(__ANDROID__)   // 只给安卓：另一 Linux 宿主走签名映射、不装 NRO（见 #else 支）
-        void s2a_loader_store64_begin(void); s2a_loader_store64_begin();   // 页权限缓存只在这一次补绑内有效（svc_mem.c）
-#endif
         for (size_t i = 0; i < g_npend; i++) if (g_pend[i].where && !g_pend[i].bound) {
             void *p = module_sym(m, g_pend[i].name); if (!p) { left++; continue; }
             if (s2a_loader_store64(g_pend[i].where, (uint64_t)p + (g_pend[i].slot && !jump_slot_addend() ? 0 : (uint64_t)g_pend[i].addend))) {
@@ -1553,8 +1237,6 @@ __attribute__((visibility("default"), used)) int s2a_nro_map(const uint8_t sha[3
         module_t *m = &g_mod[e->mod];
 #if TARGET_OS_IPHONE
         remap_writable(m);
-#elif defined(__ANDROID__)   // 只给安卓：另一 Linux 宿主走签名映射、不装 NRO（见 #else 支）
-        if ((rc = nro_reset_android(m, e))) { pthread_mutex_unlock(&g_nro_mu); return rc; }
 #else
         g_slot_at = (uint64_t)m->base - m->load_bias - (m->patch_off < 0 ? (uint64_t)-m->patch_off : 0);
         uint8_t *was = m->base; map_image(m, g_moddir);
@@ -1564,9 +1246,7 @@ __attribute__((visibility("default"), used)) int s2a_nro_map(const uint8_t sha[3
         LOG("nn::ro 重装 NRO %s：基址 %p", e->name, m->base);
     }
     pthread_mutex_unlock(&g_nro_mu); return rc;
-#endif
 }
-#if !defined(__ANDROID__) && !defined(__OHOS__)   // 即时存档只在苹果平台
 // 即时存档：动态装载的 NRO（nn::ro）。存：按装载先后（模块表序）记每个装过的 NRO 的哈希 / 大小 / bss / 此刻装着没有；
 //   取：在写回游戏内存之前按原顺序重新装（游标顺次前进，落点与存档时相同；门、符号表、导入补绑都由本版装载器重做），
 //   存档时已卸下的随后标卸下；装着的标「等服务层认领」——服务层重放 LoadNro 时回成功 + 同址，它的账本照原样重建
@@ -1615,7 +1295,6 @@ int s2a_snap_nro_preload(FILE *f) {
     LOG("%s即时存档恢复：动态模块按快照顺序预装 %d 个（其中存档时已卸下 %d 个）", bad ? "【红】" : "", n, un);
     return bad ? -1 : 0;
 }
-#endif
 // UnloadNro：标记卸下（映像留在原地址，下次装同一个 NRO 映回同址）。0 = 成功，1 = 这个基址没有装着的 NRO
 __attribute__((visibility("default"), used)) int s2a_nro_unmap(uint64_t base) {
     pthread_mutex_lock(&g_nro_mu); int rc = 1;
@@ -1629,13 +1308,6 @@ __attribute__((visibility("default"), used)) int s2a_nro_unmap(uint64_t base) {
 __attribute__((weak)) uint64_t s2a_program_id(void) { return 0; }   // svc_mem.c 强定义；只链 loader.c 的单测（loader_ro_lookup / jumpslot / order）用这个
 __attribute__((visibility("default"), used)) int s2a_nro_keep(const uint8_t sha[32], const uint8_t *data, uint64_t size) {
     if (!sha || !data || !size || size > (1ull << 30)) return 1;
-#if defined(__ANDROID__)   // 只给安卓：另一 Linux 宿主走签名映射、不装 NRO（见 #else 支）
-    return s2a_nro_rt_build(sha, data, size) ? 1 : 3;
-#elif defined(__OHOS__)
-    LOG("【红】nn::ro：包里没有 NRO %02x%02x%02x%02x…（%llu 字节）：安卓没有把运行时解开的 NRO 收回出包的链路，这款出包时 romfs 里认不出它",
-        sha[0], sha[1], sha[2], sha[3], (unsigned long long)size);
-    return 1;
-#endif
     char hex[65], dir[1100], p[1200], tmp[1240];
     for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", sha[i]);
     s2a_docs_path(dir, sizeof dir, "wire"); mkdir(dir, 0755);
@@ -1657,9 +1329,7 @@ __attribute__((visibility("default"), used)) int s2a_nro_keep(const uint8_t sha[
 void s2a_loader_session_reset(void) {
     for (int i = 0; i < g_mod_cap; i++) free(g_mod[i].symh);
     free(g_mod); g_mod = NULL; g_mod_cap = 0; g_nmod = 0; g_nboot = 0; g_boot_cut = 1 << 30;
-#if defined(__APPLE__)
     g_modcur = g_slot_at = 0;
-#endif
     free(g_pend); g_pend = NULL; g_npend = g_cpend = 0;
     g_unresolved = g_deferred = 0;
     g_main_build_id[0] = 0; g_rtld_lookup_manual_slot = 0;
@@ -1668,7 +1338,6 @@ void s2a_loader_session_reset(void) {
     g_ro_auto.prev = g_ro_auto.next = &g_ro_auto; g_ro_manual.prev = g_ro_manual.next = &g_ro_manual;
 }
 
-#if defined(__APPLE__)
 // The boot owner has stopped its readers, released registrations and restored
 // the guest reservation. Release any mappings outside it, then host metadata.
 int s2a_loader_abort_boot(void) {
@@ -1701,7 +1370,6 @@ int s2a_loader_abort_boot(void) {
     g_boot_owned = 0;
     return 0;
 }
-#endif
 
 // rtld 的 InitModules：按装载链表逆序调各模块 DT_INIT（sdk → subsdk* → main，与依赖方向一致）
 void run_module_inits(void) {

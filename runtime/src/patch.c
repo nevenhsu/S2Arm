@@ -10,9 +10,7 @@
 #include <strings.h>
 #include <errno.h>
 #include <sys/stat.h>
-#ifdef __APPLE__
 #include <TargetConditionals.h>   // TARGET_OS_IPHONE（随包补丁的资源包根缺省）
-#endif
 
 enum { WROWS = 256, CROWS = 64, NOTES = 64, DROWS = 64, DMARKS = 64 };
 typedef struct { char cap[32], val[4], why[160]; int except; } crow_t;

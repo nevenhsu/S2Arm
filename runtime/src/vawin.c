@@ -2,9 +2,6 @@
 // 只占地址、不占内存（footprint 不计）。必须早于 NativeAOT 运行时与 Metal 初始化，否则它们的大块预留可能先落进来。
 // S2A_VAWIN_NORESERVE=1（诊断，5b-1 量法）：不占窗口，只在各时刻探测别人有没有映射进来。
 #include <stdatomic.h>
-#if defined(__ANDROID__) || defined(__OHOS__)
-#include "../../android/native/runtime/platform/vawin_android.inc"
-#else
 #include "native.h"
 #include "imgpack.h"
 #include "as_type.h"
@@ -2876,4 +2873,3 @@ void s2a_oom_dump(const char *when) {
     s2a_vm_top(when);
     char b[768]; s2a_low_tags(b, sizeof b); LOG("低区账 [%s]：%s", when, b);
 }
-#endif

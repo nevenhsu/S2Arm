@@ -4,13 +4,6 @@
 #include "native.h"
 #include <stdatomic.h>
 #include <dlfcn.h>
-#if defined(__OHOS__)
-#include <errno.h>
-#include <sys/syscall.h>
-#endif
-#if (defined(__ANDROID__) || defined(__OHOS__))
-#include "../../android/native/runtime/vm/writers.h"
-#endif
 #include <pthread.h>
 #include <stdlib.h>
 // 弱缺省定义：真定义在 crash.c（同一个程序里强定义盖过它）；只链 gate.c 的单测没有 crash.c，用这份返回 0
@@ -28,25 +21,6 @@ typedef struct { uint64_t ret; int kind, arg; uint64_t orig; } gate_t;
 typedef struct gtab { struct gtab *older; unsigned bits; gate_t e[]; } gtab_t;
 static _Atomic(gtab_t *) g_tab;
 static int g_ngate;
-#if defined(__OHOS__)
-static int g_fpcr_probe;
-static _Thread_local unsigned t_fpcr_probed;
-static _Atomic unsigned g_fpcr_probe_threads;
-// Normal host context, never a signal handler. entry.S saves FPSR at byte 776
-// and FPCR at byte 784; inspect those guest values, not the host's live mode.
-static void gate_fpcr_probe(uint64_t ret, const uint64_t *regs) {
-    if (t_fpcr_probed) return;
-    t_fpcr_probed = 1;
-    unsigned n = atomic_fetch_add_explicit(&g_fpcr_probe_threads, 1, memory_order_relaxed);
-    if (n >= 32) return;
-    int saved_errno = errno;
-    long tid = syscall(SYS_gettid);
-    LOG("OHOS guest-gate-fpcr seq=%u tid=%ld ret=%#llx fpcr=%#llx fpsr=%#llx",
-        n + 1, tid, (unsigned long long)ret,
-        (unsigned long long)regs[98], (unsigned long long)regs[97]);
-    errno = saved_errno;
-}
-#endif
 static pthread_mutex_t g_reg_mu = PTHREAD_MUTEX_INITIALIZER;
 static inline unsigned gate_h(uint64_t a, unsigned bits) { return (unsigned)(((a >> 2) * 0x9E3779B97F4A7C15ull) >> (64 - bits)); }
 static gtab_t *gtab_new(unsigned bits) {
@@ -74,14 +48,6 @@ uint64_t s2a_gate_by_identity(uint64_t orig, int kind) {
     return 0;
 }
 void gate_register(uint64_t ret_abs, const char *kind, int arg, uint64_t orig) {
-#if defined(__OHOS__)
-    // Loader registration precedes guest threads and follows debug-env loading.
-    // Cache once here so the default gate hot path never calls getenv or TLS.
-    if (!g_ngate) {
-        const char *probe = getenv("DEBUG_S2A_FPCR_PROBE");
-        g_fpcr_probe = probe && probe[0] == '1' && !probe[1];
-    }
-#endif
     int k = !strcmp(kind, "svc") ? G_SVC : !strcmp(kind, "cntpct") ? G_CNTPCT : !strcmp(kind, "cntvct") ? G_CNTVCT : !strcmp(kind, "wide") ? G_WIDE : !strcmp(kind, "spin") ? G_SPIN : !strcmp(kind, "aregion") ? G_AREGION : -1;
     if (k < 0) die("不认识的门类 %s（改写器与原生层版本不符）", kind);
     pthread_mutex_lock(&g_reg_mu);
@@ -243,21 +209,7 @@ const char *s2a_gate_ipc_name(uint32_t h) { return ipc_name(h); }   // 会话句
 //   用不登记的普通睡眠卡住，模拟停世界不认得的未知阻塞（#2817 联机 SSL 握手那类），真机证「到期放开重试、不闪退、明细点名在途调用」
 //   只在 ELF 平台（安卓 / 鸿蒙）编：nvn_plat_flag 只在那两端的图形平台层有定义，ELF 弱引用未定义时为空、运行时判空即可；
 //   Mach-O（iOS / Mac）弱引用未定义在静态链接时就报 Undefined symbols（12-08 门禁 iOS 全量编译 / graphics gate［gl］红），所以苹果端编成空函数。
-#if defined(__ANDROID__) || defined(__OHOS__)
-__attribute__((weak)) int nvn_plat_flag(const char *name, int dflt);
-static void ipc_stall_inject(const char *name) {
-    int at = nvn_plat_flag ? nvn_plat_flag("ipc_stall_at", 0) : 0;
-    static _Atomic int seen, fired;
-    if (at <= 0 || atomic_fetch_add(&seen, 1) + 1 != at || atomic_exchange(&fired, 1)) return;
-    int ms = nvn_plat_flag("ipc_stall_ms", 12000);
-    LOG("【黄】诊断注入：第 %d 次服务调用 %s 在宿主回调里卡 %d 毫秒（不登记安全等待，模拟未知阻塞）", at, name, ms);
-    struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000L};
-    while (nanosleep(&ts, &ts)) {}   // 被停车信号打断（EINTR）就睡完剩下的
-    LOG("【黄】诊断注入：第 %d 次服务调用 %s 卡满 %d 毫秒，放行", at, name, ms);
-}
-#else
 static void ipc_stall_inject(const char *name) { (void)name; }
-#endif
 void s2a_gate_ipc_recent(const char *why) {   // 崩溃现场（crash.c，崩的那条线程上调）：本线程最近 16 次 IPC，旧 → 新
     unsigned n = t_ipc_n, k0 = n > 16 ? n - 16 : 0;
     LOG("%s：本线程最近 %u 次 IPC（共 %u 次；句柄 → 服务名只认 sm 直接给的会话，子对象 / 克隆打 ?）", why, n - k0, n);
@@ -301,25 +253,13 @@ void s2a_svc_count_report(const char *when) {
 static _Thread_local int t_in_cs;   // 本线程正在 C# 里（收局可能就是从一次 C# 调用里发起的，如 am 退出：不等自己）
 // 停住前先放开所在核（每核一条）：否则停住的持核线程永不放核，从 C# 回来等这个核的线程跟着卡死（10-23 真机全部参与档局 3/5 收局报「还有 1 个系统调用在 C# 里没回」）
 static void park_forever(void) {
-#if defined(__ANDROID__) || defined(__OHOS__)
-    // Terminal park owns no VM/GPU lock and will never access guest memory again.
-    void s2a_android_guest_park_forever(void) __attribute__((noreturn));
-    s2a_android_guest_park_forever();
-#else
     void s2a_core_leave(void), s2a_svc_ctx_done(void); s2a_core_leave();
     // No managed call remains on this path. Use the same native completion
     // checkpoint as a returning SVC, including its safe session-stop boundary.
     for (;;) { s2a_svc_ctx_done(); usleep(1000); }
-#endif
 }
-#if defined(__ANDROID__) || defined(__OHOS__)
-int s2a_svc_stopping(void) { return atomic_load_explicit(&g_park, memory_order_acquire); }
-#endif
 int s2a_svc_park_all(int wait_ms) {
     atomic_fetch_or(&g_park, 1);
-#if (defined(__ANDROID__) || defined(__OHOS__))
-    s2a_android_guest_writers_notify_stop();
-#endif
     for (int i = 0; i < wait_ms && atomic_load(&g_cs_inflight) > t_in_cs; i++) usleep(1000);
     return atomic_load(&g_cs_inflight) - t_in_cs;
 }
@@ -330,13 +270,7 @@ static uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig) {
     t_svc_n++; t_svc_last = num;
     if ((unsigned)num < 0x80) atomic_fetch_add_explicit(&g_svc_cnt[num], 1, memory_order_relaxed);
     if (svc_thread(num, regs)) return regs[0];
-#if (defined(__ANDROID__) || defined(__OHOS__))
-    s2a_android_memory_svc_enter(num, regs);
     if (svc_mem(num, regs, orig)) return regs[0];
-    s2a_android_memory_svc_unhandled();
-#else
-    if (svc_mem(num, regs, orig)) return regs[0];
-#endif
     // SendAsyncRequestWithUserBuffer（→w1 完成事件读端; x1 缓冲, x2 大小, w3 会话）：校验照 Ryujinx；我方 IPC 是游戏线程上同步直调，
     //   所以按 0x22 同步做完，再给一个已触发的完成事件（Ryujinx 是异步完成后触发同一个事件，游戏等它的结果一样）；请求失败不发事件句柄
     if (num == 0x23) { uint64_t b = regs[1], n = regs[2];
@@ -393,18 +327,10 @@ uint64_t gate_dispatch(uint64_t ret_addr, uint64_t *regs) {
     for (unsigned m = (1u << t->bits) - 1, i = gate_h(ret_addr, t->bits);; i = (i + 1) & m) {
         const gate_t *g = &t->e[i];
         if (g->ret == ret_addr) {
-#if defined(__OHOS__)
-            if (g_fpcr_probe) gate_fpcr_probe(ret_addr, regs);
-#endif
             if (g->kind == G_SVC) {   // 确定性档：系统调用持串行锁执行（阻塞处在 thread.c 放开），回参记录 / 比对（IPC 带回包）
                 uint64_t r = svc_dispatch(g->arg, regs, g->orig);
                 void s2a_det_svc_done(int, uint64_t *, void *); extern int g_det;
                 if (g_det >= 2) { void *s2a_thread_tlr(void); s2a_det_svc_done(g->arg, regs, g->arg == 0x21 ? s2a_thread_tlr() : NULL); }
-#if (defined(__ANDROID__) || defined(__OHOS__))
-                if (s2a_svc_stopping()) park_forever();
-                s2a_android_memory_svc_finish();
-                if (s2a_svc_stopping()) park_forever(); // finish可能等待epoch/虚拟核；停机在等待期间也不能回guest。
-#endif
                 return r;
             }
             if (g->kind == G_AREGION && g->arg == 1) {   // 分配器初始化闸（改写器 sdk_sainit，StandardAllocator 初始化入口；进门前 x0 已清零，旧宿主走下面那支什么都不做）

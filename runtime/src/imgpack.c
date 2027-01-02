@@ -1,5 +1,4 @@
 // 外置镜像包（通用映射加载器）：接口与格式见 imgpack.h、docs/接口_原生层.md「外置镜像包」
-#if defined(__APPLE__)
 #include <sys/stat.h>
 #include "imgpack.h"
 #include <errno.h>
@@ -153,6 +152,3 @@ int s2a_imgpack_same(const s2a_imgpack *p, const void *at, uint64_t off, uint64_
     }
     free(b); return same;
 }
-#else
-typedef int s2a_imgpack_not_apple;   // 安卓：模块映射走 APK 资源，本文件不编内容（空翻译单元会被 -Wpedantic 报）
-#endif

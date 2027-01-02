@@ -26,9 +26,7 @@ __attribute__((weak)) int s2a_ui_zh(void) { return 1; }   // 界面语言（s2a_
 static int img_whole_or_absent(const char *root);   // 本体 game.img 在就核长度（定义在游戏库快判旁）
 static int ext_img(const char *root); static void ext_unlink(const char *root, const char *why);   // 外部游戏来源（定义在 came_from_import 旁）
 #include <string.h>
-#if defined(__APPLE__)
 #include <TargetConditionals.h>
-#endif
 
 // 写失败现场（10-20 测试设备2 巫师3 收推送连续「返回 -4」，看不出是哪个条目）：失败的那一步、路径与 errno，解包失败时写进 unpack.log
 static char g_untar_err[2400];
@@ -39,7 +37,7 @@ static void untar_err(const char *step, const char *path, int e) { g_fail_errno 
 //   img_place / img_update、partial_ask）先判，在包内就打一行【红】说明写不进只读区、跳过这次写，不去碰也不崩。正常路径走不到这些入口
 //   （包内带 .applied = 清单 sha，闸门 / 游戏库判已就绪；写操作审计见合入说明）；没上电视验过，将来电视上跑，这一行就是定位依据
 static int pack_in_bundle(const char *root, const char *what) {
-#if defined(__APPLE__) && TARGET_OS_TV
+#if TARGET_OS_TV
     const char *b = s2a_launch_ctx_bundle_dir ? s2a_launch_ctx_bundle_dir() : NULL; size_t n = b ? strlen(b) : 0;
     if (n && root && !strncmp(root, b, n) && root[n] == '/') { LOG("【红】%s：资源包在 App 包内（只读区，Apple TV 安装包），写不进，这次跳过：%s", what, root); return 1; }
 #endif
@@ -638,11 +636,7 @@ static struct { unsigned n, self; uint64_t bytes; time_t first_t; unsigned first
 static int foreign_one(const char *p, const struct stat *st, int flag, struct FTW *w) {
     (void)w; if (flag == FTW_NS || st->st_uid == g_fs.self) return 0;
     g_fs.n++; if (S_ISREG(st->st_mode)) g_fs.bytes += (uint64_t)st->st_blocks * 512;
-#if defined(__APPLE__)
     time_t t = st->st_birthtimespec.tv_sec ? st->st_birthtimespec.tv_sec : st->st_mtime;
-#else
-    time_t t = st->st_mtime;
-#endif
     if (!g_fs.first[0] || t < g_fs.first_t) { g_fs.first_t = t; g_fs.first_uid = (unsigned)st->st_uid; snprintf(g_fs.first, sizeof g_fs.first, "%s", p + (strlen(p) >= g_fs.base ? g_fs.base : 0)); }
     return 0;
 }
@@ -659,9 +653,7 @@ unsigned s2a_foreign_scan_as(const char *home, unsigned self_uid, uint64_t *byte
                      (unsigned long long)(g_fs.bytes >> 20), g_fs.first, ts, g_fs.first_uid); } }
     return g_fs.n;
 }
-#if defined(__APPLE__)
 #include <sys/clonefile.h>
-#endif
 static void remove_tree(const char *p) {   // 删一棵树（自己建的、删得掉的）
     struct stat st; if (lstat(p, &st)) return;
     if (S_ISDIR(st.st_mode)) { DIR *d = opendir(p); if (d) { struct dirent *e; while ((e = readdir(d))) { if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
@@ -1044,9 +1036,7 @@ static int img_update(const char *proc_docs, const char *path, const uint8_t *h,
     // 本体目录表在副本上整理（APFS 克隆：不占空间、瞬间完成），换名进去时旧本体留作退路；克隆不了（非 APFS）才退回原地整理（失败时本体退不回去）
     char nb[1600]; snprintf(nb, sizeof nb, "%s.upd.tmp", base); unlink(nb);
     int cloned = 0, ext = ext_img(root);   // 外部来源的本体只读：不克隆、不整理，整长照外部文件全长（派生件照常写进 App）
-#if defined(__APPLE__)
     if (!rc && !ext) cloned = !clonefile(base, nb, 0);
-#endif
     if (!rc) { mf_aside(root, 0);   // 先作废（留退路）：写到一半断了不会判成就绪
         struct stat es; nt = !ext ? upd_strip_base(cloned ? nb : base) : stat(base, &es) ? -1 : (int64_t)es.st_size;
         if (nt < 0) { rc = -4; snprintf(g_img_err, sizeof g_img_err, "整理本体 game.img 的目录表失败：%s", strerror(errno)); }
@@ -1388,7 +1378,7 @@ int s2a_s2arm_import(const char *proc_docs, const char *src, char *gid_out, size
     pthread_mutex_unlock(&g_apply_mu);
     return rc;
 }
-#if defined(__ANDROID__) || defined(S2A_UNIT_TEST)   // 只给安卓：只有安卓壳导入 .s2arm 包（bridge.cpp）
+#if defined(S2A_UNIT_TEST)   // 只给安卓：只有安卓壳导入 .s2arm 包（bridge.cpp）
 static unsigned long long g_s2arm_need, g_s2arm_free0;   // 估这次要多少 / 开始时暂存卷可用（见 g_s2arm_short）
 // 改写约定号「<前缀>-v<N>」：同前缀 → 比 N（包旧 = pack_too_old 回电脑端重出；包新 = app_too_old 更新 App）；前缀不同或认不出 → format_unsupported
 static const char *s2arm_rewriter_code(const char *pack, const char *app) {
@@ -1573,11 +1563,7 @@ static struct { char path[600]; off_t size; long long mtime; } g_scan_failed[32]
 static pthread_mutex_t g_scan_failed_mu = PTHREAD_MUTEX_INITIALIZER;   // g_scan_failed：扫描（持 g_scan_mu）写、s2a_import_pending_for（不持）读
 static void scan_failed_note_locked(const char *p, const struct stat *st);
 static long long st_mtime_ns(const struct stat *st) {   // 苹果叫 st_mtimespec，安卓 / Linux 叫 st_mtim（本文件安卓也编）
-#ifdef __APPLE__
     return (long long)st->st_mtimespec.tv_sec * 1000000000LL + st->st_mtimespec.tv_nsec;
-#else
-    return (long long)st->st_mtim.tv_sec * 1000000000LL + st->st_mtim.tv_nsec;
-#endif
 }
 static int scan_failed_same(const char *p, const struct stat *st) {
     for (int i = 0; i < g_scan_failed_n; i++)
@@ -2025,7 +2011,7 @@ int s2a_game_install_state(const char *proc_docs, const char *gid) {
     }
     return 2;
 }
-#if defined(__APPLE__) && TARGET_OS_IPHONE
+#if TARGET_OS_IPHONE
 #include <CoreFoundation/CoreFoundation.h>
 #include <pthread.h>
 // 只有 iOS 起局闸门问「仍要启动」用它（安卓没有这一问，放外面会 -Werror=unused-function）。玩家对这份部分可玩的资源包点过「仍要启动」：.partial_ok = 当时的清单 sha（同一份资源包以后不再问；电脑补推齐了 / 换了包就失效）

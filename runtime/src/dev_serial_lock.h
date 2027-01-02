@@ -12,23 +12,17 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
-#ifdef __APPLE__
 #include <sys/sysctl.h>
-#endif
 
 // 持锁进程卡在退出中（11-23：D-WZCF 复现局 pid 21815 GPU 挂死后停在退出路径（ps 状态 ?E），kill -9 无效、内核不放 flock，
 //   各线 Mac 局排队 48 分钟超墙钟被杀）：拿锁方排队时看持锁进程（拿锁后写进「<锁>.holder」），连续 S2A_MAC_LOCK_EXIT_STUCK_S 秒（缺省 300）
 //   都在退出中 → 把锁轮换成新文件（旧文件改名「<锁>.stuck-<pid>」留证），配置文件第二行给了报警文件就追加一行报警。
 //   正常跑着的长局（不在退出中）不轮换：只认「退出中」这一种状态，等多久都照排。单测按宏 S2A_DSL_EXITING 注入状态
 static inline int s2a_dsl_exiting(pid_t pid) {   // 进程在退出路径上（P_WEXIT，ps 的 E）→ 1；不在 / 查不到 / 非苹果 → 0
-#ifdef __APPLE__
     struct kinfo_proc kp; size_t n = sizeof kp; int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid};
     memset(&kp, 0, sizeof kp);
     if (sysctl(mib, 4, &kp, &n, NULL, 0) != 0 || n == 0) return 0;
     return (kp.kp_proc.p_flag & P_WEXIT) != 0;
-#else
-    (void)pid; return 0;
-#endif
 }
 #ifndef S2A_DSL_EXITING
 #define S2A_DSL_EXITING(pid) s2a_dsl_exiting(pid)

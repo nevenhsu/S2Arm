@@ -339,12 +339,8 @@ int s2a_program_snapshot(const char *home, const char *gid, const char *module_d
     mkdir(t, 0755);
     if (snprintf(out, S2A_LCTX_PATH, "%s/s2a-mod-%s-%d", t, gid, (int)getpid()) >= S2A_LCTX_PATH) return -1;
     if (is_dir(out)) { g_gc_newest = 0; nftw(out, gc_rm_one, 16, FTW_DEPTH | FTW_PHYS); }   // 同 pid 的旧快照（pid 复用）
-#if defined(__APPLE__)
     if (clonefile(module_dir, out, 0)) { LOG("【黄】启动上下文：随行目录 %s 拍快照失败（errno %d），这局直接用原目录（电脑端运行中删旧版时设置页可能读不到）", module_dir, errno); out[0] = 0; return -1; }
     return 0;
-#else
-    out[0] = 0; return -1;
-#endif
 }
 int s2a_program_gc(const char *home, time_t now) {
     char root[S2A_LCTX_PATH]; int removed = 0;

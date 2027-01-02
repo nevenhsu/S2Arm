@@ -7,9 +7,7 @@
 #include <stdatomic.h>
 #include <time.h>
 #include <unistd.h>
-#if defined(__APPLE__)
 #include <malloc/malloc.h>
-#endif
 
 #define MB (1ull << 20)
 #define GB (1ull << 30)
@@ -19,34 +17,9 @@ static const int FD_HEADROOM = 64;
 
 static struct { char name[48]; s2a_lowva_evict_fn evict; void *ctx; _Atomic int64_t held, inflight; _Atomic int opt; } U[NUSER + 1];   // opt：做过可选申请（可拒绝）
 static _Atomic int g_nuser;
-#if !defined(__APPLE__)   // 递归互斥按 POSIX 属性建（安卓等 Linux 平台都走这支）；PTHREAD_RECURSIVE_MUTEX_INITIALIZER 只苹果有
-static pthread_mutex_t g_mu;
-static pthread_once_t g_mu_once = PTHREAD_ONCE_INIT;
-static _Atomic int g_mu_ready;
-_Static_assert(ATOMIC_INT_LOCK_FREE == 2, "signal-path readiness must be lock-free");
-static void lowva_mutex_init(void) {
-    pthread_mutexattr_t attr;
-    int error = pthread_mutexattr_init(&attr);
-    if (error) die("低区账互斥属性初始化失败 errno=%d", error);
-    error = pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-    if (!error) error = pthread_mutex_init(&g_mu, &attr);
-    pthread_mutexattr_destroy(&attr);
-    if (error) die("低区账递归互斥初始化失败 errno=%d", error);
-    atomic_store_explicit(&g_mu_ready, 1, memory_order_release);
-}
-static void lowva_lock(void) {
-    int error = pthread_once(&g_mu_once, lowva_mutex_init);
-    if (!error) error = pthread_mutex_lock(&g_mu);
-    if (error) die("低区账互斥加锁失败 errno=%d", error);
-}
-static int lowva_trylock(void) {
-    return atomic_load_explicit(&g_mu_ready, memory_order_acquire) && pthread_mutex_trylock(&g_mu) == 0;
-}
-#else
 static pthread_mutex_t g_mu = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;   // 护登记、保留量学习、腾退；note 不拿
 #define lowva_lock() pthread_mutex_lock(&g_mu)
 #define lowva_trylock() (pthread_mutex_trylock(&g_mu) == 0)
-#endif
 static void (*g_scan)(uint64_t *, uint64_t *) = s2a_low_holes;       // 单测换成假扫描
 static uint64_t (*g_now)(void);                                      // 单测换成假钟（纳秒）
 static uint64_t g_reserve = R_MIN, g_prev_u, g_prev_ns;
@@ -101,9 +74,7 @@ static void scan(uint64_t *t, uint64_t *b) {
     // 回升则起点跟上；申请时也扫，进场高峰里开片频繁，这行能把骤降逐段记下来
     if (!g_drop_t || *t > g_drop_t) g_drop_t = *t;
     else if (g_drop_t - *t >= 200 * MB) { g_drop_t = *t; ledger("骤降", NULL); char tg[768]; s2a_low_tags(tg, sizeof tg); LOG("低区账 [骤降]：%s", tg);
-#if defined(__APPLE__)
         s2a_low_files("骤降");   // Mach external_pager / proc_regionfilename 明细；Android 仍用上面的真实 maps 总账
-#endif
     }
     if (g_credit) { uint64_t back = *t > g_credit_t0 ? *t - g_credit_t0 : 0;
         if (back >= g_credit || ns - g_credit_ns > CREDIT_NS) g_credit = 0; else { g_credit -= back; g_credit_t0 = *t; } }
@@ -115,12 +86,10 @@ static void ledger(const char *why, const char *stuck) {
     for (int i = 1; i <= n && k < sizeof buf - 80; i++)
         k += (size_t)snprintf(buf + k, sizeof buf - k, "%s%s %lld MB", i > 1 ? "、" : "", U[i].name, (long long)((atomic_load(&U[i].held) + atomic_load(&U[i].inflight)) / (int64_t)MB));
     char ms[160] = "";
-#if defined(__APPLE__)
     // malloc 总账（各区合计）：iPhone 上 malloc 大块落低区、Mac 上落窗口之上——Mac 局判「iPhone 低区够不够」要它（10-29 IML 档巫师3：
     //   Mac 的 iPhone 低区模拟只给 malloc 留 512 MB，calloc 4 MB 失败时低区还有 1.9 GB）。取各区的锁：崩溃处理里不取
     if (strcmp(why, "崩溃时")) { malloc_statistics_t st; malloc_zone_statistics(NULL, &st);
         snprintf(ms, sizeof ms, "；malloc 在用 %llu MB、峰值 %llu MB、占地址 %llu MB", (unsigned long long)(st.size_in_use / MB), (unsigned long long)(st.max_size_in_use / MB), (unsigned long long)(st.size_allocated / MB)); }
-#endif
     LOG("低区账 [%s]%s%s：空洞合计 T %llu MB、最大一块 B %llu MB、保留量 R %llu MB；文件句柄已开 n %d / 软上限 S %llu；%s%s拦不到的（Metal 内部 / malloc / 运行时）%llu MB%s",
         why, stuck ? "，卡在" : "", stuck ? stuck : "", (unsigned long long)(t / MB), (unsigned long long)(b / MB), (unsigned long long)(g_reserve / MB), fn, (unsigned long long)fs,
         buf, n ? "；" : "", (unsigned long long)(untracked(t) / MB), ms);
@@ -271,9 +240,5 @@ const char *s2a_lowva_test_peak(uint64_t *t0, uint64_t *tmin, uint64_t *tmin_s, 
     *t0 = g_pk_t0; *tmin = g_pk_tmin; *tmin_s = g_pk_tmin_s; *bmin = g_pk_bmin; *bmin_s = g_pk_bmin_s; return g_pk_snap[atomic_load(&g_pk_cur)].tags;
 }
 void *s2a_lowva_test_mutex(void) {
-#if !defined(__APPLE__)
-    int error = pthread_once(&g_mu_once, lowva_mutex_init);
-    if (error) die("低区账测试互斥初始化失败 errno=%d", error);
-#endif
     return &g_mu;
 }

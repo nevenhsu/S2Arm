@@ -20,9 +20,7 @@
 #include <fcntl.h>
 #include <dirent.h>
 #include <TargetConditionals.h>
-#if defined(__APPLE__)
 #include <sys/sysctl.h>
-#endif
 #include "../../graphics/nvn/gfx/nvn/dmsh_chain.h"   // DMSH_CHAIN：本宿主认的直连着色器库翻译链版本
 
 const char *s2a_module_dir(void);
@@ -128,12 +126,10 @@ static void decide(void) {
     else if (!strcmp(g_lib, "NVN")) snprintf(g_brief, sizeof g_brief, "NVN b-%.6s", DMSH_CHAIN);
     else snprintf(g_brief, sizeof g_brief, "%s", g_lib);
     LOG("图形模式：%s（依据 %s；程序号 %016llx）", mode == S2A_GFX_DIRECT ? "直连" : "不能直连", why, (unsigned long long)g_pid);
-#if defined(__APPLE__)
     {   // 机器：系统版本与芯片（11-01 异度3：同一份着色器 M3 / macOS 27 编译器内部错误、M5 / macOS 26 正常；普查「系统版本」列按这行归因）
         char os[32] = "?", cpu[64] = "?"; size_t n = sizeof os; sysctlbyname("kern.osproductversion", os, &n, NULL, 0); n = sizeof cpu; sysctlbyname("machdep.cpu.brand_string", cpu, &n, NULL, 0);
         LOG("机器：系统 %s，芯片 %s", os, cpu);
     }
-#endif
     // 直连缺省省电组合（10-24 测试设备2 动森掌机档：同时加 DM_RT=0 + 两个 QoS=utility 时 2.336 W，只降 QoS 时 2.510 W，什么都不加 5 局中位 2.644 W；帧时 p95 不变、30 fps；10-26 起只留 DM_RT=0，10-30 起 DM_RT=0 也不补，见下）：
     //   直连层给出图线程声明实时调度，实时线程不受 QoS 管，只降 QoS 时 nx-81 / nx-83 仍 100% 在性能核。只给没设的补缺省（环境变量显式给的照用）；在建游戏线程之前定
     // 声音渲染 / DSP 线程同理（10-25 性能攻坚线：S2ARealtime.Promote 把它提成实时调度，系统为保截止时间放在性能核、顶高频，塞尔达等直连局每 10 秒窗 0.19–0.21 W；
@@ -151,7 +147,7 @@ static void decide(void) {
     //   显式给的 S2A_AUDIO_SCHED 照用
     if (mode == S2A_GFX_DIRECT && !getenv("S2A_AUDIO_SCHED")) {
         int on_battery = 1;   // 掌机 / 安卓 / 读不到电源：照旧 interactive
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if !TARGET_OS_IPHONE
         on_battery = s2a_mac_on_battery();
 #endif
         if (!on_battery) LOG("音频调度缺省：实时（插电 / 无电池的 Mac）");

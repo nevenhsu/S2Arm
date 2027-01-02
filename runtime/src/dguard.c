@@ -13,12 +13,8 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <sys/stat.h>
-#if defined(__APPLE__)
 #include <TargetConditionals.h>
 #include <sys/sysctl.h>
-#else
-#include <sys/utsname.h>
-#endif
 
 #define MAX_ROWS 16   // 只留最近这么多次（提示只看是否 ≥ 3，诊断里列出来）
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -170,12 +166,8 @@ void s2a_dguard_known(const char *why) {
 
 size_t s2a_dguard_diag(char *out, size_t n, const char *build_id, const char *chain) {
     char model[64] = "?", osv[64] = "?";
-#if defined(__APPLE__)
     size_t l = sizeof model; if (sysctlbyname(TARGET_OS_IPHONE ? "hw.machine" : "hw.model", model, &l, NULL, 0)) snprintf(model, sizeof model, "?");   // Mac：hw.machine 是 arm64，型号在 hw.model
     l = sizeof osv; if (sysctlbyname("kern.osproductversion", osv, &l, NULL, 0)) snprintf(osv, sizeof osv, "?");
-#else
-    struct utsname u; if (!uname(&u)) { snprintf(model, sizeof model, "%.63s", u.machine); snprintf(osv, sizeof osv, "%.31s %.31s", u.sysname, u.release); }
-#endif
     pthread_mutex_lock(&g_mu);
     uint64_t pid = g_pid; char pack[24], host[48]; snprintf(pack, sizeof pack, "%s", g_pack); snprintf(host, sizeof host, "%s", g_host);
     char rows[MAX_ROWS][48]; int nr = g_nrows; memcpy(rows, g_rows, sizeof rows);

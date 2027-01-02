@@ -6,7 +6,6 @@
 //   那边要开惰性取核（S2A_LAZY_CORE=1）跑每核一条之前，先把下面的 #else 改成同样走 s2a_hlock.h。
 #ifndef DM_HL_H
 #define DM_HL_H
-#if defined(__APPLE__)
 #include "../../../runtime/include/s2a_hlock.h"
 #include <dispatch/dispatch.h>
 #include <mach/mach_time.h>
@@ -50,23 +49,5 @@ static inline void hl_dispatch_sync(dispatch_queue_t q, dispatch_block_t b) {
 static inline void hl_cb_wait(id<MTLCommandBuffer> cb) {
     int r = s2a_core_hl_begin_k(S2A_HLW_GPU); [cb waitUntilCompleted]; /* hl:raw 实现 */ s2a_core_hl_end(r);
 }
-#endif
-#else
-#include <pthread.h>
-#include <time.h>
-#include <unistd.h>
-#include "../../../runtime/include/s2a_hlw.h"   // 等待类名（调用点带类，这边不计时）
-#define hl_mutex_lock pthread_mutex_lock
-#define hl_rwlock_rdlock pthread_rwlock_rdlock
-#define hl_rwlock_wrlock pthread_rwlock_wrlock
-#define hl_cond_wait pthread_cond_wait
-#define hl_cond_timedwait pthread_cond_timedwait
-#define hl_cond_wait_k(c, m, k) pthread_cond_wait(c, m)   // hl:raw 非苹果不放核，带类版本直通原语
-#define hl_cond_timedwait_k(c, m, at, k) pthread_cond_timedwait(c, m, at)   // hl:raw 非苹果不放核，带类版本直通原语
-#define hl_usleep_k(us, k) usleep(us)   // hl:raw 非苹果不放核，带类版本直通原语
-#define hl_usleep usleep
-#define hl_nanosleep nanosleep
-#define hl_join pthread_join
-#define hl_mach_wait_until mach_wait_until   // 安卓兼容层 compat/mach/mach.h 的 mach_wait_until（clock_nanosleep）
 #endif
 #endif

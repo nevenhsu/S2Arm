@@ -38,16 +38,13 @@ int s2a_imgpack_same(const s2a_imgpack *p, const void *at, uint64_t off, uint64_
 //   iOS 上再加「当前权限含执行」兜底（外置文件页映射出来最大权限是 rwx，11-03 测试设备2 实测；万一没压成也认得出。iOS 窗口里不会有别的可执行页）。
 //   Mac 不加这条：客体可以 SetMemoryPermission 出当前 r-x、最大 rwx 的普通页，进程内重启要照常盖掉它们。
 //   iOS 上代码页盖不掉，窗口复位 / 落点选择都要绕开（vawin.c s2a_window_session_reset、loader.c span_has_signed_code）
-#if defined(__APPLE__)
 #include <TargetConditionals.h>
-#endif
 static inline int s2a_prot_is_code(int prot, int max_prot) {   // 4 = VM_PROT_EXECUTE、2 = VM_PROT_WRITE
-#if defined(__APPLE__) && TARGET_OS_IPHONE
+#if TARGET_OS_IPHONE
     if (prot & 4) return 1;
 #endif
     (void)prot; return (max_prot & 4) && !(max_prot & 2);
 }
-#if defined(__APPLE__)
 #include <mach/mach.h>
 // [lo, hi) 里有没有代码页（判据同上）
 static inline int s2a_span_has_code(uint64_t lo, uint64_t hi) {
@@ -60,4 +57,3 @@ static inline int s2a_span_has_code(uint64_t lo, uint64_t hi) {
     }
     return 0;
 }
-#endif

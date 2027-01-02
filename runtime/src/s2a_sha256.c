@@ -1,13 +1,13 @@
 // SHA-256 实现（FIPS 180-4），见 s2a_sha256.h。
 // Darwin 的 sysctl.h 需要 BSD 类型名，宿主也会以严格 POSIX 参数编译本文件。
-#if defined(__APPLE__) && defined(__aarch64__) && !defined(_DARWIN_C_SOURCE)
+#if defined(__aarch64__) && !defined(_DARWIN_C_SOURCE)
 #define _DARWIN_C_SOURCE 1
 #endif
 #include "s2a_sha256.h"
 
 #include <string.h>
 
-#if defined(__aarch64__) && !defined(__AARCH64EB__) && (defined(__linux__) || defined(__APPLE__))
+#if defined(__aarch64__) && !defined(__AARCH64EB__)
 #define S2A_SHA256_ARM 1
 // clang 15 及更早的 arm_neon.h 只在 __ARM_FEATURE_SHA2 已定义时才声明 vsha256*（16 起改为总声明、靠函数级 target 把关），
 //   基线 AArch64 编译时没有这个宏，compress_sha2 上的 target("sha2") 拿不到声明（隐式声明 → 类型错，编不过）。只为这次 include 临时定义它：
@@ -22,13 +22,8 @@
 #undef S2A_SHA256_FEATURE_SHIM
 #endif
 #include <stdatomic.h>
-#ifdef __APPLE__
 #include <sys/types.h>
 #include <sys/sysctl.h>
-#else
-#include <sys/auxv.h>
-#include <asm/hwcap.h>
-#endif
 #endif
 
 static const uint32_t K[64] = {
@@ -75,14 +70,10 @@ static int cpu_has_sha2(void) {
     static _Atomic int cached = -1;
     int enabled = atomic_load_explicit(&cached, memory_order_relaxed);
     if (enabled >= 0) return enabled;
-#ifdef __APPLE__
     int feature = 0;
     size_t size = sizeof feature;
     enabled = sysctlbyname("hw.optional.arm.FEAT_SHA256", &feature, &size, NULL, 0) == 0 &&
               size == sizeof feature && feature != 0;
-#else
-    enabled = (getauxval(AT_HWCAP) & HWCAP_SHA2) != 0;
-#endif
     atomic_store_explicit(&cached, enabled, memory_order_relaxed);
     return enabled;
 }

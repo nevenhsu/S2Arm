@@ -12,12 +12,10 @@ void s2a_mem_guest_split(uint64_t *heap_lo, uint64_t *heap_len, uint64_t *alias_
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
-#if defined(__APPLE__)
 #include <TargetConditionals.h>
 #include <libkern/OSCacheControl.h>
-#endif
 
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if !TARGET_OS_IPHONE
 #include <sys/ucontext.h>
 #include <dlfcn.h>
 #include <mach/mach.h>

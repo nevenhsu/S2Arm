@@ -12,12 +12,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#if defined(__APPLE__)
 #include <TargetConditionals.h>
-#endif
 // 容器文档根相对 HOME 的位置（11-15 Apple TV 版）：iOS / Mac = Documents；tvOS 不让 App 写 Documents、大文件只能放 Caches（系统空间紧时可清），
 //   电视上用 Library/Caches/S2Arm：多款容器 games/<游戏号>、资源包 games/<游戏号>/资源包 都在它下面（资源包被清后电脑端「装到 Apple TV」重推）
-#if defined(__APPLE__) && TARGET_OS_TV
+#if TARGET_OS_TV
 #define S2A_CONTAINER_DOCS_REL "Library/Caches/S2Arm"
 #else
 #define S2A_CONTAINER_DOCS_REL "Documents"
@@ -69,11 +67,11 @@ static inline int s2a_pack_root_in_bundle(char *out, size_t n, const char *bundl
     int r = snprintf(out, n, "%s/Games/%s/资源包", bundle, k + 1);
     return r > 0 ? r : 0;
 }
-#if defined(__APPLE__) && TARGET_OS_TV
+#if TARGET_OS_TV
 const char *s2a_launch_ctx_bundle_dir(void) __attribute__((weak_import));   // runtime/src/launchctx.c：App 包根（单测不链它）
 #endif
 static inline int s2a_pack_root(char *out, size_t n, const char *docs) {
-#if defined(__APPLE__) && TARGET_OS_TV
+#if TARGET_OS_TV
     { int r = s2a_launch_ctx_bundle_dir ? s2a_pack_root_in_bundle(out, n, s2a_launch_ctx_bundle_dir(), docs) : 0; if (r) return r; }   // 电视：先找包内，没有再找 Library/Caches
 #endif
     static const char key[] = "/Documents/games/";
@@ -98,7 +96,7 @@ static inline int s2a_pack_base_tv(char *out, size_t n, const char *proc_docs) {
     return snprintf(out, n, "%s", proc_docs);
 }
 static inline int s2a_pack_base_at(char *out, size_t n, const char *proc_docs, const char *rel) {
-#if defined(__APPLE__) && TARGET_OS_TV
+#if TARGET_OS_TV
     (void)rel; return s2a_pack_base_tv(out, n, proc_docs);   // 电视只有一处，_main / _alt 都是它
 #endif
     size_t l = proc_docs ? strlen(proc_docs) : 0;
@@ -109,7 +107,7 @@ static inline int s2a_pack_base(char *out, size_t n, const char *proc_docs) { re
 static inline int s2a_pack_base_main(char *out, size_t n, const char *proc_docs) { return s2a_pack_base_at(out, n, proc_docs, S2A_PACK_BASE_REL); }
 static inline int s2a_pack_base_alt(char *out, size_t n, const char *proc_docs) { return s2a_pack_base_at(out, n, proc_docs, S2A_PACK_BASE_ALT_REL); }
 
-#if defined(__APPLE__) && TARGET_OS_IPHONE
+#if TARGET_OS_IPHONE
 // 进程级 App 容器 Documents（不看 S2A_DOCS）：只给 iOS 上本来就按容器、不按款的东西用（host.log 与日志归档、资源导入闸门、手柄录制）。
 //   只在 iOS 编出来：Mac 代码调不到它，不会再落到用户文稿夹
 static inline int s2a_container_docs(char *out, size_t n) {

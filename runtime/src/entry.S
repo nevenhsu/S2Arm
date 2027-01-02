@@ -60,12 +60,8 @@ PLAT_ASM_SYM(xs_entry):
     PLAT_ASM_ADRP(x10, PLAT_ASM_SYM(g_xs_off))
     PLAT_ASM_LDR(x10, x10, PLAT_ASM_SYM(g_xs_off))
     cbz x10, 1f                          // 偏移未就绪：直接跳
-#if defined(__OHOS__)
-    PLAT_TSD_BASE_PAIR(x11, x12)
-#else
     PLAT_TSD_BASE(x11)
     PLAT_TSD_BASE_SECOND(x11)
-#endif
     and x11, x11, #~7
     ldr x12, [x11, x10]                  // 本线程槽（偏移是字节，不再移位）
     cbz x12, 1f                          // 没登记：直接跳
@@ -148,13 +144,8 @@ PLAT_ASM_SYM(sw_gate):
     PLAT_ASM_ADRP(x16, PLAT_ASM_SYM(g_xs_off))
     PLAT_ASM_LDR(x16, x16, PLAT_ASM_SYM(g_xs_off))
     cbz x16, 4f                          // 偏移未就绪：不切栈
-#if defined(__OHOS__)
-    PLAT_TSD_BASE_PAIR(x17, x15)
-    mov x15, sp                          // recover the live guest stack value
-#else
     PLAT_TSD_BASE(x17)
     PLAT_TSD_BASE_SECOND(x17)
-#endif
     and x17, x17, #~7
     ldr x16, [x17, x16]                  // 槽（偏移是字节，不再移位）
     cbz x16, 4f
@@ -322,7 +313,6 @@ PLAT_ASM_SYM(sw_call_on_stack):
 
 // sw_touch_tramp：写跟踪 A 方案的改道落点（touch.c）。缺页处理把游戏线程的 pc 改到这里、sp 改到宿主帧、x0 = 缺页地址，
 //    在正常上下文里调 s2a_touch_body（同步回写 GPU 数据），然后 brk 陷入：SIGTRAP 处理按缺页时存下的整套寄存器恢复、重执行那条写
-#if defined(__APPLE__)
     .globl PLAT_ASM_SYM(sw_touch_tramp)
     .globl PLAT_ASM_SYM(sw_touch_brk)
     .p2align 2
@@ -331,7 +321,6 @@ PLAT_ASM_SYM(sw_touch_tramp):
     bl PLAT_ASM_SYM(s2a_touch_body)
 PLAT_ASM_SYM(sw_touch_brk):
     brk #0x7a5
-#endif
 // 即时存档续跑：x0 = 本线程宿主栈上已填好的 832 字节门帧（同 sw_gate 的布局），切到它、走门的返回段回到游戏代码
     .globl PLAT_ASM_SYM(sw_snap_resume)
     .p2align 2
@@ -339,6 +328,3 @@ PLAT_ASM_SYM(sw_snap_resume):
     mov sp, x0
     b PLAT_ASM_SYM(sw_gate_ret)
 
-#if defined(__ANDROID__) || defined(__OHOS__)
-    .section .note.GNU-stack,"",%progbits
-#endif

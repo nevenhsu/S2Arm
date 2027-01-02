@@ -254,9 +254,7 @@ static uint32_t take(rig *r, const struct codec *c, uint32_t *spev, sync_h *hout
     return idx;
 }
 static void px(rig *r, uint32_t img, uint8_t out[4]) { CHECK(((f_rgba)E(READ_RGBA))(r->pool[img], 0, 3, 5, 1, 1, out, 4, 4) == 0); }
-#ifndef S2A_CV_NO_VT   // 只有 H.264 编码小节用（安卓档跳过）
 static int enc_wait(void *sev) { for (int t = 0; t < 30000; t++) { if (g_trywait(sev)) return 1; usleep(1000); } return 0; }
-#endif
 
 // ---------- 合成码流逐帧对拍（tests/data/vp9_synth/*.ivf，与 #313 同一批码流）：libvpx 与系统后端整幅 RGBA MD5 逐帧相同 ----------
 typedef struct { uint8_t *p; size_t n, off; uint32_t count, w, h; } ivf_s;
@@ -627,7 +625,6 @@ int main(int argc, char **argv) {
         CHECK(a == &A && f == &F && rr == &R && na == &A && nu == &U);
         ((void (*)(void))E("_ZN2nn2gs8FinalizeEv"))(); CHECK(!nvn2_gs_booted());
     }
-#ifndef S2A_CV_NO_VT   // 安卓档（runtime/tests/mk/nvn2_codec_avc.mk）：H.264 编码器没有后端，入口不接管
     // ---------- H.264 编码（VideoToolbox）：SDK 20 真实导入名、0x140 字节客体、图像池 → 输入同步句柄 → 输出事件 → AVCC → 解码往返 ----------
     {
         static const char *const pool_size = "_ZN2nn5codec31CalculateEncoderImagePoolBufferEPmS1_RKNS0_27VideoEncoderImagePreferenceEj";
@@ -736,9 +733,6 @@ int main(int argc, char **argv) {
         free(encoded); free(rgba[0]); free(rgba[1]);
         for (int i = 0; i < 2; i++) { ((f_pfini)E(pool_fini))(pool[i]); free(mem[i]); }
     }
-#else
-    printf("H.264 编码：安卓档没有编码后端（入口不接管），跳过\n");
-#endif
 
     // ---------- 族内宿主做不到的：红桩（装载打红行，调用即中止点名）；族内纯函数 / 数据符号 / 族外：照原路径 ----------
     {
@@ -1071,7 +1065,6 @@ int main(int argc, char **argv) {
         unsetenv("S2A_AV1_SOFT");
     } else printf("AV1 强制软解 / 整条路径：宿主没链 dav1d 垫片（本机走 AV1 硬解路线），两段跳过\n");
 
-#ifndef S2A_CV_NO_VT   // 安卓档：没有 VideoToolbox
     // ---------- AV1（VideoToolbox 硬件解码；没有 AV1 硬件解码的机器上这段跳过并说明）----------
     if (VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)) {
         rig r; rig_up(&r, &AV1, 64, 64);
@@ -1091,9 +1084,6 @@ int main(int argc, char **argv) {
         for (uint32_t k = 0; k < 2; k++) { px(&r, k, p); printf("AV1 第 %u 帧像素 (%u,%u,%u,%u)\n", k, p[0], p[1], p[2], p[3]); CHECK(p[0] >= 230 && p[1] <= 25 && p[2] <= 25 && p[3] == 255); }
         rig_down(&r, &AV1);
     } else printf("AV1：本机没有 AV1 硬件解码（VTIsHardwareDecodeSupported = 否），跳过这段\n");
-#else
-    printf("AV1 硬件解码：安卓档没有 VideoToolbox，跳过\n");
-#endif
 
     // ---------- NVN2 原生图像 → 线性纹理（零拷贝在解码图像内存上）----------
     {

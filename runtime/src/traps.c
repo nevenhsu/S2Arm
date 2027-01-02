@@ -16,25 +16,15 @@
 static uint64_t slot_base(void) {
 #if defined(__aarch64__)
     uint64_t t;
-#if (defined(__ANDROID__) || defined(__OHOS__))
-    __asm__ volatile("mrs %0, tpidr_el0" : "=r"(t));
-    return *(const uint64_t *)(t - 8);
-#else
     __asm__ volatile("mrs %0, tpidrro_el0" : "=r"(t));
     return t;
-#endif
 #else
     return 0;
 #endif
 }
-#if (defined(__ANDROID__) || defined(__OHOS__))
-#define REG(uc, n) ((uc)->uc_mcontext.regs[n])
-#define PC(uc) ((uc)->uc_mcontext.pc)
-#else
 static uint64_t *reg_at(ucontext_t *uc, unsigned n) { return n < 29 ? &uc->uc_mcontext->__ss.__x[n] : n == 29 ? &uc->uc_mcontext->__ss.__fp : &uc->uc_mcontext->__ss.__lr; }
 #define REG(uc, n) (*reg_at((uc), (n)))
 #define PC(uc) ((uc)->uc_mcontext->__ss.__pc)
-#endif
 
 #ifdef S2A_UNIT_TEST
 uint64_t (*s2a_trap_test_slot_base)(void);   // 单测：换掉线程槽基址

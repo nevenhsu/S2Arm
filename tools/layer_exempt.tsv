@@ -1,22 +1,5 @@
 # 分层边豁免表（架构分层方案 4.3.5；tools/layer_edge.py 对账）。四列，制表符分隔：规则	路径	对方	理由与清零条件
 # 只减不增：只登记 main 上实际存在的越界边；边清掉了必须同笔删行（留着即「豁免过时」报红）。新增越界不许靠加行放行，要加须写可检查的清零条件并经维护者批
-R-01	graphics/track/track.c	android/native/runtime/tracking/mirror.h	存量：核心反向包含平台实现（方案 H4 / H11 / M1）；清零条件：经平台契约注入或归位后同笔删本行
-R-01	runtime/src/boot.c	android/native/runtime/platform/boot_android.inc	存量：核心反向包含平台实现（方案 H4 / H11 / M1）；清零条件：经平台契约注入或归位后同笔删本行
-R-01	runtime/src/crash.c	android/native/runtime/fault/fault.h	存量：核心反向包含平台实现（方案 H4 / H11 / M1）；清零条件：经平台契约注入或归位后同笔删本行
-R-01	runtime/src/gate.c	android/native/runtime/vm/writers.h	存量：核心反向包含平台实现（方案 H4 / H11 / M1）；清零条件：经平台契约注入或归位后同笔删本行
-R-01	runtime/src/guest_main.c	android/native/runtime/fault/fault.h	存量：核心反向包含平台实现（方案 H4 / H11 / M1）；清零条件：经平台契约注入或归位后同笔删本行
-R-01	runtime/src/guest_main.c	android/native/runtime/runtime.h	存量：核心反向包含平台实现（方案 H4 / H11 / M1）；清零条件：经平台契约注入或归位后同笔删本行
-R-01	runtime/src/lifecycle.c	android/native/runtime/platform/lifecycle_android.h	存量：核心反向包含平台实现（方案 H4 / H11 / M1）；清零条件：经平台契约注入或归位后同笔删本行
-R-01	runtime/src/loader.c	android/native/module.h	存量：核心反向包含平台实现（方案 H4 / H11 / M1）；清零条件：经平台契约注入或归位后同笔删本行
-R-01	runtime/src/selfcheck.c	android/native/runtime/platform/selfcheck_android.inc	存量：核心反向包含平台实现（方案 H4 / H11 / M1）；清零条件：经平台契约注入或归位后同笔删本行
-R-01	runtime/src/svc_mem.c	android/native/runtime/tracking/mirror.h	存量：核心反向包含平台实现（方案 H4 / H11 / M1）；清零条件：经平台契约注入或归位后同笔删本行
-R-01	runtime/src/svc_mem.c	android/native/runtime/tracking/runtime.h	存量：核心反向包含平台实现（方案 H4 / H11 / M1）；清零条件：经平台契约注入或归位后同笔删本行
-R-01	runtime/src/svc_mem.c	android/native/runtime/vm/backing.h	存量：核心反向包含平台实现（方案 H4 / H11 / M1）；清零条件：经平台契约注入或归位后同笔删本行
-R-01	runtime/src/svc_mem.c	android/native/runtime/vm/writers.h	存量：核心反向包含平台实现（方案 H4 / H11 / M1）；清零条件：经平台契约注入或归位后同笔删本行
-R-01	runtime/src/thread.c	android/native/runtime/fault/fault.h	存量：核心反向包含平台实现（方案 H4 / H11 / M1）；清零条件：经平台契约注入或归位后同笔删本行
-R-01	runtime/src/thread.c	android/native/runtime/fault/thread_android.inc	存量：核心反向包含平台实现（方案 H4 / H11 / M1）；清零条件：经平台契约注入或归位后同笔删本行
-R-01	runtime/src/vawin.c	android/native/runtime/platform/vawin_android.inc	存量：核心反向包含平台实现（方案 H4 / H11 / M1）；清零条件：经平台契约注入或归位后同笔删本行
-R-01	runtime/src/widen.c	android/native/screen_metrics.h	存量：核心反向包含平台实现（方案 H4 / H11 / M1）；清零条件：经平台契约注入或归位后同笔删本行
 R-02	graphics/nvn/gfx/gl/gl_core.m	<mach-o/getsect.h>	存量：共用文件直接包含苹果系统头（方案 H3 / H14 / M6）；清零条件：收进平台实现或契约后同笔删本行
 R-02	graphics/nvn/gfx/gl/gl_core.m	<mach-o/ldsyms.h>	存量：共用文件直接包含苹果系统头（方案 H3 / H14 / M6）；清零条件：收进平台实现或契约后同笔删本行
 R-02	graphics/nvn/gfx/gl/gl_int.h	<Metal/Metal.h>	存量：共用文件直接包含苹果系统头（方案 H3 / H14 / M6）；清零条件：收进平台实现或契约后同笔删本行
@@ -103,7 +86,6 @@ R-02	runtime/src/vawin.c	<mach/mach_vm.h>	存量：共用文件直接包含苹�
 R-02	runtime/src/vawin.c	<mach/vm_map.h>	存量：共用文件直接包含苹果系统头（方案 H3 / H14 / M6）；清零条件：收进平台实现或契约后同笔删本行
 R-02	runtime/src/vawin.c	<os/proc.h>	存量：共用文件直接包含苹果系统头（方案 H3 / H14 / M6）；清零条件：收进平台实现或契约后同笔删本行
 R-02	runtime/src/xstack.c	<mach-o/getsect.h>	存量：共用文件直接包含苹果系统头（方案 H3 / H14 / M6）；清零条件：收进平台实现或契约后同笔删本行
-R-04	graphics/nvn/gfx/nvn/hle_nvn.c	android/native/runtime/vm/backing.h	存量：图形反向依赖平台私有实现（方案 H15 / M1 / L1）；清零条件：改走公开平台接缝后同笔删本行
 R-04	android/native/direct/gs_path.c	android/native/capprobe/capprobe.h	存量：图形反向依赖平台私有实现（方案 H15 / M1 / L1）；清零条件：改走公开平台接缝后同笔删本行
 R-04	android/native/direct/gs_path.c	android/native/debug_gate.h	存量：图形反向依赖平台私有实现（方案 H15 / M1 / L1）；清零条件：改走公开平台接缝后同笔删本行
 R-04	android/native/direct/kind_check.h	android/native/debug_gate.h	存量：图形反向依赖平台私有实现（方案 H15 / M1 / L1）；清零条件：改走公开平台接缝后同笔删本行

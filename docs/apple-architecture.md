@@ -71,7 +71,7 @@ make native-test-thread_wait_diag native-test-nvn2_codec
 | `android/` | 2376 | 安卓殼、執行時、測試 |
 | `ohos/` | 136 | 鴻蒙殼 |
 | `graphics/vulkan/` | 148 | 只給安卓 / 鴻蒙的 Vulkan 層 |
-| `graphics/nvn/replay/` | 見註 | Vulkan 回放核心；連同 `graphics/nvn/tests` 裡測它的部分 |
+| `graphics/nvn/replay/` | 58 | Vulkan 回放核心；連同 `graphics/nvn/tests` 裡測它的部分 |
 | `pack/targets/android/` | 4 | 安卓打包 |
 | `runtime/src/tdump_linux.c`、`crash_android_fatal.inc`、`runtime/include/s2a_linux_host.h` | 3 | 只剩上面幾個目錄在用 |
 | `runtime/tests/support/` 的 `*pause_wait*`、`graphics/nvn/tests/` 的 `prog_snap_mutation_test.py` 與 `t_nvn_prog_snap.c` | | 已沒有入口會跑 |

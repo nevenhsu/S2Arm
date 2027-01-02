@@ -1,5 +1,5 @@
 // UIKit / GameController / BLE 事件写，现有 C# HID 泵读；锁内无分配、日志或设备访问。
-#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#if !defined(_DARWIN_C_SOURCE)
 #define _DARWIN_C_SOURCE
 #endif
 #include "s2a_pad.h"
@@ -25,19 +25,8 @@ static int touch_override;
 static uint64_t plus_seq; static int plus_down;   // 实体手柄「+」按下序号 / 现在是否按着（s2a_pad_plus_press）
 static uint64_t notification_seq, input_epoch, pending_timestamp_us, committed_seq;
 static s2a_pad_latency latency;
-#ifdef __APPLE__
 static pthread_cond_t pad_cv = PTHREAD_COND_INITIALIZER;
 static void lock(void) { pthread_mutex_lock(&pad_mu); }
-#else
-static pthread_cond_t pad_cv;
-static pthread_once_t pad_once = PTHREAD_ONCE_INIT;
-static void init_cond(void) {
-    pthread_condattr_t attr;
-    if (pthread_condattr_init(&attr) || pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) ||
-        pthread_cond_init(&pad_cv, &attr) || pthread_condattr_destroy(&attr)) abort();
-}
-static void lock(void) { if (pthread_once(&pad_once, init_cond)) abort(); pthread_mutex_lock(&pad_mu); }
-#endif
 
 PAD_EXPORT uint64_t s2a_pad_now_us(void) {
     struct timespec time;
@@ -154,14 +143,9 @@ PAD_EXPORT int s2a_pad_wait(uint64_t observed_seq, uint64_t deadline_us) {
     while (notification_seq == observed_seq) {
         uint64_t now = s2a_pad_now_us();
         if (now >= deadline_us) break;
-#ifdef __APPLE__
         uint64_t remaining = deadline_us - now;
         struct timespec timeout = {(time_t)(remaining / 1000000), (long)(remaining % 1000000) * 1000};
         int error = pthread_cond_timedwait_relative_np(&pad_cv, &pad_mu, &timeout);
-#else
-        struct timespec timeout = {(time_t)(deadline_us / 1000000), (long)(deadline_us % 1000000) * 1000};
-        int error = pthread_cond_timedwait(&pad_cv, &pad_mu, &timeout);
-#endif
         if (error && error != ETIMEDOUT) abort();
     }
     int changed = notification_seq != observed_seq;

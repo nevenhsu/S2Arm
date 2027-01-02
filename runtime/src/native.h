@@ -12,13 +12,7 @@
 // 给我方宿主线程起名（11-04 能耗线：「[能耗]」行的耗能前 6 线程只认名字，没名字的只剩线程号，Pokopia 一条吃半个核的宿主线程认不出是谁）。
 //   名字 ≤ 15 字节 ASCII（Linux / 安卓上限 16 含结尾），苹果 / 非苹果签名不同
 static inline void s2a_thread_name(const char *name) {
-#if defined(__APPLE__)
     pthread_setname_np(name);
-#elif (defined(__ANDROID__) || defined(__OHOS__)) || defined(_GNU_SOURCE)   // bionic 无条件声明；glibc 只在 _GNU_SOURCE 下声明
-    pthread_setname_np(pthread_self(), name);
-#else
-    (void)name;
-#endif
 }
 
 // 原生层日志写到起局最早时刻 dup 出来的原始 stderr（os.c 构造函数）：C# 侧（Ryujinx 日志器）会把 fd 2 重定向进自己的异步日志线程，
@@ -180,9 +174,7 @@ void s2a_lowva_peak_report(const char *when);   // 收局 / 崩溃打一行宿�
 int  s2a_lowva_test_peak_watching(void);   // 单测：峰值巡检线程起没起
 const char *s2a_lowva_test_peak(uint64_t *t0, uint64_t *tmin, uint64_t *tmin_s, uint64_t *bmin, uint64_t *bmin_s);   // 单测：峰值读数，返回存好的按标签快照
 void s2a_low_tags(char *out, size_t cap);   // 低区 + 窗口尾部按用途标签合计一行（vawin.c）
-#if defined(__APPLE__)
 void s2a_low_files(const char *when);       // Mach 低区 + 窗口尾部文件映射按目录合计（vawin.c）
-#endif
 void s2a_lowva_crash_note(void);   // 崩溃现场打一行低区账（不拿锁）
 void s2a_fatal_note(const char *text);   // 安卓 / 鸿蒙：本线程现场注记（致命行出自本线程时行尾带 doing=）；NULL 清掉（crash_android_fatal.inc）
 void s2a_fatal_pipe_note(uint64_t a, uint64_t b, int compute);   // 安卓 / 鸿蒙 / 苹果：最近绑定的管线环（runtime/src/fatal_pipe_ring.inc）（图形 a = vs、b = fs 程序键；计算 a = cs），致命行尾带 recent=（任何线程）

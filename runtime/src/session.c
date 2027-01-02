@@ -4,29 +4,23 @@
 #include <dlfcn.h>
 #include <stdatomic.h>
 #include <setjmp.h>
-#if defined(__APPLE__)
 #include <TargetConditionals.h>
 #include "s2a_gfx_mode.h"
 #include <dispatch/dispatch.h>
-#endif
 
 static _Thread_local jmp_buf *g_boot_boundary;
 void s2a_loader_abort_boot_inputs(void), s2a_cpatch_abort_boot_inputs(void);
 void s2a_nro_abort_boot_inputs(void), s2a_widen_abort_boot_inputs(void);
-#if defined(__APPLE__)   // fps.c（帧率表）不在安卓源码清单里，安卓没有要清的装载输入
 void s2a_fps_abort_boot_inputs(void);
 int s2a_loader_begin_boot(void), s2a_loader_abort_boot(void);
 void s2a_loader_commit_boot(void);
 static void abort_boot_resources(void);
-#endif
 void s2a_session_abort_boot(void) { if (g_boot_boundary) longjmp(*g_boot_boundary, 1); }
 int s2a_session_try_boot(void (*boot)(void *), void *context) {
-#if defined(__APPLE__)
     if (g_boot_boundary || s2a_loader_begin_boot()) {
         LOG("【红】装载失败边界需要空的原生会话，未开始新的 boot");
         return -1;
     }
-#endif
     jmp_buf boundary;
     if (setjmp(boundary)) {
         g_boot_boundary = NULL;
@@ -34,18 +28,14 @@ int s2a_session_try_boot(void (*boot)(void *), void *context) {
         // tables or session owners that may still have readers.
         s2a_loader_abort_boot_inputs(); s2a_cpatch_abort_boot_inputs();
         s2a_nro_abort_boot_inputs(); s2a_widen_abort_boot_inputs();
-#if defined(__APPLE__)
         s2a_fps_abort_boot_inputs();
         abort_boot_resources();
-#endif
         return -1;
     }
     g_boot_boundary = &boundary;
     boot(context);
     g_boot_boundary = NULL;
-#if defined(__APPLE__)
     s2a_loader_commit_boot();
-#endif
     return 0;
 }
 
@@ -67,17 +57,15 @@ static pthread_mutex_t g_request_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_lifecycle_mu = PTHREAD_MUTEX_INITIALIZER;
 static int g_lifecycle_transition_active; // protected by g_lifecycle_mu
 static int g_restart_guest_gate;          // set after provider init; old guest is already retired
-#if defined(__APPLE__) && TARGET_OS_IPHONE
+#if TARGET_OS_IPHONE
 static void (*g_ios_direct_suspend)(int);
 static int (*g_ios_direct_guest_start_hold)(void);
 static void (*g_ios_gpu_hold)(int, const char *);
 #endif
-#if defined(__APPLE__)
 static int g_lifecycle_background;        // protected by g_lifecycle_mu; Apple lifecycle paths only
 static _Atomic int g_prepare_failed, g_retirement_done;   // only the Apple control / retirement path uses them (unused-variable is -Werror on Android)
 static dispatch_semaphore_t g_control_event, g_retirement_event, g_retirement_completion;
 static pthread_t g_control_thread, g_retirement_thread;
-#endif
 static s2a_restart_callback g_callback;
 static _Atomic(s2a_restart_done_fn) g_restart_done;   // 进程级，不随会话复位
 void s2a_session_on_restart_done(s2a_restart_done_fn fn) { atomic_store(&g_restart_done, fn); }
@@ -85,19 +73,15 @@ static void *g_context;
 static uint64_t g_requested_deadline; // protected by g_request_mu
 // One execution owner retains this slot until it has returned from every
 // blocking runtime/managed call. A timeout only completes the shell request.
-#if defined(__APPLE__)
 static struct {
     unsigned generation;
     int state;
     uint64_t deadline;
     const char *detail;
 } g_retirement;
-#endif
 #define RETIREMENT_TIMEOUT_NS UINT64_C(10000000000)
-#if defined(__APPLE__)
 static const char retirement_timeout[] = "停止旧游戏超时，已取消重启。请完全退出应用后重新打开。";
 static const char restart_failed[] = "游戏重启失败，请完全退出应用后重新打开。";
-#endif
 static int (*g_services_stop)(void), (*g_graphics_stop)(void), (*g_graphics_destroy)(void);
 static int (*g_rebuild)(void);
 static int (*g_cancel_waits)(unsigned);
@@ -109,18 +93,14 @@ int s2a_session_stop_requested(void) {
     return atomic_load(&g_stop_requested) || exiting() || s2a_host_session_state() == S2A_SESSION_FAILED;
 }
 unsigned s2a_session_generation(void) { return atomic_load(&g_session) >> 32; }
-#if defined(__APPLE__)
 static int restarting(unsigned generation) {
     return atomic_load(&g_session) == SESSION(generation, S2A_SESSION_RESTARTING);
 }
-#endif
 static void wake_control(void) {
-#if defined(__APPLE__)
     if (atomic_load(&g_control_ready)) {
         dispatch_semaphore_signal(g_control_event);
         dispatch_semaphore_signal(g_retirement_completion);
     }
-#endif
 }
 int s2a_session_running(unsigned generation) {
     uint64_t expected = SESSION(generation, S2A_SESSION_STARTING);
@@ -150,9 +130,7 @@ void s2a_session_process_exit(unsigned generation) {
     atomic_store(&g_stop_requested, 1);
     s2a_gate_process_exit();
     wake_control();
-#if defined(__APPLE__)
     if (atomic_load(&g_control_ready)) dispatch_semaphore_signal(g_retirement_event);
-#endif
 }
 int s2a_session_guest_begin(unsigned generation) {
     pthread_mutex_lock(&g_request_mu);
@@ -195,7 +173,6 @@ int s2a_far_session_reset(void);
 void s2a_alt_session_reset(void);
 void s2a_hud_session_reset(void);
 void s2a_os_session_reset(void);
-#if defined(__APPLE__)
 static void abort_boot_resources(void) {
     const char *detail = NULL;
     if (s2a_fps_session_reset()) detail = "帧率写入者未退出";
@@ -212,14 +189,12 @@ static void abort_boot_resources(void) {
     s2a_mem_session_reset();
     LOG("失败装载回滚完成：新局读取者已退出，输入、注册及客体映射已归还；未启动游戏会话");
 }
-#endif
 void s2a_thread_terminal_stop_point(void);
 void s2a_guest_freeze(int);
 void s2a_clock_catchup(void);
 
 // This is the existing host monotonic clock, never the frozen guest clock.
 // Recheck before each new destructive stage and before the generation CAS.
-#if defined(__APPLE__)
 static const char *retirement_error(unsigned generation) {
     if (exiting()) return "宿主已终局，控制线程停止后续工作";
     if (now_ns() >= g_retirement.deadline) {
@@ -258,7 +233,7 @@ void s2a_session_background_end(void) {
 }
 
 int s2a_session_guest_start_prepare(unsigned generation) {
-#if defined(__APPLE__) && TARGET_OS_IPHONE
+#if TARGET_OS_IPHONE
     if (s2a_host_session_state() != S2A_SESSION_RESTARTING || generation != s2a_session_generation()) return -1;
 
     int direct_mode = s2a_gfx_mode() == S2A_GFX_DIRECT;
@@ -296,7 +271,7 @@ int s2a_session_guest_start_prepare(unsigned generation) {
 
 int s2a_session_guest_start_complete(uint64_t *t_direct, uint64_t *t_gpu,
                                      uint64_t *t_thread, uint64_t *t_done) {
-#if defined(__APPLE__) && TARGET_OS_IPHONE
+#if TARGET_OS_IPHONE
     int catchup = 0;
     int released = 0;
     pthread_mutex_lock(&g_lifecycle_mu);
@@ -344,7 +319,6 @@ static int stop_helpers(void) {
     result |= s2a_ap_session_stop();
     return result;
 }
-#endif
 
 // Only native guest terminal paths call this, after leaving managed code.
 // A cancellation result may make the old SDK call Break/ExitProcess. That
@@ -369,7 +343,6 @@ struct stop_progress {
     const char *native_detail, *managed_detail;
 };
 
-#if defined(__APPLE__)
 static const char *quiesce_once(struct stop_progress *progress) {
     pthread_mutex_lock(&g_request_mu);
     int pending = g_guest_pending;
@@ -434,9 +407,7 @@ static void stop_failed(struct stop_progress *progress) {
         LOG("会话 %u FAILED：客体与 Horizon 入口线程此前已 join，服务已严格退休；保留其余资源，未重建", progress->generation);
     else LOG("会话 %u FAILED：客体与 Horizon 入口线程已停止并 join；未处置音频/服务/图形/内存资源，未重建", progress->generation);
 }
-#endif
 
-#if defined(__APPLE__)   // 进程内重建只在苹果路径（安卓 s2a_session_rebuild_supported() = 0）
 static const char *restart_session(unsigned *generation, struct stop_progress *progress) {
     unsigned old = *generation;
     const char *detail = retirement_error(old);
@@ -487,9 +458,7 @@ static const char *restart_session(unsigned *generation, struct stop_progress *p
         } else {
             *generation = old + 1;
             *progress = (struct stop_progress){.generation = *generation};
-#if defined(__APPLE__)
             dispatch_semaphore_signal(g_retirement_completion);
-#endif
             atomic_store(&g_rebuilding, 1);
             atomic_store(&g_stop_requested, 0);
             if (g_rebuild()) detail = "新会话启动失败，请查看应用日志";
@@ -600,17 +569,9 @@ static void *control_worker(void *unused) {
         if (callback) callback(detail ? -1 : 0, detail ? detail : "新游戏会话已启动（尚不代表首帧/存档验收）", context);
     }
 }
-#endif
 
 int s2a_session_rebuild_supported(void) {
-#if defined(__APPLE__)
     return s2a_thread_restart_supported();
-#else
-    static atomic_flag said = ATOMIC_FLAG_INIT;
-    if (!atomic_flag_test_and_set(&said))
-        LOG("【红】安卓不提供进程内重建，服务失败走进程退出（runtime.c 收尾）");
-    return 0;
-#endif
 }
 
 int s2a_session_prepare(void) {
@@ -622,7 +583,6 @@ int s2a_session_prepare(void) {
     if (exiting() || s2a_host_session_state() == S2A_SESSION_FAILED) { pthread_mutex_unlock(&g_request_mu); return -1; }
     if (atomic_load(&g_control_ready)) { pthread_mutex_unlock(&g_request_mu); return 0; }
     int rc = -1;
-#if defined(__APPLE__)
     g_control_event = dispatch_semaphore_create(0);
     g_retirement_event = dispatch_semaphore_create(0);
     g_retirement_completion = dispatch_semaphore_create(0);
@@ -656,19 +616,15 @@ int s2a_session_prepare(void) {
             g_control_event = g_retirement_event = g_retirement_completion = NULL;
         }
     }
-#endif
     pthread_mutex_unlock(&g_request_mu);
     if (rc) {
         s2a_session_service_failed(s2a_session_generation());
-#if defined(__APPLE__)
         if (execution_join_error) LOG("【红】准备失败后的执行线程 join 失败 %d，保留线程和信号量所有权", execution_join_error);
-#endif
         LOG("【红】会话控制/执行线程准备失败 %d：FAILED，未起服务/guest，未宣称停稳", rc);
     }
     return rc ? -1 : 0;
 }
 
-#if defined(__APPLE__)
 // 即时存档恢复中途失败后重新开局（host_main.c）：等当前这次起局 / 重建完成、会话进了运行态，再发一次普通的进程内重启（调用方已清掉 S2A_SNAP_RESTORE，
 //   新局从头起）。会话还在起 / 重建中时 s2a_host_restart 回 -3，隔 100 ms 再试；别的拒绝（宿主终局、缺导出等）没法重开，按原来的做法退出
 static void fresh_restart_done(int result, const char *detail, void *context) {
@@ -690,25 +646,9 @@ void s2a_session_fresh_restart(void) {
     if (pthread_create(&t, &a, fresh_restart_worker, NULL)) { LOG("【红】即时存档：起不了重新开局线程，退出"); s2a_logcon_flush(); _exit(6); }
     pthread_attr_destroy(&a);
 }
-#else
-void s2a_session_fresh_restart(void) { s2a_logcon_flush(); _exit(6); }
-#endif
-#if defined(__ANDROID__)   // 只给安卓：安卓壳结束 :game 进程重起（host_android.c）
-// 安卓换程序 / 同程序重启（android/native/host_android.c）：不做进程内重建，发停局 RELAUNCH 交壳结束 :game、按登记的序号重新起局；
-//   受理回 0（会话随后按正常收局结束，不回调 callback），这一局已在收回 -3
-int s2a_host_relaunch(void);
-#endif
 int s2a_host_restart(s2a_restart_callback callback, void *context) {
     if (pthread_mutex_trylock(&g_request_mu)) return -3;
     int state = s2a_host_session_state();
-#if defined(__ANDROID__)   // 只给安卓：安卓壳结束 :game 进程重起（host_android.c）
-    // 安卓不走进程内重建：下面的重建控制就绪（g_control_ready，只有苹果宿主登记）/ 退役检查不适用，先前放在它们后面，
-    //   真机上 ExecuteProgram 一律回 -2（12-15 真机局）。只要这一局在跑就交 host_android 发停局 RELAUNCH；已在收局由它回 -3
-    (void)callback; (void)context;
-    int relaunch = state == S2A_SESSION_RUNNING ? s2a_host_relaunch() : state == S2A_SESSION_RESTARTING ? -3 : -1;
-    pthread_mutex_unlock(&g_request_mu);
-    return relaunch;
-#endif
     if (!atomic_load(&g_control_ready) || exiting()) { pthread_mutex_unlock(&g_request_mu); return -2; }
     if (atomic_load(&g_session) & SESSION_REPORTED) { pthread_mutex_unlock(&g_request_mu); return -1; }
     if (state != S2A_SESSION_RUNNING) {

@@ -15,25 +15,10 @@
 
 #include <fcntl.h>
 #include <errno.h>
-#if defined(__APPLE__)
 #include <dirent.h>
 #include <sys/stat.h>
 #include <time.h>
-#endif
-#if (defined(__ANDROID__) || defined(__OHOS__))
-#include <limits.h>
-#include <time.h>
-#include <string.h>
-#if __has_include(<sys/system_properties.h>)
-#include <sys/system_properties.h>
-#define S2A_SESSION_UUID_PROP 1
-#else
-#define PROP_VALUE_MAX 92   /* 替身头缺失的同长缓冲；bionic 恒 92（svc_mem.c 同款 has_include 模式） */
-#endif
-#endif
-#if defined(__APPLE__)
 #include <TargetConditionals.h>
-#endif
 #if TARGET_OS_IPHONE
 static void logfd_problem(const char *step, const char *name, int err) {
     // 直接写当前 stderr，不依赖可能正在切换的 logger，也不让诊断 IO 失败终止 App。
@@ -140,78 +125,6 @@ __attribute__((constructor(100))) static void logfd_init(void) {
     int fd = dup(2); if (fd >= 0) g_s2a_logfd = fd;
 }
 
-#if defined(__ANDROID__) || defined(__OHOS__)
-// 出包版本 / 运行版本两行（12-15 宿主身份进宿主日志）：Java 起局前经 JNI（NativeBridge.configureRunVersion）交进来，
-//   会话日志一绑好就紧跟首行写进去。原先这两行只进 logcat（有的机型整局吞掉应用日志），诊断包里的宿主日志没有包身份，
-//   报告的 package.version / package.commit 只能空着。iOS 由 app.m 起局时直接 LOG 同样两行（launchctx.c s2a_version_lines）
-static char g_s2a_ver_lines[2][400];
-__attribute__((visibility("hidden"))) void s2a_android_version_lines_set(const char *packed, const char *run) {
-    const char *in[2] = {packed, run};
-    for (int i = 0; i < 2; i++) {
-        size_t n = 0;
-        for (const char *p = in[i] ? in[i] : ""; *p && n + 1 < sizeof g_s2a_ver_lines[i]; p++)
-            g_s2a_ver_lines[i][n++] = (*p == '\n' || *p == '\r') ? ' ' : *p;   // 一行一项：换行改空格，不让外来串拆成假行
-        g_s2a_ver_lines[i][n] = 0;
-    }
-}
-extern const char s2a_engine_ident[] __attribute__((weak));   // 平台链接脚本按需生成；不链进时为 NULL（不打印）
-// Android 私有启动接缝：runtime 单次准入后、loader / NativeAOT 服务启动前调用。
-// constructor 尚不知道 app 私有目录；此处不替换 LOG，也不在信号处理里调用 Android logger。
-__attribute__((visibility("hidden"))) int s2a_android_session_log_start(const char *state_dir, uint64_t session) {
-    if (!state_dir || state_dir[0] != '/' || !session) return EINVAL;
-    // 保留 constructor 的独立 fd 编号。后续 StdErrAdapter 可以接管 fd 2，原生日志不进它的异步管道。
-    if (g_s2a_logfd <= STDERR_FILENO) return EBADF;
-    char path[PATH_MAX];
-    int n = snprintf(path, sizeof path, "%s/host-%llu-%d-XXXXXX.log", state_dir,
-        (unsigned long long)session, (int)getpid());
-    if (n < 0 || (size_t)n >= sizeof path) return ENAMETOOLONG;
-    int targets[] = {g_s2a_logfd, STDERR_FILENO, STDOUT_FILENO};
-    int saved[] = {-1, -1, -1}, fd = -1, error = 0, bound = 0;
-    for (size_t i = 0; i < sizeof targets / sizeof targets[0]; i++) {
-        saved[i] = fcntl(targets[i], F_DUPFD_CLOEXEC, 3);
-        if (saved[i] < 0) { error = errno; goto done; }
-    }
-    // 唯一文件、0600、追加写，重启不截断上一局。目录由实际 GameSession 创建并校验。
-    fd = mkstemps(path, 4);
-    if (fd < 0) { error = errno; goto done; }
-    if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 || fcntl(fd, F_SETFL, O_APPEND) < 0) {
-        error = errno; goto done;
-    }
-    // 本局身份：运行器起局前 setprop debug.s2a.session_uuid <uuid>，写进首行供取证
-    // 按内容绑本局（文件名/PID/mtime 都证明不了「这局」——同 PID 旧文件全靠它区分）。
-    // 属性没置上/读到空 → uuid=-（取证端判 unproven，不冒充 bound）。
-    char uuid[PROP_VALUE_MAX];
-#ifdef S2A_SESSION_UUID_PROP
-    if (__system_property_get("debug.s2a.session_uuid", uuid) <= 0)
-#endif
-        strcpy(uuid, "-");
-    if (dprintf(fd, "[s2a] Android 会话日志：session=%llu pid=%d uuid=%s file=%s\n",
-        (unsigned long long)session, (int)getpid(), uuid, path) < 0) { error = errno; goto done; }
-    for (int i = 0; i < 2; i++)
-        if (g_s2a_ver_lines[i][0] && dprintf(fd, "[s2a] %s\n", g_s2a_ver_lines[i]) < 0) { error = errno; goto done; }
-    // 引擎身份（链接时由平台链接脚本生成）：这一局跑的是哪个提交的引擎、有没有未提交改动。
-    //   设备上装好的引擎文件 shell 读不到，日志里这一行是「这局到底跑的哪个引擎」的唯一真值。没链进身份的平台不打印。
-    if (s2a_engine_ident && dprintf(fd, "[s2a] 引擎：%s\n", s2a_engine_ident) < 0) { error = errno; goto done; }
-    // stdout 收 Ryujinx ConsoleLogTarget；stderr 收 Console.Error；native fd 保留原始行。
-    for (size_t i = 0; i < sizeof targets / sizeof targets[0]; i++) {
-        if (dup2(fd, targets[i]) < 0) { error = errno; goto done; }
-        bound++;
-    }
-done:
-    if (error) {
-        // 部分 dup2 失败时恢复已改动的描述符；不能让下一阶段在半接线状态继续。
-        for (int i = 0; i < bound; i++) if (dup2(saved[i], targets[i]) < 0) abort();
-    }
-    if (fd >= 0) close(fd);
-    for (size_t i = 0; i < sizeof saved / sizeof saved[0]; i++) if (saved[i] >= 0) close(saved[i]);
-#if defined(__ANDROID__)   // 只给安卓：安卓 logd 吞应用日志的机型补救（logpull.c）
-    // 宿主日志直取口（android/native/logpull.c）：有的机型 logd 整局吞掉应用日志，测量 / 诊断经本机套接字直接取这份文件。
-    //   弱引用：只编本文件的会话日志单测夹具没有它；起不来只打一行，不影响起局
-    { extern int s2a_android_logpull_start(void) __attribute__((weak)); if (!error && s2a_android_logpull_start) (void)s2a_android_logpull_start(); }
-#endif
-    return error;
-}
-#endif
 
 uint64_t now_ns(void) {
     return plat_now_ns();

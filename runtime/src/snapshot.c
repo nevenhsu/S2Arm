@@ -630,7 +630,6 @@ static void snap_finish_once(int ok, const char *dir, int exit_after) {
     if (atomic_exchange(&g_snap_done_once, 1)) { atomic_store(&g_snap_busy, 0); LOG("即时存档：看门狗放弃过的那次存档线程现在才走完（结果作废），之后可以再存"); return; }
     snap_finish(ok, dir, exit_after);
 }
-#if defined(__APPLE__)
 void s2a_where(uint64_t a, char *b, size_t n); int s2a_frames_of(uint64_t fp, uint64_t *lr, int max);   // crash.c
 // 全部线程的现场：逐条挂住只取 pc 与帧链（只读内存、不分配、不取锁），放开后再符号化写日志（挂着时写日志会和被挂线程手里的锁互等）
 static void snap_dump_threads(void) {
@@ -658,9 +657,6 @@ static void snap_dump_threads(void) {
         for (int f = 0; f < nf[k]; f++) { s2a_where(fr[k][f], w, sizeof w); LOG("即时存档看门狗：  #%d %s", f, w); }
     }
 }
-#else
-static void snap_dump_threads(void) { LOG("即时存档看门狗：本平台不取线程栈"); }
-#endif
 typedef struct { char dir[2048]; int exit_after; } snap_dog_arg;
 static void *snap_dog(void *arg) {
     snap_dog_arg *a = arg; pthread_setname_np("s2a-存档看门狗");
@@ -844,7 +840,7 @@ static int snap_dir_for_(const char *gid, char *out, size_t n, int mk) {
     else {
         char docs[2048];
         if (gid && *gid) {   // 游戏库卡片（只在 iPhone 上有）
-#if defined(__APPLE__) && TARGET_OS_IPHONE
+#if TARGET_OS_IPHONE
             char cd[1800]; if (strchr(gid, '/') || s2a_container_docs(cd, sizeof cd) >= (int)sizeof cd) return -1;
             snprintf(docs, sizeof docs, "%s/games/%s", cd, gid);
 #else

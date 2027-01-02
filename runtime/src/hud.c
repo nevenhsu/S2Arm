@@ -150,7 +150,7 @@ static void sys_power(char *o, size_t n) {
     snprintf(o, n, "%s", shown);
 }
 
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if !TARGET_OS_IPHONE
 // 插没插电（gfxmode.c 直连音频调度缺省按电源档分的强定义，11-14 卡顿诊断）：AppleSmartBattery 的 ExternalConnected。
 //   与 sys_power 各持一份按名取（那边整机瓦数要遥测三键；这边只要外接电源一位，读不到时两边要给不同方向的兜底：浮层显示「取不到」，
 //   这里没电池服务（桌面机）算非电池回实时，读得出但键坏按电池回 interactive 保 10-24 起的现状），互不影响

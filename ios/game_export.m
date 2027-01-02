@@ -24,9 +24,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#if defined(__APPLE__)
 #include <sys/clonefile.h>
-#endif
 
 #ifdef S2A_UNIT_TEST
 int s2a_game_export_test_keep_dir;   // 单测负对照：不去掉清单的 dir，核导入后能查出重复键
@@ -268,9 +266,7 @@ static int export_body(gexp_t *x, const char *proc_docs, const char *gid_in, con
     // .img：同卷硬链接（不占新空间）→ 不行再克隆 → 都不行报错
     unlink(imgp);
     if (link(gimg, imgp)) { int e1 = errno;
-#if defined(__APPLE__)
         if (clonefile(gimg, imgp, 0))
-#endif
         { int e2 = errno; unlink(outp); FAIL(S2A_GEXP_IO, "%s 放不到导出文件夹（硬链接：%s；克隆：%s）", romfs ? "romfs.img" : "game.img", strerror(e1), strerror(e2)); } }
     if (s2arm_out && s2arm_n) snprintf(s2arm_out, s2arm_n, "%s", outp);
     if (img_out && img_n) snprintf(img_out, img_n, "%s", imgp);

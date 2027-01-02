@@ -17,12 +17,10 @@ void s2a_track_prepare(void);
 // VM 两阶段替页专用：guest/GPU 均停、旧资源已回写并失效后，清除整宿主页旧世代。
 // 不读取旧/新页、不更改内核权限；调用者随后建立新跟踪。不能用作普通改权限通知。
 void s2a_track_backing_reset(uint64_t addr, uint64_t size);
-#if defined(__APPLE__)
 // 苹果换页事务（原生层 svc_mem 改表系统调用：先改保护 / 换页、后重算记账）：begin 等在途排空期（drain → drain_done）结束并挡住新的，
 //   end（committed）重算这段并放行。范围须整宿主页；同一时刻只一个事务。安卓同名函数在 android/native/runtime/tracking/runtime.c
 int s2a_track_backing_begin(uint64_t addr, uint64_t size, uint64_t source);
 void s2a_track_backing_end(uint64_t addr, uint64_t size, int mapped, int committed);
-#endif
 // reprotect 的 perm 可或上这一位：这次「GPU 改过」（NONE）是缓冲登记回写动作时设的（C# 在 Buffer 登记回写动作期间置线程标志）。拦写模拟据此给子页「缓冲担保」；
 // 不带这一位的 NONE（贴图、部分回写等）给子页置「污染」，之后永不模拟（docs/研究/拦写模拟.md §4）
 #define S2A_TRACK_FROM_BUFFER 0x100
@@ -36,13 +34,6 @@ void s2a_track_backing_end(uint64_t addr, uint64_t size, int mapped, int committ
 void s2a_track_reprotect(uint64_t addr, uint64_t size, int perm);
 // C# / 宿主即将写游戏内存（Ryujinx IVirtualMemoryManager.Write 等「跟踪写」）：等同 CPU 写——涉及的只读页解开，写到的子页报脏 / 进快照比对。
 void s2a_track_write(uint64_t addr, uint64_t size);
-#if !defined(__APPLE__)
-// 安卓 checked store 提交（s2a_mem_write32_checked，调用方已持 VM g_mu）：tracker 互斥 + drain 门全 trylock，
-//   任一拿不到反向放掉已得的回 -EAGAIN。成功时持两锁 + 页占用返回，prior = 被占前页状态（页无跟踪 = 0xff）。
-//   -EACCES = 外部记过的保护经内核现态复核不可写。写完后必须同线程调 release 放占（wrote = 别名写是否落地）。
-int s2a_track_store32_claim(uint64_t addr, uint8_t *prior);
-void s2a_track_store32_release(uint64_t addr, uint8_t prior, int wrote);
-#endif
 // C# 即将直接写游戏内存但不跟踪（Ryujinx GetWritableRegion(tracked: false)：服务写 IPC 缓冲等）：只解开只读页、报脏，不触发 GPU 改过子页的先回写（原版不跟踪写不发跟踪事件）
 void s2a_track_write_quiet(uint64_t addr, uint64_t size);
 // [addr, addr+size) 涉及的 4 KB 子页里有没有 Ryujinx 标了 GPU 改过（None 保护）的：1 = 有。只读状态，不改保护、不报事件

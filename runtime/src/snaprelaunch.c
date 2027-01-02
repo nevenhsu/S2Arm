@@ -5,13 +5,11 @@
 //   （vawin.c snap_win / cmd_arena_at_snapshot，0.6.0 起启动即恢复就走这条），起宿主时核对、按快照恢复。玩家看到的是游戏重开一下就回到那一刻。
 //   别的文件句柄一律不带过去（POSIX_SPAWN_CLOEXEC_DEFAULT，只留 0 / 1 / 2）：客体内存文件后备是已 unlink 的大稀疏文件，带过去会一直占着磁盘。
 //   一次性的测试开关（S2A_SNAP_AT / S2A_SNAP_RESTART_AT）在新映像里去掉，不再到点存 / 再回去。成功不返回；失败回非 0（原进程照常跑）
-#if defined(__APPLE__)
 #include <TargetConditionals.h>
-#endif
 #include <stdlib.h>
 #include <string.h>
 #include "native.h"
-#if defined(__APPLE__) && TARGET_OS_OSX
+#if TARGET_OS_OSX
 #include <crt_externs.h>
 #include <dlfcn.h>
 #include <limits.h>

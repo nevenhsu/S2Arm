@@ -158,47 +158,6 @@ static void wait_diag_end_locked(thr_t *t, const uint64_t *regs) {
         r->elapsed=r->mono-t->trace_start; }
     t->trace_wait=0;
 }
-#if !defined(__APPLE__)
-// G 内固定账；信号处理器只增加锁自由计数。
-static uint64_t g_pd_request;
-static _Thread_local uint64_t g_pd_current;
-static wait_diag_record_t *pause_diag_locked(thr_t *t, int event, int activity, uint32_t result,
-                              uint64_t deadline, unsigned sends, int send_error) {
-    if (!wait_diag_on()) return NULL;
-    wait_diag_record_t *r=wait_diag_add_locked(t,event); if (!r) return NULL;
-    thr_t *caller=pthread_getspecific(g_keythr);
-    r->request=t->trace_pause; r->object=t->id; r->source_tid=caller?caller->id:0;
-    r->source_svc=caller?caller->last_svc:0;
-    r->activity=activity; r->result=result; r->deadline_mono=deadline;
-    r->started=t->started; r->exited=t->exited; r->in_svc=atomic_load(&t->in_svc);
-    r->kind=t->wkind; r->paused_ack=atomic_load_explicit(&t->paused_ack,memory_order_acquire);
-    // 目标发布 ack 前，handler 可能正在改 pmach，不能裸读。
-    r->pmach=r->paused_ack?t->pmach:-1; r->wait_safe=t->vm_wait_safe;
-    r->paused=atomic_load(&t->pause); r->sends=sends; r->send_error=send_error;
-    r->signal_seen=atomic_load_explicit(&t->pause_sig_seen,memory_order_relaxed);
-    r->signal_native=atomic_load_explicit(&t->pause_sig_native,memory_order_relaxed);
-    return r;
-}
-static void pause_diag_boundary_locked(thr_t *t, int event) {
-    if (t->trace_pause) pause_diag_locked(t,event,1,0,0,0,0);
-}
-// 仅有效暂停请求内第三次起的真实 pthread 返回计入 suppressed；请求结束后不再累加。
-static void pause_diag_condition_locked(thr_t *t, int error) {
-    if (!t->trace_pause) return;
-    if (++t->trace_pause_conditions<=2) pause_diag_locked(t,14,1,(uint32_t)error,0,0,0);
-    else ++g_wd_pause_cond_suppressed;
-}
-static void pause_diag_svc_locked(thr_t *caller, thr_t *target, uint64_t request,
-                                  int event, int activity, uint32_t result, uint32_t handle) {
-    wait_diag_record_t *r;
-    if (target) r=pause_diag_locked(target,event,activity,result,0,0,0);
-    else { r=wait_diag_add_locked(caller,event); if (r) r->result=result; }
-    if (!r) return;
-    r->request=request; r->source_tid=caller->id; r->activity=activity; r->svc=0x32; r->handle=handle;
-    wait_diag_pc(caller->svc_pc,r->pc_module,&r->pc);
-    wait_diag_pc(caller->last_lr,r->lr_module,&r->lr);
-}
-#endif
 // 仅正常安全上下文调用；不得从信号处理器或持 G 时调用。
 // flush 所有权只尝试不等待，避免 logger 重入互锁；seq 保持采集顺序。
 // emitted 在锁内复制到私有 batch 时计数，不保证外部日志系统落盘。

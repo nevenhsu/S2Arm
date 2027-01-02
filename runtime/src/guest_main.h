@@ -6,9 +6,7 @@ struct s2a_guest_main_args {
     uint64_t stack_top;
     int argc;
     char **argv;
-#if defined(__APPLE__) && (!defined(__ANDROID__) && !defined(__OHOS__))
     _Atomic int entered;
-#endif
 };
 // 任天堂 SDK 起局顺序（nn::init::Start）要的 7 个入口，按调用先后。起局层（guest_main.c）、Android 起局预检（runtime.c）、
 //   图形选择前的非 SDK 程序判定（guest_gl.c）共用这一份。七个都没有 = 程序不是用官方 SDK 编的（自制工具链，#2998 / #3631）：

@@ -68,7 +68,6 @@ static void flush_summary(int fd, uint64_t now) {
     g_supp_pending = 0; g_last_sum_ns = now;
 }
 
-#if defined(__APPLE__)
 static uint64_t g_rolls;   // 滚动次数（只苹果滚：安卓日志在 runtime 私有目录另一套）
 // 滚动（持锁调）：fd 是 O_APPEND 的共享描述，另开一个不带 O_APPEND 的描述按偏移搬
 static void roll(int fd) {
@@ -92,9 +91,6 @@ static void roll(int fd) {
     if (!ftruncate(rw, (off_t)dst)) g_rolls++;
     free(buf); close(rw);
 }
-#else
-static void roll(int fd) { (void)fd; }   // 安卓日志走另一套（runtime 私有目录），这里不滚
-#endif
 
 // 给不引 native.h 的原生代码（如 android/native/gpu_turbo.c，弱引用）写一行进宿主日志：同 LOG 的格式与出口。
 //   12-05：帧间隔直方图原先只进 logcat，logcat 收不到游戏进程的日志时（时有时无），那一局的帧率读数整个丢掉；宿主日志有直取工具，不靠 logcat

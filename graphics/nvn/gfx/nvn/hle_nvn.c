@@ -56,20 +56,6 @@
 #include <stdatomic.h>
 #include <mach-o/getsect.h>
 #include <mach-o/ldsyms.h>
-#if defined(__ANDROID__) || defined(__OHOS__)
-#if defined(__ANDROID__)   // 只给安卓：安卓 GPU 频率调度（gpu_turbo.c）
-void s2a_gpu_turbo_gpu_time(uint64_t gpu_ns) __attribute__((weak));
-#endif
-#include "s2a_vp_alias.h"
-#include "../runtime/vm/backing.h"
-// svc_mem.c 的锁序断言与背板引用入口（只在 Android 有定义）。
-int s2a_mem_g_mu_held(void);
-void s2a_mem_lockorder_vp_enter(void);
-// #48 A3/A4（android/native/system_tuning.c，只在 Android 有定义）：省电档对最终周期取
-//   max(原周期, 33.3 ms)；登记最终周期给 Surface.setFrameRate 刷新率投票。
-uint64_t s2a_android_limit_frame_period(uint64_t period_ns);
-void s2a_android_present_note(uint64_t period_ns);
-#endif
 
 // ---------- Slot table, thunks, unimplemented stubs ----------
 typedef struct { _Atomic uint64_t cnt; void *fn; } nvn_slot_t;
@@ -117,11 +103,7 @@ uint64_t nvn_unimpl_c(nvn_slot_t *slot, uint64_t x0, uint64_t x1, uint64_t x2) {
 }
 
 typedef struct { const char *name; void *fn; } nvn_impl;
-#if defined(__ANDROID__) || defined(__OHOS__)
-#define NVN_IMPL_SECTION __attribute__((used, section("swnvn")))
-#else
 #define NVN_IMPL_SECTION __attribute__((used, section("__DATA,swnvn")))
-#endif
 #define NVN(name, ret, ...)                                                                       \
     static ret h_##name(__VA_ARGS__);                                                             \
     static const NVNT_##name chk_##name __attribute__((unused)) = h_##name;                       \
@@ -161,26 +143,18 @@ static void nvn_init_slots(void) {
 
 // 即时存档恢复（跨版本换算交出的宿主指针）：本版里这个 NVN 函数名对应的 thunk 地址（counting = 计数版），没有 = 0
 uint64_t nvn_snap_proc(const char *name, int counting) {
-#if defined(__ANDROID__) || defined(__OHOS__)
-    (void)name; (void)counting; return 0;
-#else
     nvn_init_slots();
     for (unsigned i = 0; i < NVN_NFUNC; i++) if (!strcmp(nvn_names[i], name)) return (uint64_t)(uintptr_t)(counting ? nvn_thunk[i] : nvn_thunk_fast[i]);
     return 0;
-#endif
 }
 static void *nvn_lookup(const char *name) {
     nvn_init_slots();
     for (unsigned i = 0; i < NVN_NFUNC; i++)
         if (!strcmp(nvn_names[i], name)) {
-#if defined(__ANDROID__) || defined(__OHOS__)
-            return nvn_slot[i].fn;   // Android 直接返回强类型实现，避免 Apple 汇编 thunk
-#else
             { void s2a_snap_handout_id(uint64_t, const char *) __attribute__((weak)); int c = nvn_counting(); void *fn = c ? nvn_thunk[i] : nvn_thunk_fast[i];
               int s2a_snap_mode(void) __attribute__((weak));
               if (s2a_snap_handout_id && s2a_snap_mode && s2a_snap_mode()) { char id[128]; snprintf(id, sizeof id, "nvn:%s:%c", name, c ? 'c' : 'f'); s2a_snap_handout_id((uint64_t)(uintptr_t)fn, id); }
               return fn; }   // 即时存档：登记交给游戏的宿主指针
-#endif
         }
     LOG("【红】 NVN address lookup of an unknown name: %s", name ? name : "(null)");
     return NULL;
@@ -519,9 +493,6 @@ static inline uint64_t pool_ga(const pool_t *o) { pool_mark_addressed(o); return
 #define GA(a) nvn_ga2ca(a)
 
 static uint8_t *vpool_reserve(const pool_t *o); static void vpool_release(const pool_t *o);   // sparse virtual pools, see MapVirtual
-#if defined(__ANDROID__) || defined(S2A_ANDROID_VK_BACKEND_NVN_VK)
-void nvn_be_pool_add_typed(const void *obj, const void *mem, uint64_t size, uint32_t flags) __attribute__((weak));
-#endif
 // 活着的游戏池对象（Initialize 到 Finalize）：对象、存储区间、登记来源（调 nvnMemoryPoolInitialize 的游戏代码地址）、登记时存储是否整段映射。
 //   后端按池对象登记 / 注销；这张表只管认出遗留登记：游戏没 Finalize 就重建池、或释放了池的内存却没 Finalize，旧登记会整段盖住同一段内存上的新池，
 //   查找答到旧池、脏页同步落错镜像（画面错、偶发、看地址）。登记时比对，认出就打【红】（带两池地址、大小、来源）
@@ -579,11 +550,6 @@ NVN(nvnMemoryPoolInitialize, NVNboolean, NVNmemoryPool *p, const NVNmemoryPoolBu
     if (((const pool_builder_x *)b)->res_pitch) { static int once; if (!once++) LOG("【红】 MemoryPoolInitialize: 池 %p 预留了线性 GPU 地址 %#llx（SetPitchAddressNVX），本层 GPU 地址自己分配、不按预留值", (void *)p, (unsigned long long)((const pool_builder_x *)b)->res_pitch); }
     if (!o->mem && (o->flags & 0x200)) o->mem = vpool_reserve(o);   // every virtual pool: its own address range, a page table over physical pools (see MapVirtual)
     else if (o->mem) {
-#if defined(__ANDROID__) || defined(S2A_ANDROID_VK_BACKEND_NVN_VK)
-        if (nvn_be_pool_add_typed && !(o->flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) && !o->nvmap)
-            nvn_be_pool_add_typed(p, o->mem, o->size, o->flags);
-        else
-#endif
             nvn_be_pool_add_obj(p, o->mem, o->size);
         nvn_dirty_add_range_obj(p, o->mem, o->size);
     }
@@ -612,14 +578,6 @@ NVN(nvnMemoryPoolFlushMappedRange, void, const NVNmemoryPool *p, ptrdiff_t off, 
     const pool_t *o = (const pool_t *)p;
     if (o->magic != MAGIC('P', 'O', 'O', 'L') || !o->mem) return;   // 没初始化成功的池（审计 P1-190 余项，同池收尾）：mem 是残值，不刷
     ft_flush(o->mem + off, n);
-#if defined(__ANDROID__) || defined(__OHOS__)
-    // 后端可选：内容变化通知（安卓直连用它推进资源账本的内容版本）。
-    // 只在安卓直连编；苹果宿主不链该后端，弱引用在 Mach-O 上会变成未定义符号。
-    {
-        extern void s2a_vk_adapter_pool_written(const void *, uint64_t, uint64_t) __attribute__((weak));
-        if (s2a_vk_adapter_pool_written) s2a_vk_adapter_pool_written(o->mem, (uint64_t)off, (uint64_t)n);
-    }
-#endif
 }
 // Unified memory: the GPU's writes are already in the bytes the CPU reads, so there is nothing to invalidate. nvnBufferInvalidateMappedRange goes through here too
 NVN(nvnMemoryPoolInvalidateMappedRange, void, const NVNmemoryPool *p, ptrdiff_t off, size_t n) { (void)p; (void)off; (void)n; }
@@ -745,12 +703,7 @@ NVN(nvnSamplerPoolGetSize, int, const NVNsamplerPool *sp) { return ((const dpool
 #define TB(b) ((tex_builder_t *)(b))
 // 宽画布（安卓 / 鸿蒙直连）：规则见 nvn_wide.h。苹果不走：那边由回放层放宽（widen_glue.inc 建放宽存储、按贴图换算视口和上屏裁剪），
 //   这里再放一次就叠成两层——裁剪框 1920 → 2346 → 2867，上屏取到没画的列、画面横向压窄。
-#if defined(__APPLE__)
 static int wide_w(void) { return 0; }
-#else
-extern int s2a_screen_w(void) __attribute__((weak));
-static int wide_w(void) { return nvn_wide_w(s2a_screen_w ? s2a_screen_w() : 0); }
-#endif
 static _Atomic int g_wide_video_frame;   // 本帧有视频面写入（解码/清零/拷贝）；只在宽屏开时记
 static void wide_note_write(const tex_t *t) { if (t && nvn_wide_mark_video(wide_w(), 0, &t->d)) atomic_store(&g_wide_video_frame, 1); }
 
@@ -1092,14 +1045,7 @@ static int32_t pool_nvmap(pool_t *p) {
     int32_t h = __atomic_load_n(&p->nvmap, __ATOMIC_ACQUIRE);
     if (h) return h;
     static int (*mk)(uint64_t, uint32_t); static int looked;
-#if defined(__ANDROID__) || defined(__OHOS__)
-    // 安卓：服务层 NativeAOT 与本文件静态并入同一个 libs2arm_android.so，链接带 --exclude-libs,ALL，导出不进动态表，
-    //   dlsym(RTLD_DEFAULT) 恒为 NULL（010045B018EC2000：每局句柄 0，影片播放器 NvBlit 已释放的缓冲崩在 sdk 内）。
-    //   改成链接期弱引用：出包的单库里由归档解析（core-link 审计：归档定义的导出在库里仍未解析就失败）；不带服务层的门禁链接（gfx_plat/gate.sh，-z defs）里为空，走下面的报红
-    { extern int S2A_NvMapFromGuest(uint64_t address, uint32_t size) __attribute__((weak)); if (!looked) { mk = S2A_NvMapFromGuest; looked = 1; } }
-#else
     if (!looked) { mk = (int (*)(uint64_t, uint32_t))dlsym(RTLD_DEFAULT, "S2A_NvMapFromGuest"); looked = 1; }
-#endif
     if (!mk || p->size > UINT32_MAX) { static int once; if (!once++) LOG("【红】 nvnTextureGetNvRmSurfaceNVX: no nvmap handle for pool %p size %#llx (%s)", (void *)p, (unsigned long long)p->size, mk ? "pool over 4 GB" : "no service layer: S2A_NvMapFromGuest missing"); return 0; }
     h = mk((uint64_t)(uintptr_t)p->mem, (uint32_t)p->size);
     int32_t z = 0;
@@ -1231,25 +1177,12 @@ NVN(nvnSamplerInitialize, NVNboolean, NVNsampler *s, const NVNsamplerBuilder *b)
 NVN(nvnSamplerFinalize, void, NVNsampler *s) { ((samp_t *)s)->magic = 0; }
 
 // ---------- Programs ----------
-#if defined(__ANDROID__) || defined(__OHOS__)
-static void prog_pin_release(uint64_t serial, const void *owner);
-#endif
 NVN(nvnProgramInitialize, NVNboolean, NVNprogram *p, NVNdevice *d) {
     (void)d;
-#if defined(__ANDROID__) || defined(__OHOS__)
-    prog_pin_release(((prog_t *)p)->serial, p);   // 不 Finalize 直接重新 Initialize 时先解旧 serial 的 pin
-#endif
     memset(p, 0, sizeof(prog_t)); ((prog_t *)p)->magic = MAGIC('P', 'R', 'O', 'G'); return 1;
 }
 static void pk_drop(const void *p);
-#if defined(__ANDROID__) || defined(__OHOS__)
-extern void s2a_source_drop_pending(uint64_t prog_serial) __attribute__((weak));   // android/native/direct/source_store.c
-#endif
 NVN(nvnProgramFinalize, void, NVNprogram *p) {
-#if defined(__ANDROID__) || defined(__OHOS__)
-    prog_pin_release(((prog_t *)p)->serial, p);
-    if (s2a_source_drop_pending) s2a_source_drop_pending(((prog_t *)p)->serial);   // SetShaders 自持的控制段随程序释放（#1622：原先 256 格环满了静默挤掉）
-#endif
     nvn_be_prog_release((prog_t *)p); ((prog_t *)p)->magic = 0; pk_drop(p);
 }
 // a program's per-stage keys (side table: guest NVNprogram address → host object; bit i of ok = stage i computed)
@@ -1274,9 +1207,6 @@ typedef struct {
     prog_t snap;
     _Atomic(const prog_keys_t *) ks;
     prog_keys_t ks_init;
-#if defined(__ANDROID__) || defined(__OHOS__)
-    struct nvn_program_pins *pins;   // 只有 g_ps_mu 内访问；退休后指向共享的 released 状态
-#endif
 } psnap_ent;
 enum { PSNAP_SLAB_SIZE = 64 };
 typedef struct psnap_slab {
@@ -1383,154 +1313,6 @@ const prog_t *nvn_prog_snap_get(uint64_t serial, uint8_t keys[6][8], uint8_t *ok
     if (stage) memcpy(stage, k->stage, sizeof k->stage);
     return &e->snap;
 }
-#if defined(__ANDROID__) || defined(__OHOS__)
-// 源快照的 program 生命周期 pin：身份用 content_sha（不按 prog_t* 指针），引用记在 serial 的快照条目上。
-// SetShaders 换代 / program Finalize 时统一解 pin；同一 serial 的重复 Bind 去重。
-extern int s2a_source_pin_key(const uint8_t key[8], struct s2a_source_pin_ref *out) __attribute__((weak));
-extern int s2a_source_unpin_ref(const struct s2a_source_pin_ref *ref) __attribute__((weak));
-static struct nvn_program_pins g_ps_pins_released = {.released = 1};
-
-// 归属和引用都在锁内设置；首次 SetShaders 归属或 Bind 加 pin 才分配。
-static struct nvn_program_pins *prog_pin_state(psnap_ent *e) {
-    if (!e->pins) {
-        e->pins = calloc(1, sizeof *e->pins);
-        if (!e->pins) die("NVN program snapshot pin allocation failed");
-    }
-    return e->pins;
-}
-static void prog_pin_add(uint64_t serial, const void *owner, const struct s2a_source_pin_ref *ref) {
-    int added = 0;
-    hl_mutex_lock(&g_ps_mu);
-    psnap_ent *e = ps_find(atomic_load_explicit(&g_ps_tab, memory_order_relaxed), serial);
-    if (e) added = nvn_program_pins_add(prog_pin_state(e), owner, ref) == 1;
-    pthread_mutex_unlock(&g_ps_mu);
-    // 重复 / 已释放 / 没有 serial 条目：撤销刚拿到的 pin，保持计数平衡且不挂到已释放 serial。
-    if (!added && s2a_source_unpin_ref) (void)s2a_source_unpin_ref(ref);
-}
-// SetShaders 的 serial 归属：prog_snap_put 建好条目后立刻归原件 o。
-// 拷贝对象先 Bind 时，prog_source_pin 只会加 pin，不会把 owner 从原件改成拷贝地址。
-static void prog_pin_set_owner(uint64_t serial, const void *owner) {
-    hl_mutex_lock(&g_ps_mu);
-    psnap_ent *e = ps_find(atomic_load_explicit(&g_ps_tab, memory_order_relaxed), serial);
-    if (e) nvn_program_pins_set_owner(prog_pin_state(e), owner);
-    pthread_mutex_unlock(&g_ps_mu);
-}
-static void prog_pin_release(uint64_t serial, const void *owner) {
-    struct s2a_source_pin_ref refs[NVN_PROGRAM_PIN_MAX];
-    int n = 0;
-    hl_mutex_lock(&g_ps_mu);
-    psnap_ent *e = ps_find(atomic_load_explicit(&g_ps_tab, memory_order_relaxed), serial);
-    if (e && e->pins && e->pins != &g_ps_pins_released) {
-        n = nvn_program_pins_release(e->pins, owner, refs);
-        if (e->pins->released) {
-            free(e->pins);
-            e->pins = &g_ps_pins_released;
-        }
-    }
-    pthread_mutex_unlock(&g_ps_mu);
-    if (s2a_source_unpin_ref)
-        for (int i = 0; i < n; i++) (void)s2a_source_unpin_ref(&refs[i]);
-}
-#if defined(__ANDROID__) || defined(__OHOS__)
-// 源捕获诊断：计算源整段是零时，用这三行区分「没映射 / 还没写 / 地址语义错」。
-// budget 每进程有限条，但计算阶段（stage>=4）永远打印。
-static _Atomic int g_src_diag_budget = 24;
-static void src_diag(const char *when, int slot, int stage, const uint8_t key[8], const void *data,
-                     uint32_t ncode, const void *ctl, uint32_t nctl, int key_ok) {
-    void *mb = NULL; uint64_t mo = 0;
-    int mapped = (data && ncode) ? nvn_be_addr((uint64_t)(uintptr_t)data, ncode, &mb, &mo) : 0;
-    int ctl_ok = ctl && (uintptr_t)ctl < (1ull << 47) && nctl >= 4;
-    // 关键窗口是「头之后」：0x30 字节头只有 magic 有效，指令从 +0x30 起（图形/计算同一规则）。
-    const uint8_t *ins = (const uint8_t *)data + 0x30;
-    uint32_t ins_bytes = ncode > 0x30 ? ncode - 0x30 : 0;
-    uint64_t w[4] = {0, 0, 0, 0};
-    if (mapped && ins_bytes >= 32) memcpy(w, ins, 32);
-    int ins_zero = mapped && ins_bytes >= 32 && !w[0] && !w[1] && !w[2] && !w[3];
-    // 只打印可疑行：头后指令全零 / 阶段未知 / 计算阶段；再加前 24 条样例。
-    if (!ins_zero && stage != 5 && stage >= 0 && atomic_fetch_add(&g_src_diag_budget, -1) <= 0) return;
-    uint32_t cmagic = 0;
-    if (ctl_ok) memcpy(&cmagic, ctl, 4);
-    uint32_t hmagic = 0;
-    if (mapped && ncode >= 4) memcpy(&hmagic, data, 4);
-    uint64_t key0 = 0; if (key) memcpy(&key0, key, 8);
-    // 头/前缀布局取证：计算看 code[0..0x100]，图形看 code[0x30..0x90]，各自只打第一份；
-    // 同一份在控制段足够长（NVN1 >= 0x760；Switch 2 NVN2 只有 0xd8 / 0xe0 字节，不可越界读 +0x700）时才打 control 的 0x700..0x760。
-    if (mapped && ncode >= 0x100 && ctl_ok) {
-        static _Atomic int cs_dumped, gfx_dumped;
-        if (stage == 5 && atomic_fetch_add(&cs_dumped, 1) == 0) {
-            char line[1024]; size_t o = 0;
-            for (unsigned k = 0; k < 32; k++) {
-                uint32_t v; memcpy(&v, (const uint8_t *)data + k * 4, 4);
-                o += (size_t)snprintf(line + o, sizeof line - o, "%08x ", v);
-            }
-            line[o ? o - 1 : 0] = 0;
-            LOG("source cs prefix(0x100): %s", line);
-            if (nctl >= 0x760) {
-                o = 0;
-                for (unsigned k = 0; k < 24; k++) {
-                    uint32_t v; memcpy(&v, (const uint8_t *)ctl + 0x700 + k * 4, 4);
-                    o += (size_t)snprintf(line + o, sizeof line - o, "%08x ", v);
-                }
-                line[o ? o - 1 : 0] = 0;
-                LOG("source cs control(0x700..0x760): %s", line);
-            }
-        }
-        if (stage == 0 && atomic_fetch_add(&gfx_dumped, 1) == 0) {
-            char line[1024]; size_t o = 0;
-            for (unsigned k = 0; k < 24; k++) {
-                uint32_t v; memcpy(&v, (const uint8_t *)data + 0x30 + k * 4, 4);
-                o += (size_t)snprintf(line + o, sizeof line - o, "%08x ", v);
-            }
-            line[o ? o - 1 : 0] = 0;
-            LOG("source gfx prefix(0x30..0xa0): %s", line);
-            if (nctl >= 0x760) {
-                o = 0;
-                for (unsigned k = 0; k < 24; k++) {
-                    uint32_t v; memcpy(&v, (const uint8_t *)ctl + 0x700 + k * 4, 4);
-                    o += (size_t)snprintf(line + o, sizeof line - o, "%08x ", v);
-                }
-                line[o ? o - 1 : 0] = 0;
-                LOG("source gfx control(0x700..0x760): %s", line);
-            }
-        }
-    }
-    // 计算阶段：整段扫一遍，给出「非零字节数 + 第一个非零字节偏移 + 头部 4 字」，
-    // 用来区分「整段没写」和「指令在别的偏移」。
-    uint32_t nz = 0, first_nz = 0xFFFFFFFFu, hdr[4] = {0, 0, 0, 0};
-    if (stage == 5 && mapped && ncode) {
-        const uint8_t *p8 = (const uint8_t *)data;
-        uint32_t scan = ncode < (64u << 10) ? ncode : (64u << 10);
-        for (uint32_t i = 0; i < scan; i++) if (p8[i]) { if (first_nz == 0xFFFFFFFFu) first_nz = i; nz++; }
-        for (unsigned k = 0; k < 4 && (k + 1) * 4 <= scan; k++) memcpy(&hdr[k], p8 + k * 4, 4);
-        // 第一个非零字节在头之后的位置：指令流真实起点 = 它按 4 字节向下对齐的位置。
-        if (first_nz == 0x0) {
-            for (uint32_t i = 0x30; i < scan; i++) if (p8[i]) { first_nz = i; break; }
-        }
-    }
-    LOG("source %s: slot=%d stage=%d shader=%016llx keyok=%d addr=0x%llx ncode=%u mapped=%d "
-        "hmagic=0x%08x cmagic=0x%08x ins_zero=%d ins=%016llx %016llx %016llx %016llx "
-        "scan={nz=%u first_nz=0x%x hdr=%08x %08x %08x %08x}",
-        when, slot, stage, (unsigned long long)key0, key_ok, (unsigned long long)(uintptr_t)data, ncode,
-        mapped, hmagic, cmagic, ins_zero, (unsigned long long)w[0], (unsigned long long)w[1],
-        (unsigned long long)w[2], (unsigned long long)w[3],
-        nz, first_nz, hdr[0], hdr[1], hdr[2], hdr[3]);
-}
-#endif
-static void prog_source_pin(uint64_t serial, const void *owner, const uint8_t key[8]) {
-    if (!key) return;
-    // host 侧先按 key 前缀去重：重复 Bind 不进入 source_store 的 g_mu，也不做全表扫描。
-    hl_mutex_lock(&g_ps_mu);
-    psnap_ent *e = ps_find(atomic_load_explicit(&g_ps_tab, memory_order_relaxed), serial);
-    const struct nvn_program_pins *pins = e ? e->pins : NULL;
-    int have = pins && nvn_program_pins_has_key(pins, key);
-    int released = pins && pins->released;
-    pthread_mutex_unlock(&g_ps_mu);
-    if (have || released || !s2a_source_pin_key) return;
-    struct s2a_source_pin_ref ref;
-    if (s2a_source_pin_key(key, &ref) == 0) prog_pin_add(serial, owner, &ref);
-}
-void s2a_source_log_line(const char *line) { LOG("【红】%s", line); }
-#endif
 // 帧录（nvn_frame_rec.inc）：程序的各阶段键只在 SetShaders 那一刻算得出（控制段之后可能被游戏释放），录像要整张表带走，回放原样放回
 typedef struct { uint64_t p; prog_keys_t k; } pk_rec;
 static void pk_save1(const void *key, const void *val, void *ctx) { pk_rec r = {(uint64_t)(uintptr_t)key, *(const prog_keys_t *)val}; fwrite(&r, sizeof r, 1, (FILE *)ctx); }
@@ -1569,36 +1351,6 @@ static void pk_drop(const void *p) {
     if (k) { CFDictionaryRemoveValue(g_pk, p); free(k); }
     pthread_mutex_unlock(&g_pk_mu);
 }
-#if defined(__ANDROID__) || defined(__OHOS__)
-// S2Arm: hand each program stage to the platform's direct shader survey (Android compiles a missing bundle at SetShaders and writes it for the engine). Undefined on platforms without it.
-extern void dm_shader_survey(const uint8_t key[8], uint64_t code, const void *control) __attribute__((weak));
-// S2Arm Android 统一生产链的输入侧：保存有界自有的 code/control 快照（其他平台无此实现）。
-extern int s2a_source_keep(const uint8_t key[8], uint32_t array_index, const void *code, uint32_t code_bytes,
-                           const void *control, uint32_t control_bytes) __attribute__((weak));
-// F4.2：control 只在 SetShaders 当次有效；key 还算不出来（code 未映射）时先自持 control，
-// Bind 时用当时的 code 补算 key。全部弱绑定：其他平台没有实现时行为不变。
-extern int s2a_source_hold_pending(uint64_t prog_serial, uint32_t stage, const void *control,
-                                   uint32_t control_bytes) __attribute__((weak));
-extern int s2a_source_pending_control_copy(uint64_t prog_serial, uint32_t stage, void *dst, uint32_t cap,
-                                           uint32_t *n) __attribute__((weak));
-extern int s2a_source_has(const uint8_t key[8]) __attribute__((weak));
-extern void s2a_source_drop_pending_stage(uint64_t prog_serial, uint32_t stage) __attribute__((weak));   // 源已存好：释放该阶段的自持控制段
-
-// keys_hash 的“给定字节”版本（只用于 Switch 1：NVN2 的键在 Bind 时走 keys_hash 的 nvn2_key 分支）：同一 control‖code 顺序，供 Bind 时用自持的 control 补算 key。
-static int keys_hash_parts(const void *control, uint32_t nctl, const void *code, uint32_t ncode, uint8_t out[8]) {
-    if (!control || !code || !nctl || !ncode) return 0;
-    if (nctl > NVN_KEY_CTL_MAX) return 0;
-    uint8_t md[CC_SHA256_DIGEST_LENGTH], kc[NVN_KEY_CTL_MAX];
-    memcpy(kc, control, nctl); nvn_key_ctl_zero(kc, nctl);   // 第 2 代键（nvn_key.h）；安卓没有旧包，不做第 1 代兜底
-    CC_SHA256_CTX hc;
-    CC_SHA256_Init(&hc);
-    CC_SHA256_Update(&hc, kc, nctl);
-    CC_SHA256_Update(&hc, code, ncode);
-    CC_SHA256_Final(md, &hc);
-    memcpy(out, md, 8);
-    return 1;
-}
-#endif
 
 // 着色器控制段 / 代码区地址可用：不在最低 64 KB 里（任何布局下那里都没有游戏内存；空地址加小偏移都落在这里，11-16 D-XDQS 代码区 = 0x100），且虚拟池里已映射（nvn_host_readable）。
 //   不按游戏地址空间核权限：单测 / 回放工具的着色器在宿主自己的内存里，按地址空间核会误判、整批丢键
@@ -1607,16 +1359,12 @@ int nvn_host_readable(uint64_t a, uint64_t n);   // 本文件后面定义
 int s2a_mem_mapped(uint64_t addr, uint64_t size) __attribute__((weak));
 // [a, a + n) 逐页真读得到（vm_read_overwrite 读不到只回错、不让进程崩；同 graphics/nvn/host/dsh_miss.inc dsh_bytes_ok）
 static int pages_readable(uint64_t a, uint64_t n) {
-#if defined(__APPLE__)
     uint64_t e = a + n, pg = (uint64_t)vm_page_size;
     if (e < a) return 0;
     for (uint64_t q = a & ~(pg - 1); q < e; q += pg) {
         uint8_t b; vm_size_t got = 0; uint64_t at = q < a ? a : q;
         if (vm_read_overwrite(mach_task_self(), (vm_address_t)at, 1, (vm_address_t)&b, &got) != KERN_SUCCESS || got != 1) return 0;
     }
-#else
-    (void)a; (void)n;
-#endif
     return 1;
 }
 // 不在虚拟池里的地址原先一律当可读（#713 D-ZBQS 0.5.1：Switch 2 款着色器代码区落在游戏窗口里游戏没映射的一页，prog_key → CC_SHA256 SIGBUS）：
@@ -1884,9 +1632,6 @@ NVN(nvnProgramSetShaders, NVNboolean, NVNprogram *p, int n, const NVNshaderData 
         if (m >= 256 && !(m & (m - 1))) LOG("程序登记：共 %llu 次，单段（n=1）%llu 次、多段（n≥2）%llu 次", (unsigned long long)m, (unsigned long long)atomic_load(&c1), (unsigned long long)atomic_load(&c2));
     }
     NVNshaderData sdc[6]; for (int i = 0; i < n; i++) { sdc[i] = sd[i]; sdc[i].data = GA(sd[i].data); } sd = sdc;   // 代码区地址换回 CPU（见 GPU 地址空间）
-#if defined(__ANDROID__) || defined(__OHOS__)
-    uint64_t old_serial = o->serial;   // 旧阶段的 pin 等到新阶段存好/ pin 好之后再解，换 SetShaders 期间不留空窗
-#endif
     nvn_be_prog_release(o); o->nstage = n; memcpy(o->sd, sd, n * sizeof *sd); o->serial = nvn_new_serial();
     fu_setat_note(o->serial);
     // The keys are computed here (see prog_key in nvn_obj.h): the control section is only guaranteed valid during this call; the code area lives in a memory pool and stays valid while the program is in use
@@ -1894,75 +1639,15 @@ NVN(nvnProgramSetShaders, NVNboolean, NVNprogram *p, int n, const NVNshaderData 
     prog_keys_t *k = pk_get(p, 1);
     k->ok = 0;
     memset(k->stage, 0xff, sizeof k->stage);
-#if defined(__ANDROID__) || defined(__OHOS__)
-    struct s2a_source_pin_ref pinrefs[NVN_PROGRAM_PIN_MAX];
-    int npin = 0;
-#endif
     uint8_t pre_keys[6][8]; memset(pre_keys, 0, sizeof pre_keys); (void)pre_keys;   // 各阶段的键（SetShaders 算出的或首用才定的早键），给 nvn_be_pair_prefetch
     for (int i = 0; i < n; i++) {
         if (keys_hash(&sd[i], 1, k->key[i])) { k->ok |= (uint8_t)(1u << i); miss_once(k->key[i], sd[i].data, sd[i].control); nvn_be_shader_prefetch(k->key[i]); memcpy(pre_keys[i], k->key[i], 8); }   // S2Arm: a key missing from the map is translated on the device now (graphics/nvn/host_adapt.m)
         else { uint8_t early[8]; if (keys_hash_early(&sd[i], early)) { nvn_be_shader_prefetch(early); memcpy(pre_keys[i], early, 8); } }   // S2Arm #674: stages keyed at first use
         // 首用才算键的阶段（Switch 2 一律；Switch 1 代码区还不在已登记内存池时），控制段先自持一份（ctl_intern）
         { uint32_t hl = ctl_hold_len(&sd[i], k->ok >> i & 1); if (hl) o->sd[i].control = ctl_intern(sd[i].control, hl); }
-#if defined(__ANDROID__) || defined(__OHOS__)   // Android 直连的阶段 / 源快照 / 按 serial 记 key；Apple 回放不读这些，保持 main 原行为
-        // 阶段只在 control 仍有效、code 已映射的本次调用内读定；code 未映射时留给 Bind
-        // 用自持 control + 当时的 code 补算，Bind 不碰 guest control。
-        // 代码长 / 控制段长 / 阶段按控制段布局读（nvn_ctl.h）：Switch 2 控制段只有 0xd8 / 0xe0 字节，按 Switch 1 读 +0x704 读出控制段之外（#2538）
-        int v2 = sd[i].control && (uintptr_t)sd[i].control < (1ull << 47) && nvn2_on() && nvn2_ctl(sd[i].control);
-        uint32_t nctl = sd[i].control && (uintptr_t)sd[i].control < (1ull << 47) ? prog_ctl_bytes(sd[i].control, v2) : 0;
-        if (sd[i].control && (uintptr_t)sd[i].control < (1ull << 47)) {
-            uint32_t ncode = nvn_ctl_code_len(sd[i].control, v2);
-            void *mb; uint64_t mo;
-            if (ncode && ncode < (1u << 24) && sd[i].data && (uintptr_t)sd[i].data < (1ull << 47) &&
-                nvn_be_addr(sd[i].data, ncode, &mb, &mo)) {
-                int st = nvn_ctl_stage(sd[i].control, nctl, v2, (const void *)(uintptr_t)sd[i].data, ncode);
-                if (st >= 0) k->stage[i] = (uint8_t)st;
-            }
-        }
-        {
-            uint32_t ncode = 0;
-            if (sd[i].control && (uintptr_t)sd[i].control < (1ull << 47))
-                ncode = nvn_ctl_code_len(sd[i].control, v2);
-            int st_res = (k->stage[i] == 0xff) ? -1 : k->stage[i];
-            src_diag("setshaders", (int)i, st_res, k->key[i], (const void *)(uintptr_t)sd[i].data, ncode,
-                     sd[i].control, nctl, (int)((k->ok >> i) & 1));
-        }
-        if (dm_shader_survey) dm_shader_survey(k->key[i], sd[i].data, sd[i].control);   // S2Arm: direct runtime bundle survey (Android)
-        if (sd[i].control && (uintptr_t)sd[i].control < (1ull << 47)) {
-            // F4.2：control 只在本次调用内有效，先自持（实际长度：NVN2 0xd8 / 0xe0，NVN1 自描述长度）；key 已算出时立刻存完整源。
-            // 代码尚未映射（key 没算出来）时留给 Bind 用当时的 code + 这份 control 补算，不在这里存零键。
-            // Switch 2 阶段在这里一律不算键（keys_hash：首用才算），源快照留给 Bind。
-            if (s2a_source_hold_pending && nctl)
-                (void)s2a_source_hold_pending(o->serial, (uint32_t)i, sd[i].control, nctl);
-            if (s2a_source_keep && sd[i].data && ((k->ok >> i) & 1)) {
-                uint32_t ncode = nvn_ctl_code_len(sd[i].control, v2);
-                if (ncode && ncode < (1u << 24)) {
-                    if (s2a_source_keep(k->key[i], (uint32_t)i, (const void *)(uintptr_t)sd[i].data, ncode,
-                                        sd[i].control, nctl) == 0 && k->stage[i] != 0xff && s2a_source_drop_pending_stage)
-                        s2a_source_drop_pending_stage(o->serial, (uint32_t)i);   // 源已存好、键与阶段都已算出：刚自持的控制段冗余（Bind 不会再要）
-                    // 立刻 pin 住；先不挂到 psnap_ent（该条目还没建），循环后统一记账，避免 N5 的额外 prog_keys。
-                    if (s2a_source_pin_key && npin < NVN_PROGRAM_PIN_MAX) {
-                        int dup = 0;
-                        for (int j = 0; j < npin; j++)
-                            if (!memcmp(pinrefs[j].key, k->key[i], 8)) { dup = 1; break; }
-                        if (!dup) {
-                            struct s2a_source_pin_ref ref;
-                            if (s2a_source_pin_key(k->key[i], &ref) == 0) pinrefs[npin++] = ref;
-                        }
-                    }
-                }
-            }
-        }
-#endif
         // DM_NVN_SHDUMP (debugging): keep a copy of the control section so the replay layer can save shaders missing from the map (never freed)
         if (dump && sd[i].control) { size_t cl = nvn2_on() && nvn2_ctl(sd[i].control) ? NVN2_CTL_COPY : 0x880; void *c = calloc(1, 0x880); memcpy(c, sd[i].control, cl); o->sd[i].control = c; }   // NVN2: the section is only 0xe0 bytes
     }
-#if defined(__ANDROID__) || defined(__OHOS__)
-    prog_snap_put(o, k->key, k->ok, k->stage);   // 安卓：设置时就按序号存（游戏可能按值复制程序对象再绑定，控制段在本次调用后可能失效）
-    prog_pin_set_owner(o->serial, o);             // 该 serial 的 pin 归属固定为原件，拷贝先 Bind 不抢 owner
-    for (int i = 0; i < npin; i++) prog_pin_add(o->serial, o, &pinrefs[i]);
-    prog_pin_release(old_serial, o);   // 新阶段已经 pin 好：旧阶段不再被当前 program 引用，源快照可淘汰
-#endif
     // 这对顶点 / 片元的程序创建信号：苹果先在后台取随包拉取基础管线（nvn_mtl.m），首遇直接用拉取管线画；
     //   安卓 / 鸿蒙走回放层（rp_entry.c）转给规范预热，把这些阶段对提到预热队首（nvk_gfx_canon_hint；鸿蒙没有规范预热层时落到空实现）。
     //   原先只在苹果上调：12-16 安卓局日志「按程序创建 0 份」，信号一次没送到
@@ -2199,9 +1884,7 @@ NVN(nvnQueueFinalize, void, NVNqueue *q) {
 //   没有现场读数前不改语义，只在「有记录却报无错」时打一次红线，作为定语义的读数
 NVN(nvnQueueGetError, NVNqueueGetErrorResult, NVNqueue *q, NVNqueueErrorInfo *info) {
     (void)q; if (info) memset(info, 0, sizeof *info);
-#if !defined(__ANDROID__) && !defined(__OHOS__)   // 错误记录是 Metal 后端的（nvn_be_wait_error，同 nvnDeviceWaitForError 的条件）
     { static uint64_t seen; static int once; if (nvn_be_wait_error(&seen, 0) && !once++) LOG("【红】 [nvn] QueueGetError: the host has a recorded GPU execution error but reports GPU_NO_ERROR (queue error reporting not implemented; first case)"); }
-#endif
     return NVN_QUEUE_GET_ERROR_RESULT_GPU_NO_ERROR;
 }
 NVN(nvnQueueFlush, void, NVNqueue *q) { (void)q; }
@@ -3241,72 +2924,6 @@ NVN(nvnCommandBufferBindProgram, void, NVNcommandBuffer *c, const NVNprogram *p,
     prog_keys_t *k = pk_get(p, 0);
     if (k) { memcpy(keys, k->key, sizeof keys); kok = k->ok; memcpy(stage, k->stage, sizeof stage); }
     prog_snap_put(&snap, keys, kok, stage);
-#if defined(__ANDROID__) || defined(__OHOS__)   // Android 直连：按 serial 补 key、记阶段、补存源快照（Apple 回放不读，不在 Apple 上付扫表成本）
-    (void)nvn_prog_snap_get(snap.serial, keys, &kok, stage);   // 合并后的最好已知（游戏按值复制的程序对象指针不同、序号相同）
-    {
-        // 绑定当时把 code/control 存进源快照。SetShaders 时代码可能还没登记进已映射内存池，
-        // 那条路径的 keys_hash(mapped=1) 会跳过（暗黑3 第一条 draw 的 FS 就是这样）。F4.2：
-        // control 优先用 SetShaders 自持的那份；key 缺失时用当时的 code + 自持 control 补算，
-        // 不再依赖“Bind 时 guest control 仍有效”这个假设。
-        if (s2a_source_keep) {
-            int completed = 0;
-            for (uint32_t i = 0; i < snap.nstage && i < 6; i++) {
-                const NVNshaderData *sd = &snap.sd[i];
-                if (!sd->data || (uintptr_t)sd->data >= (1ull << 47)) continue;
-                uint8_t pctl[0x880];   // 自描述 control 的最大长度
-                const uint8_t *ctl = NULL;
-                uint32_t nctl = 0;
-                int v2 = 0;
-                {
-                    uint32_t pn = 0;
-                    // 自持长度按控制段布局核（nvn_ctl.h）：Switch 2 控制段 0xd8 / 0xe0 字节，按 Switch 1 的 0x760 下限会整支丢
-                    if (s2a_source_pending_control_copy && s2a_source_pending_control_copy(snap.serial, i, pctl, sizeof pctl, &pn) &&
-                        pn >= 8 && pn <= sizeof pctl) {
-                        v2 = nvn2_on() && nvn2_ctl(pctl);
-                        if (pn >= nvn_ctl_min_len(v2)) { ctl = pctl; nctl = pn; }
-                    }
-                }
-                if (!ctl) continue;   // 只用 SetShaders 自持的 control；guest control 已可能失效
-                uint32_t ncode = nvn_ctl_code_len(ctl, v2);
-                if (!ncode || ncode >= (1u << 24)) continue;
-                void *mb; uint64_t mo;
-                int mapped = nvn_be_addr(sd->data, ncode, &mb, &mo);
-                if (stage[i] == 0xff && mapped) {
-                    int st = nvn_ctl_stage(ctl, nctl, v2, (const void *)(uintptr_t)sd->data, ncode);
-                    if (st >= 0) { stage[i] = (uint8_t)st; completed = 1; }
-                }
-                if (((kok >> i) & 1) == 0) {
-                    // key 在 SetShaders 没算出来：用当时的 code + 自持 control 补算（与 keys_hash 同一字节顺序）。
-                    //   Switch 2：SetShaders 一律不算键（代码区到首用前还会变），这里就是首用，走与苹果首用同一条 keys_hash（nvn2_key 规则）；
-                    //   Switch 1：keys_hash_parts（第 2 代键）
-                    if (!mapped) continue;   // 代码仍不在已映射池：保持缺失
-                    uint8_t key[8];
-                    if (v2) { NVNshaderData hs = *sd; hs.control = ctl; if (!keys_hash(&hs, 0, key)) continue; }
-                    else if (!keys_hash_parts(ctl, nctl, (const void *)(uintptr_t)sd->data, ncode, key)) continue;
-                    memcpy(keys[i], key, 8);
-                    kok |= (uint8_t)(1u << i);
-                    completed = 1;
-                    static _Atomic int noted;
-                    if (atomic_fetch_add(&noted, 1) < 8)
-                        LOG("[nvn] bind: stage %u key completed from the control held at SetShaders (%s)", i, v2 ? "Switch 2: keyed at first use" : "code was unmapped then");
-                } else if (s2a_source_has && s2a_source_has(keys[i])) {
-                    prog_source_pin(snap.serial, p, keys[i]);
-                    if (stage[i] != 0xff && s2a_source_drop_pending_stage) s2a_source_drop_pending_stage(snap.serial, i);   // 源已在、阶段已知：自持控制段冗余（阶段没认出时 Bind 还要靠它补）
-                    continue;   // 已有完整快照：不重读 guest control
-                }
-                src_diag("bind", (int)i, (stage[i] == 0xff) ? -1 : stage[i], keys[i],
-                         (const void *)(uintptr_t)sd->data, ncode, ctl, nctl, (int)((kok >> i) & 1));
-                if (s2a_source_keep(keys[i], i, (const void *)(uintptr_t)sd->data, ncode, ctl, nctl) == 0 && stage[i] != 0xff && s2a_source_drop_pending_stage)
-                    s2a_source_drop_pending_stage(snap.serial, i);   // 源已存好、阶段已知：自持控制段冗余
-                prog_source_pin(snap.serial, p, keys[i]);
-            }
-            if (completed) {
-                if (k) memcpy(k->stage, stage, sizeof stage);
-                prog_snap_put(&snap, keys, kok, stage);
-            }
-        }
-    }
-#endif
 }
 // S2Arm: the replay's snapshot of a program the game finalized or reused after binding gets the keys recorded at bind time (nvn_mtl.m prog_live)
 void prog_keys_put(const prog_t *p, const uint8_t keys[6][8], uint8_t ok) { prog_keys_t *k = pk_get(p, 1); memcpy(k->key, keys, sizeof k->key); k->ok = ok; }
@@ -3581,7 +3198,6 @@ NVN(nvnVertexAttribStateGetStreamIndex, int, const NVNvertexAttribState *s) { re
 //   把 1.5 秒的场景载入拖得更长。满 SUB_WATCH_MS 只取提交线程自己的栈，记一行
 enum { SUB_WATCH_MS = 700, SUB_WATCH_ALL_MS = 4000, SUB_WATCH_MAX = 3, SUB_WATCH_LINES = 40 };
 static _Atomic uint64_t g_sub_open_ns;
-#if defined(__APPLE__)
 // DM_NVN_STALL_PROF=1 (diagnostic): a submission open for 60 ms or more is sampled every 5 ms (the submit thread's stack, suspended for the read only); one that took 200 ms prints where
 //   it stood, most samples first. For waits no stage counter covers: the long-frame line's "not split" also contains the residency commits, and page faults on the game's memory anywhere
 enum { SP_DEPTH = 24, SP_KEY = 6, SP_MAX = 1024 };
@@ -3651,9 +3267,6 @@ static void *sub_watch(void *u) {
 static void sub_watch_spawn(void) { { pthread_t p; if (getenv("DM_NVN_STALL_PROF") && !pthread_create(&p, NULL, sub_prof, NULL)) pthread_detach(p); }
     pthread_t th; if (!pthread_create(&th, NULL, sub_watch, NULL)) pthread_detach(th); }
 static void sub_watch_start(void) { atomic_store(&g_sub_port, pthread_mach_thread_np(pthread_self())); static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, sub_watch_spawn); }
-#else
-static void sub_watch_start(void) {}
-#endif
 static _Atomic uint64_t g_sub_wait_ns[S2A_HLW_N];   // 提交里按类真等了多久（s2a_hlock.h 慢路径计时，本线程提交前后取差；长帧行「waits」）
 static _Atomic uint64_t g_sub_wall_ns, g_sub_cpu_ns, g_sub_instr;   // Wall clock / this thread's CPU time / this thread's retired instruction count for submit (excluding present) (taken away per frame)
 static _Atomic uint64_t g_cum_sub_instr, g_cum_sub_cpu_ns;   // Cumulative versions of the above (the "translation" summary row every 300 frames takes the difference; on a real device read through the log port: instructions per draw / submit CPU per frame)
@@ -3661,20 +3274,12 @@ extern int thread_selfcounts(int type, void *buf, size_t nbytes);   // This thre
 // Supplementary readings for the submit path (on a real device Metal 4 instruction count is -18% while submit CPU time is +49%; need to tell apart kernel mode, execution efficiency, or frequency throttling):
 // this thread's cycle count (the second item of the same interface), kernel-mode CPU time (THREAD_BASIC_INFO), wall clock
 static void thr_counts(uint64_t *instr, uint64_t *cyc) {
-#if defined(__ANDROID__) || defined(__OHOS__)
-    *instr = 0; *cyc = 0;   // 未接，不填假值
-#else
     uint64_t c[2] = {0, 0}; thread_selfcounts(1, c, sizeof c); *instr = c[0]; *cyc = c[1];
-#endif
 }
 static uint64_t thr_sys_ns(void) {
-#if defined(__ANDROID__) || defined(__OHOS__)
-    return 0;   // Android 内核态 CPU 时间采样未接
-#else
     thread_basic_info_data_t bi; mach_msg_type_number_t n = THREAD_BASIC_INFO_COUNT; mach_port_t me = mach_thread_self(); uint64_t r = 0;
     if (thread_info(me, THREAD_BASIC_INFO, (thread_info_t)&bi, &n) == KERN_SUCCESS) r = (uint64_t)bi.system_time.seconds * 1000000000ull + (uint64_t)bi.system_time.microseconds * 1000ull;
     mach_port_deallocate(mach_task_self(), me); return r;
-#endif
 }
 static _Atomic uint64_t g_cum_sub_cyc, g_cum_sub_sys_ns, g_cum_sub_wall_ns;
 // Where the submit thread's CPU ran (11-06 Switch2 线 71): the process-wide share on performance cores (power line, task_ptime) cannot tell whether the submit thread itself
@@ -3683,11 +3288,7 @@ static _Atomic uint64_t g_cum_sub_cyc, g_cum_sub_sys_ns, g_cum_sub_wall_ns;
 static _Atomic uint64_t g_cum_sub_lv_t[2], g_cum_sub_lv_cyc[2];   // submit CPU time (mach units) and cycles on level 0 / level 1
 typedef struct { uint64_t ins, cyc, ut, st; } thsc_lv;
 static void thr_counts_lv(thsc_lv lv[2]) {
-#if defined(__ANDROID__) || defined(__OHOS__)
-    memset(lv, 0, 2 * sizeof *lv);   // 未接，不填假值
-#else
     memset(lv, 0, 2 * sizeof *lv); thread_selfcounts(4, lv, 2 * sizeof *lv);
-#endif
 }
 // The thread that submits is the frame's critical path, whatever its guest role (11-06 Switch2 线 71). runtime/src/thread.c gives guest threads other than the guest main thread
 // USER_INITIATED on an iPhone (2 performance cores); a game that submits from such a thread runs its whole translation + encoding on the efficiency cores once the kernel drops the
@@ -3695,14 +3296,11 @@ static void thr_counts_lv(thsc_lv lv[2]) {
 // mean clock 1.49 GHz, submit CPU 13.8 ms a frame). Raise the submitting thread to USER_INTERACTIVE: checked at the first submit and every 256th after (the kernel may revoke a
 // real-time declaration later, and the thread then falls back to its QoS). A real-time thread reads QoS unspecified and refuses a QoS change (EPERM): left as it is.
 // Where every guest thread is USER_INTERACTIVE already (a Mac) this changes nothing. DM_NVN_RENDER_QOS=0 leaves the thread alone (A/B on a device)
-#if !defined(__ANDROID__) && !defined(__OHOS__)
 #include "../../../../runtime/include/s2a_qos.h"   // 全进程线程调度档一张表：提交线程 = S2A_QOS_SUBMIT
 static int render_qos_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_NVN_RENDER_QOS"); v = !(e && !strcmp(e, "0")); } return v; }
 static _Atomic uint32_t g_sub_qos_seen;   // the submit thread's QoS as last checked (summary line)
-#endif
 __attribute__((weak)) void s2a_wg_member_tick(const char *who);   // runtime/src/thread.c 帧间隔工作组：提交线程按需进 / 退组
 static void render_thread_qos(void) {
-#if !defined(__ANDROID__) && !defined(__OHOS__)
     if (s2a_wg_member_tick) s2a_wg_member_tick("提交线程");
     static __thread uint32_t n;
     if (n++ & 255) return;
@@ -3715,7 +3313,6 @@ static void render_thread_qos(void) {
         q = g;
     }
     atomic_store_explicit(&g_sub_qos_seen, (uint32_t)q, memory_order_relaxed);
-#endif
 }
 static int frame_rec(void);
 static _Atomic uint64_t g_nvn_ns;   // Host time spent in submit / present this frame (replay encoding + present), used by the timing instrumentation
@@ -3911,7 +3508,6 @@ static NVNqueue *g_err_queue;   // 最近一次提交的队列（nvnDeviceWaitFo
 // 签名依据：游戏 sdk 里这两个名字的跳板按「第一个空闲寄存器」装目标地址（sdk+0x4530f0 用 x2 → 2 个参数；sdk+0x453120 用 x4 → 4 个参数，同表 QueueFenceSync x4 / QueueWaitSync x2 /
 //   DeviceInitialize x2 对得上），真实现在系统固件驱动里、游戏包里没有；参数类型照 main 的调用点（main+0x8fd0dc：x0 = NVNsync*，x1 = 存 GL 同步句柄的 8 字节；main+0x8fc4c0：x0 = NVNsync*，
 //   x1 = NVNdevice*，x2 = glFenceSync 的返回值，x3 = 4 字节输出）。返回值两处调用都不读，按 NVN 惯例回 NVNboolean（没有反汇编依据）。
-#if !defined(__ANDROID__) && !defined(__OHOS__)
 uint64_t gl_sync_from_event(void *ev, uint64_t val); int gl_sync_event(uint64_t h, void **ev, uint64_t *val, int *committed);   // gfx/gl/gl_draw.m
 static void sync_ext_queue_wait(const sync_t *s) {
     void *ev; uint64_t v; if (!sync_ext(s, &ev, &v)) return;
@@ -3950,10 +3546,6 @@ NVN_NOPROTO(nvnDeviceWaitForError, int, NVNdevice *d, uint64_t timeout_ns, void 
     if (info) { const uint32_t kind = 1; NVNqueue *q = g_err_queue; memcpy(info, &kind, 4); memcpy((uint8_t *)info + 8, &q, 8); }
     return 1;
 }
-#else
-static void sync_ext_queue_wait(const sync_t *s) { (void)s; }   // Android 没有 GL 层：不会有别的队列的栅栏
-static int sync_ext_wait(const sync_t *s, uint64_t timeout, int *is_ext) { (void)s; (void)timeout; *is_ext = 0; return 0; }
-#endif
 // nvnInstallGlobalDebugCallback（密特罗德 究极4 010019A01E2F2000 的加载器按名取）：游戏自带 sdk 导出的这个函数整个就是一条 ret（究极4 sdk+0x4b06e0、火影 sdk+0x451310，
 //   符号大小 4 字节）——零售驱动里全局调试回调不装、不调，什么都不做。本层照做；参数个数从一条 ret 定不出，按（回调, 用户数据）收
 NVN_NOPROTO(nvnInstallGlobalDebugCallback, void, const void *callback, void *data) { (void)callback; (void)data; }
@@ -4219,9 +3811,7 @@ NVN(nvnQueueSubmitCommands, void, NVNqueue *q, int n, const NVNcommandHandle *h)
     thsc_lv lv0[2]; thr_counts_lv(lv0);
     uint64_t t0 = now_ns(), c0 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID), i0, y0, s0 = thr_sys_ns(); thr_counts(&i0, &y0);
     sub_watch_start(); atomic_store(&g_sub_open_ns, t0);
-#if defined(__APPLE__)   // 等待拆账只有苹果（s2a_hlock.h 慢路径计时）；其余平台的提交拆分在回放层（rp_lf_split_take）
     unsigned long long hw0[S2A_HLW_N]; s2a_hl_wait_read(hw0);
-#endif
     ((queue_t *)q)->submits++; g_err_queue = q;
     // 帧录和异步队列都必须拿到此次提交的宿主列表，不让随后覆盖的控制描述改变已提交的工作。
     NVNcommandHandle local[16], *handles = NULL;
@@ -4250,9 +3840,7 @@ NVN(nvnQueueSubmitCommands, void, NVNqueue *q, int n, const NVNcommandHandle *h)
     pthread_mutex_unlock(&g_sub_mu);
     uint64_t dw = now_ns() - t0; atomic_store(&g_sub_open_ns, 0);
     atomic_fetch_add(&g_nvn_ns, dw); atomic_fetch_add(&g_sub_wall_ns, dw);
-#if defined(__APPLE__)
     { unsigned long long hw1[S2A_HLW_N]; s2a_hl_wait_read(hw1); for (int k = 0; k < S2A_HLW_N; k++) atomic_fetch_add(&g_sub_wait_ns[k], hw1[k] - hw0[k]); }
-#endif
     uint64_t i1, y1; thr_counts(&i1, &y1); uint64_t dc = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - c0, di = i1 - i0;
     atomic_fetch_add(&g_cum_sub_cyc, y1 - y0); atomic_fetch_add(&g_cum_sub_sys_ns, thr_sys_ns() - s0); atomic_fetch_add(&g_cum_sub_wall_ns, dw);
     atomic_fetch_add(&g_sub_cpu_ns, dc); atomic_fetch_add(&g_cum_sub_cpu_ns, dc);
@@ -4315,7 +3903,6 @@ static int nvn_stack_args(const char *n) {
     return !strcmp(n, "nvnWindowBuilderSetHdrDisplayMetadata") || !strcmp(n, "nvnWindowBuilderGetHdrDisplayMetadata") ||
            !strcmp(n, "nvnWindowSetHdrDisplayMetadata") || !strcmp(n, "nvnWindowGetHdrDisplayMetadata");
 }
-#if !defined(__ANDROID__) && !defined(__OHOS__)
 // 留在游戏栈上的 NVN 实现（命令录制 nvnCommandBuffer* 等，每帧上万次）套叶子桩（11-17，同 runtime/src/xstack.c 叶子名单）：游戏 sp 不是 16 字节对齐时
 //   （Horizon 不查、苹果芯片查），宿主实现开头一压栈就 SIGBUS；叶子桩 sp 对齐直接尾跳，不对齐先对齐、调完恢复。
 //   不套叶子桩：未实现桩 / 大栈入口 / 计时入口（靠跳板给的 x16 = 槽地址找实现，叶子桩会改写 x16；未实现桩与计时入口自己在汇编里对齐，
@@ -4335,7 +3922,6 @@ void nvn_leaf_wrap(void *(*leaf)(const char *, void *)) {
     }
     LOG("[nvn] 留在游戏栈上的 %u 个实现套叶子桩、%u 个带栈参的经对齐入口（游戏 sp 不对齐时先对齐再调）", n, sa);
 }
-#endif
 __attribute__((constructor)) static void nvn_nops_register(void) {
     // Empty implementations overwrite the unimplemented stubs after the slot table is initialized; a misspelled name (not in main's name table) reports a failure and aborts at startup
     nvn_init_slots();
@@ -4348,7 +3934,6 @@ __attribute__((constructor)) static void nvn_nops_register(void) {
     }
     unsigned nnop = sizeof g_nops / sizeof *g_nops;
     unsigned nbig = 0;
-#if !defined(__ANDROID__) && !defined(__OHOS__)
     // Implemented functions other than command recording (nvnCommandBuffer*, tens of thousands per frame, where the host only appends records) run on the big host stack: submit / present / object creation do Metal work, and a game thread's stack may be too small (see nvn_entry.S nvn_big_entry)
     for (unsigned i = 0; i < NVN_NFUNC; i++)
         if (nvn_slot[i].fn != (void *)nvn_unimpl_entry && nvn_slot[i].fn != (void *)nvn_nop && strncmp(nvn_names[i], "nvnCommandBuffer", 16) && !nvn_stack_args(nvn_names[i])) {
@@ -4359,35 +3944,10 @@ __attribute__((constructor)) static void nvn_nops_register(void) {
     if (getenv("DM_NVN_PROF"))
         for (unsigned i = 0; i < NVN_NFUNC; i++)
             if (nvn_slot[i].fn != (void *)nvn_unimpl_entry && strcmp(nvn_names[i], "nvnQueuePresentTexture") && !nvn_stack_args(nvn_names[i])) { nvn_real[i] = nvn_slot[i].fn; nvn_slot[i].fn = (void *)nvn_prof_entry; }
-#else
-    // Android：同 Apple「非命令录制实现跑大宿主栈」语义走 xstack 切栈桩（xs_entry 见 sp 不在
-    //   宿主栈就切到本线程 pthread 栈再调实现；客机线程槽在 thread_main / guest_main 已登记）。
-    //   但本 .so 的链接域里拿不到 sw_xstack_wrap（它在运行时侧），且构造器时机早于运行时注入——
-    //   包装挪到 s2a_nvn_set_xwrap：direct_session.c 在选择事务冻结为 direct 时把
-    //   sw_xstack_wrap 函数指针注进来。未注入 = 宿主单测/诊断路径，保持裸实现如实可用。
-#endif
     LOG("[nvn] null device: %u names, %u implemented (%u semantic + %u empty, %u of them on the large host stack), the other %u go to the red-reporting stub",
         NVN_NFUNC, g_nsem + nnop, g_nsem, nnop, nbig, NVN_NFUNC - g_nsem - nnop);
 }
 
-#if defined(__ANDROID__) || defined(__OHOS__)
-// Android 大宿主栈注入点：direct_session.c 在选择事务冻结为 direct、把 nvnBootstrapLoader
-//   交给客机前调一次（本 .so 链不到 xstack，sw_xstack_wrap 只能以函数指针进来）。
-//   幂等：整表只包一次（重包会把桩再喂给包装器叠桩）。未注入时 nvn_lookup 照发裸实现——
-//   宿主单测/诊断路径用。
-static int g_nvn_xwrapped;
-void s2a_nvn_set_xwrap(void *(*w)(const char *, void *)) {
-    if (!w || g_nvn_xwrapped) return;
-    g_nvn_xwrapped = 1;
-    unsigned n = 0;
-    for (unsigned i = 0; i < NVN_NFUNC; i++)
-        if (nvn_slot[i].fn != (void *)nvn_unimpl_entry && nvn_slot[i].fn != (void *)nvn_nop && strncmp(nvn_names[i], "nvnCommandBuffer", 16) && !nvn_stack_args(nvn_names[i])) {
-            void *nw = w(nvn_names[i], nvn_slot[i].fn);
-            if (nw != nvn_slot[i].fn) { nvn_slot[i].fn = nw; n++; }
-        }
-    LOG("[nvn] %u non-command-buffer implementations now enter through the host-stack stub", n);
-}
-#endif
 
 // ---------- Window / present ----------
 #define WB(b) ((win_builder_t *)(b))
@@ -4397,16 +3957,8 @@ static void nvn2_win_builder_defaults(NVNwindowBuilder *b);   // 「NVN2 入口�
 NVN(nvnWindowBuilderSetDefaults, void, NVNwindowBuilder *b) { NVNdevice *dev = WB(b)->dev; memset(b, 0, sizeof(win_builder_t)); WB(b)->dev = dev; WB(b)->interval = 1;
     if (nvn2_on()) nvn2_win_builder_defaults(b); }   // NVN2 字段在 0x40 之后：只有 Switch 2 的构建器有那么大
 NVN(nvnWindowBuilderSetDevice, void, NVNwindowBuilder *b, NVNdevice *d) { WB(b)->dev = d; }
-#if defined(__ANDROID__)   // 只给安卓：安卓原生窗口裁剪（guest_window_crop.c）
-// 安卓平台件 android/native/nvn/guest_window_crop.c 提供（原生窗口裁剪交直连上屏，#1335）。只有安卓有这个实现：
-//   苹果的 iOS / Mac 链接不放行弱未定义（iOS 全量编译链不过），所以整段只在安卓编
-extern void nvn_plat_guest_window_watch(void *) __attribute__((weak));
-#endif
 NVN(nvnWindowBuilderSetNativeWindow, void, NVNwindowBuilder *b, NVNnativeWindow w) {
     WB(b)->native = w;
-#if defined(__ANDROID__)   // 只给安卓：安卓原生窗口裁剪（guest_window_crop.c）
-    if (nvn_plat_guest_window_watch) nvn_plat_guest_window_watch(w);
-#endif
 }
 NVN(nvnWindowBuilderSetTextures, void, NVNwindowBuilder *b, int n, NVNtexture *const *t) {
     if (n < 0 || n > 4) { LOG("【红】 WindowBuilderSetTextures count %d", n); n = n < 0 ? 0 : 4; }
@@ -4858,10 +4410,6 @@ static int dcmp(const void *a, const void *b) { double x = *(const double *)a, y
 // wakeups per second (interrupt / out of platform idle), GPU time per second (task_gpu_utilisation), thermal state, and the guest threads that yielded most (hle_thread.c);
 // then render-target traffic per frame (attachment load / store bytes, passes that load and store everything, stores saved by DM_NVN_UNWRITTEN_DC) and guest-thread CPU by Switch priority
 static void power_line(uint64_t frame) {
-#if defined(__ANDROID__) || defined(__OHOS__)
-    (void)frame;   // Android 功耗/能效采样未接；不输出假的 0 统计
-    return;
-#else
 
     void nvn_be_handle_wait_stats(uint64_t s[6]); static uint64_t phw[6]; uint64_t hw[6]; nvn_be_handle_wait_stats(hw);
     LOG("[nvn] CPU uniform-handle waits up to frame %llu: waits %llu, total %.3f ms, conservative %llu (all %llu, collision %llu), cancelled %llu (since previous report)", frame,
@@ -4902,7 +4450,6 @@ static void power_line(uint64_t frame) {
         LOG("[nvn] threads up to frame %llu: CPU %s", frame, tc); }
     else { char yt[192], rs[900], tc[400]; dm_yield_top(yt, sizeof yt); nvn_be_res_stats(rs, sizeof rs); dm_thread_cpu(tc, sizeof tc, 1); }   // the first call only takes the baselines
     pt = t; pe = e; pcpu = cpu; pp = p; piw = iw; ppw = idw; pg = g; pf = frame; nvn_be_bw(&pld, &pst, &pfu); pudc = nvn_be_udc_saved_bytes();
-#endif
 }
 // Who takes the CPU (11-01 frame-pacing research, conclusion 1): four games' slow frames rise with machine load, and the logs could not tell "another process takes the CPU"
 //   from "our own threads oversubscribe". Every 300-frame window prints one line next to the frame-interval line (same window):
@@ -4911,7 +4458,6 @@ static void power_line(uint64_t frame) {
 //   Reading: ≥ 90% of frames slow → a steady cadence below the target (11-01 Zelda: 60 fps on, it renders 30, slow 299 / 300 with 58% of 18 cores idle), checked first —
 //   contention only makes some frames slow; others high + slow frames → another process takes the CPU (game mode / background); this process high, others low + slow frames → our own threads oversubscribe
 //   (compile / prewarm / worker threads). On by default (one host_processor_info + getrusage per window); S2A_LOAD_LOG=0 turns it off. No machine-wide numbers (iOS may refuse) → no line
-#if !defined(__ANDROID__) && !defined(__OHOS__)   // host_processor_info / getrusage 份额是苹果侧读数；安卓的 tsummary 不走这里（同 power_line）
 static void load_line(uint64_t frame, unsigned slow, unsigned n) {
     static int on = -1; if (on < 0) { const char *e = getenv("S2A_LOAD_LOG"); on = !(e && !strcmp(e, "0")); }
     if (!on) return;
@@ -4931,13 +4477,8 @@ static void load_line(uint64_t frame, unsigned slow, unsigned n) {
     }
     pb = busy; pt = tot; ps = self; pw = wall;
 }
-#endif
 void s2a_fps_slots_note(char *buf, size_t n); void nvn_be_rt_window(uint32_t *w, uint32_t *h, uint32_t *fmt);   // 定义见下（弱默认）
 static void tsummary(uint64_t frame) {
-#if defined(__ANDROID__) || defined(__OHOS__)
-    (void)frame;   // Android 的 Apple 线程/QoS/功耗诊断未接；不输出伪造读数
-    return;
-#else
 
     char line[1024]; size_t o = 0;
     for (int k = 0; k < 6; k++) {
@@ -5004,7 +4545,6 @@ static void tsummary(uint64_t frame) {
       LOG("[nvn] packaged textures: first uploads %llu, re-uploads on pool content change %llu, skipped as the written pages held the same texture bytes %llu; GPU writes into them %llu, CPU changes left under later GPU writes %llu, partial re-uploads %llu; write-protection faults %llu, pages unprotected before host writes %llu; missed %llu (cumulative)", up, re, nvn_be_pkg_same(), gw, gk, gp, fa, pr, nvn_be_pkg_miss()); }
     memset(g_tn, 0, sizeof g_tn);
 
-#endif
 }
 // DM_SLOWFRAME=1 (test switch, read over the log port on a real device): per-frame timings are first stored in a ring of the last 16 frames; dropped frames are judged 8 frames late (GPU / on-screen present times are back by then),
 // and only for dropped frames is one line "[slowframe]\t<frame number>\t@<name>=<value>..." written to the log, plus one denominator line every 300 frames. No per-frame file is written: the log tee fsyncs every line, and writing line by line would disturb the readings
@@ -5046,10 +4586,6 @@ static void slow_emit(uint64_t f) {
 // DM_RT=0 leaves the acquire thread on the standard policy (its QoS only), for power A/B: the real-time declaration is how the performance controller learns the frame deadline, and it may hold the clock up for it
 static int rt_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_RT"); v = !(e && !strcmp(e, "0")); if (!v) LOG("[nvn] DM_RT=0: the present thread gets no time-constraint policy (QoS only)"); } return v; }
 static void set_time_constraint_comp(uint64_t period_ns, uint64_t comp_ns) {
-#if defined(__ANDROID__) || defined(__OHOS__)
-    (void)period_ns; (void)comp_ns;   // XNU THREAD_TIME_CONSTRAINT_POLICY 在安卓 / 鸿蒙为空桩（android/native/nvn/compat/mach），不做无意义调用与每帧刷屏日志（同 rt_demote_tick）
-    return;
-#endif
     if (!rt_on() || g_rt_off) return;
     static mach_timebase_info_data_t tb; if (!tb.denom) mach_timebase_info(&tb);
     if (comp_ns < 1000000ull) comp_ns = 1000000ull; if (comp_ns > period_ns * 9 / 10) comp_ns = period_ns * 9 / 10;
@@ -5071,9 +4607,6 @@ static void set_time_constraint(uint64_t period_ns) { int f = rt_comp_fixed_ms()
 #include "rt_demote.h"
 // 每 30 帧核一次本线程是不是还在实时档（被降级的对策见 rt_demote.h）；取图线程上调，只看自己
 static void rt_demote_tick(uint64_t period_ns) {
-#if defined(__ANDROID__) || defined(__OHOS__)
-    (void)period_ns;   // 「实时声明被降级回落优先级 0」是 XNU 的行为；安卓 / 鸿蒙走 mach 兼容层（android/native/nvn/compat/mach），没有标准 / 优先策略，不做
-#else
     static int k; static uint64_t last_ns[2];   // 最近两次处理降级的时刻（判「60 秒内第几次」）
     if (!rt_on() || g_rt_off || !g_rt_comp_ms || ++k % 30) return;
     // 测试钩子（缺省关）：DM_RT_TEST_DEMOTE=<第几次检查>[,<第几次>]——到点先把本线程改成标准策略，模拟系统降级（真降级要每帧超出申报，内核把申报至少抬到半个周期，局里逼不出来）
@@ -5103,7 +4636,6 @@ static void rt_demote_tick(uint64_t period_ns) {
     g_rt_off = 1; g_rt_comp_ms = 0;
     LOG("【红】[nvn] 取图线程的实时声明 60 秒内第二次被系统降级（当前优先级 %d、策略 %d）：本局不再声明，改标准策略并抬到优先级 47（标准策略 %s，基础 %d → 抬后 %d、precedence %s），"
         "免得降级后回落到优先级 0、整个进程被搬到能效核", xi.pth_curpri, xi.pth_policy, kr == KERN_SUCCESS ? "已设" : "设置失败", base, after, kp == KERN_SUCCESS ? "已设" : "设置失败");
-#endif
 }
 static void rt_comp_tick(uint64_t period_ns) {
     rt_demote_tick(period_ns);
@@ -5287,11 +4819,6 @@ static uint64_t present_period(const win_t *o) {
     int itv = present_itv(o), hz = g_hz;
     // 上限作用于最终周期，不能把基准 60 Hz 降到 30 后再乘 interval（interval 2 会误成 15 帧）。
     uint64_t period = nvn_fps_period_ns(hz > 0 ? (uint64_t)itv * 1000000000ull / (uint64_t)hz : 0);
-#if defined(__ANDROID__) || defined(__OHOS__)
-    // #48 A4：系统省电档对最终周期取 max(原周期, 33.3 ms)；A3：登记最终周期给刷新率投票。
-    period = s2a_android_limit_frame_period(period);
-    s2a_android_present_note(period);
-#endif
     return period;
 }
 // The period the acquire thread declares to the scheduler (set_time_constraint): the present period, except that a hold the frame step raised for late frames keeps the cap's deadline.
@@ -5601,27 +5128,15 @@ presented:
         uint64_t sc = atomic_exchange(&g_sub_cpu_ns, 0); g_lf[f % LFN].sw_ms = sw / 1e6; g_lf[f % LFN].sc_ms = sc / 1e6;
         for (int k = 0; k < S2A_HLW_N; k++) g_lf[f % LFN].wt_ms[k] = atomic_exchange(&g_sub_wait_ns[k], 0) / 1e6;
         g_lf[f % LFN].pw_ms[0] = drw_ms; g_lf[f % LFN].pw_ms[1] = g_acq_wait_ns / 1e6; g_lf[f % LFN].pw_ms[2] = g_pq_wait_ns / 1e6;   // 上屏一侧的等（不在提交墙钟里）
-#if defined(__ANDROID__) || defined(__OHOS__)
-        { extern void rp_lf_split_take(uint64_t out[4]) __attribute__((weak));   // 回放层（graphics/nvn/replay/rp_draw.c）：提交线程逐项墙钟，长帧行的「submit split」
-          uint64_t sp[4] = {0}; if (rp_lf_split_take) rp_lf_split_take(sp); for (int k = 0; k < 4; k++) g_lf[f % LFN].sp_ms[k] = sp[k] / 1e6; }
-#endif
         trow(f, "@sub_wall_ms", sw / 1e6); trow(f, "@sub_cpu_ms", sc / 1e6); trow(f, "@sub_instr", (double)atomic_exchange(&g_sub_instr, 0));
     } else atomic_store(&g_nvn_ns, 0);
     g_acq_wait_ns = g_pq_wait_ns = 0;
     if (f >= 8) { double g = nvn_be_gpu_ms(f - 8); if (g >= 0) { tpush(3, g); trow(f - 8, "@gpu_ms", g); nvn_gpu_busy_add(&g_gpu_busy, g); uint64_t a, b; if (nvn_be_gpu_span(f - 8, &a, &b) && b / 1e6 > g_gpu_clk_ms) g_gpu_clk_ms = b / 1e6;
-#if defined(__ANDROID__)   // 只给安卓：安卓 GPU 频率调度（gpu_turbo.c）
-        if (s2a_gpu_turbo_gpu_time && g > 0 && g < 1e4) s2a_gpu_turbo_gpu_time((uint64_t)(g * 1e6 + 0.5));
-#endif
      }   // GPU time is taken 8 frames late (already completed)
         { lf_rec *r = &g_lf[(f - 8) % LFN];   // long-frame log (on by default, DM_LONGFRAME=0 turns it off): a line is printed only when the whole frame > 20 ms or GPU > 16.7 ms, and it is clearly above recent conditions
           static int on = -1; if (on < 0) { const char *e = getenv("DM_LONGFRAME"); on = !(e && !strcmp(e, "0")); }
           // "Long" is relative to recent conditions: when running steadily at 30 fps (menus / windowless host) or under sustained overload, every frame is > 20 ms; those are not long frames and must not flood the log - a frame has to be 40% above the sliding mean of the last 16 frames to count
-#if defined(__ANDROID__) || defined(__OHOS__)
-          extern int s2a_idle_is_active(void) __attribute__((weak));   // 只有安卓带 idle_pace.c；苹果宿主不链它，弱引用在 Mach-O 上会变成未定义符号
-          const int idle_paced = (s2a_idle_is_active && s2a_idle_is_active());
-#else
           const int idle_paced = 0;
-#endif
           static double ef = 16.7, eg = 8; int lf = !idle_paced && r->fr > 20.0 && r->fr > 1.4 * ef, lg = !idle_paced && g > 16.7 && g > 1.3 * eg;
           if (!idle_paced && r->f == f - 8) { ef += ((r->fr < 3 * ef ? r->fr : 3 * ef) - ef) / 16; eg += ((g < 3 * eg ? g : 3 * eg) - eg) / 16; }
           if (on && r->f == f - 8 && f - 8 > 0 && (lf || lg)) { char b[3072], spl[200] = "";
@@ -5631,13 +5146,11 @@ presented:
               // 等待拆账（s2a_hlock.h 慢路径按类计时）：提交墙钟 = 本线程 CPU + 各类真等待 + 没拆开的（被挤下 CPU / 没走 hl_* 的等）。
               //   等待计时含被等期间：等锁时持锁者在编译，记在「锁」；等 GPU 记在「GPU」。上屏一侧（取图、取可画面、呈现队列）不在提交墙钟里，另列
               char wts[400] = "";
-#if defined(__APPLE__)
               { const double *w = r->wt_ms; double ws = 0; for (int k = 0; k < S2A_HLW_N; k++) ws += w[k];
                 const double rest = r->sw_ms - r->sc_ms - ws;
                 snprintf(wts, sizeof wts, "; waits in submit: GPU %.1f ms, compile %.1f ms, locks %.1f ms, other threads %.1f ms (condition %.1f, queue %.1f, join %.1f), sleep %.1f ms, other %.1f ms, not split %.1f ms; present side: drawable %.1f ms, acquire %.1f ms, present queue %.1f ms",
                          w[S2A_HLW_GPU], w[S2A_HLW_BUILD], w[S2A_HLW_LOCK], w[S2A_HLW_COND] + w[S2A_HLW_QUEUE] + w[S2A_HLW_JOIN], w[S2A_HLW_COND], w[S2A_HLW_QUEUE], w[S2A_HLW_JOIN],
                          w[S2A_HLW_SLEEP], w[S2A_HLW_OTHER] + w[S2A_HLW_SWAP], rest > 0 ? rest : 0, r->pw_ms[0], r->pw_ms[1], r->pw_ms[2]); }
-#endif
               snprintf(b, sizeof b, "frame %llu (%.2f s) whole frame %.1f ms, submit+present %.1f ms, GPU %.1f ms; new pipelines %u + shader libraries %u, %.1f ms in all; compiled from source on the render path %u (%.1f ms, normal 0); texture uploads %u first + %u re-uploads, %.1f MB / %.1f ms; submit wall %.1f ms cpu %.1f ms; stages %s%s%s",
                        (unsigned long long)r->f, r->t_s, r->fr, r->nv, g, r->pso, r->lib, r->make_ms, r->src, r->src_ms, r->up, r->rup, r->up_mb, r->up_ms, r->sw_ms, r->sc_ms, r->stl[0] ? r->stl : "-", spl, wts);
               // Visibility: during the time a long frame "comes out late", what stays on screen is the previous frame; if the previous frame was a loading screen (or this frame itself is one), all the player sees is the loading screen staying a bit longer, with no motion interrupted
@@ -5857,333 +5370,6 @@ NVN(nvnCommandBufferSetDebugLabel, void, NVNcommandBuffer *c, const char *s) { (
 //   which had no storage yet: BufferInitialize failed and BufferGetAddress read a null pool (11-03, eight games with the same red line)
 typedef struct { NVNmemoryPool *phys; int64_t poff, voff; uint64_t size; int32_t storage_class, _pad; } map_req;
 _Static_assert(sizeof(map_req) == 0x28, "NVNmappingRequest");
-#if defined(__ANDROID__) || defined(__OHOS__)   // 安卓：回放层（graphics/nvn/replay）按「缓冲地址就是宿主内存」读写，虚拟池照旧占一段宿主地址、物理页别名进去（安卓 39 位地址空间够用）；苹果宿主见 #else 一支（#1143）
-// True sparse virtual pools (Monster Hunter Rise: RE Engine's GPU heap is one 64 GB virtual pool, built from separately allocated 4 MB physical pools mapped at offsets of their own; boot maps 45 of them
-// over the first 180 MB). At Initialize every virtual pool gets an address range of its own (reserved, inaccessible),
-// and every mapping request vm_remaps the physical pool's pages over its part of that range: the virtual addresses then read and write the same memory as the physical pool, as the GPU page table does
-// on hardware, and buffer / texture addresses stay CPU addresses. Each run of mapped pages is registered with the replay as a pool of its own (nvn_be_pool_add), rebuilt when a request joins or splits runs.
-// Unmapping puts inaccessible pages back. The reservation is the pool's size, at most 64 GB on the Mac and 1 GB on iOS.
-// NVN maps at 4 KB, the host aliases at its 16 KB page: a request that is not 16 KB aligned (Monster Hunter Rise's ASTC 6x6 textures, whose mip tail starts 0x81000 into the texture),
-// or one beyond the reservation, cannot be aliased. So every request is also kept in a page table at 4 KB (the physical memory behind each virtual page, and the mapping generation
-// that set it), and the host reads textures of a sparse pool through it (nvn_sparse_copy): such a texture is uploaded from what the table points at, with unmapped pages read as 0,
-// and uploaded again only when a mapping in its range changes or the CPU writes a physical page behind it (nvn_sparse_since; the physical pools are dirty-tracked). The game fills
-// its sparse textures (flag 0x20, 32 GB into the pool) that way: it writes the tiles on the CPU into 4 MB physical pools, then maps them; no GPU copy writes them
-enum { VPT_LEAF = 512 };   // a page-table leaf covers 2 MB
-typedef struct { const uint8_t *phys; uint64_t gen; } vpte;
-// One per virtual pool, allocated at Initialize and freed at Finalize. run: the mapped runs, grown as needed (a texture's pool usually has 1–3; Monster Hunter Rise's heap hundreds)
-struct vpool { const pool_t *pool; uint8_t *base; uint64_t len, size, top; int nrun; struct vrun { uint64_t lo, hi; } *run; vpte **pt;
-    int nsh, csh; struct vshp { uint64_t off, stamp; } *sh;   // copied host pages (see vsh_*): offset in the pool, dirty stamp of the last copy
-    int lv;   // 预留记进了低区账（vpool_lv_note；帧录虚拟池区里取的不在低区、不记）
-    struct vlog_ent { uint64_t off, len; } *log; _Atomic uint64_t nlog;   // 映射变更日志（马车世界缺口 ①，照上游参考实现（MIT）hle_nvn.c vlog）：每次映射请求 [off, off + len) 进环（VLOG_N），nlog 是总条数；有人问才建（nvn_sparse_log_seq）
-    _Atomic uint64_t gen; uint64_t id;   // gen：本池最近一次映射请求的全局代号（vpt_set）；id：建池序号（全局递增，池对象地址复用时区分新旧池）。GPU 写的稀疏贴图按它们跟映射（nvn_mtl.m gstex_*）
-#if defined(__ANDROID__) || defined(__OHOS__)
-    s2a_vp_alias_table alias;   // dst -> 背板源；vpool_map / vpool_release 维护（#1217 §2.8）
-#endif
-};   // len: reserved; size: the pool's; top: highest mapped end so far (logged per 128 MB)
-// Where the virtual pools are found: by pool pointer in a hash table (texture lookups ask per texture whether its pool is one: nvn_sparse_pool), by address in an array sorted by base
-//   (nvn_host_readable). A UE4 game keeps a pool per streamed texture: Torchlight III created 1140 in one run, hundreds alive at once; the old table had 4 slots.
-//   Both change only under g_vp_mu (Initialize / Finalize); the hash table also under g_vph_lk for writing, so nvn_sparse_pool reads it under g_vph_lk alone. Whoever holds g_vp_mu reads both freely
-static nvn_hmap g_vph = {.klen = 8};
-static pthread_rwlock_t g_vph_lk = PTHREAD_RWLOCK_INITIALIZER;
-static struct vpool **g_vpa; static size_t g_nvpa, g_cvpa;
-static pthread_mutex_t g_vp_mu = PTHREAD_MUTEX_INITIALIZER;
-// 锁序（#1217 原生层裁定第 1 条）：NVN 可以 g_vp_mu → svc_mem g_mu，反向禁止。
-// 代码依据（interface owner 回合 #6567620762 ①）：
-//   - android/native/runtime/fault/thread_android.inc:426：停世界只对 guest PC 发 SIGURG 停车，
-//     SVC / 原生回调里的线程照跑（「Host lock owners keep progressing」）。
-//   - runtime/src/svc_mem.c:1086：backing_begin_locked 先 GMU_UNLOCK 放掉 g_mu，之后才等 writers 停稳；
-//     所以持 g_vp_mu 的 NVN 线程去取 g_mu 最多等到改表一方放锁，不会和停世界成环。
-// 渲染 / GPU 回调线程不调 s2a_mem_backing_alias_ref / unref，不会在持 g_vp_mu 的路径上取 g_mu。
-// 反向（持 g_mu 再取 g_vp_mu）由下面的 Debug 断言拦住。
-// Debug 构建下取 g_vp_mu 前问一次 svc_mem 当前线程是否持着 g_mu；是则直接 abort。
-// g_vph_lk 只在持 g_vp_mu 时写、nvn_sparse_pool 单独读，读写都不再取别的锁：g_vp_mu → g_vph_lk 一个方向
-static void vp_lock(void) {
-#if defined(__ANDROID__) || defined(__OHOS__)
-    s2a_mem_lockorder_vp_enter();
-#endif
-    hl_mutex_lock(&g_vp_mu);
-}
-static void vp_unlock(void) { pthread_mutex_unlock(&g_vp_mu); }
-static _Atomic uint64_t g_vp_gen;   // bumped per mapping request
-static struct vpool *vpool_of(const pool_t *o) { return nvn_hm_get(&g_vph, &o); }   // caller holds g_vp_mu (or g_vph_lk for reading)
-static size_t vpa_find(uint64_t a) {   // caller holds g_vp_mu; → index of the last pool whose base ≤ a, or g_nvpa when none
-    size_t lo = 0, hi = g_nvpa;
-    while (lo < hi) { size_t m = (lo + hi) / 2; if ((uint64_t)(uintptr_t)g_vpa[m]->base <= a) lo = m + 1; else hi = m; }
-    return lo ? lo - 1 : g_nvpa;
-}
-static void vpool_publish(struct vpool *v) {   // caller holds g_vp_mu
-    if (g_nvpa == g_cvpa) { size_t c = g_cvpa ? 2 * g_cvpa : 64; struct vpool **a = realloc(g_vpa, c * sizeof *a); if (!a) die("virtual pool table allocation failed"); g_vpa = a; g_cvpa = c; }
-    size_t i = g_nvpa; while (i && g_vpa[i - 1]->base > v->base) { g_vpa[i] = g_vpa[i - 1]; i--; }
-    g_vpa[i] = v; g_nvpa++;
-    hl_rwlock_wrlock(&g_vph_lk); nvn_hm_put(&g_vph, &v->pool, v); pthread_rwlock_unlock(&g_vph_lk);   // filled before it is visible
-}
-static void vpool_unpublish(struct vpool *v) {   // caller holds g_vp_mu
-    hl_rwlock_wrlock(&g_vph_lk); nvn_hm_del(&g_vph, &v->pool); pthread_rwlock_unlock(&g_vph_lk);
-    size_t i = vpa_find((uint64_t)(uintptr_t)v->base);
-    if (i < g_nvpa && g_vpa[i] == v) { memmove(g_vpa + i, g_vpa + i + 1, (g_nvpa - i - 1) * sizeof *g_vpa); g_nvpa--; }
-}
-// 弱链接[nvntest]：s2a_vp_arena_map（虚拟池区，runtime/src/vawin.c；NVN 单测不链原生层，链接行按这行放行未定义，runtime/build.mk 自动收）
-// 弱链接[nvntest]：s2a_vp_arena_has（同上）
-void *s2a_vp_arena_map(uint64_t len) __attribute__((weak)); int s2a_vp_arena_has(const void *p, uint64_t n) __attribute__((weak));
-static void vpool_unmap_range(uint8_t *base, uint64_t len) {   // 虚拟池区里的盖回不可访问（区不还系统），其余照常 munmap
-    if (s2a_vp_arena_has && s2a_vp_arena_has(base, len)) mmap(base, len, PROT_NONE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0); else munmap(base, len);
-}
-static struct vpool *vpool_new(const pool_t *o, uint8_t *a, uint64_t len) {   // 建页表、登记（录时 vpool_reserve、回放 s2a_hle_vpool_load 共用）
-    struct vpool *v = calloc(1, sizeof *v);
-    if (!v || !(v->pt = calloc((o->size + (2u << 20) - 1) >> 21 ? (o->size + (2u << 20) - 1) >> 21 : 1, sizeof *v->pt))) die("sparse pool page table allocation failed");
-    static _Atomic uint64_t ids; v->pool = o; v->base = a; v->len = len; v->size = o->size; v->id = atomic_fetch_add(&ids, 1) + 1;
-    vp_lock(); vpool_publish(v); vp_unlock();
-    return v;
-}
-static _Atomic uint64_t g_vsh_pages;   // copied host pages alive in all virtual pools (vsh_*)
-// S2A_VPOOL_HOLE_MB=<n>：宿主最大空洞只有 n MB（大于它的预留一律当 errno 12 失败），在 Mac 上复现真机低区被切碎（11-06 一款体育游戏真机最大空洞 511 MB）；缺省不限
-static void *vpool_mmap(uint64_t len) {
-    static uint64_t hole = ~0ull; if (hole == ~0ull) { const char *e = getenv("S2A_VPOOL_HOLE_MB"); hole = e && *e ? strtoull(e, NULL, 0) << 20 : 0; }
-    if (hole && len > hole) { errno = ENOMEM; return MAP_FAILED; }
-    return mmap(NULL, len, PROT_NONE, MAP_ANON | MAP_PRIVATE, S2A_VMTAG_FD(S2A_VMTAG_VPOOL), 0);   // 带标签：低区按标签合计认得出（#7c1a0f）
-}
-// 虚拟池的整段预留记进低区账（#1143：马车世界 iPhone 开局 11 个池预留 1368 MB，宿主 3 GB 一分钟内耗光，原先全算「拦不到的」）。
-//   只记账、不设限（不走 acquire）：预留失败照旧逐次减半；账本取不到（单测 / 回放 / 安卓）就不记
-static const s2a_lowva_api *vpool_lv(int *me) {
-    static const s2a_lowva_api *lv; static int user, tried; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-    hl_mutex_lock(&mu);
-    if (!tried) { tried = 1;
-        const s2a_lowva_api *(*get)(void) = (const s2a_lowva_api *(*)(void))dlsym(RTLD_DEFAULT, "s2a_lowva"); const s2a_lowva_api *l = get ? get() : NULL;
-        if (l && l->size >= sizeof(s2a_lowva_api) && l->version == S2A_LOWVA_VERSION) { lv = l; user = l->user("Switch 2 虚拟池预留", NULL, NULL); } }
-    pthread_mutex_unlock(&mu);
-    *me = user; return lv;
-}
-static uint8_t *vpool_reserve(const pool_t *o) {   // → the reserved range of a virtual pool, NULL when no address space is left
-    if (!(o->flags & 0x200)) return NULL;
-    // 1 GB on iOS: Monster Hunter Rise's buffers stay under 0x20100000 through its opening, its textures (32 GB in) are read through the page table, and 4 GB guest + 1 GB stays near the 5 GB
-    //   proven on a phone. The Mac takes the same 1 GB while it reproduces the iPhone's address limits (S2A_IPHONE_VA, on by default: runtime/src/vawin.c), 64 GB otherwise; and a reservation
-    //   that fails falls back to 1 GB before giving up (10-26 Monster Hunter Rise on the Mac with the iPhone limits: 64 GB could not be reserved, the pool fell back to one alias, the
-    //   non-contiguous mappings that followed were refused and the first texture upload read unbacked memory: SIGBUS in pkg_upload)
-    uint64_t cap = 1ull << 30;
-#if !TARGET_OS_IPHONE
-    { const char *e = getenv("S2A_IPHONE_VA"); if (e && *e == '0') cap = 64ull << 30; }
-#endif
-    uint64_t len = o->size < cap ? o->size : cap;
-    void *a = s2a_vp_arena_map ? s2a_vp_arena_map(len) : NULL;   // 帧录进程：从虚拟池区取，回放进程同址放得回（runtime/src/vawin.c）
-    int arena = a != NULL;
-    if (!a) a = vpool_mmap(len);
-    // 占不到就逐次减半（按 2 MB 页表粒度取整）再占，直到 16 MB：超出预留的映射走「超出预留、只进页表」那支，预留内的地址照常换得回宿主地址
-    //   （11-06 一款体育游戏真机：宿主低区被切碎、最大空洞 511 MB，512 MB 的池原先整池放弃，GPU 地址换不回宿主地址，开赛 SIGSEGV；原先只有大于 1 GB 的退一档到 1 GB）
-    if (a == MAP_FAILED) { int er = errno; uint64_t want = len;
-        while (a == MAP_FAILED && len > (16ull << 20)) { len = (len >> 1) & ~((2ull << 20) - 1); a = vpool_mmap(len); }
-        if (a != MAP_FAILED) LOG("[nvn] virtual pool %p: %#llx bytes of address space not available (errno %d), reserving %#llx instead", (const void *)o, (unsigned long long)want, er, (unsigned long long)len); }
-    if (a == MAP_FAILED) { LOG("【红】 virtual pool %p: cannot reserve %#llx bytes of address space (errno %d)", (const void *)o, (unsigned long long)len, errno); return NULL; }
-    struct vpool *nv = vpool_new(o, a, len); vp_lock(); size_t live = g_nvpa; vp_unlock();
-    if (!arena) { int me; const s2a_lowva_api *lv = vpool_lv(&me); if (lv && me > 0) { lv->note(me, (int64_t)len); nv->lv = 1; } }
-    static _Atomic uint64_t n; uint64_t k = atomic_fetch_add(&n, 1) + 1;   // a UE4 game makes one per streamed texture: the first ones and every 1000th
-    if (k <= 8 || k % 1000 == 0) LOG("[nvn] virtual pool %p (%#llx bytes, flags %#x): own address range %p+%#llx, physical pages are remapped into it (%llu so far, %zu alive)", (const void *)o, (unsigned long long)o->size, o->flags, a, (unsigned long long)len, (unsigned long long)k, live);
-    return a;
-}
-static void vpool_release(const pool_t *o) {
-    vp_lock(); struct vpool *v = vpool_of(o);
-    if (v) { vpool_unpublish(v);
-        if (!rp_buf_alias_set((uintptr_t)v->base, v->len, 0)) die("cannot release virtual buffer aliases");
-        for (int k = 0; k < v->nrun; k++) nvn_be_pool_del(v->base + v->run[k].lo); vpool_unmap_range(v->base, v->len);
-        if (v->lv) { int me; const s2a_lowva_api *lv = vpool_lv(&me); if (lv && me > 0) lv->note(me, -(int64_t)v->len); }
-#if defined(__ANDROID__) || defined(__OHOS__)
-        // 拆池必须早于 s2a_mem_session_reset：祖先先是 vpool_release 再 reset，否则 unref 会下溢。
-        s2a_vp_alias_clear(&v->alias);
-#endif
-        for (uint64_t l = 0; l < (v->size + (2u << 20) - 1) >> 21; l++) free(v->pt[l]);
-        atomic_fetch_sub(&g_vsh_pages, (uint64_t)v->nsh);
-        free(v->pt); free(v->run); free(v->sh); free(v->log); free(v); }
-    vp_unlock();
-}
-// Mapped runs of a sparse pool: [lo, hi) sorted, disjoint, adjacent runs merged. Caller holds g_vp_mu. A request adds at most one run (a map) or splits one in two (an unmap)
-static void vrun_set(struct vpool *v, uint64_t lo, uint64_t hi, int mapped) {
-    struct vrun *nl = malloc(((size_t)v->nrun + 2) * sizeof *nl); int nn = 0; uint64_t mlo = lo, mhi = hi;
-    if (!nl) die("virtual pool run table allocation failed");
-    for (int k = 0; k < v->nrun; k++) {
-        uint64_t a = v->run[k].lo, b = v->run[k].hi;
-        if (b < lo || a > hi || (!mapped && (b == lo || a == hi))) { nl[nn++] = (struct vrun){a, b}; continue; }   // untouched (an unmap leaves adjacent runs alone)
-        nvn_be_pool_del(v->base + a);
-        if (mapped) { if (a < mlo) mlo = a; if (b > mhi) mhi = b; continue; }   // joins the new run
-        if (a < lo) { nl[nn++] = (struct vrun){a, lo}; nvn_be_pool_add(v->base + a, lo - a); }   // what the unmap leaves on either side
-        if (b > hi) { nl[nn++] = (struct vrun){hi, b}; nvn_be_pool_add(v->base + hi, b - hi); }
-    }
-    if (mapped) { nl[nn++] = (struct vrun){mlo, mhi}; nvn_be_pool_add(v->base + mlo, mhi - mlo); }
-    for (int a = 1; a < nn; a++) for (int b = a; b > 0 && nl[b].lo < nl[b - 1].lo; b--) { struct vrun t = nl[b]; nl[b] = nl[b - 1]; nl[b - 1] = t; }
-    free(v->run); v->run = nl; v->nrun = nn;
-}
-// Page table of a sparse pool (see above). Caller holds g_vp_mu
-static const vpte *vpt_get(const struct vpool *v, uint64_t o) { const vpte *l = v->pt[o >> 21]; return l ? &l[(o >> 12) & (VPT_LEAF - 1)] : NULL; }
-enum { VLOG_N = 4096 };
-static void vpt_set(struct vpool *v, uint64_t voff, uint64_t size, const uint8_t *phys) {
-    uint64_t gen = atomic_fetch_add(&g_vp_gen, 1) + 1; atomic_store(&v->gen, gen);
-    if (v->log) { v->log[atomic_load_explicit(&v->nlog, memory_order_relaxed) % VLOG_N] = (struct vlog_ent){voff, size}; atomic_fetch_add_explicit(&v->nlog, 1, memory_order_release); }   // 先写条目再推进计数（读者按计数取）
-    for (uint64_t o = 0; o < size; o += 0x1000) {
-        vpte **l = &v->pt[(voff + o) >> 21];
-        if (!*l && !phys) continue;   // never mapped: stays unmapped
-        if (!*l && !(*l = calloc(VPT_LEAF, sizeof **l))) die("sparse pool page table allocation failed");
-        (*l)[((voff + o) >> 12) & (VPT_LEAF - 1)] = (vpte){phys ? phys + o : NULL, gen};
-    }
-}
-// Host pages of a virtual pool that cannot be aliased (审计 #1592 P1-112). NVN maps at 4 KB, the host aliases at its page (16 KB on Apple systems): a request whose virtual offset, size or
-//   physical address is not on a host page used to live in the page table only. Textures read it there (nvn_sparse_copy), but a vertex / index / uniform / storage buffer, an indirect
-//   record or a copy at such an address resolved to no Metal buffer: the draw read zeros or a dummy while the mapping had returned success (11 games of the 11-01..11-06 census map so, most
-//   of them a whole pool out of a physical pool that is 4 KB but not 16 KB aligned). Such a host page is now made plain memory in the reservation, filled from the page table (each 4 KB from the
-//   physical page behind it, an unmapped one 0), and joins the runs like an alias, so every buffer path addresses it. A copy is made
-//   - on first use as a buffer (nvn_sparse_shadow from the Metal backend's address lookup, nvn_host_readable for host reads): a pool only textures use pays nothing;
-//   - at once for a page already addressable (an alias or a copy) that an unaligned request changes: an alias would keep showing the old physical page.
-// Kept current: a mapping request over it refills it; a CPU write to a physical page behind it is caught by the dirty tracker and refilled at the next queue submit (vsh_sync).
-//   An aligned request over it replaces it with an alias (vsh_drop). Not carried back: a GPU write into it stays in the copy (said once). Caller holds g_vp_mu throughout
-enum { VSH_CAP_PAGES = 16384 };   // 256 MB of copies at a 16 KB page: past it a buffer at such an address stays unaddressable (red)
-static int vrun_has(const struct vpool *v, uint64_t lo, uint64_t hi) { for (int k = 0; k < v->nrun; k++) if (lo >= v->run[k].lo && hi <= v->run[k].hi) return 1; return 0; }
-static int vsh_find(const struct vpool *v, uint64_t off) { for (int i = 0; i < v->nsh; i++) if (v->sh[i].off == off) return i; return -1; }
-static void vsh_fill(struct vpool *v, int i, uint64_t pg) {   // protect the physical pages first, then stamp, then copy: a write before the copy is in it, one after it is newer than the stamp
-    struct vshp *s = &v->sh[i]; uint8_t *d = v->base + s->off;
-    for (uint64_t o = 0; o < pg; o += 0x1000) { const vpte *e = s->off + o < v->size ? vpt_get(v, s->off + o) : NULL; if (e && e->phys) nvn_dirty_protect(e->phys, 0x1000); }
-    s->stamp = nvn_dirty_now();
-    for (uint64_t o = 0; o < pg; o += 0x1000) { const vpte *e = s->off + o < v->size ? vpt_get(v, s->off + o) : NULL; if (e && e->phys) memcpy(d + o, e->phys, 0x1000); else memset(d + o, 0, 0x1000); }
-}
-static int vsh_make(struct vpool *v, uint64_t off, uint64_t pg) {   // the host page at off becomes a copy (its run is the caller's: vrun_set)
-    if (vsh_find(v, off) >= 0) return 1;
-    if (v->nsh == v->csh) { int c = v->csh ? 2 * v->csh : 16; struct vshp *t = realloc(v->sh, (size_t)c * sizeof *t); if (!t) die("virtual pool copied-page table allocation failed"); v->sh = t; v->csh = c; }
-    if (mmap(v->base + off, pg, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0) == MAP_FAILED) { LOG("【红】 virtual pool %p: host page %#llx cannot be made a copy (errno %d): a buffer there stays unaddressable", (const void *)v->pool, (unsigned long long)off, errno); return 0; }
-#if defined(__ANDROID__) || defined(__OHOS__)
-    if (!rp_buf_alias_set((uintptr_t)v->base + off, pg, 0)) die("cannot detach copied buffer page");
-    s2a_vp_alias_remove(&v->alias, off, off + pg);   // an alias it replaces: the record goes (as an unmap)
-#endif
-    v->sh[v->nsh++] = (struct vshp){off, 0}; vsh_fill(v, v->nsh - 1, pg);
-    uint64_t n = atomic_fetch_add(&g_vsh_pages, 1) + 1; static _Atomic uint64_t made; uint64_t k = atomic_fetch_add(&made, 1) + 1;
-    if (k == 1 || k % 1000 == 0) LOG("[nvn] virtual pool %p: host page %#llx is not aliasable (a mapping in it is not on a host page): buffers read a copy of it filled from the page table (%llu made, %llu alive; GPU writes there stay in the copy)",
-                                     (const void *)v->pool, (unsigned long long)off, (unsigned long long)k, (unsigned long long)n);
-    return 1;
-}
-static void vsh_drop(struct vpool *v, uint64_t lo, uint64_t hi) {   // an aligned request maps over these pages: aliases (or inaccessible pages) again
-    int j = 0; for (int i = 0; i < v->nsh; i++) if (v->sh[i].off < lo || v->sh[i].off >= hi) v->sh[j++] = v->sh[i];
-    atomic_fetch_sub(&g_vsh_pages, (uint64_t)(v->nsh - j)); v->nsh = j;
-}
-// → 1 when every host page of [o, o+n) is addressable, made so here where it can be; pages up to o+want are made too while they can be (a binding found by its first byte)
-static int vsh_cover(struct vpool *v, uint64_t o, uint64_t n, uint64_t want) {
-    uint64_t pg = (uint64_t)getpagesize(), lo = o & ~(pg - 1), must = (o + (n ? n : 1) + pg - 1) & ~(pg - 1), hi = (o + (want > n ? want : n ? n : 1) + pg - 1) & ~(pg - 1), need = 0;
-    if (must > v->len) return 0;   // beyond the reservation: no host address to give
-    if (hi > v->len) hi = v->len;
-    for (uint64_t p = lo; p < hi; p += pg) {   // first check them: a page with nothing mapped behind it stays unaddressable (on hardware it faults); past what must be covered the range just ends there
-        if (vrun_has(v, p, p + pg)) continue;
-        int any = 0; for (uint64_t q = p; q < p + pg && !any; q += 0x1000) { const vpte *e = q < v->size ? vpt_get(v, q) : NULL; any = e && e->phys; }
-        if (!any) { if (p < must) return 0; hi = p; break; }
-        need++;
-    }
-    if (need && atomic_load(&g_vsh_pages) + need > VSH_CAP_PAGES) { static _Atomic int said; if (!atomic_fetch_add(&said, 1)) LOG("【红】 virtual pool %p: %#llx+%#llx would take copied pages past %d: the buffer stays unaddressable (first case)", (const void *)v->pool, (unsigned long long)o, (unsigned long long)n, VSH_CAP_PAGES); return 0; }
-    uint64_t rlo = 0; int open = 0;
-    for (uint64_t p = lo; p <= hi; p += pg) {
-        int mk = p < hi && !vrun_has(v, p, p + pg);
-        if (mk && !vsh_make(v, p, pg)) { if (open) vrun_set(v, rlo, p, 1); return 0; }
-        if (mk && !open) { rlo = p; open = 1; }
-        if (!mk && open) { vrun_set(v, rlo, p, 1); open = 0; }
-    }
-    return 1;
-}
-static void vsh_sync(void) {   // queue submit: refill the copies whose physical pages the CPU wrote since their last fill
-    if (!atomic_load_explicit(&g_vsh_pages, memory_order_relaxed)) return;
-    uint64_t pg = (uint64_t)getpagesize(); vp_lock();
-    for (size_t k = 0; k < g_nvpa; k++) { struct vpool *v = g_vpa[k];
-        for (int i = 0; i < v->nsh; i++) { int dirty = 0;
-            for (uint64_t q = v->sh[i].off; q < v->sh[i].off + pg && !dirty; q += 0x1000) { const vpte *e = q < v->size ? vpt_get(v, q) : NULL; dirty = e && e->phys && nvn_dirty_since(e->phys, 0x1000, v->sh[i].stamp); }
-            if (dirty) vsh_fill(v, i, pg); } }
-    vp_unlock();
-}
-int nvn_sparse_shadow(uint64_t a, uint64_t n, uint64_t want) {   // Metal backend: an address no pool holds; → 1 when it now is (a virtual pool's pages made copies)
-    vp_lock(); size_t k = vpa_find(a); struct vpool *v = k < g_nvpa ? g_vpa[k] : NULL; int ok = 0;
-    if (v && a < (uint64_t)(uintptr_t)v->base + v->len) ok = vsh_cover(v, a - (uint64_t)(uintptr_t)v->base, n, want);
-    vp_unlock(); return ok;
-}
-static int vpool_map(struct vpool *v, const map_req *r) {   // caller holds g_vp_mu; → 0 on failure
-    // 0 字节：没有页要挂也没有页要撤，照成功（#962：原先交给 vm_remap，回 KERN_INVALID_ARGUMENT，整次 MapVirtual 判失败，游戏随后读空指针）
-    if (!r->size) return 1;
-    uint64_t pg = (uint64_t)getpagesize();
-    if (r->voff < 0 || (uint64_t)r->voff + r->size > v->size) { LOG("【红】 virtual pool %p: request at %#llx+%#llx is beyond the pool's %#llx", (const void *)v->pool, (unsigned long long)r->voff, (unsigned long long)r->size, (unsigned long long)v->size); return 0; }
-    if (((uint64_t)r->voff | r->size | (uint64_t)r->poff) & 0xFFF) { LOG("【红】 virtual pool %p: request %#llx+%#llx (physical offset %#llx) is not 4 KB aligned", (const void *)v->pool, (unsigned long long)r->voff, (unsigned long long)r->size, (unsigned long long)r->poff); return 0; }
-    const pool_t *ph = (const pool_t *)r->phys;
-    if (ph && (!ph->mem || r->poff < 0 || (uint64_t)r->poff + r->size > ph->size)) { LOG("【红】 virtual pool %p: physical pool %p (%#llx bytes, storage %p) cannot supply %#llx+%#llx", (const void *)v->pool, (const void *)ph, (unsigned long long)ph->size, (void *)ph->mem, (unsigned long long)r->poff, (unsigned long long)r->size); return 0; }
-    vpt_set(v, (uint64_t)r->voff, r->size, ph ? ph->mem + r->poff : NULL);
-    vm_address_t to = (vm_address_t)(v->base + r->voff);
-    // Not aliased (see above): kept in the page table; host pages of it already addressable become copies of the table (vsh_*), the others when a buffer first uses them
-    // 别名表（s2a_vp_alias_add / remove）依赖这里的对齐：只有 [voff, voff+size) 与源地址都按宿主页
-    // 对齐（且不越界）的请求才会走到下面的 ref / vm_remap / remove / add；4K 对齐但 16K 不对齐的
-    // NVN 请求在这里只进页表。若删掉这个早退，别名表入口的对齐断言会直接 die（调用方违约）。
-    if ((uint64_t)r->voff + r->size > v->len || ((uintptr_t)to | r->size | (uint64_t)r->voff) & (pg - 1) || (ph && (((uintptr_t)ph->mem + (uintptr_t)r->poff) & (pg - 1)))) {
-        int beyond = (uint64_t)r->voff + r->size > v->len;
-        static _Atomic uint64_t n; if (!atomic_fetch_add(&n, 1)) LOG("[nvn] virtual pool %p: a request %s (%s %#llx+%#llx) is kept in the page table: textures read it there, %s (later cases are not logged)",
-                                                                   (const void *)v->pool, beyond ? "beyond the reservation" : "not aligned to the host page", r->phys ? "map" : "unmap", (unsigned long long)r->voff, (unsigned long long)r->size,
-                                                                   beyond ? "buffers past the reservation have no host address" : "buffers read copies of its host pages");
-        if (v->nrun || v->nsh) {
-            uint64_t lo = (uint64_t)r->voff & ~(pg - 1), hi = ((uint64_t)r->voff + r->size + pg - 1) & ~(pg - 1); if (hi > v->len) hi = v->len;
-            for (uint64_t q = lo; q < hi; q += pg) { int i = vsh_find(v, q); if (i >= 0) { vsh_fill(v, i, pg); continue; } if (vrun_has(v, q, q + pg) && vsh_make(v, q, pg)) vrun_set(v, q, q + pg, 1); }
-        }
-        return 1;
-    }
-    vsh_drop(v, (uint64_t)r->voff, (uint64_t)r->voff + r->size);
-    if (!r->phys) {   // unmap: inaccessible pages again
-        if (mmap((void *)to, r->size, PROT_NONE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0) == MAP_FAILED) { LOG("【红】 virtual pool unmap %#lx+%#llx failed (errno %d)", (unsigned long)to, (unsigned long long)r->size, errno); return 0; }
-#if defined(__ANDROID__) || defined(__OHOS__)
-        // 旧别名已被这张不可访问的映射覆盖：先切记录并 unref，源页若已死在这里打洞。
-        if (!rp_buf_alias_set((uintptr_t)v->base + r->voff, r->size, 0)) die("cannot detach virtual buffer alias");
-        s2a_vp_alias_remove(&v->alias, (uint64_t)r->voff, (uint64_t)r->voff + r->size);
-#endif
-        vrun_set(v, (uint64_t)r->voff, (uint64_t)r->voff + r->size, 0); return 1;
-    }
-    uintptr_t from = (uintptr_t)ph->mem + (uintptr_t)r->poff;
-#if defined(__ANDROID__) || defined(__OHOS__)
-    // 长寿别名入口核活（owner Q1-A）：源落在背板区就整段 ref；源页已死回 -EFAULT，
-    // 保留今天私有占位上 mremap 也失败的响亮失败（不静默建一个读到零的别名）。
-    int refd = 0;
-    int ref = s2a_mem_backing_alias_ref((uint64_t)from, r->size);
-    if (ref < 0) {
-        LOG("【红】 virtual pool %p: mapping source %#lx+%#llx %s (errno %d)", (const void *)v->pool,
-            (unsigned long)from, (unsigned long long)r->size, ref == -EFAULT ? "page is dead" : "backing ref failed", -ref);
-        return 0;
-    }
-    refd = ref == 1;
-#endif
-    vm_prot_t cur, max;
-    kern_return_t kr = vm_remap(mach_task_self(), &to, r->size, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, mach_task_self(), (vm_address_t)from, FALSE, &cur, &max, VM_INHERIT_NONE);
-#if defined(__ANDROID__) || defined(__OHOS__)
-    // 不论成败都切旧记录：mach.h 的 vm_remap 失败时也会在 dst 补私有 PROT_NONE，
-    // 旧别名已经没了，不能留着对旧源页的引用。
-    if (!rp_buf_alias_set((uintptr_t)v->base + r->voff, r->size, 0)) die("cannot detach virtual buffer alias");
-    s2a_vp_alias_remove(&v->alias, (uint64_t)r->voff, (uint64_t)r->voff + r->size);
-#endif
-    if (kr != KERN_SUCCESS || to != (vm_address_t)(v->base + r->voff)) {
-#if defined(__ANDROID__) || defined(__OHOS__)
-        if (refd) s2a_mem_backing_alias_unref((uint64_t)from, r->size);
-#endif
-        LOG("【红】 virtual pool remap %#lx → %p (%#llx bytes) failed: %d", (unsigned long)from, (void *)(v->base + r->voff), (unsigned long long)r->size, kr); return 0;
-    }
-#if defined(__ANDROID__) || defined(__OHOS__)
-    if (refd && s2a_vp_alias_add(&v->alias, (uint64_t)r->voff, (uint64_t)r->voff + r->size, (uint64_t)from)) {
-        s2a_mem_backing_alias_unref((uint64_t)from, r->size);
-        // 记录没登记成功就不能留着一个无 ref 的 dst 别名（源页之后被打洞会静默读零）；
-        // 换回不可访问占位，调用方按映射失败处理。
-        if (mmap((void *)to, r->size, PROT_NONE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0) == MAP_FAILED)
-            die("virtual pool alias table allocation failed and dst restore failed");
-        LOG("【红】 virtual pool %p: alias range table allocation failed", (const void *)v->pool);
-        return 0;
-    }
-#endif
-    if (!rp_buf_alias_set(to, r->size, from)) {
-        if (mmap((void *)to, r->size, PROT_NONE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0) == MAP_FAILED)
-            die("virtual buffer alias registration failed and dst restore failed");
-        s2a_vp_alias_remove(&v->alias, (uint64_t)r->voff, (uint64_t)r->voff + r->size);
-        vpt_set(v, (uint64_t)r->voff, r->size, NULL);
-        vrun_set(v, (uint64_t)r->voff, (uint64_t)r->voff + r->size, 0);
-        LOG("【红】 virtual pool %p: buffer alias registration failed", (const void *)v->pool);
-        return 0;
-    }
-    mprotect((void *)to, r->size, PROT_READ | PROT_WRITE);   // the source may be write-protected by the dirty tracker at this moment; the alias itself is plain memory
-    vrun_set(v, (uint64_t)r->voff, (uint64_t)r->voff + r->size, 1);
-    uint64_t end = (uint64_t)r->voff + r->size;
-    if (end >> 27 > v->top >> 27) LOG("[nvn] virtual pool %p: mapped up to %#llx (%d runs)", (const void *)v->pool, (unsigned long long)end, v->nrun);
-    if (end > v->top) v->top = end;
-    return 1;
-}
-#else   // 苹果宿主
 // True sparse virtual pools (Monster Hunter Rise: RE Engine's GPU heap is one 64 GB virtual pool, built from separately allocated 4 MB physical pools mapped at offsets of their own; boot maps 45 of them
 // over the first 180 MB). A virtual pool is GPU address space only: the game never reads it on the CPU (its Map is NULL), so it takes no host address space. It used to reserve its size
 //   of host address space (at most 1 GB on iOS) and vm_remap physical pages into it (#1143: a Switch 2 racing game on an iPhone made over a hundred virtual pools, each took up to 1 GB, the host's
@@ -6225,9 +5411,6 @@ static pthread_mutex_t g_vp_mu = PTHREAD_MUTEX_INITIALIZER;
 // g_vph_lk 只在持 g_vp_mu 时写、nvn_sparse_pool 单独读，读写都不再取别的锁：g_vp_mu → g_vph_lk 一个方向
 // 回放层的池表锁（nvn_mtl.m g_mu）在它之后：g_vp_mu → 回放 g_mu（登记 / 注销别名与副本）
 static void vp_lock(void) {
-#if defined(__ANDROID__) || defined(__OHOS__)
-    s2a_mem_lockorder_vp_enter();
-#endif
     hl_mutex_lock(&g_vp_mu);
 }
 static void vp_unlock(void) { pthread_mutex_unlock(&g_vp_mu); }
@@ -6490,7 +5673,6 @@ static int vpool_map(struct vpool *v, const map_req *r) {   // caller holds g_vp
     if (phys && end > v->top) v->top = end;
     return 1;
 }
-#endif
 NVN(nvnMemoryPoolMapVirtual, NVNboolean, NVNmemoryPool *p, int n, const NVNmappingRequest *rq) {
     pool_t *o = (pool_t *)p; const map_req *r = (const map_req *)rq;
     vp_lock(); struct vpool *v = vpool_of(o); int ok = v != NULL;
@@ -7113,20 +6295,6 @@ NVN(nvnCommandBufferMultiDrawArraysIndirectCount, void, NVNcommandBuffer *c, NVN
     if (max > MDI_INLINE) { ONCE_LOG("【红】 indirect-count multi-draw of up to %d draws: only the first %d are made", max, MDI_INLINE); max = MDI_INLINE; }
     for (int i = 0; i < max; i++) rec_draw(c, (p_draw){pr, 0, 0, 1, 0, GA(ind + (uint64_t)i * (uint64_t)stride), GA(cnt), i});
 }
-#if defined(__ANDROID__) || defined(__OHOS__)
-// Whether the host can read n bytes at a guest address: outside a sparse virtual pool always; inside one only where pages are mapped (nvn_mtl.m reads multi-draw counts there)
-int nvn_host_readable(uint64_t a, uint64_t n) {
-    int ok = 1; vp_lock();
-    size_t k = vpa_find(a); struct vpool *v = k < g_nvpa ? g_vpa[k] : NULL;   // reservations do not overlap: only the last one starting at or below a can hold it
-    if (v && a < (uint64_t)(uintptr_t)v->base + v->len) {
-        uint64_t o = a - (uint64_t)(uintptr_t)v->base; ok = 0;
-        for (int r = 0; r < v->nrun; r++) if (o >= v->run[r].lo && o + n <= v->run[r].hi) { ok = 1; break; }
-        if (!ok) ok = vsh_cover(v, o, n, n);   // pages not aliasable: copies of the page table (vsh_*)
-    }
-    vp_unlock(); return ok;
-}
-const uint8_t *nvn_host_ptr(uint64_t a, uint64_t n) { return nvn_host_readable(a, n) ? (const uint8_t *)(uintptr_t)a : NULL; }   // 安卓：虚拟池地址就是宿主地址
-#else
 // The host bytes behind n bytes at a buffer address: the address itself outside the virtual pools; inside one the physical memory behind it when one run holds the range, else a copy
 //   of its pages (vsh_*); NULL where a page has nothing mapped (nvn_mtl.m reads indirect arguments, counts and index buffers this way). A virtual pool's address is no host memory
 const uint8_t *nvn_host_ptr(uint64_t a, uint64_t n) {
@@ -7139,7 +6307,6 @@ const uint8_t *nvn_host_ptr(uint64_t a, uint64_t n) {
 }
 // Whether the bytes at a may be read at that address itself: not inside a virtual pool (its address is no host memory)
 int nvn_host_readable(uint64_t a, uint64_t n) { (void)n; vp_lock(); int r = !vpool_holding(a); vp_unlock(); return r; }
-#endif
 // Textures of a sparse pool, read through its page table (see the sparse pools above): whether a pool is one, a copy of a texture's bytes (unmapped pages read as 0; → bytes not mapped),
 // whether its content may have changed since an upload (a mapping in its range newer than gen, or a physical page behind it written after the dirty-page stamp), and the write
 // protection of the physical pages behind it (taken before an upload, as for any packaged texture)
@@ -7150,7 +6317,6 @@ static struct vpool *vpool_at(const void *pool, uint64_t a) {
 // 帧录 / 帧回放（nvn_frame_rec.inc vpool.bin）：虚拟池的地址段与页表。贴图 / 缓冲地址 = 池基址 + 偏移，写在游戏内存里，回放要同址重建。
 //   录：活着的每个虚拟池 {池对象, 基址, 窗口长, 大小, 段数} + 段 {虚拟偏移, 长, 物理地址}（页表里虚拟、物理都连续的页合成一段）；
 //   放：同址建池（地址只是一个数、不占宿主内存；早先版本录的池地址是宿主预留，照样当数用），页表照段写回，各段照录时那样登记成回放层的别名
-#if !defined(__ANDROID__) && !defined(__OHOS__)   // 帧录放只在苹果宿主
 typedef struct { uint64_t pool, base, len, size, nseg; } vp_rec_hd;
 typedef struct { uint64_t voff, size, phys; } vp_rec_seg;
 int s2a_hle_vpool_save(FILE *f) {   // → 存了几个，-1 写失败
@@ -7186,7 +6352,6 @@ int s2a_hle_vpool_load(FILE *f) {   // → 重建了几个，-1 读失败
     }
     return n;
 }
-#endif
 int nvn_sparse_pool(const void *pool) {   // called per texture lookup: the hash table's read lock only (see g_vph)
     const pool_t *o = pool; hl_rwlock_rdlock(&g_vph_lk); int r = vpool_of(o) != NULL; pthread_rwlock_unlock(&g_vph_lk); return r;
 }

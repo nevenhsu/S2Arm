@@ -202,7 +202,7 @@ static inline int s2a_xbox_gip_read_exact(int fd, void *buf, size_t len) {
     return 0;
 }
 
-#if defined(__APPLE__) && defined(S2A_XBOX_GIP_IOKIT)
+#if defined(S2A_XBOX_GIP_IOKIT)
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 

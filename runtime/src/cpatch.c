@@ -6,16 +6,13 @@
 // 随包表：cpatch.tsv（出包组装 pack/ship_ext.py 从产物根拷进 App，runtime/build.mk 按这行自动收清单；
 //   安卓 android/tools/make_pack.py 按安卓改写器出表放进 modules/，APK 起局经资源读面交 s2a_cpatch_load_source）
 // 随包表：cheat-src.*.txt
-#include "../include/s2a_linux_host.h"   // S2A_LINUX_HOST
 #include <dlfcn.h>
 #include "native.h"
 #include <errno.h>
 #include <dirent.h>
 #include <unistd.h>
 #include <sys/stat.h>
-#if defined(__APPLE__)
 #include <TargetConditionals.h>
-#endif
 #include <math.h>
 #include <stdatomic.h>
 #include <sys/mman.h>
@@ -376,7 +373,7 @@ static int cp_mod_on(const char *src) {
     return n > 0 && n < (int)sizeof dir && !stat(dir, &st) && S_ISDIR(st.st_mode);
 }
 static int cp_ios_blocked(const char *id, const char *dir) {   // iOS 上不开的类（见下面 en 的说明）；dir = 表第 14 列方向（旧表没有 = NULL）
-#if defined(__APPLE__) && TARGET_OS_IPHONE
+#if TARGET_OS_IPHONE
     // 画面类只开降负载的（11-16 维护者：方向 load，pack/cpatch.py 第 14 列）；提画质 / 认不出 / 旧表没写方向的照旧不开。other：认不出是画面的（声音 / 玩法等，11-15），一律不开
     return (!strncmp(id, "gfx:", 4) && !(dir && !strcmp(dir, "load"))) || !strncmp(id, "other:", 6);
 #else
@@ -398,7 +395,7 @@ int s2a_cheat_seed_action(const char *packed, const char *deleted, const char *n
     if (exists && !ours) return 1;
     return 0;
 }
-#if TARGET_OS_IPHONE || S2A_LINUX_HOST || defined(S2A_UNIT_TEST)
+#if TARGET_OS_IPHONE || defined(S2A_UNIT_TEST)
 // 一次放原文的状态：目标目录、两份记录（.packed 上次随包放的名字、.deleted 玩家删过的），这次随包放的名单
 struct cheat_seed { char cd[1024], rec[1100], drec[1100], have[8192], gone[8192], list[8192]; int gone_changed, n; };
 // 目标目录：起局方给了 S2A_CHEATS_DIR 就用它（安卓 :game 设；同 loader.c s2a_cheats_dir 的取法），否则文档根 cheats/（iOS 不设，同原来）。建好目录、读两份记录；失败回 -1
@@ -469,7 +466,7 @@ static void seed_cheats(const char *dir) {
 // 安卓起局（loader.c load_modules_from_source 调一次）：验签读面不能列目录，按出包写的名单 cheat-src.list 逐份读 cheat-src.<原文件名>
 //   （android/tools/make_pack.py：每行「原文件名<TAB>SHA-256<TAB>字节」，# 开头是表头；字节由读面按包索引验签）。没有名单 = 这款没带金手指原文
 void s2a_cheats_seed_source(const struct s2a_loader_source *source) {
-#if TARGET_OS_IPHONE || S2A_LINUX_HOST || defined(S2A_UNIT_TEST)
+#if TARGET_OS_IPHONE || defined(S2A_UNIT_TEST)
     struct s2a_loader_blob list = {0};
     int rc = source->read(source->context, "cheat-src.list", &list);
     if (rc == ENOENT) return;
@@ -619,12 +616,9 @@ static void cpatch_load_stream(module_t *m, FILE *f) {
     pthread_mutex_unlock(&g_ad_lock);
     if (nad) {
         const char *e = getenv("S2A_CPATCH_ASPECT"); double A = e ? atof(e) : 0;
-#if defined(__APPLE__) && TARGET_OS_IPHONE
+#if TARGET_OS_IPHONE
         int s2a_ios_screen_h(void); double s2a_ios_screen_aspect(void);   // widen.c：当前屏宽高比（口径见那里）
         if (!(A > 0) && s2a_ios_screen_h() > 0) A = s2a_ios_screen_aspect();
-#elif defined(__ANDROID__) || defined(__OHOS__)
-        double s2a_android_screen_aspect(void);   // widen.c：同 iOS 口径的真屏宽高比；起局前宿主已核过 Surface 尺寸（bridge.cpp 起局要它），没有回 0
-        if (!(A > 0)) A = s2a_android_screen_aspect();
 #endif
         s2a_cpatch_aspect(A > 0 ? A : g_aspect);
     }
@@ -800,11 +794,11 @@ static void fps_link(int on) {   // on = 选中档高于 60（开高刷）；包
 //   原先「不超过 60 的最高一档」在只带 30 + 120 档的款（原生 60 帧的格斗游戏）上取到 30：帧率来源判「有补丁」、档位梯子跑起来，
 //   压档时撤补丁、游戏停在补丁设的交换间隔 2，整局半速（同款不带补丁 / 帧率归游戏的局心跳每 10 秒约 600 帧，压档后 300）。玩家自己选的档照旧
 __attribute__((weak)) int front_screen_max_fps(void) { return 0; }   // macos/front_mac.m 强定义（只 Mac 宿主有）；单测 / iOS 用这个弱的（0 = 不知道，按 60）
-#if defined(__APPLE__) && TARGET_OS_IPHONE
+#if TARGET_OS_IPHONE
 int s2a_ios_screen_max_fps(void);
 #endif
 static int screen_max_hz(void) {
-#if defined(__APPLE__) && TARGET_OS_IPHONE
+#if TARGET_OS_IPHONE
     return s2a_ios_screen_max_fps();
 #else
     int v = front_screen_max_fps(); return v > 0 ? v : 60;

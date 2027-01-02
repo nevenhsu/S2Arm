@@ -83,9 +83,7 @@ int s2a_is_xbox_gip(int vid, int pid);
 int s2a_mac_hid_pad_apply_xbox_relay(const void *packet, size_t len);
 void s2a_mac_hid_pad_clear_xbox_relay(void);
 int s2a_mac_hid_pad_read_xbox_relay_fd(int fd);
-#if defined(__APPLE__)
 #include <IOKit/IOTypes.h>
 // 检查 USB 设备树下是否已有系统加载的 HID 子节点（IOHIDInterface / IOHIDDevice），避免抢占已由系统 / GameController 认领的手柄
 int s2a_usb_has_hid_child(io_service_t dev);
-#endif
 #endif

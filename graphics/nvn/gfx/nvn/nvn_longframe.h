@@ -13,7 +13,7 @@ struct nvn_lf_sample {
     const char *event;
     uint64_t n, ns, failed;
 };
-#if (defined(__ANDROID__) && defined(S2A_ANDROID_DEBUG_ENV)) || defined(S2A_LONGFRAME_TEST)
+#if defined(S2A_LONGFRAME_TEST)
 #define NVN_LONGFRAME_DIAG 1
 #include <stdatomic.h>
 #include "nvn_first_use.h"

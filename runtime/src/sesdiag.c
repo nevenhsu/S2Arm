@@ -11,9 +11,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#if defined(__APPLE__)
 #include <TargetConditionals.h>
-#endif
 #include "s2a_sesdiag.h"
 #include "s2a_docs.h"
 
@@ -37,13 +35,13 @@ void s2a_sesmark_set(const char *docs, int state) {
 // 优雅退出时删标记（lifecycle.c 收局最后调）。只在 iOS：Mac 的 HOME/Documents 是开发者的文稿目录，不往里写
 // 游戏 Break 收局（lifecycle.c）：不删、改写成「游戏中止」。只在 iOS（同 clear_home）
 void s2a_sesmark_abort_home(void) {
-#if defined(__APPLE__) && TARGET_OS_IPHONE
+#if TARGET_OS_IPHONE
     char d[1030]; int r = s2a_container_docs(d, sizeof d); if (r <= 0 || (size_t)r >= sizeof d) return;
     s2a_sesmark_set(d, S2A_SESMARK_ABORT);
 #endif
 }
 void s2a_sesmark_clear_home(void) {
-#if defined(__APPLE__) && TARGET_OS_IPHONE
+#if TARGET_OS_IPHONE
     char d[1030]; int r = s2a_container_docs(d, sizeof d); if (r <= 0 || (size_t)r >= sizeof d) return;
     s2a_sesmark_set(d, S2A_SESMARK_NONE);   // 进程级容器 Documents（s2a_docs.h），与 diag.m 写标记的位置一致
 #endif

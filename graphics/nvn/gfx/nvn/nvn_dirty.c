@@ -14,29 +14,17 @@
 #include <sys/ucontext.h>
 #include <unistd.h>
 #include <string.h>
-#if defined(__APPLE__)
 #include <mach/mach_time.h>
 #include <mach/mach.h>
-#else
-#include <time.h>
-#endif
 #include <sched.h>
 #include <signal.h>
 
 // Platform clock: Apple keeps mach_absolute_time (async-signal-safe, already used by the fault path);
 // other hosts use CLOCK_MONOTONIC ns, so the dirty-page policy and its test build off-Mac too.
-#if defined(__APPLE__)
 static uint64_t dirty_tick(void) { return mach_absolute_time(); }
 static void dirty_tick_rate(uint64_t *num, uint64_t *den) {
     mach_timebase_info_data_t tb; mach_timebase_info(&tb); *num = tb.numer; *den = tb.denom;
 }
-#else
-static uint64_t dirty_tick(void) {
-    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-}
-static void dirty_tick_rate(uint64_t *num, uint64_t *den) { *num = 1; *den = 1; }
-#endif
 
 // Order of page state and mprotect: the side changing protection first sets the state to BUSY and sets the final state only after mprotect has landed; other threads wait when they see BUSY.
 //   set read-only: NONE -> BUSY -> mprotect(read-only) -> PROT; unprotect: PROT -> BUSY -> mprotect(writable) -> NONE.
@@ -766,15 +754,8 @@ void nvn_dirty_rw_stall_dump(void) {
         (unsigned long long)v[NVN_DIRTY_RW_FAULT], (unsigned long long)v[NVN_DIRTY_RW_LW], (unsigned long long)v[NVN_DIRTY_RW_SLOT], (unsigned long long)v[NVN_DIRTY_RW_GIVEUP],
         (unsigned long long)v[NVN_DIRTY_RW_UNREADABLE], (unsigned long long)v[NVN_DIRTY_RW_OTHER], (unsigned long long)v[NVN_DIRTY_RW_LAST_ADDR]);
 }
-#if !defined(__APPLE__)
-// 弱引用 s2a_crash_wait_dump_register（runtime/src/direct_host.c 提供；安卓宿主单测只链本文件，没有它）
-extern void s2a_crash_wait_dump_register(void (*fn)(void)) __attribute__((weak));   // runtime/src/direct_host.c；只链本文件的单测没有它
-#endif
 void nvn_dirty_rw_enable(int (*done)(uint64_t fence)) {
     if (done) rw_probe_init();
-#if !defined(__APPLE__)
-    if (done && s2a_crash_wait_dump_register) s2a_crash_wait_dump_register(nvn_dirty_rw_stall_dump);
-#endif
     g_rw_done = done; atomic_store(&g_rw_on, done != NULL);
 }
 void nvn_dirty_rw_stats(uint64_t *out) { for (int i = 0; i < NVN_DIRTY_RW_ST_N; i++) out[i] = atomic_load(&g_rw_st[i]); }
@@ -1162,7 +1143,6 @@ void nvn_dirty_lw_forget(const void *p, size_t n) {   // 游戏 / 系统层改�
             if (q->hi > e) rw_protect(r, (e - r->base) >> g_shift, (q->hi - 1 - r->base) >> g_shift, 0); }
         rw_off(q); atomic_fetch_add(&g_lw_st[NVN_LW_FORGET], 1); }
 }
-#if defined(__APPLE__)
 // 占槽只有苹果的落回陷阱用（安卓 / 鸿蒙放外面是未用函数）
 static rw_t *rw_slot(void) {   // 占一个空槽（st = 1）
     for (int i = 0; i < RW_N; i++) { int z = 0; if (!atomic_compare_exchange_strong(&g_rw[i].st, &z, 1)) continue;
@@ -1232,31 +1212,15 @@ static int lw_arm_x(const void *addr, size_t len, uint64_t id, int wo) {
 }
 int nvn_dirty_lw_arm(const void *addr, size_t len, uint64_t id) { return lw_arm_x(addr, len, id, 0); }
 int nvn_dirty_lw_arm_wo(const void *addr, size_t len, uint64_t id) { return lw_arm_x(addr, len, id, 1); }
-#else
-void nvn_dirty_lw_reap(void) {}
-int nvn_dirty_lw_arm(const void *addr, size_t len, uint64_t id) { (void)addr; (void)len; (void)id; return 0; }
-int nvn_dirty_lw_arm_wo(const void *addr, size_t len, uint64_t id) { (void)addr; (void)len; (void)id; return 0; }   // 安卓 / 鸿蒙回放层另有自己的落回，不用这条
-#endif
 // 缺页现场的 pc：判断是游戏代码（要等）还是宿主代码（只解除）。读不到 pc 按游戏代码保守处理。
 // module_of 在宿主单测里没有实现：按弱引用声明，缺实现时指针为空，一律当游戏代码（保守等，不读旧值）。
 extern module_t *module_of(const void *p) __attribute__((weak));
 static uintptr_t rw_pc(void *uc) {
-#if defined(__APPLE__)
     return uc ? (uintptr_t)((ucontext_t *)uc)->uc_mcontext->__ss.__pc : 0;
-#elif defined(__aarch64__)
-    return uc ? (uintptr_t)((ucontext_t *)uc)->uc_mcontext.pc : 0;
-#else
-    (void)uc; return 0;
-#endif
 }
 static int lw_wait(rw_t *q, uint64_t id, int ev, uint64_t cap_us, uintptr_t a, uintptr_t e); static void lw_touch(rw_t *q, uintptr_t a, uintptr_t e);
 // ESR 的数据故障状态码（低 6 位；0x04–0x07 转换故障 ≈ SEGV_MAPERR，0x0C–0x0F 权限故障 ≈ SEGV_ACCERR）。安卓 / 鸿蒙由 fault.c 给，苹果没有（弱链接为空）
-#if defined(__APPLE__)
 static int (*const s2a_android_fault_dfsc)(const void *, unsigned *) = 0;   // Mach-O 不认未定义的弱符号
-#else
-// 弱引用 s2a_android_fault_dfsc（安卓 / 鸿蒙 fault.c 提供；安卓宿主单测不链它）
-int s2a_android_fault_dfsc(const void *context, unsigned *dfsc) __attribute__((weak));
-#endif
 static _Atomic int g_unreadable_red;
 // 跟踪范围里的读缺页、槽表没有、这一刻也不可读：既不是陷阱页也不是过期缺页，交还后会按真非法访问崩。崩之前具名报一次现场（信号里只读原子量与本模块的表）
 static void rw_unreadable_red(uintptr_t a, void *uc, range_t *r, int idx) {
@@ -1343,11 +1307,7 @@ __attribute__((noinline)) static int on_fault_body(void *addr, int is_write, voi
 //   重新建帧，盖掉外层处理函数还活着的帧和内核保存的现场。已在专用栈上（嵌套）就不再换，接着往下用，不会重入同一块栈顶。
 // 默认只在 Linux 系编进来，换不换按本线程信号栈的实际大小判（能力判断，不按平台名）：苹果宿主线程没有信号栈，处理跑在线程栈上（512 KB 起）。单测可用 -DNVN_DIRTY_FAULT_STACK=1 / 0 强制。
 #ifndef NVN_DIRTY_FAULT_STACK
-#  if defined(__linux__) && defined(__aarch64__)
-#    define NVN_DIRTY_FAULT_STACK 1
-#  else
 #    define NVN_DIRTY_FAULT_STACK 0
-#  endif
 #endif
 #if NVN_DIRTY_FAULT_STACK && !defined(__aarch64__)
 #  undef NVN_DIRTY_FAULT_STACK
@@ -1371,11 +1331,7 @@ static void fs_key_init(void) { if (!pthread_key_create(&g_fs_key, fs_free)) ato
 //   帧链经 x29 连回原栈，栈回溯照样走得通
 int nvn_dirty_call_on_stack(int (*fn)(void *), void *arg, void *top);
 __asm__(".text\n.p2align 2\n"
-#if defined(__APPLE__)
         ".globl _nvn_dirty_call_on_stack\n.private_extern _nvn_dirty_call_on_stack\n_nvn_dirty_call_on_stack:\n"
-#else
-        ".globl nvn_dirty_call_on_stack\n.hidden nvn_dirty_call_on_stack\n.type nvn_dirty_call_on_stack, %function\nnvn_dirty_call_on_stack:\n"
-#endif
         "  stp x29, x30, [sp, #-16]!\n"
         "  mov x29, sp\n"
         "  mov x9, x0\n"
@@ -1385,9 +1341,6 @@ __asm__(".text\n.p2align 2\n"
         "  mov sp, x29\n"
         "  ldp x29, x30, [sp], #16\n"
         "  ret\n"
-#if !defined(__APPLE__)
-        ".size nvn_dirty_call_on_stack, .-nvn_dirty_call_on_stack\n"
-#endif
 );
 typedef struct { void *addr; int is_write; void *uc; size_t alt_size; } fault_args;
 static int on_fault_thunk(void *p) {   // 已在专用栈上：首次换栈报一行（打日志要栈，不能在原信号栈上打）

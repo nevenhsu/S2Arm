@@ -11,10 +11,8 @@
 #include <stdint.h>
 #include <time.h>
 
-#if defined(__APPLE__)
 // macOS 只在 _DARWIN_C_SOURCE 下声明它；宿主单测常按 -std=c11 严格模式编（android_pipe_ht_test 等），补同签名声明
 int pthread_cond_timedwait_relative_np(pthread_cond_t *, pthread_mutex_t *, const struct timespec *);
-#endif
 #if defined(__GLIBC__) && !defined(__USE_GNU)
 // glibc 只在 _GNU_SOURCE 下声明 pthread_cond_clockwait（2.30 起有）；没开这个宏的宿主单测编译单元补同签名声明
 int pthread_cond_clockwait(pthread_cond_t *__restrict, pthread_mutex_t *__restrict, clockid_t, const struct timespec *__restrict);
@@ -32,15 +30,11 @@ static inline struct timespec s2a_mono_after_ns(uint64_t ns) {
 
 // 等到被唤醒或单调钟到 deadline；返回值同 pthread_cond_timedwait（0 / ETIMEDOUT / 其他错误码）
 static inline int s2a_cond_wait_mono(pthread_cond_t *cv, pthread_mutex_t *mu, const struct timespec *deadline) {
-#if defined(__APPLE__)
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     const long long left = (long long)(deadline->tv_sec - now.tv_sec) * 1000000000LL + (long long)(deadline->tv_nsec - now.tv_nsec);
     if (left <= 0) return ETIMEDOUT;
     const struct timespec rel = {(time_t)(left / 1000000000LL), (long)(left % 1000000000LL)};
     return pthread_cond_timedwait_relative_np(cv, mu, &rel);
-#else
-    return pthread_cond_clockwait(cv, mu, CLOCK_MONOTONIC, deadline);
-#endif
 }
 #endif

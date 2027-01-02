@@ -12,21 +12,12 @@ extern void s2a_guest_read_prep(uint64_t addr, uint64_t len) __attribute__((weak
 #include "../../platform/plat.h"
 #include <errno.h>
 #include <fcntl.h>
-#if !defined(__APPLE__)
-#include <dlfcn.h>
-typedef pthread_mutex_t det_mutex;
-#define DET_MUTEX_INIT PTHREAD_MUTEX_INITIALIZER
-static void det_mutex_lock(det_mutex *m) { int e = pthread_mutex_lock(m); if (e) die("确定性：mutex lock errno=%d", e); }
-static void det_mutex_unlock(det_mutex *m) { int e = pthread_mutex_unlock(m); if (e) die("确定性：mutex unlock errno=%d", e); }
-static int det_mutex_trylock(det_mutex *m) { int e = pthread_mutex_trylock(m); if (e && e != EBUSY) die("确定性：mutex trylock errno=%d", e); return e == 0; }
-#else
 #include <os/lock.h>
 typedef os_unfair_lock det_mutex;
 #define DET_MUTEX_INIT OS_UNFAIR_LOCK_INIT
 #define det_mutex_lock os_unfair_lock_lock
 #define det_mutex_unlock os_unfair_lock_unlock
 #define det_mutex_trylock os_unfair_lock_trylock
-#endif
 #include <sched.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -220,9 +211,7 @@ static void play_host_pending(void) {   // 重放：日志里紧接着的宿主�
     }
 }
 // ---------- 共享内存影子（记录 / 重放档）：游戏看的是影子副本，宿主写后备；持锁者拿到轮次时（≤ 每毫秒一次）把差异发布进影子并记录 ----------
-#if defined(__APPLE__)
 #include <mach/mach.h>
-#endif
 static struct { uint64_t ga, n; const uint8_t *host; uint8_t *rw; } g_sh[16];
 static uint64_t g_last_pub;
 static void wr(uint64_t addr, const void *src, uint64_t len) {   // 游戏地址写：落在影子里的写影子的可写视图
@@ -233,20 +222,9 @@ int s2a_det_shmem_map(uint64_t ga, const void *host, uint64_t n, uint64_t span, 
     if (g_det < 2 || g_nsh >= 16) return 0;
     uint8_t *rw = mmap(NULL, span, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0); if (rw == MAP_FAILED) return 0;
     if (g_det == 2) memcpy(rw, host, n);   // 记录：起始内容随后由发布补齐差异；重放：起始全零，按日志发布
-#if !defined(__APPLE__)
-    int rc = plat_vm_alias((void *)(uintptr_t)ga, rw, span, (uint32_t)prot);
-    if (rc) {
-        munmap(rw, span);
-        // EIO means the platform could not restore ownership of the target.
-        // Falling back to another MAP_FIXED alias would touch a poisoned range.
-        if (rc == EIO) die("确定性共享内存无法恢复地址保留");
-        return 0;
-    }
-#else
     vm_address_t dst = (vm_address_t)ga; vm_prot_t cur, max;
     if (vm_remap(mach_task_self(), &dst, (vm_size_t)span, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, mach_task_self(), (vm_address_t)rw, FALSE, &cur, &max, VM_INHERIT_SHARE) != KERN_SUCCESS) return 0;
     if (prot != (VM_PROT_READ | VM_PROT_WRITE)) vm_protect(mach_task_self(), dst, (vm_size_t)span, FALSE, prot);
-#endif
     g_sh[g_nsh].ga = ga; g_sh[g_nsh].n = n; g_sh[g_nsh].host = host; g_sh[g_nsh].rw = rw; g_nsh++;
     if (g_det == 2) { rec(E_MEM, (uint32_t)n, ga); rec_raw_pad(rw, n); }   // 起始内容进日志（重放的影子从全零起）
     LOG("确定性：共享内存 %#llx +%#llx 用影子副本（%s）", (unsigned long long)ga, (unsigned long long)n, g_det == 2 ? "记录" : "重放");
@@ -405,14 +383,10 @@ void s2a_det_diverge_note(const char *what) { if (g_det == 3) diverge(what, 0, 0
 // 信号现场取 PC：寄存器布局看「系统 × CPU 架构」两件事，不看 __ANDROID__（Linux x86_64 宿主单测也编本文件）
 static uint64_t det_ctx_pc(void *ctx) {
     ucontext_t *uc = ctx;
-#if defined(__APPLE__) && defined(__aarch64__)
+#if defined(__aarch64__)
     return uc->uc_mcontext->__ss.__pc;
-#elif defined(__APPLE__) && defined(__x86_64__)
+#elif defined(__x86_64__)
     return uc->uc_mcontext->__ss.__rip;
-#elif defined(__linux__) && defined(__aarch64__)
-    return uc->uc_mcontext.pc;
-#elif defined(__linux__) && defined(__x86_64__)
-    return (uint64_t)uc->uc_mcontext.gregs[REG_RIP];
 #else
 #error "det.c：本系统 / 架构没有信号现场取 PC 的写法"
 #endif
@@ -427,11 +401,7 @@ static void on_preempt(int sig, siginfo_t *si, void *ctx) {
 }
 static void *watchdog(void *a) {
     (void)a;
-#if !defined(__APPLE__)
-    pthread_setname_np(pthread_self(), "s2a-det-watch");
-#else
     pthread_setname_np("s2a-确定性看门狗");
-#endif
     for (;;) {
         struct timespec ts = {0, 20000000}; nanosleep(&ts, NULL);
         pthread_t o = atomic_load(&g_owner); uint64_t s = atomic_load(&g_since);
@@ -448,11 +418,6 @@ static void *watchdog(void *a) {
 }
 void s2a_det_init(void) {
     const char *r = getenv("S2A_DET_REC"), *p = getenv("S2A_DET_PLAY"), *e = getenv("S2A_DET");
-#if defined(__ANDROID__) || defined(__OHOS__)
-    // 产品默认仍是真并行。调试串行/重放尚无 Android 信号与跨线程验收，显式拒绝而非静默忽略。
-    if ((r && *r) || (p && *p) || (e && *e == '1'))
-        die("Android 尚不支持确定性串行/记录/重放；请使用默认并行运行");
-#endif
     if (p && *p) {
         int fd = open(p, O_RDONLY); struct stat st;
         if (fd < 0 || fstat(fd, &st) || st.st_size < 16) die("确定性重放：打不开日志 %s", p);
@@ -476,11 +441,7 @@ void s2a_det_init(void) {
     pthread_t t; pthread_create(&t, NULL, watchdog, NULL); pthread_detach(t);
     LOG("确定性：%s；游戏线程串行，只在阻塞等待 / 睡眠%s处交接", g_det == 1 ? "串行" : g_det == 2 ? "记录" : "重放", g_det == 1 ? " / 读计数器" : "");
     if (g_det == 3) LOG("确定性重放：日志 %llu 项", (unsigned long long)g_pn);
-#if !defined(__APPLE__)
-    { Dl_info image; if (dladdr((void *)s2a_det_init, &image)) LOG("确定性：宿主 DSO 基址 %#llx", (unsigned long long)(uintptr_t)image.dli_fbase); }
-#else
     { extern intptr_t _dyld_get_image_vmaddr_slide(uint32_t); LOG("确定性：宿主映像加载偏移 %#llx（游戏内存里出现的宿主地址减它再查符号表）", (unsigned long long)_dyld_get_image_vmaddr_slide(0)); }
-#endif
 }
 void s2a_det_summary(void) {
     if (!g_det) return;

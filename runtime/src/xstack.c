@@ -8,23 +8,13 @@
 #include "../../platform/plat.h"
 #include <pthread.h>
 #include <stdatomic.h>
-#if defined(__APPLE__)
 #include <mach-o/getsect.h>
-#elif defined(__ANDROID__) || defined(__OHOS__)
-int s2a_android_is_host_code(uint64_t address);
-#else
-#error Unsupported native xstack platform
-#endif
 
 #define XS_MAX 8192   // = entry.S xs_stubs 条数
 extern const uint32_t xs_stubs[], xs_leaf_stubs[];
 // entry.S uses direct PC-relative references within this DSO. ELF must not
 // preempt these two private objects; keep Apple's existing visibility.
-#if defined(__ANDROID__) || defined(__OHOS__)
-#define XS_INTERNAL __attribute__((visibility("hidden")))
-#else
 #define XS_INTERNAL
-#endif
 XS_INTERNAL void *g_xs_fn[XS_MAX]; // 桩号 → 宿主实现（entry.S 读）
 uint64_t g_xs_key;              // 本线程槽的 pthread 键（pthread_getspecific 用）
 XS_INTERNAL uint64_t g_xs_off;  // 本线程槽相对 TSD 基址的字节偏移（entry.S 读；Apple key*8，Android key 表偏移）
@@ -110,23 +100,10 @@ int sw_xstack_argcopy_cut(uint64_t *pc) {
 }
 uint64_t sw_xstack_argcut_count(void) { return atomic_load(&g_xs_argcut); }
 // 地址是不是宿主自己的代码（主映像 __TEXT）：宿主借 SDK 建的客体线程入口是宿主函数，要跑宿主栈
-#if defined(__ANDROID__) || defined(__OHOS__)
-int sw_is_host_code(uint64_t address) {
-#if defined(__OHOS__)
-    // OHOS guest images are signed ELF carriers. dl_iterate_phdr sees their
-    // executable segments too; the registered guest module owns classification.
-    // Otherwise child guest threads would run on pthread host stacks and their
-    // IPC buffers would correctly fail the guest memory mapping check.
-    if (module_of((const void *)(uintptr_t)address)) return 0;
-#endif
-    return s2a_android_is_host_code(address);
-}
-#else
 int sw_is_host_code(uint64_t a) {
     static uint64_t lo, hi; if (!hi) { extern const struct mach_header_64 _mh_execute_header; unsigned long sz = 0; uint8_t *p = getsegmentdata(&_mh_execute_header, "__TEXT", &sz); lo = (uint64_t)p; hi = lo + sz; }
     return a >= lo && a < hi;
 }
-#endif
 
 // 即时存档恢复的线程进它在快照里的那层门帧 F（F 在 snap_thread_main 自己的宿主帧里，比 top 高）：按 sw_gate 的布局接好旧 cur / 槽，cur = F。
 //   还没回到游戏代码之前（重发的服务请求一直堵着、或等待被会话停止取消）线程就停在这一层，cur 既不是 top 也不是 top − 832：

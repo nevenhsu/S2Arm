@@ -10,7 +10,7 @@
 #include <stdint.h>
 #include <time.h>
 
-#if defined(__GLIBC__) && !defined(__USE_GNU) && !defined(__ANDROID__)
+#if defined(__GLIBC__) && !defined(__USE_GNU)
 // glibc 只在 _GNU_SOURCE 下声明它（2.30 起导出）；宿主单测用 -D_DEFAULT_SOURCE 编
 extern int pthread_cond_clockwait(pthread_cond_t *__restrict, pthread_mutex_t *__restrict, clockid_t, const struct timespec *__restrict);
 #endif
@@ -23,14 +23,9 @@ static inline uint64_t mono_now_ns(void) {
 static inline int mono_cond_wait_until(pthread_cond_t *cv, pthread_mutex_t *mu, uint64_t deadline_ns) {
     const uint64_t now = mono_now_ns();
     if (now >= deadline_ns) return ETIMEDOUT;
-#ifdef __APPLE__
     const uint64_t left = deadline_ns - now;
     const struct timespec rel = {(time_t)(left / 1000000000ull), (long)(left % 1000000000ull)};
     const int rc = hl_cond_timedwait_relative_np(cv, mu, &rel);
-#else
-    const struct timespec at = {(time_t)(deadline_ns / 1000000000ull), (long)(deadline_ns % 1000000000ull)};
-    const int rc = pthread_cond_clockwait(cv, mu, CLOCK_MONOTONIC, &at);
-#endif
     return rc == ETIMEDOUT && mono_now_ns() < deadline_ns ? 0 : rc;
 }
 // 带等待类的版本（长帧等待拆账，runtime/include/s2a_hlock.h S2A_HLW_*）：直连路径等 GPU / 等编译 / 等上屏这些点用它标类。
@@ -38,14 +33,8 @@ static inline int mono_cond_wait_until(pthread_cond_t *cv, pthread_mutex_t *mu, 
 static inline int mono_cond_wait_until_k(pthread_cond_t *cv, pthread_mutex_t *mu, uint64_t deadline_ns, int kind) {
     const uint64_t now = mono_now_ns();
     if (now >= deadline_ns) return ETIMEDOUT;
-#ifdef __APPLE__
     const uint64_t left = deadline_ns - now;
     const struct timespec rel = {(time_t)(left / 1000000000ull), (long)(left % 1000000000ull)};
     const int rc = hl_cond_timedwait_relative_k(cv, mu, &rel, kind);
-#else
-    (void)kind;
-    const struct timespec at = {(time_t)(deadline_ns / 1000000000ull), (long)(deadline_ns % 1000000000ull)};
-    const int rc = pthread_cond_clockwait(cv, mu, CLOCK_MONOTONIC, &at);
-#endif
     return rc == ETIMEDOUT && mono_now_ns() < deadline_ns ? 0 : rc;
 }

@@ -12,23 +12,17 @@ static _Atomic int g_snap_live = -1;
 // iOS 上玩家在设置里关快照（键 S2ASnapshot = NO）：原先只由 ios/settings.m 在开局时（host_main → s2a_ios_load_graphics_settings）写 S2A_SNAP_MODE=0，
 //   而这个开关在进程启动的构造期（vawin.c vawin_boot：命令记录区 / 虚拟池区占不占、占多大）就第一次读并缓存了，玩家关了也照开、地址照占（11-21 #f0490a 读码）。
 //   启动环境没给 S2A_SNAP_MODE 时直接读设置（同 settings.m 的口径：显式存过且为假才关；启动环境 > 用户设置）
-#if defined(__APPLE__)
 // ios/settings.m 给强定义（读 NSUserDefaults 的 S2ASnapshot：显式存过且为假 → 1）；Mac 宿主不链它（启动器作业层按玩家设置写 S2A_SNAP_MODE），用下面的弱缺省
 int s2a_ios_snap_pref_off(void);
 #ifndef S2A_SNAPSW_TEST   // 单测（t_snapsw.c）自己给替身
 __attribute__((weak)) int s2a_ios_snap_pref_off(void) { return 0; }   // 弱缺省：Mac 宿主 / 只链运行时的单测没有 ios/settings.m，按没关
 #endif
 static int snap_pref_off(void) { return s2a_ios_snap_pref_off(); }
-#endif
 static const char *g_snap_src = "缺省";   // 「能存」这一位按什么定的（构造期日志 / 诊断用）
 static int snap_save_on(const char *m) {
-#if defined(__APPLE__)
     if (!(m && *m)) { int off = snap_pref_off(); g_snap_src = off ? "玩家设置（关）" : "缺省"; return !off; }
     g_snap_src = "启动环境 S2A_SNAP_MODE";
     return !(m && *m == '0');
-#else
-    (void)m; return 0;
-#endif
 }
 static int snap_sw(void) {
     if (g_snap_sw < 0) { const char *m = getenv("S2A_SNAP_MODE"), *r = getenv("S2A_SNAP_RESTORE"); g_snap_sw = snap_save_on(m) | (r && *r) << 1; }
@@ -64,15 +58,3 @@ int s2a_snap_logging(void) { int v = atomic_load(&g_snap_live); if (v < 0) { v =
 //   界面要明确说「这一局记录太长，暂时不能即时存档」，不能报成「稍后再试」让玩家以为再点就能存；-1 其他不能存（没开 / 恢复中）
 int s2a_snap_save_gate(void) { if (g_snap_off == 2) return -3; return s2a_snap_logging() ? 0 : -1; }
 void s2a_snap_live_set(int on) { atomic_store(&g_snap_live, on ? 1 : 0); }
-#if !defined(__APPLE__)
-// 安卓：快照引擎（thread.c / snapshot.c 的苹果段）不编，开关恒关，服务层 C#（SnapLog.cs）不会真调下面三个；
-//   NativeAOT 静态链接要求它 P/Invoke 的符号都有定义，给不做事的实现
-int s2a_snap_need_handle(uint32_t h) { (void)h; return 0; }
-int s2a_snap_adopt_session_handle(uint64_t cookie) { (void)cookie; return 0; }
-int s2a_snap_replay_begin(int seq) { (void)seq; return 0; }
-int s2a_snap_replay_end(int seq) { (void)seq; return 0; }
-int s2a_snap_seq_live(int seq) { (void)seq; return 0; }
-void s2a_snap_hlog_forget(int seq) { (void)seq; }
-int s2a_snap_handle_use(uint32_t h, uint32_t *uid) { (void)h; *uid = 0; return -1; }
-void s2a_snap_handle_unuse(uint32_t uid) { (void)uid; }
-#endif

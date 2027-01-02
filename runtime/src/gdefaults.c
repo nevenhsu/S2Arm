@@ -7,14 +7,10 @@
 #ifndef S2A_GAME_DEFAULTS_NO_TABLE
 #include "s2a_game_defaults.h"
 #endif
-#ifdef __APPLE__
 #include <TargetConditionals.h>
-#endif
 
 static const char *gd_plat(void) {
-#if defined(__ANDROID__) || defined(__OHOS__)
-    return "android";
-#elif defined(__APPLE__) && TARGET_OS_IPHONE
+#if TARGET_OS_IPHONE
     return "ios";
 #else
     return "mac";

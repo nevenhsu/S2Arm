@@ -2,10 +2,8 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <string.h>
-#if defined(__APPLE__)
 #include <pthread/qos.h>
 #include "s2a_qos.h"   // 全进程线程调度档一张表
-#endif
 
 // 单槽信箱 + 粘性停止位。震动是瞬时感知：消费不过来时只保留最新一帧是对的（游戏每秒约 70 次提交），
 //   但 STOP 必须压过 PLAY，否则连续提交会把停止饿死在队列后面。
@@ -22,9 +20,7 @@ static _Atomic uint64_t g_submits, g_applies, g_coalesced;
 
 static void *mb_run(void *arg) {
     (void)arg;
-#if defined(__APPLE__)
     s2a_qos_set_self(S2A_QOS_HOST_AUX);   // 震动要按时到，但不抢音频 / 渲染的优先级（s2a_qos.h）
-#endif
     for (;;) {
         pthread_mutex_lock(&g_mu);
         while (!g_quit && g_want == MB_NONE) pthread_cond_wait(&g_cv, &g_mu);

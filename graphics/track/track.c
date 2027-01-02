@@ -10,13 +10,7 @@
 #include "s2a_track.h"
 #include "../../runtime/include/s2a_lowva.h"
 #include <dlfcn.h>
-#if defined(__APPLE__)
 #include <mach-o/dyld.h>
-#else
-#include "track_platform.h"
-#include "../../platform/plat.h"
-#include "../../android/native/runtime/tracking/mirror.h"   // 只读开关：关时下面两处写路径回到 main 原路径
-#endif
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,10 +23,8 @@
 #if defined(__ARM_NEON)
 #include <arm_neon.h>   // psettle 排空比对 16 字节一次（见 psettle）
 #endif
-#if defined(__APPLE__)
 #include <mach/mach.h>
 #include <mach/mach_time.h>
-#endif
 
 #define TLOG(...) do { fprintf(stderr, "[track] " __VA_ARGS__); fputc('\n', stderr); } while (0)
 #define FATAL(...) do { TLOG("【红】" __VA_ARGS__); abort(); } while (0)
@@ -41,12 +33,7 @@
 #define S2A_ALIAS_STALE_MAX 8                                 // 镜像世代过期（ESTALE）的有界整段重试上限；耗尽照常 FATAL
 #define S2A_ALIAS_BUSY_MAX (S2A_ALIAS_STALE_MAX * 4)          // 写者进入时撞上换页事务（EAGAIN）的有界等待/重试上限
 #define LEAF_BITS 16                                          // 一片叶子 2^16 个宿主页（16 KB 页 = 1 GB）
-#if defined(__APPLE__)
 #define TOP_BITS (48 - 14 - LEAF_BITS)
-#else
-// Linux 支持 4 KiB 宿主页：同一 48 位地址域需要多两位页号，子页算法不变。
-#define TOP_BITS (48 - 12 - LEAF_BITS)
-#endif
 #define LEAF_N (1u << LEAF_BITS)
 enum { PG_RW = 0, PG_RO = 1, PG_BUSY = 2 };
 typedef struct {
@@ -63,9 +50,6 @@ typedef struct {
     // 拦写模拟（docs/研究/拦写模拟.md）：vouch = 缓冲登记过「GPU 改过」；taint = 被非缓冲来源（贴图等）标过「GPU 改过」，一旦置上永不清；
     // ebits = 有模拟写待排空上报的子页。mmask = GPU 改过的字节表（每子页 64 位，1 位 64 字节，超集）；eslot = 「CPU 写过」位图槽号 + 1（0 = 没有）
     _Atomic uint8_t vouch[LEAF_N], taint[LEAF_N], ebits[LEAF_N];
-#if !defined(__APPLE__)
-    _Atomic uint64_t generation[LEAF_N];                     // Android：GPU重新脏化不能被旧skip/无进展判据吞掉
-#endif
     _Atomic uint8_t reject[LEAF_N];                          // 过期缺页计数（0 = 首次按竞争/重执行；lastp 非 RW / 外部改过时 1 = 再缺页交回）；苹果自 10-28 审计 #806 起也用
     _Atomic uint64_t *_Atomic mmask;                          // LEAF_N × 8，开关开时分配（leaf_es_alloc，持 g_mu）；信号里原子读，NULL = 不模拟
     _Atomic uint16_t *_Atomic eslot;                          // LEAF_N × 8
@@ -171,15 +155,10 @@ static leaf_t *leaf_make(uintptr_t pn) {                      // 非信号路径
     else if (!(l->hash = calloc((size_t)LEAF_N * 8, sizeof *l->hash))) { which = 2; er = errno; }
     else if (!(l->slot = calloc((size_t)LEAF_N * 8, sizeof *l->slot))) { which = 3; er = errno; }
     if (which) {   // 说清是哪一块、多大、为什么（10-27 地址空间线：巫师3 直连局低区还有 1955 MB 空洞时它失败，原因不明）
-#if defined(__APPLE__)
         task_vm_info_data_t vi; mach_msg_type_number_t c = TASK_VM_INFO_COUNT; int got = task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vi, &c) == KERN_SUCCESS;
         FATAL("页表叶子分配失败：第 %d 块（%zu 字节；1 = 叶子本体 2 = 哈希 3 = 快照槽）errno=%d，叶子号 %#lx；进程常驻 %llu MB、实占 %llu MB、虚拟 %llu GB",
               which, which == 1 ? sizeof *l : which == 2 ? (size_t)LEAF_N * 8 * sizeof *l->hash : (size_t)LEAF_N * 8 * sizeof *l->slot, er, (unsigned long)t,
               got ? (unsigned long long)(vi.resident_size >> 20) : 0, got ? (unsigned long long)(vi.phys_footprint >> 20) : 0, got ? (unsigned long long)(vi.virtual_size >> 30) : 0);
-#else
-        FATAL("页表叶子分配失败：第 %d 块（%zu 字节；1 = 叶子本体 2 = 哈希 3 = 快照槽）errno=%d，叶子号 %#lx",
-              which, which == 1 ? sizeof *l : which == 2 ? (size_t)LEAF_N * 8 * sizeof *l->hash : (size_t)LEAF_N * 8 * sizeof *l->slot, er, (unsigned long)t);
-#endif
     }
     if (atomic_load(&g_es_on)) leaf_es_alloc(l);
     memset((void *)l->lastp, 0xff, sizeof l->lastp);
@@ -187,13 +166,11 @@ static leaf_t *leaf_make(uintptr_t pn) {                      // 非信号路径
 }
 static void sigsafe_hex(const char *tag, uint64_t v) { char b[192]; int n = 0; for (const char *t = tag; *t && n < 160; ) b[n++] = *t++; for (int i = 60; i >= 0; i -= 4) b[n++] = "0123456789abcdef"[(v >> i) & 15]; b[n++] = ' '; write(2, b, (size_t)n); }
 // Apple 现有 Mach 权限查询；Android 缺页路径不查询 /proc/self/maps。
-#if defined(__APPLE__)
 static int kern_prot(uintptr_t pn) {
     vm_address_t a = (vm_address_t)(pn << g_shift); vm_size_t sz = 0; vm_region_basic_info_data_64_t info; mach_msg_type_number_t c = VM_REGION_BASIC_INFO_COUNT_64; mach_port_t o = MACH_PORT_NULL;
     if (vm_region_64(mach_task_self(), &a, &sz, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &c, &o) != KERN_SUCCESS || a > (vm_address_t)(pn << g_shift)) return -1;
     return info.protection;
 }
-#endif
 // 累计设成非可读写的宿主页数（双轨：直连模式下 graphics/track 不保护任何页，直连局收局读数应恒为 0；累计数比「此刻在保护的页数」更强）
 static _Atomic uint64_t g_prot_pages;
 uint64_t s2a_track_protected_pages(void) { return atomic_load(&g_prot_pages); }
@@ -202,10 +179,6 @@ static int mp(uintptr_t pn, int prot) {
     leaf_t *l = leaf_of(pn); uint8_t old = l ? atomic_load(&l->lastp[LI(pn)]) : 0;
     if (l) atomic_store(&l->lastp[LI(pn)], (uint8_t)prot);
     if (mprotect((void *)(pn << g_shift), g_pg, prot)) { int e = errno; if (atomic_fetch_add(&g_mp_fail, 1) < 8) { sigsafe_hex("[track] 【红】mprotect 失败 addr=", (uint64_t)(pn << g_shift)); sigsafe_hex("prot=", (uint64_t)prot); sigsafe_hex("errno=", (uint64_t)e); write(2, "\n", 1); }
-#if !defined(__APPLE__)
-        // Android 不把未落地的保护发布为成功；本函数也用于信号上下文。
-        _exit(125);
-#endif
         if (l) atomic_store(&l->lastp[LI(pn)], old);
         return -1;
     }
@@ -292,11 +265,7 @@ static void snap_release_idle(void) {
         uint8_t *p = atomic_load(&g_snapc[c]); if (!p || !atomic_load(&g_chunk_used[c])) continue;
         unsigned w = 0; for (; w < CHUNK / 64; w++) { uint64_t z = 0; if (!atomic_compare_exchange_strong(&g_slot_bits[c][w], &z, ~0ull)) break; }
         if (w == CHUNK / 64) { atomic_store(&g_chunk_used[c], 0);
-#if defined(__APPLE__)
             madvise(p, (size_t)CHUNK * SUB, MADV_FREE_REUSABLE);
-#else
-            if (s2a_track_platform_discard(p, (size_t)CHUNK * SUB)) FATAL("释放空快照页失败");
-#endif
             atomic_fetch_add(&g_snap_freed, 1); }
         while (w--) atomic_store(&g_slot_bits[c][w], 0);
     }
@@ -331,9 +300,6 @@ static int unprotect(uintptr_t pn, uint8_t wmask, int core) {
             for (unsigned s = 0; s < g_subs; s++) if (ps >> s & 1) {
                 int k = slot_get();
                 if (k < 0) {   // 槽满：退回普通脏子页——Ryujinx 收到会先回写，盖掉 CPU 已写的字节。每次都报红带地址（安全阀，不许静默）
-#if !defined(__APPLE__)
-                    sigsafe_hex("[track] 【红】快照耗尽，拒绝丢失CPU写 addr=", (uint64_t)((pn << g_shift) + s * SUB)); write(2, "\n", 1); _exit(125);
-#endif
                     ps &= (uint8_t)~(1u << s); if (atomic_fetch_add(&g_pfull, 1) < 16) { sigsafe_hex("[track] 【红】快照槽满，退回普通脏子页 addr=", (uint64_t)((pn << g_shift) + s * SUB)); write(2, "\n", 1); }
                     continue; }
                 memcpy(snap_at((unsigned)k), (const void *)((pn << g_shift) + s * SUB), SUB); l->slot[(size_t)LI(pn) * 8 + s] = (uint16_t)k; atomic_fetch_add(&g_psnaps, 1); }
@@ -394,10 +360,6 @@ void s2a_track_note_emul_fail(int cls, uint32_t insn, uint64_t pc) {
     }
 }
 int s2a_track_fault_guest(void *addr, int is_write, uint64_t skip) {   // 2 = 请改道（调用方随后在正常上下文调 s2a_track_touch）
-#if !defined(__APPLE__)
-    // 地址不能证明仍是同一次GPU写；Android完整读回路径每次都按当前脏态处理。
-    skip = 0;
-#endif
     // skip = 本线程刚为之回写过的页内任一地址（0 = 无）：重执行仍缺页（Ryujinx 没改保护）就走原路径，不反复改道。信号路径不碰线程局部变量（macOS 首次访问会分配）
     if ((g_rf || atomic_load(&g_rfm_any)) && g_pg && g_touch) {   // READFLUSH（全局或定向）：不可读页上的读或写都先回写整页的 GPU 改过子页（读不知道读的是哪个子页之外的字节，宁多勿漏）
         uintptr_t pn = (uintptr_t)addr >> g_shift; leaf_t *l = leaf_of(pn);
@@ -418,9 +380,6 @@ void s2a_track_touch(uint64_t addr) {
     uintptr_t pn = (uintptr_t)addr >> g_shift; leaf_t *l = leaf_of(pn); if (!l) return;
     unsigned fs = (unsigned)((addr & (g_pg - 1)) / SUB);
     if ((g_rf || atomic_load(&g_rfm_any)) && atomic_load(&l->lastp[LI(pn)]) == PROT_NONE) {   // READFLUSH（全局或定向）：整页 GPU 改过子页按读回写（Ryujinx 回写后改保护，页降回只读，重执行）
-#if !defined(__APPLE__)
-        uint64_t generation = atomic_load(&l->generation[LI(pn)]);
-#endif
         uint8_t aw = atomic_load(&l->act[LI(pn)]) & atomic_load(&l->want[LI(pn)]), fl = aw;
         // 读指令模拟开着（原生层有可读别名）：只回写这次访问可能覆盖的子页（缺页地址起 64 字节 = 最长一条读 LD4 .2D ×4），
         // 同页别的 GPU 改过子页留着、页保持不可读；之后游戏读那些没改过的子页由缺页处模拟读放行，不再整页回写（16 KB 宿主页 / 4 KB 子页的假共享）。
@@ -439,17 +398,6 @@ void s2a_track_touch(uint64_t addr) {
         // 回写完 Ryujinx 再按只读改保护，页就成了可读——游戏再读那些子页不缺页、拿旧值（t_track ㉖ 反证）。
         // 照 Ryujinx 自己的意图把它们重新设回「GPU 改过」（同 Ryujinx 发 Reprotect(None)），页随之回到不可读
         if (fl != aw) for (unsigned s = 0; s < g_subs; s++) if ((aw & ~fl & ~ryu) >> s & 1 && (atomic_load(&l->act[LI(pn)]) >> s & 1)) s2a_track_reprotect((pn << g_shift) + s * SUB, SUB, S2A_TRACK_NONE);
-#if !defined(__APPLE__)
-        // 回调必须完成本次读回；同期真实新GPU写会提升generation，下一次fault重新处理。
-        uint8_t unresolved = atomic_load(&l->act[LI(pn)]) & atomic_load(&l->want[LI(pn)]) & fl;
-        // 新写先提升generation再发布act；先读脏态、最后读generation，避免把同期新写误判成旧状态。
-        uint64_t completed_generation = atomic_load(&l->generation[LI(pn)]);
-        if (!atomic_load(&g_emul_on) && unresolved && generation == completed_generation)
-            FATAL("GPU读回回调未解除旧脏态，拒绝重复改道或读取旧值 addr=%#llx page=%#llx generation=%llu/%llu requested=%#x unresolved=%#x reprotected=%#x state=%u protection=%u",
-                (unsigned long long)addr, (unsigned long long)(pn << g_shift),
-                (unsigned long long)generation, (unsigned long long)completed_generation,
-                fl, unresolved, ryu, atomic_load(&l->state[LI(pn)]), atomic_load(&l->lastp[LI(pn)]));
-#endif
         uint64_t n = atomic_fetch_add(&g_rf_flush, 1) + 1; if (n <= 3 || (n & (n - 1)) == 0) TLOG("READFLUSH：游戏读 / 写不可读页先回写：第 %llu 次，本次 %#llx", (unsigned long long)n, (unsigned long long)addr);
         // 只算游戏碰的那个 4 KB 子页本身有 GPU 改过、还没回写的数据（= 缺省下真读到旧值）；同一 16 KB 宿主页上别的子页是 GPU 改过的只算假共享
         if (g_rf && !atomic_load(&l->rfm[LI(pn)]) && (aw >> fs & 1)) {
@@ -467,11 +415,7 @@ static int g_hrbt = -1;
 static void rf_hostread_bt(void) {
     if (g_hrbt < 0) { const char *e = getenv("S2A_TRACK_HOSTREAD_BT"); g_hrbt = e && *e == '1'; }
     static _Atomic int n; if (!g_hrbt || atomic_fetch_add(&n, 1) >= 32) return;
-#if defined(__APPLE__)
     uint64_t base = (uint64_t)(uintptr_t)_dyld_get_image_header(0);
-#else
-    uint64_t base = 0;   // Linux 诊断保留绝对地址，不在信号上下文调用动态加载器。
-#endif
     write(2, "[track] 宿主读不可读页调用链", sizeof "[track] 宿主读不可读页调用链" - 1);
     uintptr_t *fp = __builtin_frame_address(0);
     for (int i = 0; i < 16 && fp && ((uintptr_t)fp & 7) == 0; i++) {
@@ -545,7 +489,6 @@ int s2a_track_fault(void *addr, int is_write) {
         // 过期缺页：写发生时页还只读，处理到这里别的线程已合法解开（并发写的缺页解开、Ryujinx 改不跟踪 reprotect RW、自愈）——重执行即可，
         // 脏位由解开的一方记过（改不跟踪的不用记）。按内核里这页的实际保护判，不按时间猜：旧判据「10 ms 内被缺页解开过」不认 reprotect RW 解开的页，
         // 处理函数被抢占超 10 ms 也误判，误判即整页报脏 + 报红（10-21 巫师3 / 动森 / 塞尔达每局几到几十行，lastp=3 want=0，t_track ㉓）
-#if defined(__APPLE__)
         int kp = kern_prot(pn); if (kp >= 0 && (kp & PROT_WRITE)) { atomic_fetch_add(&g_races, 1); return 1; }
         // 查的同时别的线程又把它收回只读（reprotect / 排空落地都先标 BUSY 再改保护）：重执行，按新状态走
         if (atomic_load(&l->state[LI(pn)]) != PG_RW) return 1;
@@ -556,38 +499,6 @@ int s2a_track_fault(void *addr, int is_write) {
         if (atomic_fetch_add(&g_heals, 1) < 12) { sigsafe_hex("[track] 【红】状态可写却缺页，自愈 addr=", (uint64_t)(uintptr_t)addr); sigsafe_hex("lastp=", atomic_load(&l->lastp[LI(pn)])); sigsafe_hex("want=", atomic_load(&l->want[LI(pn)])); sigsafe_hex("kprot=", (uint64_t)(int64_t)kp); write(2, "\n", 1); }
         if (mp(pn, PROT_READ | PROT_WRITE)) return 0;   // 自愈也升不了可写：交回，不空转
         atomic_fetch_or(&l->dirty[LI(pn)], (uint8_t)((1u << g_subs) - 1)); enqueue(l, pn);
-#else
-        // 不读 /proc/self/maps（信号上下文不能 open / 扫 maps）。先占 BUSY 再复核 lastp：
-        // SetMemoryPermission 走 s2a_track_set_guest_protection，先占页再 mprotect，所以复核到落地
-        // 之间外部改不了这页。
-        uint8_t expected = PG_RW;
-        if (!atomic_compare_exchange_strong(&l->state[LI(pn)], &expected, PG_BUSY)) return 1;   // 别的线程已改：重执行按新状态走
-        if (atomic_load(&l->lastp[LI(pn)]) != (PROT_READ | PROT_WRITE)) {
-            // 外部改过（0xfe）/ 未知（0xff）：不升权。首次给过期信号一次重执行；再缺页说明客人
-            // 真写了只读页，返回 0 后安卓 on_crash 会 _exit(128+sig)（不是回原信号处理函数）。
-            atomic_store(&l->state[LI(pn)], PG_RW);
-            if (atomic_fetch_add(&l->reject[LI(pn)], 1) == 0) return 1;
-            return 0;
-        }
-        // lastp=RW 说明本模块的 mprotect(RW) 已经落地（mp() 先写 lastp、再 mprotect；state 随后
-        // 才发布 PG_RW；reprotect 也是先 mprotect、再发布）。这时缺页最常见的是「写发生时还只读、
-        // 处理到这里别的线程已合法解开」的过期缺页：第一次按竞争处理，不 mprotect、不报脏；
-        // 同一页连续第二次才走自愈（同样的自愈在动森 / 塞尔达 10-21 每局误报过几到几十次）。
-        if (atomic_fetch_add(&l->reject[LI(pn)], 1) == 0) {
-            atomic_store(&l->state[LI(pn)], PG_RW);
-            atomic_fetch_add(&g_races, 1);
-            return 1;
-        }
-        atomic_store(&l->reject[LI(pn)], 0);
-#ifdef S2A_TRACK_TEST
-        if (s2a_track_test_heal_claim) s2a_track_test_heal_claim(pn);
-#endif
-        mp(pn, PROT_READ | PROT_WRITE);
-        atomic_fetch_or(&l->dirty[LI(pn)], (uint8_t)((1u << g_subs) - 1));
-        enqueue(l, pn);
-        atomic_store(&l->state[LI(pn)], PG_RW);
-        atomic_fetch_add(&g_heals, 1);
-#endif
         return 1; }
     if (!unprotect(pn, (uint8_t)(1u << (((uintptr_t)addr & (g_pg - 1)) / SUB)), 0)) return 0;
     atomic_fetch_add(&g_faults, 1); return 1;
@@ -688,25 +599,11 @@ int s2a_track_read_untracked(uint64_t va, void *dst, uint64_t n) {
         //   长寿读别名（死页的 memfd 洞由 0x2C 提交前的打洞保证是零）。若调用方仍拿旧
         //   GPU 资源读已死页，走直接 memcpy 会当场缺页——这是保留的响亮失败，不静默读零。
         if (l && atomic_load(&l->lastp[LI((uintptr_t)a >> g_shift)]) == PROT_NONE) {
-#if defined(__APPLE__)
             vm_address_t al = 0; vm_prot_t cur, max;
             if (vm_remap(mach_task_self(), &al, g_pg, 0, VM_FLAGS_ANYWHERE, mach_task_self(), (vm_address_t)pb, FALSE, &cur, &max, VM_INHERIT_NONE) == KERN_SUCCESS) {
                 if (!mprotect((void *)al, g_pg, PROT_READ)) { memcpy(d, (const void *)(al + (a - pb)), c); used = 1; atomic_fetch_add(&g_ru_pages, 1); vm_deallocate(mach_task_self(), al, g_pg); d += c; a += c; continue; }
                 vm_deallocate(mach_task_self(), al, g_pg);
             }
-#else
-            for (int stale = 0;;) {
-                void *alias = NULL;
-                int error = s2a_track_platform_alias((uintptr_t)pb, g_pg, PROT_READ, &alias);
-                if (error) FATAL("不可读页共享别名失败 errno=%d", error);
-                memcpy(d, (const uint8_t *)alias + (a - pb), c);
-                error = s2a_track_platform_unalias(alias, g_pg);
-                if (!error) break;
-                if (error != ESTALE || ++stale > S2A_ALIAS_STALE_MAX) FATAL("释放共享读别名失败 errno=%d", error);
-                s2a_track_platform_note_stale();
-            }
-            used = 1; atomic_fetch_add(&g_ru_pages, 1); d += c; a += c; continue;
-#endif
         }
         memcpy(d, (const void *)(uintptr_t)a, c); atomic_fetch_add(&g_ru_direct, 1); d += c; a += c;
     }
@@ -721,7 +618,6 @@ int s2a_track_read_untracked(uint64_t va, void *dst, uint64_t n) {
 int s2a_track_copy_precise(uint64_t va, void *dst, uint64_t n) {
     if (!n) return 0;
     if (!g_pg || !dst || va + n < va) FATAL("精确快照读取参数无效");
-#if defined(__APPLE__)
     uint8_t *d = dst; int used = 0;
     pthread_mutex_lock(&g_mu);
     for (uint64_t a = va, e = va + n; a < e; ) {
@@ -742,114 +638,22 @@ int s2a_track_copy_precise(uint64_t va, void *dst, uint64_t n) {
     }
     pthread_mutex_unlock(&g_mu);
     return used;
-#else
-    uint8_t *d = dst;
-    for (uint64_t a = va, e = va + n; a < e; ) {
-        uint64_t pb = a & ~(uint64_t)(g_pg - 1);
-        uint64_t count = g_pg - (a - pb);
-        if (count > e - a) count = e - a;
-        for (int stale = 0;;) {
-            void *alias = NULL;
-            // #1217 §2.6-②：精确快照由排空 / 快照流程在换页事务之外调用，页面仍属当前
-            //   generation（backing_reset 会把 psnap/slot 清掉，快照不会跨代保留）。即使
-            //   调用方传进已死页，这里只读：memfd 的洞读回零，不会得到旧 shmem 内容。
-            //   事务外的打洞来自 NVN unref（backing_alias_unref → backing_release_locked），
-            //   它只打已经 backing_reset 过的死页；这里即使撞上，读到的也只是零，不会写坏活页。
-            int error = s2a_track_platform_alias((uintptr_t)pb, g_pg, PROT_READ, &alias);
-            if (error) FATAL("精确快照共享别名失败 errno=%d", error);
-            memcpy(d, (const uint8_t *)alias + (a - pb), count);
-            error = s2a_track_platform_unalias(alias, g_pg);
-            if (!error) break;
-            if (error != ESTALE || ++stale > S2A_ALIAS_STALE_MAX) FATAL("释放精确快照别名失败 errno=%d", error);
-            s2a_track_platform_note_stale();
-        }
-        d += count; a += count;
-    }
-    return 1;
-#endif
 }
-#if !defined(__APPLE__)
-// 精确恢复的写前页像缓冲（线程局部，热路径不再每次 malloc）。线程退出由 pthread key 析构释放。
-static pthread_key_t g_pi_key; static pthread_once_t g_pi_once = PTHREAD_ONCE_INIT;
-static void pi_key_init(void) { if (pthread_key_create(&g_pi_key, free)) FATAL("精确恢复页像缓冲析构登记失败"); }
-static uint8_t *pre_image_buffer(void) {
-    pthread_once(&g_pi_once, pi_key_init);
-    uint8_t *p = pthread_getspecific(g_pi_key);
-    if (!p) {
-        p = malloc(g_pg);
-        if (!p) FATAL("精确恢复页像缓冲分配失败");
-        if (pthread_setspecific(g_pi_key, p)) { free(p); FATAL("精确恢复页像缓冲线程析构登记失败"); }
-    }
-    return p;
-}
-#endif
 void s2a_track_restore_precise(uint64_t va, const void *src, uint64_t n) {
     if (!n) return;
     if (!g_pg || !src || va + n < va) FATAL("精确快照恢复参数无效");
     WPREP(va, n);   // 与其他宿主写入口保留相同的写前协调。
     const uint8_t *s = src;
-#if !defined(__APPLE__)
-    // 开关只在入口读一次：关时整段回到 main 的活别名路径（先记账、再在别名上写、最后解别名），
-    // 不分配页像、不进写者计数、不做 ESTALE 重试；开时保持 #1184 D1 的页像 + 世代重试逻辑。
-    int mirror = s2a_android_mirror_enabled();
-    // 写前页像只在第一次真正落笔的重试上取一次：ESTALE 可能发生在 memcpy 之后，失败轮写入已落地，
-    // 若下一轮再取页像，成功轮的「减旧加新」会把失败轮写过的内容当成基线（哈希残留）。
-    // 保留首次页像 + 最终写入值，成功轮一次提交，等价于从写前内容直接到写后内容（#1184 D1）。
-    uint8_t *pre_image = mirror ? pre_image_buffer() : NULL;
-#endif
     for (uint64_t a = va, end = va + n; a < end; ) {
         uint64_t pb = a & ~(uint64_t)(g_pg - 1);
         uint64_t count = g_pg - (a - pb);
         if (count > end - a) count = end - a;
-#if defined(__APPLE__)
         vm_address_t mapped = 0; vm_prot_t cur, max;
         if (vm_remap(mach_task_self(), &mapped, g_pg, 0, VM_FLAGS_ANYWHERE, mach_task_self(),
                      (vm_address_t)pb, FALSE, &cur, &max, VM_INHERIT_NONE) != KERN_SUCCESS)
             FATAL("精确恢复共享别名失败");
         if (mprotect((void *)mapped, g_pg, PROT_READ | PROT_WRITE)) FATAL("精确恢复共享别名不可写 errno=%d", errno);
         uint8_t *alias = (uint8_t *)mapped;
-#else
-        void *mapped = NULL;
-        if (!mirror) {
-            // main 原路径：一次取可写活别名，记账与写入都落在这张别名上，最后直接解别名。
-            // #1217 §2.6-②：restore_precise 只在排空提交里对「同一世代仍有快照」的页调用；
-            //   0x2D / 缩堆的换页事务会先 backing_reset 把 psnap/slot/hash 清空并置
-            //   lastp=0xfe，之后不会再有人恢复这一代的页像。事务期间 guest/GPU 已停稳，
-            //   所以这里拿不到已死页；即使拿到，写入也只是回填已释放的 memfd 页（不影响
-            //   下次提交，下一次 0x2C 会先打洞）。边角：若该死页正被 NVN ref 推迟打洞，
-            //   这次回填会改到 NVN 别名看到的内容，并在下次 0x2C 打洞前常驻；当前只可能
-            //   出现在调用方绕过事务恢复旧快照的路径，属已知限制（PR 正文「限制」）。
-            int error = s2a_track_platform_alias((uintptr_t)pb, g_pg, PROT_READ | PROT_WRITE, &mapped);
-            if (error) FATAL("精确恢复共享别名失败 errno=%d", error);
-        } else {
-            for (int captured = 0, stale = 0, busy = 0;;) {
-                void *target_alias = NULL;
-                s2a_track_platform_writer_enter();   // 页像读取 + 写入 + 哈希记账全程挡住换页（#1184 D1）
-                int error = s2a_track_platform_alias((uintptr_t)pb, g_pg, PROT_READ | PROT_WRITE, &target_alias);
-                if (error == EAGAIN) {
-                    s2a_track_platform_writer_leave();
-                    if (++busy > S2A_ALIAS_BUSY_MAX) FATAL("精确恢复等待换页世代超限（%d 次）", busy);
-                    if (s2a_track_platform_wait_stable()) FATAL("精确恢复等待换页世代超时");
-                    continue;
-                }
-                if (error) { s2a_track_platform_writer_leave(); FATAL("精确恢复共享别名失败 errno=%d", error); }
-                if (!captured) {
-                    memcpy(pre_image, target_alias, g_pg); captured = 1;
-#ifdef S2A_TRACK_TEST
-                    atomic_fetch_add(&s2a_track_test_precise_preimages, 1);
-#endif
-                }
-                memcpy((uint8_t *)target_alias + (a - pb), s, count);
-                error = s2a_track_platform_unalias(target_alias, g_pg);
-                if (!error) break;   // 成功轮保持计数，下面的哈希记账也要在同一世代内完成
-                s2a_track_platform_writer_leave();
-                if (error != ESTALE || ++stale > S2A_ALIAS_STALE_MAX) FATAL("释放精确恢复别名失败 errno=%d", error);
-                s2a_track_platform_note_stale();
-                if (s2a_track_platform_wait_stable()) FATAL("精确恢复等待换页世代超时");
-            }
-        }
-        uint8_t *alias = mirror ? pre_image : (uint8_t *)mapped;
-#endif
         // Preserve write_untracked's existing watch/snapshot bookkeeping, but
         // use the alias for hashing so the guest mapping stays protected.
         // 镜像开：alias 指向写前页像，下面 memcpy 把它补成写后页像——记账与真实提交同值。
@@ -888,12 +692,7 @@ void s2a_track_restore_precise(uint64_t va, const void *src, uint64_t n) {
             }
             atomic_fetch_or(&l->watch[LI(pn)], r);
         }
-#if defined(__APPLE__)
         if (vm_deallocate(mach_task_self(), mapped, g_pg) != KERN_SUCCESS) FATAL("释放精确恢复别名失败");
-#else
-        if (mirror) s2a_track_platform_writer_leave();   // 记账提交后才放换页进来
-        else if (s2a_track_platform_unalias(mapped, g_pg)) FATAL("释放精确恢复别名失败");
-#endif
         s += count; a += count;
     }
 }
@@ -928,83 +727,12 @@ static int write_via_alias(uintptr_t a, uintptr_t e, const void *src) {
     uintptr_t pb = pn << g_shift; uint8_t m = 0;
     for (unsigned s = 0; s < g_subs; s++) { uintptr_t sa = pb + s * SUB; if (sa < e && sa + SUB > a) m |= (uint8_t)(1u << s); }
     if ((atomic_load(&l->act[LI(pn)]) & m) != m) return 0;
-#if defined(__APPLE__)
     vm_address_t al = 0; vm_prot_t cur, max;
     if (vm_remap(mach_task_self(), &al, g_pg, 0, VM_FLAGS_ANYWHERE, mach_task_self(), (vm_address_t)pb, FALSE, &cur, &max, VM_INHERIT_NONE) != KERN_SUCCESS) return 0;
     int ok = !mprotect((void *)al, g_pg, PROT_READ | PROT_WRITE);
     if (ok) { guest_store((void *)(al + (a - pb)), src, e - a); atomic_fetch_add(&g_wa_pages, 1); }
     vm_deallocate(mach_task_self(), al, g_pg);
     return ok;
-#else
-    if (!s2a_android_mirror_enabled()) {
-        // main 原路径：取一次可写活别名，写入后直接解别名；不做写者计数，也不在拿到别名后复核。
-        // #1217 §2.6-②：入口已判 lastp == PROT_NONE 且目标子页 act 全置位；已死页在
-        //   0x2D / 缩堆事务里被 backing_reset 置成 lastp=0xfe、act=0，事务结束前不会
-        //   再满足这个前提。互斥出处：GPU before 回调与宿主回写由 runtime tracking 的
-        //   backing 事务串行（runtime/tracking/README.md「事务合同」；runtime.c 的
-        //   s2a_track_backing_begin/end 持 backing_busy，0x2D/0x2C 走同一入口），
-        //   所以「复核 lastp/act → 写别名」之间不会插入一次 0x2D；事务外的打洞只来自
-        //   NVN unref 且只落在已复位死页，写别名不会写进已经换走 / 打洞的页。
-        void *alias = NULL;
-        int error = s2a_track_platform_alias(pb, g_pg, PROT_READ | PROT_WRITE, &alias);
-        if (error) FATAL("回写共享别名失败 errno=%d", error);
-        guest_store((uint8_t *)alias + (a - pb), src, e - a);   // 同苹果分支：2 / 4 / 8 字节对齐一条存储写完（11-06 撕裂修法），三端一份写法
-        if (s2a_track_platform_unalias(alias, g_pg)) FATAL("释放共享写别名失败");
-        atomic_fetch_add(&g_wa_pages, 1);
-        return 1;
-    }
-    for (int stale = 0, busy = 0;;) {
-        // 写者计数（#1184 D1）：计数期间 mirror_begin 不得改映射；写完整段（含解别名）才减。
-        s2a_track_platform_writer_enter();
-        void *alias = NULL;
-        // #1217 §2.6-②：镜像开时写者计数把整个写入挡在换页事务之外；镜像关时走上面的
-        //   main 原路径。两条路都要求 lastp == PROT_NONE + act 子页齐（已死页被
-        //   backing_reset 置成 0xfe / 0），所以写别名永远落到活页；活页的 memfd pgoff
-        //   不会被 0x2D / 缩堆打洞（有引用或还在堆界内）。
-        int error = s2a_track_platform_alias(pb, g_pg, PROT_READ | PROT_WRITE, &alias);
-        if (error == EAGAIN) {   // 进入时撞上换页事务：退计数、等偶数再重试（不能持计数等，mirror_begin 正等计数）
-            s2a_track_platform_writer_leave();
-            if (++busy > S2A_ALIAS_BUSY_MAX) FATAL("回写等待换页世代超限（%d 次）", busy);
-            if (s2a_track_platform_wait_stable()) FATAL("回写等待换页世代超时");
-            continue;
-        }
-        if (error) { s2a_track_platform_writer_leave(); FATAL("回写共享别名失败 errno=%d", error); }
-#ifdef S2A_TRACK_TEST
-        if (s2a_track_test_write_alias_acquired) s2a_track_test_write_alias_acquired();
-#endif
-        // 前提逐次复核：别名拿到手后再读 lastp/act——ESTALE 重试意味着中途换过页，
-        // GPU 改过子页可能已被回写放成可读、或页被解开；前提不再成立时释放别名退回正常路径，
-        // 不把旧 GPU 数据写进新换入的页。（仅镜像开；关时走上面 main 原路径）
-#ifdef S2A_TRACK_TEST
-        atomic_fetch_add(&s2a_track_test_write_alias_rechecks, 1);
-#endif
-        l = leaf_of(pn);
-        if (!l || atomic_load(&l->lastp[LI(pn)]) != PROT_NONE ||
-            (atomic_load(&l->act[LI(pn)]) & m) != m) {
-            error = s2a_track_platform_unalias(alias, g_pg);
-            s2a_track_platform_writer_leave();
-            // 前提失效不是「可以忽略的释放失败」：ENOENT/EINVAL（别名栈错位）、窗外 munmap 失败都是记账/映射违约，
-            // 继续走正常路径会把真实错误藏起来（#1184 D2）。ESTALE 只表示换过页，退回正常路径。
-            if (error && error != ESTALE) FATAL("释放共享写别名失败（前提失效）errno=%d", error);
-            if (error == ESTALE) s2a_track_platform_note_stale();
-            return 0;
-        }
-#ifdef S2A_TRACK_TEST
-        if (s2a_track_test_write_alias_ready) s2a_track_test_write_alias_ready();
-#endif
-        guest_store((uint8_t *)alias + (a - pb), src, e - a);   // 同苹果分支：2 / 4 / 8 字节对齐一条存储写完（11-06 撕裂修法），三端一份写法
-        error = s2a_track_platform_unalias(alias, g_pg);
-        s2a_track_platform_writer_leave();
-        if (!error) break;
-        if (error != ESTALE || ++stale > S2A_ALIAS_STALE_MAX) FATAL("释放共享写别名失败 errno=%d", error);
-        s2a_track_platform_note_stale();
-#ifdef S2A_TRACK_TEST
-        if (s2a_track_test_write_alias_retry) s2a_track_test_write_alias_retry();
-#endif
-    }
-    atomic_fetch_add(&g_wa_pages, 1);
-    return 1;
-#endif
 }
 void s2a_track_write_untracked(uint64_t addr, const void *src, uint64_t size, int flush) {
     if (!size) return;
@@ -1089,9 +817,6 @@ void s2a_track_reprotect(uint64_t addr, uint64_t size, int perm) {
                 for (unsigned sb = 0; sb < g_subs; sb++) { uint64_t sa = pb + sb * SUB; if (sa >= a && sa < e) bits |= (uint8_t)(1u << sb); }
                 atomic_fetch_and(&l->watch[LI(pn)], (uint8_t)~bits); atomic_fetch_and(&l->rearm[LI(pn)], (uint8_t)~bits);   // Ryujinx 重新给了保护意图：观察 / 重设作废，以它为准
                 if (writable == 2) {
-#if !defined(__APPLE__)
-                    atomic_fetch_add(&l->generation[LI(pn)], 1);
-#endif
                     atomic_fetch_or(&l->act[LI(pn)], bits);
                 } else atomic_fetch_and(&l->act[LI(pn)], (uint8_t)~bits);
                 if (writable == 2) { if (from_buf) { if (atomic_load(&g_es_on)) leaf_es_alloc(l); atomic_fetch_or(&l->vouch[LI(pn)], bits); } else atomic_fetch_or(&l->taint[LI(pn)], bits); }   // 污染永不清（保守）
@@ -1112,9 +837,6 @@ void s2a_track_reprotect(uint64_t addr, uint64_t size, int perm) {
         }
         if (open && (!took || prot != run_prot)) {   // 结束一段：一次 mprotect，再落状态
             if (mprotect((void *)(run0 << g_shift), (pn - run0) << g_shift, run_prot)) { int er = errno; TLOG("【红】mprotect %#lx+%#lx 失败 errno=%d（这段不发布、状态退回改动前）", (unsigned long)(run0 << g_shift), (unsigned long)((pn - run0) << g_shift), er);
-#if !defined(__APPLE__)
-                _exit(125);
-#endif
                 // 苹果（审计 #836 F-apple-mp-lastp）：内核保护没变，记账保护不动；这段是从只读占来升可写的就退回只读，从可写占来降只读的就退回可写
                 for (uintptr_t j = run0; j < pn; j++) atomic_store(&leaf_of(j)->state[LI(j)], run_prot == PROT_READ ? PG_RW : PG_RO);
                 open = 0;
@@ -1124,9 +846,6 @@ void s2a_track_reprotect(uint64_t addr, uint64_t size, int perm) {
             atomic_fetch_add(&g_mprotects, 1);
             if (run_prot != (PROT_READ | PROT_WRITE)) atomic_fetch_add(&g_prot_pages, pn - run0);
             for (uintptr_t j = run0; j < pn; j++) { atomic_store(&leaf_of(j)->lastp[LI(j)], (uint8_t)run_prot); atomic_store(&leaf_of(j)->state[LI(j)], run_prot == PROT_READ ? PG_RO : PG_RW);
-#if !defined(__APPLE__)
-                atomic_store(&leaf_of(j)->reject[LI(j)], 0);
-#endif
             }
             open = 0;
         }
@@ -1213,19 +932,12 @@ int s2a_track_set_guest_protection(uint64_t addr, uint64_t size, int prot) {
 #define ESLOTS 16384
 typedef _Atomic uint64_t ebm_t[64]; static ebm_t *_Atomic g_ebm; static _Atomic uint64_t g_ebm_bits[ESLOTS / 64]; static _Atomic uint64_t g_ebm_live, g_ebm_peak;
 static _Atomic int g_drain_busy; static _Atomic int64_t g_es_inflight;
-#if defined(__APPLE__)
 // 苹果换页事务（原生层 svc_mem 的 backing_begin / end，同安卓两阶段协议的名字与参数）：排空期 = s2a_track_drain 到 s2a_track_drain_done
 //   （C# 在这之间按地址抄精确写字节、发 VirtualMemoryEvent）。换页事务与排空期互斥：begin 等在途排空期结束、挂「换页中」，
 //   新排空期在入口等它 end——窗口里（先改保护 / 换页、后重算记账）排空不会按旧记账读到刚设成不可访问的页（审计 #806 第 5 条续，画面线查出）。
 //   不占页：窗口里 svc 自己 memset / memcpy 这些页照常缺页走老路，不会撞上自己占着的页。安卓另有 android/native/runtime/tracking/runtime.c
 static pthread_cond_t g_gate_cv = PTHREAD_COND_INITIALIZER;
 static int g_drain_epoch, g_backing_on; static uint64_t g_backing_a, g_backing_n;
-#else
-// 安卓 drain 门：排空期 = s2a_track_drain 到 s2a_track_drain_done（C# 在中间消费 batch）。持门期间
-//   checked store 提交一律 -EAGAIN：settle 在取 g_mu 之前就先交换 watch/rearm、按旧快照比对，门把这段窗口整个罩住。
-//   锁序（owner 裁定）：VM g_mu → tracker g_mu → 本门，提交侧只 trylock 不等待——排空方「门 → g_mu」的反向靠 trylock 破坏。
-static pthread_mutex_t g_drain_gate = PTHREAD_MUTEX_INITIALIZER;
-#endif
 // 计数：模拟成功次数 / 字节 / 累计耗时（纳秒，原生层量）；没模拟的原因 0 无缓冲担保 1 污染 2 碰 GPU 改过字节 3 排空中 4 位图槽满 5 越子页条件 6 别名建不出 7 解码不认 / 越页
 static _Atomic uint64_t g_es_n, g_es_bytes, g_es_ns, g_es_why[8];
 static void ebm_alloc(void) {   // 非信号路径：开关开时一次 mmap 位图池（ESLOTS × 512 B = 8 MB 虚拟，按用到的槽占物理页）
@@ -1315,15 +1027,9 @@ int s2a_track_store_ok(uint64_t ea, uint64_t len) {
         atomic_fetch_add(&g_es_inflight, 1);
         if (!atomic_load(&g_drain_busy)) break;
         atomic_fetch_sub(&g_es_inflight, 1);
-#if defined(__APPLE__)
         if (!t0) { static mach_timebase_info_data_t tb; if (!tb.denom) mach_timebase_info(&tb); t0 = mach_absolute_time(); lim = 200000ull * tb.denom / tb.numer; }
         while (atomic_load(&g_drain_busy) && mach_absolute_time() - t0 < lim) { }
         if (mach_absolute_time() - t0 >= lim) { atomic_fetch_add(&g_es_why[3], 1); return 0; }
-#else
-        if (!t0) { t0 = plat_now_ns(); lim = 200000; }
-        while (atomic_load(&g_drain_busy) && plat_now_ns() - t0 < lim) { }
-        if (plat_now_ns() - t0 >= lim) { atomic_fetch_add(&g_es_why[3], 1); return 0; }
-#endif
     }
     for (unsigned s = s0; s <= s1; s++) if (eslot_get(l, (size_t)LI(pn) * 8 + s) < 0) { atomic_fetch_sub(&g_es_inflight, 1); atomic_fetch_add(&g_es_why[4], 1); return 0; }
     return 1;
@@ -1347,63 +1053,8 @@ void s2a_track_note_store_fail(int why) { atomic_fetch_add(&g_es_why[why & 7], 1
 // 排空后、C# 处理完精确写之后调：清「排空中」，模拟写恢复
 void s2a_track_drain_done(void) {
     atomic_store(&g_drain_busy, 0);
-#if defined(__APPLE__)
     pthread_mutex_lock(&g_mu); g_drain_epoch = 0; pthread_cond_broadcast(&g_gate_cv); pthread_mutex_unlock(&g_mu);
-#else
-    pthread_mutex_unlock(&g_drain_gate);
-#endif
 }
-#if !defined(__APPLE__)
-// ---------- 安卓 checked store（s2a_mem_write32_checked，#968 owner 裁定）----------
-// 提交锁序：VM g_mu（调用方已持）→ tracker g_mu → drain 门，后两级只 trylock。任一拿不到即按相反顺序放掉已得的、回 -EAGAIN——
-//   实现内不自旋，调用方（fps.c）下一帧再试。只占这一页：经共享别名写，绝不碰原映射的保护，不占其他页。
-static int store32_undo(int e) { pthread_mutex_unlock(&g_drain_gate); pthread_mutex_unlock(&g_mu); return e; }
-// 占用一页：成功回 0 时持 tracker g_mu + drain 门 + 页 PG_BUSY；*prior = 被占前页状态（页无跟踪 = 0xff，不占页）。
-//   -EAGAIN：锁竞争、页 BUSY、子页 GPU 改过未落地（act&want）、精确写快照在途（psnap）、READFLUSH 不可读——重保护 / 替页 / 排空中都归这里。
-//   -EACCES：外部记过的保护（客人 0x02 / prot_changed，lastp 0xfe 或从没跟踪过的 0xff）按内核现态判，宿主不可写。
-int s2a_track_store32_claim(uint64_t addr, uint8_t *prior) {
-    *prior = 0xff;
-    if (pthread_mutex_trylock(&g_mu)) return -EAGAIN;
-    if (pthread_mutex_trylock(&g_drain_gate)) { pthread_mutex_unlock(&g_mu); return -EAGAIN; }
-    if (!g_pg) return 0;   // 未跟踪：两锁照持（调用方统一在 release 放），下面只走别名写
-    uintptr_t pn = (uintptr_t)(addr >> g_shift); leaf_t *l = leaf_of(pn);
-    uint8_t lp = l ? atomic_load(&l->lastp[LI(pn)]) : 0xff;
-    if (!l || lp == 0xfe || lp == 0xff) {   // 没跟踪过 / 外部记过：记账里的权限与 backing 都不可信，按内核现态核
-        int shared = -1;
-        int kp = s2a_track_platform_prot_shared(addr, &shared);
-        if (kp < 0) return store32_undo(-EFAULT);
-        if (!shared) return store32_undo(-EOPNOTSUPP);   // 私有 backing：建不出共享别名（mremap 也只回 EINVAL，先在此判死）
-        if (!(kp & PROT_WRITE)) return store32_undo(-EACCES);
-    }
-    if (!l) return 0;      // 没跟踪过且共享可写：不占页，只走别名写
-    if (lp == PROT_NONE) return store32_undo(-EAGAIN);   // READFLUSH 不可读：等回写落地，下帧再来
-    unsigned sub = (unsigned)(((uintptr_t)addr & (g_pg - 1)) / SUB);
-    uint8_t st = atomic_load(&l->state[LI(pn)]);
-    if (st == PG_BUSY) return store32_undo(-EAGAIN);
-    if ((atomic_load(&l->act[LI(pn)]) & atomic_load(&l->want[LI(pn)])) >> sub & 1) return store32_undo(-EAGAIN);
-    if (atomic_load(&l->psnap[LI(pn)]) >> sub & 1) return store32_undo(-EAGAIN);
-    if (!atomic_compare_exchange_strong(&l->state[LI(pn)], &st, PG_BUSY)) return store32_undo(-EAGAIN);   // 信号路径缺页同时占页
-    *prior = st;
-    return 0;
-}
-// 写完放占：被写子页按 Ryujinx 要保护（want）的部分记脏 + 进排空环（与 drain 同一记账口），页状态还原，反向放门 / 锁。
-void s2a_track_store32_release(uint64_t addr, uint8_t prior, int wrote) {
-    if (g_pg && prior != 0xff) {
-        uintptr_t pn = (uintptr_t)(addr >> g_shift); leaf_t *l = leaf_of(pn);
-        if (l) {
-            if (wrote) {
-                unsigned sub = (unsigned)(((uintptr_t)addr & (g_pg - 1)) / SUB);
-                uint8_t m = atomic_load(&l->want[LI(pn)]) & (uint8_t)(1u << sub);
-                if (m) { atomic_fetch_or(&l->dirty[LI(pn)], m); enqueue(l, pn); }
-            }
-            atomic_store(&l->state[LI(pn)], prior);
-        }
-    }
-    pthread_mutex_unlock(&g_drain_gate);
-    pthread_mutex_unlock(&g_mu);
-}
-#endif
-#if defined(__APPLE__)
 // begin：等在途排空期结束、挂「换页中」（同一时刻只一个事务：原生层改表系统调用由 svc_mem 外层串行）。调用方不持 svc_mem 的锁
 //   （排空期里 C# 会经 IsRangeMapped 进 svc_mem）。source 是别名源（苹果不另记，同安卓参数位）。返回 0；范围不是整宿主页回 EINVAL
 int s2a_track_backing_begin(uint64_t addr, uint64_t size, uint64_t source) {
@@ -1429,7 +1080,6 @@ void s2a_track_backing_end(uint64_t addr, uint64_t size, int mapped, int committ
     g_backing_on = 0; pthread_cond_broadcast(&g_gate_cv);
     pthread_mutex_unlock(&g_mu);
 }
-#endif
 void s2a_track_es_stats(uint64_t out[12]) {
     out[0] = g_es_n; out[1] = g_es_bytes; out[2] = g_es_ns; for (int i = 0; i < 8; i++) out[3 + i] = g_es_why[i]; out[11] = g_ebm_peak;
 }
@@ -1464,9 +1114,6 @@ void s2a_track_backing_reset(uint64_t addr, uint64_t size) {
         atomic_store(&l->act[i], 0); atomic_store(&l->rfm[i], 0);
         atomic_store(&l->vouch[i], 0); atomic_store(&l->taint[i], 0); atomic_store(&l->ebits[i], 0);
         atomic_store(&l->lastp[i], 0xfe); atomic_store(&l->state[i], PG_RW);
-#if !defined(__APPLE__)
-        atomic_store(&l->reject[i], 0);   // 新世代：上一代的过期缺页计数不能带到这页
-#endif
         // 已排队的页号保留，让 drain 消费空记录；不丢失同页随后新世代的入队。
     }
     pthread_mutex_unlock(&g_mu);
@@ -1583,11 +1230,7 @@ static void rf_rearm_hostread(void) {
     pthread_mutex_unlock(&g_mu);
     // 每 10 秒一行累计（九款每帧触发次数按它算）
     static uint64_t last;
-#if defined(__APPLE__)
     uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-#else
-    uint64_t now = plat_now_ns();
-#endif
     if (now - last > 10000000000ull) { last = now;
         { char b[900]; int o = snprintf(b, sizeof b, "缺页处模拟读·模拟不了：类别 别名无 %llu / 不认识 %llu / 立即数 %llu / 未缩放 %llu / 寄存器偏移 %llu / 对 %llu / 获取 %llu / 独占原子 %llu / SIMD 结构 %llu / 写类 %llu；指令：",
               (unsigned long long)g_ef_cls[9], (unsigned long long)g_ef_cls[0], (unsigned long long)g_ef_cls[1], (unsigned long long)g_ef_cls[2], (unsigned long long)g_ef_cls[3], (unsigned long long)g_ef_cls[4],
@@ -1617,24 +1260,15 @@ static void (*g_remap_cb)(uint64_t, uint64_t);
 void s2a_track_set_remap_cb(void (*cb)(uint64_t, uint64_t)) { g_remap_cb = cb; }
 void s2a_track_backing_changed(uint64_t addr, uint64_t size) { if (g_remap_cb && size) g_remap_cb(addr, size); }
 void s2a_track_drain(s2a_track_batch *out) {
-#if !defined(__APPLE__)
-    pthread_mutex_lock(&g_drain_gate);   // 安卓排空期入口：drain_done 才放门；!g_pg 早退同样持门到 done，保持配对
-#endif
     g_npr = g_nrg = 0; memset(out, 0, sizeof *out);
     if (!g_pg) return;
-#if defined(__APPLE__)
     pthread_mutex_lock(&g_mu); while (g_backing_on) pthread_cond_wait(&g_gate_cv, &g_mu); g_drain_epoch = 1; pthread_mutex_unlock(&g_mu);
-#endif
     // 拦写模拟：置「排空中」、等在途模拟写落地，到 C# 处理完精确写（s2a_track_drain_done）之间新的写走老路——
     // C# 会拿处理前抄下的内容放回被回写改掉的字节，并发的模拟写会被放回盖掉（docs/研究/拦写模拟.md §5）
     if (atomic_load(&g_es_on)) {
         atomic_store(&g_drain_busy, 1); while (atomic_load(&g_es_inflight)) {}
         static uint64_t last;
-#if defined(__APPLE__)
         uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-#else
-        uint64_t now = plat_now_ns();
-#endif
         if (now - last > 10000000000ull) { last = now; uint64_t n = atomic_load(&g_es_n);
             TLOG("拦写模拟：累计模拟 %llu 次 %llu 字节，每次平均 %.2f µs；没模拟：无缓冲担保 %llu、污染 %llu、碰 GPU 改过字节 %llu、排空中 %llu、位图槽满 %llu、越子页条件 %llu、别名建不出 %llu、解码不认 / 越页 %llu；位图槽峰值 %llu",
                  (unsigned long long)n, (unsigned long long)atomic_load(&g_es_bytes), n ? atomic_load(&g_es_ns) / 1000.0 / (double)n : 0.0,
@@ -1751,10 +1385,8 @@ int s2a_track_reset_session(void) {
     // No signal handler or callback may still be using a leaf at this point.
     pthread_mutex_lock(&g_mu);
     if (atomic_load(&g_drain_busy) || atomic_load(&g_es_inflight)) { pthread_mutex_unlock(&g_mu); return EBUSY; }
-#if defined(__APPLE__)
     if (g_drain_epoch || g_backing_on) { pthread_mutex_unlock(&g_mu); return EBUSY; }
     g_backing_a = g_backing_n = 0;
-#endif
     g_touch = NULL; g_remap_cb = NULL; atomic_store(&g_wprep, NULL);
     for (size_t i = 0; i < (1u << TOP_BITS); i++) {
         leaf_t *l = atomic_exchange(&g_top[i], NULL); if (!l) continue;

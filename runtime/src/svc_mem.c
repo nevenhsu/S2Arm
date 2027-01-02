@@ -2,7 +2,6 @@
 // vawin.c + layout.c 持有宿主地址窗口；Apple 可用远端影子，Android 暂沿用窗口内布局。
 // 4 KB 游戏页按 16 KB 分组记账；Android 映射原语使用实际宿主页，Apple 共享内存保留 16 KB 对齐。
 // 随包表：addr_need.tsv（出包组装 pack/ship_ext.py 从产物根拷进 App，runtime/build.mk 按这行自动收清单）
-#include "../include/s2a_linux_host.h"   // S2A_LINUX_HOST
 #include <sys/stat.h>
 #include <dlfcn.h>
 #include "s2a_init_fail.h"
@@ -16,35 +15,16 @@
 #include <stdatomic.h>
 #include <sys/mman.h>
 #include <time.h>
-#if (defined(__ANDROID__) || defined(__OHOS__)) && __has_include(<sys/system_properties.h>)
-#include <sys/system_properties.h>
-#endif
-#if !defined(__ANDROID__) && !defined(__OHOS__)
 #include <TargetConditionals.h>
-#endif
 #include <unistd.h>
 #include "../../platform/plat.h"
-#if (defined(__ANDROID__) || defined(__OHOS__))
-#include "../../android/native/runtime/tracking/runtime.h"
-#include "../../android/native/runtime/tracking/mirror.h"
-#include "../../android/native/runtime/vm/backing.h"
-#include "../../android/native/runtime/vm/writers.h"
-#include "../../graphics/track/s2a_track.h"
-#include "../../graphics/track/track_platform.h"
-#else
 #include <mach/mach.h>
 #include <mach/vm_map.h>
-#endif
 
 #define HPG 0x4000ull                 // 宿主页
 // HPG groups the 4K guest bitmap; protection syscalls use the real host page.
 static uint64_t memory_protection_page(void) {
-#if (defined(__ANDROID__) || defined(__OHOS__))
-    uint64_t page = plat_page_size();
-    return page >= 0x1000 && !(page & (page - 1)) ? page : 0;
-#else
     return HPG;
-#endif
 }
 #define APP_POOL S2A_APP_POOL         // 应用内存池 = Switch 3285 MB / Switch 2 9 GiB（native.h）；SetHeapSize 上限 = 池 − 映像
 enum { ST_FREE = 0, ST_CODE = 3, ST_CODEDATA = 4, ST_HEAP = 5, ST_SHARED = 6, ST_STACK = 0x0B, ST_THREADLOCAL = 0x0C, ST_TMEM_ISO = 0x0D, ST_TMEM = 0x0E, ST_INACCESSIBLE = 0x10,
@@ -72,58 +52,17 @@ static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;   // 堆、映射表、
 //   「当前线程此刻是否持着它」，而不是 pthread_mutex_t 的属性。Debug 构建下 hle_nvn.c 的
 //   vp_lock() 调 s2a_mem_lockorder_vp_enter()，这里深度非 0 直接 abort。
 //   苹果没有 NVN 的 g_vp_mu / 这条断言，宏展开回原来的 pthread 调用，不引入线程局部状态。
-#if (defined(__ANDROID__) || defined(__OHOS__))
-static _Thread_local unsigned g_mu_depth;
-#define GMU_LOCK() do { pthread_mutex_lock(&g_mu); g_mu_depth++; } while (0)
-#define GMU_UNLOCK() do { if (!g_mu_depth) abort(); g_mu_depth--; pthread_mutex_unlock(&g_mu); } while (0)
-#define GMU_TRYLOCK() (pthread_mutex_trylock(&g_mu) == 0 ? (g_mu_depth++, 1) : 0)
-int s2a_mem_g_mu_held(void) { return g_mu_depth != 0; }
-// hle_nvn.c 的 vp_lock() 在取 g_vp_mu 之前调这里：持 g_mu 时取 NVN 锁会形成
-// g_mu → g_vp_mu 的反向，和 NVN 的 g_vp_mu → g_mu 组成环。Debug 构建直接中止，
-// 正式构建不付代价（这个断言只证明锁序，不是运行时兜底）。
-void s2a_mem_lockorder_vp_enter(void) {
-#if !defined(NDEBUG)
-    if (g_mu_depth) { LOG("【红】锁序违约：线程持 g_mu 时取 g_vp_mu（#1217 锁序断言）"); abort(); }
-#endif
-}
-static _Thread_local int g_phys_fast;   // 本次 0x2C 已按“只向全空宿主页增页”取得只串行 epoch
-#else
 // 苹果：保持 main 的原语，不引入深度计数与 underflow abort。
 #define GMU_LOCK() pthread_mutex_lock(&g_mu)
 #define GMU_UNLOCK() pthread_mutex_unlock(&g_mu)
 #define GMU_TRYLOCK() (pthread_mutex_trylock(&g_mu) == 0)
-#endif
 
-#if (defined(__ANDROID__) || defined(__OHOS__))
-static uint64_t backing_limit_end(void);
-static void vma_report_start(void);
-// Q3 计数：0x01 增长 / 0x2C 复用撞上 NVN 长寿别名；deferred 计数：释放时因 ref 跳过的宿主页。
-static _Atomic uint64_t g_backing_reuse_denied, g_backing_release_deferred;
-// Q6 打洞计数与累计耗时（ns）：提交前打洞 / 释放打洞 / 最后一次 unref 补打。只在 Android 编译。
-// 只统计真正调了 fallocate 的那几次（deferred 没打洞，不进计数）。
-enum { BACKING_PUNCH_COMMIT, BACKING_PUNCH_RELEASE, BACKING_PUNCH_UNREF, BACKING_PUNCH_KINDS };
-static _Atomic uint64_t g_backing_punch_count[BACKING_PUNCH_KINDS];
-static _Atomic uint64_t g_backing_punch_ns[BACKING_PUNCH_KINDS];
-static void backing_reuse_denied(const char *what, uint64_t a, uint64_t n, _Atomic uint64_t *count) {
-    uint64_t k = atomic_fetch_add(count, 1) + 1;
-    if (!(k & (k - 1)))   // 首次与 2^k 次
-        LOG("【红】%s %#llx+%#llx 仍被别名引用，回 InvalidMemState（第 %llu 次）", what,
-            (unsigned long long)a, (unsigned long long)n, (unsigned long long)k);
-}
-#endif
-#if (defined(__ANDROID__) || defined(__OHOS__))
-static void vma_report_start(void);
-#endif
 const s2a_layout *s2a_layout_get(void) { return &L; }
 // 窗口里一段第一次放开成可读写之前调（vawin.c s2a_guest_commit）：客体内存文件后备溢出模式按块定后备（预算内匿名、超出的块换文件）。
 //   只登记匿名占位 → 读写的放开点；vm_remap 别名盖上去的（alias_map、MapMemory 对齐路径、MapSharedMemory）不调——那段的页是源的，不占这边的后备。
 //   不进 native.h（出包抽取阶段的键）；安卓窗口另有实现（vawin_android.inc），不调
-#if !S2A_LINUX_HOST
 void s2a_guest_commit(uint64_t a, uint64_t n);
 #define GUEST_COMMIT(a, n) s2a_guest_commit((uint64_t)(a), (uint64_t)(n))
-#else
-#define GUEST_COMMIT(a, n) ((void)0)
-#endif
 uint64_t s2a_mem_heap_end(void) { return (uint64_t)g_heap + g_heap_cur; }
 void s2a_mem_guest_split(uint64_t *heap_lo, uint64_t *heap_len, uint64_t *alias_lo, uint64_t *alias_len, uint64_t *phys) { *heap_lo = (uint64_t)g_heap; *heap_len = g_heap_cur; *alias_lo = L.alias_base; *alias_len = L.alias_size; *phys = g_phys; }
 uint64_t s2a_program_id(void) { return g_program_id; }
@@ -132,16 +71,13 @@ uint64_t s2a_program_id(void) { return g_program_id; }
 static s2a_track_hooks g_hooks;
 void s2a_register_track_hooks(const s2a_track_hooks *h) { if (h) g_hooks = *h; }
 static void prot_changed(uint64_t a, uint64_t n) { if (g_hooks.prot_changed) g_hooks.prot_changed(a, n); }
-#if !defined(__ANDROID__) && !defined(__OHOS__)
 static void backing_changed(uint64_t a, uint64_t n) { if (g_hooks.backing_changed) g_hooks.backing_changed(a, n); }
 static int (*g_bk_begin)(uint64_t, uint64_t, uint64_t); static void (*g_bk_end)(uint64_t, uint64_t, int, int);
 void s2a_register_track_backing(int (*begin)(uint64_t, uint64_t, uint64_t), void (*end)(uint64_t, uint64_t, int, int)) { g_bk_begin = begin; g_bk_end = end; }
 // 苹果改表系统调用串行（同安卓 svc_mem() 外层 writer epoch 的这一半作用）：换页事务 begin 等排空期时放开 g_mu，放开期间别的改表调用不许插进来
 static pthread_mutex_t g_vm_writer = PTHREAD_MUTEX_INITIALIZER;
-#endif
 static void host_write(uint64_t a, uint64_t n) { if (g_hooks.host_write) g_hooks.host_write(a, n); }
 void s2a_host_write_hook(uint64_t a, uint64_t n) { host_write(a, n); }   // thread.c 等别处写游戏内存前调
-#if !(defined(__ANDROID__) || defined(__OHOS__))   // 与本文件其余苹果段同口径（端点核对在 Mac 上加 -D__ANDROID__ 编，__APPLE__ 照样为真）
 // 装载器（宿主扮演 rtld）写游戏内存里的一个 8 字节槽：nn::ro 装 NRO 后把起局没解析的导入补绑过去（loader.c s2a_nro_map）。
 //   11-09 玩家 iPhone 17 Pro Max（01001BA027DD8000，Nmpl 引擎）：游戏 DT_INIT 后用 SetMemoryPermission 把 main 的 RELRO（导入表所在）改只读，
 //   随后装 romfs/nro/NmplDLL.nro，补绑直接写只读页 → SIGBUS（同地址连崩 3 局）。真机 rtld 不受游戏设的页权限约束（这类导入走延迟绑定），宿主也不该受：
@@ -162,45 +98,6 @@ int s2a_loader_store64(uint64_t *where, uint64_t v) {
     prot_changed(lo, page);
     return e ? -1 : 0;
 }
-#elif defined(__ANDROID__)   // 只给安卓：nn::ro 补绑导入，只有安卓装 NRO
-// 安卓同一语义（loader.c 安卓 s2a_nro_map 补绑）：页权限从 /proc/self/maps 读（tracking/platform.c s2a_track_platform_protection）；
-//   可写就直接写，只读的数据页经跟踪器同一钩子临时加写、写入、恢复，可执行页不写。导入表连续、一次补绑上千个槽落在少数几页：
-//   同一次补绑里按页记住权限（s2a_loader_store64_begin 清掉，每次 s2a_nro_map 补绑前调；补绑在 g_nro_mu 锁内、单线程）
-int s2a_track_platform_protection(uintptr_t address);
-static uint64_t g_store_page = 1; static int g_store_prot = -1;
-void s2a_loader_store64_begin(void) { g_store_page = 1; g_store_prot = -1; }
-int s2a_loader_store64(uint64_t *where, uint64_t v) {
-    uint64_t a = (uint64_t)(uintptr_t)where, page = memory_protection_page(); if (!page || (a & 7)) return -1;
-    uint64_t lo = a & ~(page - 1);
-    int cur = lo == g_store_page ? g_store_prot : s2a_track_platform_protection((uintptr_t)lo);
-    if (cur < 0 || (cur & PROT_EXEC)) return -1;
-    g_store_page = lo; g_store_prot = cur;
-    host_write(a, 8);
-    if (cur & PROT_WRITE) { __atomic_store_n(where, v, __ATOMIC_RELEASE); return 0; }
-    int (*prot)(uint64_t, uint64_t, int) = g_hooks.guest_protect;
-    if (prot ? prot(lo, page, cur | PROT_READ | PROT_WRITE) : mprotect((void *)(uintptr_t)lo, page, cur | PROT_READ | PROT_WRITE)) return -1;
-    __atomic_store_n(where, v, __ATOMIC_RELEASE);
-    int e = prot ? prot(lo, page, cur) : mprotect((void *)(uintptr_t)lo, page, cur);
-    prot_changed(lo, page);
-    return e ? -1 : 0;
-}
-#endif
-#if (defined(__ANDROID__) || defined(__OHOS__))
-// 启动期间、尚未放行guest时登记同一个shared VM写入/权限通道，不建立第二张映射表。
-int s2a_android_tracking_vm_prepare(void) {
-    if ((g_hooks.prot_changed && g_hooks.prot_changed != s2a_track_prot_changed) ||
-        (g_hooks.guest_protect && g_hooks.guest_protect != s2a_track_set_guest_protection) ||
-        (g_hooks.host_write && g_hooks.host_write != s2a_track_write) || g_hooks.backing_changed) return EBUSY;
-    s2a_track_hooks hooks = {s2a_track_prot_changed, s2a_track_write, NULL, s2a_track_set_guest_protection};
-    s2a_register_track_hooks(&hooks);
-    return 0;
-}
-int s2a_android_tracking_vm_ready(void) {
-    return g_hooks.prot_changed == s2a_track_prot_changed && g_hooks.guest_protect == s2a_track_set_guest_protection &&
-        g_hooks.host_write == s2a_track_write &&
-        !g_hooks.backing_changed && s2a_android_guest_writers_ready() == 1;
-}
-#endif
 
 
 // ---------- 映射表：MapMemory 的栈、共享内存（只登记游戏请求的范围，QueryMemory 据此回报；SDK 靠它找空位）----------
@@ -209,10 +106,6 @@ static struct { uint64_t base, size, src; uint32_t state; uint32_t h; uint32_t p
 // 并行标志位（g_map 结构不改）：MAPF_BACKING_REF = 这项映射的源在背板区、已 ref。
 //   只有 Android 编译 / 读写它；苹果没有背板，数组与交换删除都不参与编译。
 // map_del 的交换删除必须同步交换，否则别名解映射时会 unref 错源。
-#if (defined(__ANDROID__) || defined(__OHOS__))
-enum { MAPF_BACKING_REF = 1 };
-static uint8_t g_map_flags[MAX_MAP];
-#endif
 static int g_nmap;
 static int map_find(uint64_t a, uint64_t n) { for (int i = 0; i < g_nmap; i++) if (a < g_map[i].base + g_map[i].size && g_map[i].base < a + n) return i + 1; return 0; }   // 持 g_mu；1 基
 enum { MAP_ALIAS = 1 };   // 栈映射（ST_STACK）的 h：1 = 目标与源共享同一批物理页（0x04 对齐时），0 = 拷贝
@@ -249,17 +142,7 @@ static void map_peak(uint32_t st, uint64_t b, uint64_t n, int add) {
     if (*cur > *pk) *pk = *cur;
     if (b + n > rb && b + n - rb > *pe) *pe = b + n - rb;
 }
-#if (defined(__ANDROID__) || defined(__OHOS__))
-// 改表断言（#619 P1-1 加固）：第一次进 svc_mem() 之后（游戏线程已在跑）改映射表 / 堆，必须在本线程的 VM epoch 里——
-//   MapMemory / UnmapMemory / SetHeapSize 拷贝与跟踪时放开 g_mu，正确性全靠 svc_mem() 外层 writers_begin 把所有改表系统调用串行化。
-//   起局建表（s2a_mem_init）在任何系统调用之前，不判
-int s2a_android_vm_writer_held(void);
-// 单向置位、起局建表先于任何系统调用
-static _Atomic int g_mem_svc_live;
-static void vm_mutation_check(const char *what) { if (atomic_load_explicit(&g_mem_svc_live, memory_order_relaxed) && !s2a_android_vm_writer_held()) die("%s不在 VM epoch 内（新改表的系统调用没登记进 svc_mem() 的 backing 列表？）", what); }
-#else
 static void vm_mutation_check(const char *what) { (void)what; }
-#endif
 // SetMemoryPermission 的权限账（11-01 审计 P2-14）：游戏按 4 KB 改过的权限只记这一处，query / readable 按它盖过各来源的缺省权限（堆 / 物理映射读写、模块分段等）。
 //   升序、互不重叠、相邻同权限合并；换页（堆伸缩、物理映射新增 / 解除、映射表增删）清掉那段——新给的页按来源缺省，同 Horizon 新页的权限。持 g_mu
 //   属性账（g_attr，同一套区间表，值 = 属性位）：目前只记借出（ATTR_BORROWED，同 Horizon / Ryujinx MemoryAttribute.Borrowed = 1）——传输内存 / 代码内存建立、
@@ -306,17 +189,11 @@ int s2a_mem_test_skip_borrow_mark;   // 单测：栈映射不给源置借出位�
 #define S2A_TEST_SKIP_BORROW_MARK 0
 #endif
 static void map_add(uint64_t b, uint64_t n, uint64_t src, uint32_t st, uint32_t h) { vm_mutation_check("映射表新增"); perm_set(b, b + n, -1); if (g_nmap >= MAX_MAP) die("映射表满"); g_map[g_nmap] = (typeof(g_map[0])){b, n, src, st, h, 3};
-#if (defined(__ANDROID__) || defined(__OHOS__))
-    g_map_flags[g_nmap] = 0;
-#endif
     g_nmap++; map_peak(st, b, n, 1);
     if (st == ST_STACK && src && !S2A_TEST_SKIP_BORROW_MARK) attr_set(src, src + n, ATTR_BORROWED); }
 static void map_del(int i) { vm_mutation_check("映射表删除"); perm_set(g_map[i].base, g_map[i].base + g_map[i].size, -1); map_peak(g_map[i].state, g_map[i].base, g_map[i].size, 0);
     if (g_map[i].state == ST_STACK && g_map[i].src) attr_set(g_map[i].src, g_map[i].src + g_map[i].size, -1);
     g_map[i] = g_map[--g_nmap];
-#if (defined(__ANDROID__) || defined(__OHOS__))
-    g_map_flags[i] = g_map_flags[g_nmap]; g_map_flags[g_nmap] = 0;
-#endif
 }
 // 共享内存别名按整宿主页覆盖映射，页里没请求的尾部在映射表里是空闲的：另一块共享内存若落进同一宿主页会被 VM_FLAGS_OVERWRITE 冲掉。宿主页跨度另记一张表，重叠即拒。
 //   每项对应映射表里一项共享内存映射，容量取映射表的 MAX_MAP（审计 #1534 P1-70：原先 64 是迁入时随手定的，Horizon / Ryujinx 没有块数上限，第 65 块直接 die）
@@ -390,32 +267,6 @@ void s2a_mem_test_host_avail(uint64_t v) { g_test_host_avail = v; g_pool_grown =
 void s2a_mem_test_host_meminfo(int ok, uint64_t avail, uint64_t total, uint64_t avphys) { s2a_mem_test_host_avail(s2a_host_avail_pick(ok, avail, total, avphys)); }
 void s2a_mem_test_headroom_div(uint64_t d) { g_pool_headroom_div = d ? d : 8; }
 static uint64_t host_avail(void) { return g_test_host_avail; }
-#elif S2A_LINUX_HOST
-// 安卓按 MemAvailable 算宿主余量（宿主接口 meminfo：/proc/meminfo，ActivityManager 同口径；开局自检「当前可用」也读它）。
-//   原先用 sysconf(_SC_AVPHYS_PAGES)：只数完全空闲的页、不算可回收的页缓存，安卓把大部分内存拿去做页缓存，它常年只有几百 MB——
-//   D-BW2D（16 GB 机，起局即按池上限挂物理内存的一款）：开局自检「当前可用 4961 MB」，超池那一刻这里读到 632 MB，扣掉留的 512 MB 池只扩了 4 MB 就拒，
-//   游戏拿到 ResLimitExceeded 用了垃圾指针、起局 1.3 秒必崩。接口没就绪时退回旧口径（只会更保守）
-#include "s2a_hostapi.h"
-// 弱链接[host]：s2a_host_get（安卓宿主提供；只链运行时的单测目标里没有，取不到按接口没就绪、退回旧口径）
-#pragma weak s2a_host_get
-static uint64_t host_avail_read(int *ok_out, uint64_t *mem_available, uint64_t *avphys_out) {
-    const s2a_host_api_v1 *h = s2a_host_get ? s2a_host_get() : NULL;
-    long n = sysconf(_SC_AVPHYS_PAGES), pg = sysconf(_SC_PAGESIZE); const uint64_t avphys = n > 0 && pg > 0 ? (uint64_t)n * (uint64_t)pg : 0;
-    s2a_host_meminfo m = {.size = sizeof m, .abi_version = S2A_HOST_API_ABI_VERSION};
-    int ok = h && h->hdr.size >= sizeof *h && h->hdr.abi_version == S2A_HOST_API_ABI_VERSION && (h->capabilities & S2A_HOST_CAP_MEMINFO) &&
-             h->meminfo && h->meminfo->hdr.size >= sizeof *h->meminfo && h->meminfo->hdr.abi_version == S2A_HOST_API_ABI_VERSION && h->meminfo->query &&
-             !h->meminfo->query(h->host, &m) && m.size >= sizeof m;
-    *ok_out = ok; *mem_available = ok ? m.available_bytes : 0; *avphys_out = avphys;
-    return s2a_host_avail_pick(ok, m.available_bytes, m.total_bytes, avphys);
-}
-static uint64_t host_avail(void) { int ok; uint64_t ma, ap; return host_avail_read(&ok, &ma, &ap); }
-// 起局布局后打一行：扩池会用的宿主余量此刻读到多少、取的是哪个口径（旧口径空闲页并列作对照）。正常局不超池、host_avail 不会被调，
-//   没有这一行就看不出真机上新口径生效没有；以后查内存问题（超池、被系统杀）也先看它
-static void host_avail_report(void) {
-    int ok; uint64_t ma, ap; const uint64_t v = host_avail_read(&ok, &ma, &ap);
-    LOG("宿主余量口径：MemAvailable %s%llu MB｜空闲页 %llu MB｜扩池取 %llu MB（%s）", ok ? "" : "未取到 ", (unsigned long long)(ma >> 20),
-        (unsigned long long)(ap >> 20), (unsigned long long)(v >> 20), ok && ma && v == ma ? "MemAvailable" : "空闲页");
-}
 #else
 uint64_t s2a_host_mem_avail(void);   // 苹果平台实现 runtime/src/hostmem_apple.c（iPhone：离系统给本 App 的上限还剩多少；Mac：空闲 + 可回收页）
 static uint64_t host_avail(void) { return s2a_host_mem_avail(); }
@@ -780,14 +631,6 @@ uint64_t s2a_mem_init(const char *npdm) {
     if (!g_program_id) die("NPDM 里没有 ACI0 程序号：%s", npdm);
     if (!g_core_mask || !g_prio_mask) die("NPDM 内核能力里没有 ThreadInfo 项（核 / 优先级掩码）：%s", npdm);
     layout_prepare(npdm); wb = L.win_base; ws = L.win_size;
-#if (defined(__ANDROID__) || defined(__OHOS__))
-    // 背板必须先于任何 guest 页提交：open 自检失败直接红退，不退回共享匿名映射（owner r3 Q1-Q5 裁定）。
-    { int be = plat_backing_open(backing_limit_end()); if (be) die("背板 memfd 不可用 errno=%d（不回退匿名映射）", be); }
-    vma_report_start();
-    // 镜像生产开关缺省关（s2arm.mirror=off）：入口第一行判一次标志即返回，不建窗、不分配（tracking/platform.c）。
-    s2a_android_mirror_init((uintptr_t)wb, (size_t)ws);
-    s2a_android_mirror_report("开局");
-#endif
     { uint64_t ht, hl; s2a_low_holes(&ht, &hl);   // 维护者 10-19：起局打窗口与低区余量（Metal 大缓冲进窗口余量、≤256 MB 小缓冲进低区）
       LOG("地址余量：窗口 %#llx 起布局用 %llu MB（标准布局要 %llu MB）；低区空洞合计 %llu MB、最大一块 %llu MB",
           (unsigned long long)wb, (unsigned long long)(ws >> 20), (unsigned long long)(g_lay_need >> 20), (unsigned long long)(ht >> 20), (unsigned long long)(hl >> 20)); }
@@ -808,12 +651,7 @@ uint64_t s2a_mem_init(const char *npdm) {
     if (g_npdm_ounce) { void s2a_guest_tick_hz_set(uint64_t); s2a_guest_tick_hz_set(31250000); LOG("NPDM 是 Switch 2 布局：系统计数器按 31.25 MHz"); }
     LOG("布局：程序号 %016llx 类型 %u SystemResourceSize %#llx｜别名 %#llx+%#llx 堆 %#llx+%#llx 栈 %#llx+%#llx TLS/IO %#llx+%#llx 可随机 %#llx+%#llx",
         (unsigned long long)g_program_id, t, (unsigned long long)sr, (unsigned long long)L.alias_base, (unsigned long long)L.alias_size, (unsigned long long)L.heap_base, (unsigned long long)L.heap_size, (unsigned long long)L.stack_base, (unsigned long long)L.stack_size, (unsigned long long)L.tlsio_base, (unsigned long long)L.tlsio_size, (unsigned long long)L.aslr_base, (unsigned long long)L.aslr_size);
-#if S2A_LINUX_HOST && !defined(S2A_UNIT_TEST)
-    host_avail_report();
-#endif
-#if !defined(__ANDROID__) && !defined(__OHOS__)
     { void (*carve)(uint64_t, uint64_t) = (void (*)(uint64_t, uint64_t))dlsym(RTLD_DEFAULT, "s2a_guest_file_carve"); if (carve) carve(L.alias_base, L.alias_size); }   // 按名字取：只链本文件的单测没有 vawin.c   // 文件后备时物理映射区（GPU 每帧写的内存池）保持匿名（vawin.c，#964 a）
-#endif
     if (!ms) die("NPDM MainThreadStackSize 为 0");
     uint64_t len = ((uint64_t)ms + HPG - 1) & ~(HPG - 1), base = L.stack_base + L.stack_size - len;
     GUEST_COMMIT(base, len);
@@ -845,101 +683,6 @@ static int module_region(uint64_t addr, uint64_t *base, uint64_t *size, uint32_t
 }
 // 不属于任何已知映射的地址：回整段空闲（到相邻已知映射为界，不回 4 KB 一块——SDK 逐块走地址空间时旧库实测 20 亿次 QueryMemory）。
 // 窗口内：以堆、映射表、别名区已映射子页、模块为界；窗口外：模块之间是空闲，2^39 以上不可访问
-#if (defined(__ANDROID__) || defined(__OHOS__))
-// 背板 memfd 大小：pgoff 等于 guest 地址，必须覆盖整段可提交的 guest 地址。
-//   free_span 的 AS_END 算式保持 main 原样（计划 §2.5.10），这里不复用 / 不改它。
-static uint64_t backing_limit_end(void) {
-    uint64_t alias_end = L.alias_base + L.alias_size;
-    return alias_end > (1ull << 39) ? alias_end : 1ull << 39;
-}
-// VMA 采样器（#1217 §2.5.9）：缺省关；主机 S2A_VMA_REPORT=1，设备 debug.s2a.vma=1。
-// 只读 /proc/self/maps 与 max_map_count，用来和 #1205 的 20 s 21,578 行基线同图对照。
-static int vma_report_enabled(void) {
-    static int value = -1;
-    if (value < 0) {
-        const char *e = getenv("S2A_VMA_REPORT");
-        value = e && *e == '1';
-#if (defined(__ANDROID__) || defined(__OHOS__)) && __has_include(<sys/system_properties.h>)
-        if (!value) { char b[PROP_VALUE_MAX] = {0}; value = __system_property_get("debug.s2a.vma", b) == 1 && b[0] == '1'; }
-#endif
-    }
-    return value;
-}
-#ifdef S2A_UNIT_TEST
-static uint64_t g_vma_test_last[6];   // total/guest/memfd/mirror/far/host，主机用例读取
-void s2a_android_vma_test_last(uint64_t out[6]) { memcpy(out, g_vma_test_last, sizeof g_vma_test_last); }
-#endif
-void s2a_android_vma_report(const char *when) {
-    if (!vma_report_enabled()) return;
-    // 解析 /proc/self/maps 绝不持 g_mu（正文承诺；s2a_guest_va_report 已在放锁后才调本函数）：
-    // 同一线程已持 g_mu 时直接中止，避免「解析 maps 持锁」的回归悄悄回来。
-    if (s2a_mem_g_mu_held()) die("VMA 采样在持 g_mu 时解析 maps（调用方违约）");
-    // 只把需要读的 VM 状态在锁内抄一份；/proc/self/maps 可能有 2 万行，解析时绝不持 g_mu
-    //（否则会扰动它自己要测的 VMA / 事务时序）。
-    if (!GMU_TRYLOCK()) return;   // 别的线程正在改表：本次采样跳过
-    uint64_t win_lo = L.win_base, win_hi = L.win_base + L.win_size;
-    uint64_t alias_lo = L.alias_base, alias_hi = L.alias_base + L.alias_size;
-    uintptr_t mb = 0; size_t ms = 0;
-    s2a_android_mirror_region(&mb, &ms);
-    GMU_UNLOCK();
-    // far 只数 guest 自己的映射越出 guest 窗口：背板 memfd（memfd:s2a-guest）或别名区内的映射。
-    // 窗口上方的宿主映射（anon / kgsl / dalvik 等）单列 host，不再算进 far（8E 冒烟：宿主映射 ~8k 行）。
-    uint64_t total = 0, guest = 0, memfd = 0, mirror = 0, far = 0, host = 0;
-    int maps_ok = 0;
-    FILE *maps = fopen("/proc/self/maps", "r");
-    if (maps) {
-        char *line = NULL; size_t cap = 0; maps_ok = 1;
-        while (getline(&line, &cap, maps) >= 0) {
-            unsigned long lo, hi;
-            if (sscanf(line, "%lx-%lx", &lo, &hi) != 2) { maps_ok = 0; break; }
-            int is_memfd = strstr(line, "memfd:s2a-guest") != NULL;
-            int in_alias = alias_hi > alias_lo && lo < alias_hi && hi > alias_lo;
-            total++;
-            if (lo < win_hi && hi > win_lo) guest++;
-            if (is_memfd) memfd++;
-            if (mb && lo < mb + ms && hi > mb) mirror++;
-            if (hi > win_hi) {
-                if (is_memfd || in_alias) far++;
-                else host++;
-            }
-        }
-        free(line); fclose(maps);
-    }
-#ifdef S2A_UNIT_TEST
-    g_vma_test_last[0] = total; g_vma_test_last[1] = guest; g_vma_test_last[2] = memfd;
-    g_vma_test_last[3] = mirror; g_vma_test_last[4] = far; g_vma_test_last[5] = host;
-#endif
-    // app 内 SELinux 拒绝读 /proc/sys/vm/max_map_count：如实打「不可读」，不兜底造值。
-    unsigned long maximum = 0; int max_ok = 0;
-    FILE *limit = fopen("/proc/sys/vm/max_map_count", "r");
-    if (limit) { max_ok = fscanf(limit, "%lu", &maximum) == 1; fclose(limit); }
-    if (!maps_ok) { LOG("[vma] [%s] 不可读 /proc/self/maps errno=%d", when, errno); return; }
-    if (max_ok) LOG("[vma] [%s] total=%llu guest=%llu memfd=%llu mirror=%llu far=%llu host=%llu max=%lu", when,
-                    (unsigned long long)total, (unsigned long long)guest, (unsigned long long)memfd,
-                    (unsigned long long)mirror, (unsigned long long)far, (unsigned long long)host, maximum);
-    else LOG("[vma] [%s] total=%llu guest=%llu memfd=%llu mirror=%llu far=%llu host=%llu max=不可读", when,
-             (unsigned long long)total, (unsigned long long)guest, (unsigned long long)memfd,
-             (unsigned long long)mirror, (unsigned long long)far, (unsigned long long)host);
-}
-static void *vma_report_thread(void *arg) {
-    (void)arg;
-    for (;;) {
-        struct timespec pause = {10, 0};
-        nanosleep(&pause, NULL);
-        s2a_android_vma_report("周期");   // 内部只在抄状态时短暂拿 g_mu，解析 maps 不持锁
-    }
-    return NULL;
-}
-static _Atomic int g_vma_thread_started;
-static void vma_report_start(void) {
-    if (!vma_report_enabled()) return;
-    int expected = 0;
-    if (!atomic_compare_exchange_strong(&g_vma_thread_started, &expected, 1)) return;
-    pthread_t thread;
-    if (pthread_create(&thread, NULL, vma_report_thread, NULL)) { atomic_store(&g_vma_thread_started, 0); LOG("[vma] 采样线程起不来"); return; }
-    pthread_detach(thread);
-}
-#endif
 static void free_span(uint64_t addr, uint64_t *base, uint64_t *size, uint32_t *state) {
     // 地址空间上界：本款类型的位宽（36 位款 2^36，39 位款 2^39，as_type.h）；别名区承诺末端越过它时（只在 Mac 上 macOS 27 模拟 iOS 26 时出现，真机别名区末远低于它）按别名区末
     //   36 位款窗口放在 2^36 以上那一块时（#1419，as_type.h s2a_as_type_end）按那一块的末端
@@ -1206,31 +949,15 @@ void s2a_mem_test_astype(uint32_t t) { L.as_type = t; }
 void s2a_mem_test_heap_floor(uint64_t v) { g_lay_heap_floor = v; }   // #947：本局布局按过的「上一局真要过的普通堆」
 void s2a_mem_test_reset_probes(void) { g_amask_probes = 0; }
 uint64_t s2a_mem_test_probes(void) { return g_amask_probes; }
-#if defined(__ANDROID__) || defined(__OHOS__)
-// 锁序断言的负控：持 g_mu 再取 g_vp_mu，Debug 构建必须 abort。
-void s2a_mem_test_lockorder_abort(void) { GMU_LOCK(); s2a_mem_lockorder_vp_enter(); GMU_UNLOCK(); }
-#endif
-#if !defined(__ANDROID__) && !defined(__OHOS__)
 static void punch_reset_locked(void);   // #258 懒清零状态复位（定义在 pages_release 前）
-#endif
 // 单测：不经 NPDM / 窗口，直接摆出别名区、堆、映射表与子页位
 void s2a_mem_test_setup(uint64_t alias_base, uint64_t alias_size, uint64_t win_base, uint64_t win_size, void *heap, uint64_t heap_cur) {
     memset(&L, 0, sizeof L); L.alias_base = alias_base; L.alias_size = alias_size; L.win_base = win_base; L.win_size = win_size;
-#if defined(__ANDROID__) || defined(__OHOS__)
-    s2a_android_mirror_init((uintptr_t)win_base, (size_t)win_size);
-#endif
     g_heap = heap; g_heap_cur = heap_cur; free(g_amask); g_amask = NULL;
-#if !defined(__ANDROID__) && !defined(__OHOS__)
     punch_reset_locked();
-#endif
     g_nmap = 0; g_nspan = 0; g_nmod = 0; g_phys = 0; g_tlr_next = 0; free(g_perm); g_perm = NULL; g_nperm = 0; free(g_attr); g_attr = NULL; g_nattr = 0;
     g_cur_st = g_cur_sh = g_pk_st = g_pk_sh = g_pk_st_end = g_pk_sh_end = g_pk_alias_end = g_pk_alias_in = 0;
     g_pk_heap_request = g_pk_heap = heap_cur;
-#if defined(__ANDROID__) || defined(__OHOS__)
-    // 夹具 setup 等价于一次新会话：先清空 refs / 整文件打洞，再按本布局的地址空间上界 open（只增不缩）。
-    if (plat_backing_limit()) { int re = plat_backing_reset(); if (re) die("背板 reset 失败 errno=%d", re); }
-    { int be = plat_backing_open(backing_limit_end()); if (be) die("背板 memfd 不可用 errno=%d", be); }
-#endif
 }
 // 单测：在 test_setup 之后改成 VAMM 布局（SystemResourceSize 非 0）并给出堆区
 void s2a_mem_test_vamm(uint64_t sysres, uint64_t heap_base, uint64_t heap_size) { L.sys_resource_size = sysres; L.heap_base = heap_base; L.heap_size = heap_size; g_heap = (uint8_t *)heap_base; }
@@ -1245,41 +972,6 @@ uint64_t s2a_mem_test_alias_in(void) { return g_pk_alias_in; }
 void s2a_mem_test_peaks(uint64_t *heap_request, uint64_t *alias_end) { *heap_request = g_pk_heap_request; *alias_end = g_pk_alias_end; }
 #endif
 
-#if (defined(__ANDROID__) || defined(__OHOS__))
-// FPS checked store（#968 owner 裁定）：plat_mem_write32 的唯一入口，fps.c 换页线程逐帧调用。
-//   锁序固定 VM g_mu → tracker 互斥 → drain 门，后两级只 trylock：任一拿不到按相反顺序放掉已得的、回 -EAGAIN，
-//   实现内不自旋，调用方见 -EAGAIN 本次放弃、下一帧再试（fps.c 逐帧循环天然重试）。
-//   只占这一页：4 字节经整宿主页共享别名写，绝不改原映射保护、不占第二页；成功按 unprotect 非等待段同一口径记 CPU 脏。
-//   错误码：-EFAULT 无活映射 / 跨映射 / 溢出 / 未对齐；-EACCES 游戏视角不可写（含 0x02 外部只读，按内核现态核）；
-//   -EOPNOTSUPP 私有页建不出共享别名；-EAGAIN 锁竞争 / 页被占 / 子页 GPU 改过未落地 / 精确快照在途 / 排空期 / 替页在途。
-//   替页检测双保险：writer epoch 非零（含进入 backing_begin 之前的 SVC 窗口）+ backing 在途标志（不含 epoch 的替页也挡）。
-int s2a_mem_write32_checked(uint64_t addr, uint32_t value) {
-    if ((addr & 3) || addr > UINT64_MAX - 4) return -EFAULT;
-    size_t page = plat_page_size();
-    if (!page || (page & (page - 1))) return -EFAULT;
-    GMU_LOCK();
-    if (s2a_android_guest_writers_epoch() || s2a_track_backing_busy()) { GMU_UNLOCK(); return -EAGAIN; }
-    s2a_meminfo mi; query(addr, &mi);
-    if (mi.state == ST_FREE || mi.state == ST_INACCESSIBLE || addr + 4 > mi.base + mi.size) { GMU_UNLOCK(); return -EFAULT; }
-    if (!(mi.perm & 2)) { GMU_UNLOCK(); return -EACCES; }
-    uint8_t prior;
-    int e = s2a_track_store32_claim(addr, &prior);
-    if (e) { GMU_UNLOCK(); return e; }
-    uint64_t base = addr & ~(uint64_t)(page - 1);
-    void *alias = NULL;
-    e = -(int)s2a_track_platform_alias(base, page, PROT_READ | PROT_WRITE, &alias);
-    int wrote = 0;
-    if (!e) {
-        *(volatile uint32_t *)((uint8_t *)alias + (addr - base)) = value;
-        wrote = 1;
-        int ue = s2a_track_platform_unalias(alias, page);
-        if (ue) LOG("checked 写已落地但解别名失败 errno=%d（写不回滚，unalias 只记日志）", ue);
-    }
-    s2a_track_store32_release(addr, prior, wrote);
-    GMU_UNLOCK();
-    return e;
-}
-#endif
 
 // 游戏地址用量（诊断，C# 初始化后 / 收局 / 崩溃各打一次）：窗口里游戏真映射了多少、落在哪——别名区按 1 GB 一档列已映射字节，
 // 另报最低 / 最高已映射地址、堆当前大小、映射表（栈 / 共享内存）合计与最高地址。只读本文件的账，不扫页表
@@ -1319,28 +1011,8 @@ void s2a_guest_va_report(const char *when) {
             (unsigned long long)L.win_base, (unsigned long long)(L.win_size >> 20), (unsigned long long)(g_lay_need >> 20),
             (unsigned long long)(top > L.win_base ? (top - L.win_base) >> 20 : 0), (unsigned long long)atomic_load(&g_va_short)); }
     addr_need_report();
-#if (defined(__ANDROID__) || defined(__OHOS__))
-    LOG("背板 [%s]：limit=%llu deferred=%llu reuse_denied=%llu punch_commit=%llu/%llu ns punch_release=%llu/%llu ns punch_unref=%llu/%llu ns", when,
-        (unsigned long long)plat_backing_limit(), (unsigned long long)atomic_load(&g_backing_release_deferred),
-        (unsigned long long)atomic_load(&g_backing_reuse_denied),
-        (unsigned long long)atomic_load(&g_backing_punch_count[BACKING_PUNCH_COMMIT]),
-        (unsigned long long)atomic_load(&g_backing_punch_ns[BACKING_PUNCH_COMMIT]),
-        (unsigned long long)atomic_load(&g_backing_punch_count[BACKING_PUNCH_RELEASE]),
-        (unsigned long long)atomic_load(&g_backing_punch_ns[BACKING_PUNCH_RELEASE]),
-        (unsigned long long)atomic_load(&g_backing_punch_count[BACKING_PUNCH_UNREF]),
-        (unsigned long long)atomic_load(&g_backing_punch_ns[BACKING_PUNCH_UNREF]));
-#endif
     if (lk) GMU_UNLOCK();
-#if (defined(__ANDROID__) || defined(__OHOS__))
-    // VMA 采样（/proc/self/maps）必须放掉 g_mu 后再做：正文承诺解析 maps 不持锁，采样器入口也断言这一点。
-    // 崩溃信号上下文不能调 fopen/getline（同 mirror_report 的约定）：只跳过 VMA 采样。
-    if (strcmp(when, "崩溃时")) s2a_android_vma_report(when);
-#endif
     s2a_far_report(when);
-#if (defined(__ANDROID__) || defined(__OHOS__))
-    // 崩溃信号上下文不可调用 fopen/getline 等非常规信号安全 API。
-    if (lk && strcmp(when, "崩溃时")) s2a_android_mirror_report(when);
-#endif
 }
 
 // GetInfo IdleTick 的安卓估算：now = 系统计数，busy = 本进程累计处理器时间（同单位）。多核宿主上 busy 会跑得比墙钟快，回过的值不许倒退
@@ -1451,22 +1123,13 @@ __attribute__((weak)) void s2a_far_report(const char *when) { (void)when; }
 __attribute__((weak)) uint8_t *s2a_far_g2h(uint64_t a) { (void)a; return NULL; }
 __attribute__((weak)) void s2a_far_release(uint64_t a, uint64_t n) { (void)a; (void)n; }
 // 远端（far.c）：4 KB 子页清零——远端的内容在影子区，经 s2a_far_g2h 写
-#if !defined(__ANDROID__) && !defined(__OHOS__)
 static void punch_forget_locked(uint64_t lo, uint64_t hi);   // #258：别名映射盖掉目标原映射时撤销待清零标记（alias_map / MapSharedMemory 用）
 static void zero_sub(uint64_t p, uint64_t we) {
     memset(p < we ? (uint8_t *)p : s2a_far_g2h(p), 0, 0x1000);
 }
-#endif
 // 地址 / 大小 / 回绕三项公共校验（Ryujinx Syscall 各内存调用开头同一套）：地址 4 KB 对齐 → 大小 4 KB 对齐且非零 → 不回绕
 // 把 [src, src+n) 的同一批物理页共享映射到 dst（游戏地址 = 宿主地址），三者按平台宿主页对齐并按 prot 设权限。成功 0，否则 Horizon 错误码
 static uint64_t alias_map(uint64_t dst, uint64_t src, uint64_t n, int prot) {
-#if (defined(__ANDROID__) || defined(__OHOS__))
-    size_t page = plat_page_size();
-    if (!page || (dst | src | n) & (page - 1)) return 0xD401;
-    int e = plat_vm_alias((void *)dst, (const void *)src, n, (uint32_t)prot);
-    if (e == EIO) die("别名映射失败且无法恢复地址保留");
-    return e ? 0xD401 : 0;
-#else
     if ((dst | src | n) & (HPG - 1)) return 0xD401;
     vm_address_t a = (vm_address_t)dst; vm_prot_t cur, max;
     if (vm_remap(mach_task_self(), &a, (vm_size_t)n, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, mach_task_self(), (vm_address_t)src, FALSE, &cur, &max, VM_INHERIT_SHARE) != KERN_SUCCESS || a != (vm_address_t)dst) return 0xD401;
@@ -1475,9 +1138,7 @@ static uint64_t alias_map(uint64_t dst, uint64_t src, uint64_t n, int prot) {
     punch_forget_locked(dst, dst + n);
     if (prot != (VM_PROT_READ | VM_PROT_WRITE) && vm_protect(mach_task_self(), a, (vm_size_t)n, FALSE, prot) != KERN_SUCCESS) return 0xD401;
     return 0;
-#endif
 }
-#if !defined(__ANDROID__) && !defined(__OHOS__)
 // 还回游戏不再用的整宿主页（缩堆、解除物理映射）：换成新的匿名占位（PROT_NONE），物理页当场归还，日后再给出去一定是零页——
 //   Switch / Ryujinx 新给的堆和物理映射都是填 0 的页（KPageTableBase SetHeapSize / MapPhysicalMemory 带 shouldFillPages、填充值 0）。
 //   原先用 madvise(MADV_FREE) + mprotect(PROT_NONE)：那是懒回收，内核还没收走的页在 mprotect 放出时带着旧内容回到游戏手里。
@@ -1544,187 +1205,17 @@ static void pages_release(uint64_t a, uint64_t n) {
     if (s2a_guest_zero(a, n)) return;   // 客体内存文件后备（vawin.c）：打洞 + 原偏移重映射，再给出去同样是零
     if (mmap((void *)a, n, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED) die("还页 mmap errno=%d", errno);
 }
-#endif
 static uint64_t alias_unmap(uint64_t dst, uint64_t n, uint64_t source, int prot) {   // 还回窗口的不可访问保留（我方窗口内，不碰别人）
-#if (defined(__ANDROID__) || defined(__OHOS__))
-    {
-        // 别名解除：同步清掉受控别名登记（否则一次别名会把这个范围永久判成“不可迁移”）。
-        // 只在安卓直连编；苹果宿主不链这个后端，弱引用在 Mach-O 上没有对齐放行会变成未定义符号。
-        extern void s2a_alias_drop(uint64_t) __attribute__((weak));
-        if (s2a_alias_drop) s2a_alias_drop(dst);
-    }
-#endif
-#if (!defined(__ANDROID__) && !defined(__OHOS__))
     if (s2a_guest_zero(dst, n)) return 0;   // 客体内存文件后备（vawin.c）：盖回文件自己那段（打洞 = 零）
-#endif
     if (mmap((void *)dst, n, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED) {
-#if (defined(__ANDROID__) || defined(__OHOS__))
-        // 先完整恢复旧 alias 与 guest 请求的权限，再报告失败；不能把 tracker 临时权限当 guest 权限。
-        if (plat_vm_alias((void *)dst, (const void *)source, n, (uint32_t)prot)) die("解别名失败且旧映射回滚失败");
-        return 0xD401;
-#else
         die("解别名映射 mmap errno=%d", errno);
-#endif
     }
-#if !defined(__ANDROID__) && !defined(__OHOS__)
     (void)source; (void)prot;
-#endif
     return 0;
 }
-#if (defined(__ANDROID__) || defined(__OHOS__))
-static uint32_t backing_refs_checked(uint64_t a, uint64_t n, const char *what) {
-    uint32_t refs = plat_backing_refs(a, n);
-    if (refs == UINT32_MAX) die("背板引用查询失败 %s %#llx+%#llx", what, (unsigned long long)a, (unsigned long long)n);
-    return refs;
-}
-static uint64_t backing_punch_now_ns(void) {
-    struct timespec ts;
-    return clock_gettime(CLOCK_MONOTONIC, &ts) ? 0 : (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-}
-// Q6：只对真正打洞的调用计数 / 计时；deferred 只做了一次引用查询，不是打洞。
-static int backing_punch_timed(int kind, uint64_t a, size_t n, int *deferred) {
-    uint64_t start = backing_punch_now_ns();
-    int error = plat_backing_punch(a, n, deferred);
-    uint64_t elapsed = backing_punch_now_ns() - start;
-    if (!error && !*deferred) {
-        atomic_fetch_add(&g_backing_punch_count[kind], 1);
-        atomic_fetch_add(&g_backing_punch_ns[kind], elapsed);
-    }
-    return error;
-}
-#ifdef S2A_UNIT_TEST
-// 主机用例断言计数随操作增加；顺序：提交次数/耗时、释放次数/耗时、unref 补打次数/耗时。
-void s2a_mem_test_backing_punch_stats(uint64_t out[BACKING_PUNCH_KINDS * 2]) {
-    for (int i = 0; i < BACKING_PUNCH_KINDS; i++) {
-        out[i * 2] = atomic_load(&g_backing_punch_count[i]);
-        out[i * 2 + 1] = atomic_load(&g_backing_punch_ns[i]);
-    }
-}
-// 释放时因 ref 跳过的宿主页（svc 侧计数，不是 backing.c 的竞态 deferred）。
-uint64_t s2a_mem_test_release_deferred(void) { return atomic_load(&g_backing_release_deferred); }
-#endif
-// 已死页判定：堆区以当前堆顶为界；别名区按 4 KB 子页掩码（同一宿主页的所有子页都死了才能打洞）。
-static int backing_page_dead_locked(uint64_t p) {
-    if (g_heap && L.heap_size && p >= (uint64_t)g_heap && p - (uint64_t)g_heap < L.heap_size)
-        return p - (uint64_t)g_heap >= g_heap_cur;
-    if (L.alias_size && p >= L.alias_base && p - L.alias_base < L.alias_size) {
-        if (!g_amask) return 1;
-        return !(*amask_at(p) & (uint8_t)(1u << ((p & (HPG - 1)) >> 12)));
-    }
-    return 0;
-}
-// 释放后打洞：只对整宿主页都已死、且没有别名引用的连续段调用 fallocate。
-// 有引用的页必须断开跳过——它还可能被 NVN 长寿别名读到，打洞会把活内容清零；
-// 推迟的页等最后一次 unref（s2a_mem_backing_alias_unref）再打。
-static void backing_release_locked(uint64_t a, uint64_t n, int punch_kind) {
-    if (!n || !plat_backing_limit()) return;
-    size_t page = plat_page_size();
-    if (!page || ((a | n) & (page - 1))) die("背板释放范围未按宿主页对齐 %#llx+%#llx", (unsigned long long)a, (unsigned long long)n);
-    uint64_t run_lo = 0, run_len = 0;
-    for (uint64_t p = a; p < a + n; p += page) {
-        int dead = 1;
-        for (uint64_t sub = p; sub < p + page; sub += 0x1000)
-            if (!backing_page_dead_locked(sub)) { dead = 0; break; }
-        int referenced = dead && backing_refs_checked(p, page, "释放") != 0;
-        if (referenced) atomic_fetch_add(&g_backing_release_deferred, 1);   // 因 ref 跳过的宿主页
-        if (dead && !referenced) {
-            if (!run_len) run_lo = p;
-            run_len += page;
-            continue;
-        }
-        if (run_len) {
-            int deferred = 0;
-            int error = backing_punch_timed(punch_kind, run_lo, (size_t)run_len, &deferred);
-            if (error) die("背板释放打洞失败 errno=%d（%#llx+%#llx）", error, (unsigned long long)run_lo, (unsigned long long)run_len);
-            if (deferred) atomic_fetch_add(&g_backing_release_deferred, run_len / page);
-            run_len = 0;
-        }
-    }
-    if (run_len) {
-        int deferred = 0;
-        int error = backing_punch_timed(punch_kind, run_lo, (size_t)run_len, &deferred);
-        if (error) die("背板释放打洞失败 errno=%d（%#llx+%#llx）", error, (unsigned long long)run_lo, (unsigned long long)run_len);
-        if (deferred) atomic_fetch_add(&g_backing_release_deferred, run_len / page);
-    }
-}
-// 「源在背板区」按首宿主页是否落在堆区 / 别名区判断（不能只看 limit：limit ≥ 2^39，
-//   0x13 的宿主 shmem 地址也会落在里面）。命中就整段 ref；NVN 长寿别名只在这里核活。
-// 逐宿主页核活：首页活、后面有死页时不能 ref（那会让 0x2C / 堆增长永久回 0xD401）。
-// 回 1 = 已 ref；0 = 源不在背板区（0x13 宿主 shmem / 栈区私有页）；-EFAULT = 有源页已死；其它 -errno。
-static int backing_alias_ref_locked(uint64_t src, uint64_t n) {
-    size_t page = plat_page_size();
-    if (!page || (page & (page - 1)) || !n || ((src | n) & (page - 1))) return -EINVAL;
-    uint64_t first = src;
-    int in_heap = g_heap && L.heap_size && first >= (uint64_t)g_heap && first - (uint64_t)g_heap < L.heap_size;
-    int in_alias = L.alias_size && first >= L.alias_base && first - L.alias_base < L.alias_size;
-    if (!in_heap && !in_alias) return 0;
-    uint64_t end = in_heap ? (uint64_t)g_heap + L.heap_size : L.alias_base + L.alias_size;
-    if (n > end - first) return -EINVAL;
-    for (uint64_t p = first; p < first + n; p += page)
-        if (backing_page_dead_locked(p)) return -EFAULT;
-    int error = plat_backing_ref(src, (size_t)n);
-    return error ? -error : 1;
-}
-static void backing_alias_unref_locked(uint64_t src, uint64_t n) {
-    int error = plat_backing_unref(src, (size_t)n);
-    if (error) die("背板引用下溢 / 区间不匹配 errno=%d（%#llx+%#llx）", error, (unsigned long long)src, (unsigned long long)n);
-    backing_release_locked(src, n, BACKING_PUNCH_UNREF);
-}
-// 提交前打洞：新页必须是零页，不能依赖之前所有的打洞都完成、也不能依赖没有残留别名回填过。
-// 调用方已在事务里（backing_begin_locked 之后）。返回 0 = 已打洞；EAGAIN = 放锁窗口里
-// 有 NVN 线程 ref 进来（不能 die，调用方回 0xD401 并回滚本段事务）；其它 = fallocate 失败，调用方 die。
-#ifdef S2A_UNIT_TEST
-// 负控 / 竞态夹具：在「复用检查之后、提交前打洞之前」注入一个 ref，模拟 NVN 在
-// backing_begin_locked 放锁窗口里进来。生产路径不设这个钩子。
-void (*s2a_mem_test_prepare_hook)(uint64_t a, uint64_t n);
-#endif
-static int backing_prepare_locked(uint64_t a, uint64_t n) {
-#ifdef S2A_UNIT_TEST
-    if (s2a_mem_test_prepare_hook) s2a_mem_test_prepare_hook(a, n);
-#endif
-    int deferred = 0;
-    int error = backing_punch_timed(BACKING_PUNCH_COMMIT, a, (size_t)n, &deferred);
-    if (error) return error;
-    return deferred ? EAGAIN : 0;
-}
-// #1281 NVN 稀疏虚拟池的长寿别名入口（hle_nvn.c 的 Android 块调用）。
-// 回 1 = 已 ref；0 = 源不在背板区（池存储是宿主内存）；-EFAULT = 源页已死；其它负数 = -errno。
-int s2a_mem_backing_alias_ref(uint64_t src, uint64_t n) {
-    GMU_LOCK();
-    int result = backing_alias_ref_locked(src, n);
-    GMU_UNLOCK();
-    return result;
-}
-// 解引用后再打洞：源页若已死（缩堆 / 0x2D 之后才解别名），这里是它最后一次被引用。
-void s2a_mem_backing_alias_unref(uint64_t src, uint64_t n) {
-    GMU_LOCK();
-    backing_alias_unref_locked(src, n);
-    GMU_UNLOCK();
-}
-#endif
 
 // 调用者已经取得 thread owner 的真实 writers 安全点；GPU回调不得持有 VM 查询所需的锁。
 static int backing_begin_locked(uint64_t dst, uint64_t n, uint64_t source) {
-#if (defined(__ANDROID__) || defined(__OHOS__))
-    // g_mu 可解锁；外层 svc_mem 的独占 writer epoch 保持至整个内存 SVC 返回。
-    GMU_UNLOCK();
-    {
-        // 后端（图形层）可在这里消费自己的“热窗口迁移请求”：此刻 guest writers 已被外层
-        // 独占 writer epoch 停稳，属于合同要求的真实安全点；后端必须做完自己的 begin/end 事务再返回。
-        // 非 0 = 后端没能把窗口升级成“全体停稳”（epoch 已撤销）：按合同这次映射事务必须终止，
-        // 不能再调 s2a_track_backing_begin（那等于在没停稳的状态下改映射）。
-        extern int s2a_android_mem_owner_window(void) __attribute__((weak));
-        int we = s2a_android_mem_owner_window ? s2a_android_mem_owner_window() : 0;
-        if (we) {
-            GMU_LOCK();
-            return we;   // 调用方（svc_mem 的改表分支）统一回 0xD401，映射未改
-        }
-    }
-    int e = s2a_track_backing_begin(dst, n, source);
-    GMU_LOCK();
-    if (!e) s2a_android_mirror_begin(dst, (size_t)n);   // 开关关时入口第一行判标志即返回，不翻世代号
-    return e;
-#else
     // 苹果：按宿主页取整（写跟踪按 16 KB 页记账）；等在途排空期时放开 g_mu（排空期里 C# 经 IsRangeMapped 进 s2a_mem_mapped），
     //   放开期间别的改表调用由 svc_mem() 外层 g_vm_writer 挡住（审计 #806 第 5 条续：原先苹果这里是空函数，先改保护 / 换页、后报 prot_changed，窗口里排空按旧记账读到刚设成不可访问的页）
     if (!g_bk_begin || !n) return 0;
@@ -1733,27 +1224,11 @@ static int backing_begin_locked(uint64_t dst, uint64_t n, uint64_t source) {
     int e = g_bk_begin(lo, hi - lo, source);
     GMU_LOCK();
     return e;
-#endif
 }
 static void backing_end_locked(uint64_t dst, uint64_t n, int mapped, int committed) {
-#if (defined(__ANDROID__) || defined(__OHOS__))
-    // 镜像开：先把 tracker 记账清到新世代（lastp=0xfe / act=0），再让 mirror_end 翻回偶数发布新页（#1184 D1）。
-    // 顺序反过来时，ESTALE 重试的写者会在新偶数世代拿到别名，却读到旧 lastp/act 通过前提复核，
-    // 把旧 GPU 数据写进刚换入的页。reset 仍在本事务临界区内，写者计数已保证没有在途写者。
-    // 镜像关（缺省）：不调 reset_before_publish、不碰 mirror_end，回到 main 的「放锁 → backing_end」原时序；
-    // 关时没有世代 / ESTALE 重试，s2a_track_backing_end 里的 !backing.reset 分支会照旧清一次。
-    if (s2a_android_mirror_enabled()) {
-        s2a_track_backing_reset_before_publish(dst, n);
-        s2a_android_mirror_end((uintptr_t)dst, (size_t)n, mapped, committed);
-    }
-    GMU_UNLOCK();
-    s2a_track_backing_end(dst, n, mapped, committed);
-    GMU_LOCK();
-#else
     if (!g_bk_end || !n) return;
     uint64_t lo = dst & ~(HPG - 1), hi = (dst + n + HPG - 1) & ~(HPG - 1);
     g_bk_end(lo, hi - lo, mapped, committed);   // 只拿写跟踪锁、不等排空：持 g_mu 调（锁序 svc_mem → 写跟踪，同 host_write）
-#endif
 }
 // 映射目标区：在地址空间内、不在堆区 / 别名区（Ryujinx IsInvalidRegion / InsideHeapRegion / InsideAliasRegion → InvalidMemRange），且目前空闲
 static uint64_t map_target_ok(uint64_t a, uint64_t n) {
@@ -1761,103 +1236,6 @@ static uint64_t map_target_ok(uint64_t a, uint64_t n) {
     if (map_find(a, n) || span_busy(a, a + n)) return 0xD401;
     return 0;
 }
-#if defined(__ANDROID__) || defined(__OHOS__)
-static int guest_unmap_none(void) { static int v = -1; if (v < 0) { const char *e = getenv("S2A_GUEST_UNMAP_NONE"); v = e && *e == '1'; } return v; }
-static void bk_protect(uint64_t a, uint64_t n, int prot) {
-    if (n && mprotect((void *)a, n, prot))
-        die("Android guest 页背板改权限失败 errno=%d（%#llx+%#llx prot=%d）", errno, (unsigned long long)a, (unsigned long long)n, prot);
-}
-// 解除映射（两类平台同一套）：没被 NVN 别名引用的页保持读写，内容由事务里的打洞清零（backing_release_locked），「已解除」只记在 amask；
-//   客体再碰已解除的页读到 0、不缺页（真机上这是游戏的 bug，正常运行不依赖它），宿主侧访问者也不会撞上突然不可访问的页，
-//   所以无引用的 0x2D 不必停全体（physical_release_unshared_locked）。
-//   例外：仍被 NVN 长寿别名引用、要推迟打洞的页改成 PROT_NONE，挡住客体读写别名还在用的旧内容。
-//   只改权限不新建映射：会合并相邻段的内核把同权限的邻段合回去，不合并的内核同权限 mprotect 不切段。
-//   解除时必须把页显式改回读写：写跟踪（track.c s2a_track_backing_reset）在事务收尾把页记成可读写，前提是映射被重置。
-//   诊断开关 S2A_GUEST_UNMAP_NONE=1：照旧整段 PROT_NONE（客体野指针当场缺页），缺省关。
-static void unmap_pages_locked(uint64_t address, uint64_t size) {
-    if (guest_unmap_none()) { bk_protect(address, size, PROT_NONE); return; }
-    size_t page = plat_page_size();
-    uint64_t run = address; int run_ref = -1;
-    for (uint64_t p = address; p <= address + size; p += page) {
-        int ref = p < address + size ? backing_refs_checked(p, page, "解除") != 0 : -2;
-        if (ref == run_ref) continue;
-        if (run_ref >= 0) bk_protect(run, p - run, run_ref ? PROT_NONE : PROT_READ | PROT_WRITE);
-        run = p; run_ref = ref;
-    }
-}
-// 只在已持writers安全点、完成GPU before且目标属自有窗口时使用。
-// 新 guest 页一律映射到单一 memfd（pgoff = VA）：同一文件的相邻 pgoff 内核可以合并 VMA，
-// 逐页提交 1 万页仍是一段。解除见 unmap_pages_locked。
-// 失败不回退匿名映射：回退会让「已换页」的语义分叉，直接中止。
-static void replace_pages_locked(uint64_t address, uint64_t size, int mapped) {
-    if (!mapped) { unmap_pages_locked(address, size); return; }
-    int error = plat_backing_map((void *)address, size, PLAT_PROT_READ | PLAT_PROT_WRITE, address);
-    if (error) die("Android guest 页背板映射失败 errno=%d（%#llx+%#llx，不回退匿名映射）",
-                   error, (unsigned long long)address, (unsigned long long)size);
-}
-static int physical_changes(uint64_t address, int mapping) {
-    uint8_t bit = (uint8_t)(1u << ((address & (HPG - 1)) >> 12));
-    return (!!(*amask_at(address) & bit)) != mapping;
-}
-// 持 g_mu：这次 0x2C 是否只向“实际操作宿主页整页都还没有活子页”的页面增加新零页。
-// 只满足这个条件才能免全体停稳：没有旧内容要回写，也不替换任何邻居。0x2D 另见 physical_release_unshared_locked。
-static int physical_growth_empty_locked(uint64_t a, uint64_t size) {
-    if (!size || ((a | size) & 0xfff) || a + size < a) return 0;
-    if (a < L.alias_base || a + size > L.alias_base + L.alias_size) return 0;
-    size_t page = plat_page_size();
-    if (!page || (page & (page - 1)) || page < 0x1000) return 0;
-    int changed = 0;
-    for (uint64_t cursor = a, end = a + size; cursor < end;) {
-        if (!physical_changes(cursor, 1)) { cursor += 0x1000; continue; }
-        uint64_t first = cursor;
-        do { cursor += 0x1000; } while (cursor < end && physical_changes(cursor, 1));
-        if (first % page || (cursor - first) % page) return 0;
-        for (uint64_t host = first; host < cursor; host += page)
-            for (uint64_t p = host; p < host + page; p += 0x1000) {
-                uint8_t bit = (uint8_t)(1u << ((p & (HPG - 1)) >> 12));
-                if (*amask_at(p) & bit) return 0;
-            }
-        changed = 1;
-    }
-    return changed;
-}
-// 只读预检：先决定走只串行还是全体停稳；映射表锁内的复核会拦住预检后的变化并升级。
-static int physical_growth_empty(uint64_t a, uint64_t size) {
-    GMU_LOCK();
-    int eligible = physical_growth_empty_locked(a, size);
-    GMU_UNLOCK();
-    return eligible;
-}
-// 持 g_mu：这次 0x2D 是否可以只串行、不停全体。全体停稳保护的是「宿主侧访问者正读写的页突然不可访问」；
-// 解除时没被 NVN 别名引用的页保持读写（unmap_pages_locked，两类平台同一套），
-// 只清子页掩码 / 写跟踪记账并打洞，任何线程此刻再碰这页都是游戏自己的竞态，读到旧值或零、不会崩，
-// 停全体换不来正确性。被引用的页要改 PROT_NONE、镜像开着要靠写者计数翻世代、诊断开关强制 PROT_NONE，
-// 这三种仍走全体停稳。引用只在 g_mu 下取且死页拒取：锁内复核 + 放锁窗口后复核（svc_mem_impl）即可封住。
-static int physical_release_unshared_locked(uint64_t a, uint64_t size) {
-    if (guest_unmap_none() || s2a_android_mirror_enabled()) return 0;
-    if (!size || ((a | size) & 0xfff) || a + size < a) return 0;
-    if (a < L.alias_base || a + size > L.alias_base + L.alias_size) return 0;
-    if (attr_any(a, a + size)) return 0;   // 借出中的源：svc_mem_impl 回 InvalidMemState，不在这里分流
-    size_t page = plat_page_size();
-    if (!page || (page & (page - 1)) || page < 0x1000) return 0;
-    int changed = 0;
-    for (uint64_t cursor = a, end = a + size; cursor < end;) {
-        if (!physical_changes(cursor, 0)) { cursor += 0x1000; continue; }
-        uint64_t first = cursor;
-        do { cursor += 0x1000; } while (cursor < end && physical_changes(cursor, 0));
-        if (first % page || (cursor - first) % page) return 0;
-        if (plat_backing_refs(first, cursor - first)) return 0;   // 有引用；查询出错也回 UINT32_MAX（fail-closed）→ 走原全体停稳路径
-        changed = 1;
-    }
-    return changed;
-}
-static int physical_release_unshared(uint64_t a, uint64_t size) {
-    GMU_LOCK();
-    int eligible = physical_release_unshared_locked(a, size);
-    GMU_UNLOCK();
-    return eligible;
-}
-#endif
 // 代码内存对象（CreateCodeMemory，句柄子号 2）：游戏交出一段自己的内存给 JIT 用，ControlCodeMemory 再把它映成可写（Map）/ 给自己只读或可执行（MapToOwner）
 typedef struct { int refs; uint64_t addr, size, map_rw, map_ro; } codemem_t;
 // 代码内存对象最后一个句柄关掉（thread.c close_handle，放 G 之后调：这里取 g_mu）：照 Ryujinx KCodeMemory.Destroy，两处映射都已解除才还回源，否则源保持借出
@@ -1918,54 +1296,18 @@ static int svc_mem_impl(int num, uint64_t *regs, uint64_t orig) {
             return 1;
         }
         uint64_t lo = (uint64_t)g_heap + (size < g_heap_cur ? size : g_heap_cur), n = size > g_heap_cur ? size - g_heap_cur : g_heap_cur - size;
-#if (defined(__ANDROID__) || defined(__OHOS__))
-        int growing = size > g_heap_cur;
-        size_t page = plat_page_size();
-        // 复用保护：NVN 长寿别名还引用着这段（增长段）时，同一个 VA 不能再拿到新页。
-        // 这是 pgoff=VA 的固有限制；回 InvalidMemState 并打红字，等别名解开后再试。
-        if (n && growing && backing_refs_checked(lo, n, "堆增长")) {
-            GMU_UNLOCK();
-            backing_reuse_denied("SetHeapSize 增长", lo, n, &g_backing_reuse_denied);
-            regs[0] = 0xD401; return 1;
-        }
-        if (n && (!page || lo % page || n % page || backing_begin_locked(lo, n, 0))) {
-            GMU_UNLOCK(); regs[0] = 0xD401; return 1;
-        }
-        if (n) {
-            if (growing) {
-                int pe = backing_prepare_locked(lo, n);
-                if (pe == EAGAIN) {   // 放锁窗口里有 NVN ref 进来：回滚本段事务，回 0xD401
-                    backing_end_locked(lo, n, 0, 0);
-                    GMU_UNLOCK();
-                    backing_reuse_denied("SetHeapSize 增长（放锁窗口）", lo, n, &g_backing_reuse_denied);
-                    regs[0] = 0xD401; return 1;
-                }
-                if (pe) die("SetHeapSize 提交前打洞失败 errno=%d（%#llx+%#llx）", pe, (unsigned long long)lo, (unsigned long long)n);
-            }
-            replace_pages_locked(lo, n, growing);
-        }
-#else
         int shrink = size < g_heap_cur;
         if (backing_begin_locked(lo, n, 0)) { GMU_UNLOCK(); regs[0] = 0xD401; return 1; }
         if (size > g_heap_cur) GUEST_COMMIT(g_heap + g_heap_cur, size - g_heap_cur);
         if (size > g_heap_cur && mprotect(g_heap + g_heap_cur, size - g_heap_cur, PROT_READ | PROT_WRITE)) die("SetHeapSize mprotect errno=%d", errno);
         if (size > g_heap_cur) punch_zero_locked((uint64_t)g_heap + g_heap_cur, (uint64_t)g_heap + size);   // #258：增长段里待清零的旧页就地清零
         if (shrink) pages_release((uint64_t)g_heap + size, g_heap_cur - size);
-#endif
         vm_mutation_check("堆大小改动"); g_heap_cur = size; if (size > g_pk_heap) g_pk_heap = size;
         perm_set(lo, lo + n, -1);
         mem_peak_note();
-#if (defined(__ANDROID__) || defined(__OHOS__))
-        // 缩掉的尾段已死：仍在事务里（backing_end 之前）按宿主页打洞还内存。
-        if (n && !growing) backing_release_locked(lo, n, BACKING_PUNCH_RELEASE);
-        if (n) backing_end_locked(lo, n, growing, 1);
-#else
         backing_end_locked(lo, n, !shrink, 1);   // 换页事务收尾：重算这段记账（原先放锁后才 prot_changed）
-#endif
         GMU_UNLOCK();
-#if !defined(__ANDROID__) && !defined(__OHOS__)
         if (shrink) backing_changed(lo, n);
-#endif
         regs[0] = 0; regs[1] = (uint64_t)g_heap; return 1;
     }
     case 0x02: {  // SetMemoryPermission(x0 地址, x1 大小, w2 权限)：游戏页 4 KB、宿主页 16 KB。收紧（如 DT_INIT 后把 relro 改只读）只改完整落在区间内的宿主页，
@@ -2086,7 +1428,6 @@ static int svc_mem_impl(int num, uint64_t *regs, uint64_t orig) {
             if (report) map_failure_log(&f);
             regs[0] = va_short(num, dst, size, "栈区"); return 1;
         }
-#if !defined(__ANDROID__) && !defined(__OHOS__)
         // 源 / 目标 / 大小都按宿主页对齐：目标共享映射源的同一批物理页（同 0x13 的 alias_map），映射期间两边是同一份，解除时不拷回、目标换回不可访问。
         //   源页不改不可访问：宿主页 16 KB 会连带堆里的邻居，真机上游戏本就不碰借出的源。不对齐（SDK 栈只保证 4 KB）照旧拷贝
         if (!((dst | src | size) & (HPG - 1))) {
@@ -2120,7 +1461,6 @@ static int svc_mem_impl(int num, uint64_t *regs, uint64_t orig) {
         host_write(src, size);
         GMU_LOCK();
         if (backing_begin_locked(lo, hi - lo, src)) { GMU_UNLOCK(); regs[0] = 0xD401; return 1; }
-#endif
         GUEST_COMMIT(lo, hi - lo);   // 拷贝路径：目标是栈区的匿名占位
         if (mprotect((void *)lo, hi - lo, PROT_READ | PROT_WRITE)) {
             int saved_errno = errno;
@@ -2131,28 +1471,11 @@ static int svc_mem_impl(int num, uint64_t *regs, uint64_t orig) {
             }
             die("MapMemory mprotect errno=%d", saved_errno);
         }
-#if !(defined(__ANDROID__) || defined(__OHOS__))
         punch_zero_locked(lo, hi);   // #258：目标里上次 UnmapMemory 释放的待清零页内容是旧的，先清零再拷（memcpy 只盖 [dst, dst+size)）
-#endif
-#if (defined(__ANDROID__) || defined(__OHOS__))
-        // 实际writers安全点保护映射表；同步GPU回写/复制时不持g_mu，回调可查询VM。
-        // g_mu 解锁期间外层仍持独占 writer epoch，其他替页或栈搬移事务不得进入。
-        // 复用现有跟踪写预备协议保守地同步并解开源页，不能读untracked旧GPU内容。
-        GMU_UNLOCK();
-        host_write(src, size);
         memcpy((void *)dst, (void *)src, size);
-        GMU_LOCK();
-#else
-        memcpy((void *)dst, (void *)src, size);
-#endif
         map_add(dst, size, src, ST_STACK, 0);
-#if !defined(__ANDROID__) && !defined(__OHOS__)
         backing_end_locked(lo, hi - lo, 1, 1);
-#endif
         GMU_UNLOCK();
-#if (defined(__ANDROID__) || defined(__OHOS__))
-        prot_changed(lo, hi - lo);
-#endif
         regs[0] = 0; return 1;
     }
     case 0x05: {  // UnmapMemory(x0 目标, x1 源, x2 大小)：共享映射直接解除；拷贝的把内容搬回源区，归还完全落在区间内的整宿主页
@@ -2162,7 +1485,6 @@ static int svc_mem_impl(int num, uint64_t *regs, uint64_t orig) {
         if (!k || g_map[k - 1].base != dst || g_map[k - 1].size != size || g_map[k - 1].src != src) { GMU_UNLOCK(); regs[0] = 0xD401; return 1; }
         uint64_t page = memory_protection_page();
         if (!page) { GMU_UNLOCK(); regs[0] = 0xD401; return 1; }
-#if !defined(__ANDROID__) && !defined(__OHOS__)
         if (g_map[k - 1].h == MAP_ALIAS) {   // 共享映射（0x04 对齐时）：内容本就在源里，目标换回不可访问的保留（解除后访问目标应失败）
             if (backing_begin_locked(dst, size, 0)) { GMU_UNLOCK(); regs[0] = 0xD401; return 1; }
             alias_unmap(dst, size, src, PROT_READ | PROT_WRITE);
@@ -2171,7 +1493,6 @@ static int svc_mem_impl(int num, uint64_t *regs, uint64_t orig) {
             GMU_UNLOCK();
             regs[0] = 0; return 1;
         }
-#endif
         // 两侧都可能被GPU改过；先回写，再复制。不能持VM锁等待touch→MemQuery。
         // g_mu 解锁期间外层仍持独占 writer epoch（苹果：g_vm_writer），其他替页或栈搬移事务不得进入。
         // 两平台同一段（审计 P1-48）：原先苹果只回写源、不回写栈（目标），且持 g_mu 调回写
@@ -2181,33 +1502,15 @@ static int svc_mem_impl(int num, uint64_t *regs, uint64_t orig) {
         memcpy((void *)src, (void *)dst, size);
         GMU_LOCK();
         uint64_t lo = (dst + page - 1) & ~(page - 1), hi = (dst + size) & ~(page - 1);
-#if !defined(__ANDROID__) && !defined(__OHOS__)
         // 归还整宿主页（换成不可访问占位）也是换页：事务包住，收尾重算（原先苹果这里不报，跟踪里还是旧快照 / 旧哈希）
         if (hi > lo && backing_begin_locked(lo, hi - lo, 0)) { GMU_UNLOCK(); regs[0] = 0xD401; return 1; }
-#endif
-#if (defined(__ANDROID__) || defined(__OHOS__))
-        // On 4K hosts revoke the exact guest page; 16K hosts retain the existing policy.
-        if (page == 0x1000 && hi > lo && mprotect((void *)lo, hi - lo, PROT_NONE)) die("UnmapMemory mprotect errno=%d", errno);
-        // 栈区仍是私有匿名（#1217 Q8：本卡不迁栈），MADV_FREE 在这里是有效的懒回收；
-        // 返回值原先不检查，失败时会被当成回收成功。只报红并继续（语义上映射已解除）。
-        if (hi > lo && madvise((void *)lo, hi - lo, MADV_FREE))
-            LOG("【红】UnmapMemory madvise(MADV_FREE) errno=%d（%#llx+%#llx）", errno,
-                (unsigned long long)lo, (unsigned long long)(hi - lo));
-#else
         // 完全落在区间内的整宿主页走已有的还页（换成不可访问的匿名占位，审计 P2-9）：原先只 madvise(MADV_FREE)，页仍映射读写，
         //   游戏再读「已解除」的栈读到旧内容、不缺页。盖不满一个宿主页的边缘不动（16 KB 宿主页连着邻居）
         if (hi > lo) pages_release(lo, hi - lo);
-#endif
         map_del(k - 1);
-#if !defined(__ANDROID__) && !defined(__OHOS__)
         if (hi > lo) backing_end_locked(lo, hi - lo, 0, 1);
-#endif
         GMU_UNLOCK();
-#if (defined(__ANDROID__) || defined(__OHOS__))
-        if (page == 0x1000 && hi > lo) prot_changed(lo, hi - lo);
-#else
         if (hi > lo) backing_changed(lo, hi - lo);   // 换了页：渲染器包着这段的零拷贝缓冲作废重建（pages_release 约定）
-#endif
         regs[0] = 0; return 1;
     }
     case 0x06: {  // QueryMemory(x0 MemoryInfo*, x1 PageInfo*, x2 地址) → x1 = PageInfo
@@ -2227,22 +1530,11 @@ static int svc_mem_impl(int num, uint64_t *regs, uint64_t orig) {
         // 校验照 Ryujinx Syscall.Map / UnmapSharedMemory：地址 / 大小 / 回绕 →（映射）权限只许 读 / 读写 → 句柄 → 大小 = 共享内存大小（KSharedMemory 回 InvalidSize）
         { uint64_t e = chk_ars(a, regs[2]); if (!e && num == 0x13 && ((uint32_t)regs[3] | 2) != 3) e = 0xD801; if (!e && !buf) e = 0xE401; if (!e && regs[2] != n) e = 0xCA01;
           if (e) { regs[0] = e; return 1; } }
-#if (defined(__ANDROID__) || defined(__OHOS__))
-        // HPG 仍是别名区位图/TLR 的16KB分组；Linux映射原语使用实际宿主页。
-        size_t page = plat_page_size();
-        if (!page) { regs[0] = 0xD401; return 1; }
-        uint64_t span = (n + page - 1) & ~((uint64_t)page - 1);
-#else
         uint64_t span = (n + HPG - 1) & ~(HPG - 1);
-#endif
         if (num == 0x13) {
-#if (defined(__ANDROID__) || defined(__OHOS__))
-            if (a & (page - 1)) { regs[0] = 0xD401; return 1; }
-#else
             // 只接受 16 KB 对齐的游戏地址：宿主页 16 KB，不对齐就得重定位宿主缓冲（旧库做法，要服务配锁）。回 0xD401 让 SDK 换地址——
             // 两代 SDK 都把 0xD401 当可重试、最多试 64 次（旧库读四款 sdk 二进制核过），连败概率 (3/4)^64 ≈ 1e-8
             if (a & (HPG - 1)) { regs[0] = 0xD401; return 1; }
-#endif
             GMU_LOCK();
             // 区域照 Ryujinx CanContain(SharedMemory)：整个堆区 / 别名区都不许放（回 InvalidMemRange 0xDC01，SDK 同 0xD401 一样换地址重试，
             //   sdk SharedMemoryImplByHorizon::Map 把两者都转成可重试码）。原先只挡「当前已用的堆」：不用 SetHeapSize 的款共享内存落进堆区，
@@ -2252,14 +1544,6 @@ static int svc_mem_impl(int num, uint64_t *regs, uint64_t orig) {
             if (bad) { GMU_UNLOCK(); regs[0] = 0xD401; return 1; }
             // 映射表 / 跨度表满：在改页之前回 OutOfResource（Ryujinx MapPages 内存块表分配不出同码），游戏收到「这次映射失败」，不 die
             if (g_nmap >= MAX_MAP || g_nspan >= MAX_MAP) { GMU_UNLOCK(); LOG("【红】MapSharedMemory：映射表满（%d 项），回 OutOfResource", g_nmap); regs[0] = 0xCE01; return 1; }
-#if defined(__ANDROID__) || defined(__OHOS__)
-            int p = ((regs[3] & 1) ? PROT_READ : 0) | ((regs[3] & 2) ? PROT_WRITE : 0);
-            if (backing_begin_locked(a, span, (uint64_t)buf)) { GMU_UNLOCK(); regs[0] = 0xD401; return 1; }
-            int s2a_det_shmem_map(uint64_t ga, const void *host, uint64_t n, uint64_t span, int prot);
-            uint64_t error = 0;
-            if (!s2a_det_shmem_map(a, buf, n, span, p)) error = alias_map(a, (uint64_t)buf, span, p);
-            if (error) { backing_end_locked(a, span, 0, 0); GMU_UNLOCK(); regs[0] = error; return 1; }
-#else
             vm_prot_t p = ((regs[3] & 1) ? VM_PROT_READ : 0) | ((regs[3] & 2) ? VM_PROT_WRITE : 0);
             if (backing_begin_locked(a, span, (uint64_t)buf)) { GMU_UNLOCK(); regs[0] = 0xD401; return 1; }
             int s2a_det_shmem_map(uint64_t ga, const void *host, uint64_t n, uint64_t span, int prot);
@@ -2271,7 +1555,6 @@ static int svc_mem_impl(int num, uint64_t *regs, uint64_t orig) {
             if (p != (VM_PROT_READ | VM_PROT_WRITE) && vm_protect(mach_task_self(), dst, (vm_size_t)span, FALSE, p) != KERN_SUCCESS) die("MapSharedMemory：vm_protect 权限 %#llx 失败", regs[3]);
             }
             punch_forget_locked(a, a + span);   // #258：目标原映射被盖掉（共享缓冲或确定性档的影子副本），撤销这段的待清零标记（同 alias_map）
-#endif
             map_add(a, n, 0, ST_SHARED, (uint32_t)regs[0]); g_map[g_nmap - 1].perm = (uint32_t)regs[3] & 3;   // 只读映射回只读（Ryujinx 按映射权限）
             g_span[g_nspan].lo = a; g_span[g_nspan++].hi = a + span;
             backing_end_locked(a, span, 1, 1);
@@ -2288,11 +1571,7 @@ static int svc_mem_impl(int num, uint64_t *regs, uint64_t orig) {
             backing_end_locked(a, span, 0, 1);
             GMU_UNLOCK();
         }
-#if (defined(__ANDROID__) || defined(__OHOS__))
-        prot_changed(a, span);
-#else
         backing_changed(a, span);   // 零拷贝缓冲作废重建（只登记）；记账重算已在换页事务 end 里做
-#endif
         regs[0] = 0; return 1;
     }
     case 0x2C: case 0x2D: {  // Map / UnmapPhysicalMemory(x0 地址, x1 大小)：只许在别名区内、4 KB 对齐；宿主按 16 KB 页取整，子页掩码记账
@@ -2301,16 +1580,11 @@ static int svc_mem_impl(int num, uint64_t *regs, uint64_t orig) {
         if ((a | size) & 0xfff || !size) { regs[0] = 0xCC01; return 1; }   // InvalidAddress
         if (a + size < a || a < L.alias_base || a + size > L.alias_base + L.alias_size) { regs[0] = 0xDC01; return 1; }   // InvalidMemoryRegion
         uint64_t lo = a & ~(HPG - 1), hi = (a + size + HPG - 1) & ~(HPG - 1);
-#if (defined(__ANDROID__) || defined(__OHOS__))
-        int mapping = num == 0x2C;
-#endif
-#if !defined(__ANDROID__) && !defined(__OHOS__)
         uint64_t rel_lo = UINT64_MAX, rel_hi = 0;
         uint64_t we = L.win_base + L.win_size, wl = hi < we ? hi : lo > we ? lo : we;
         if (num == 0x2C && hi > wl && !s2a_far_has(wl, hi - wl)) { regs[0] = va_short(num, a, size, "别名区"); return 1; }
         struct timespec t_unmap_ts; uint64_t t_unmap0 = 0;
         if (num == 0x2D && hi - lo >= (1u << 20) && wl > lo && !clock_gettime(CLOCK_MONOTONIC, &t_unmap_ts)) t_unmap0 = (uint64_t)t_unmap_ts.tv_sec * 1000000000ull + (uint64_t)t_unmap_ts.tv_nsec;
-#endif
         GMU_LOCK();
         if (num == 0x2C) {
             if (phys_limit_on()) {   // 先数这次真正新增的子页（已映射的不重复记账，同 Ryujinx「remainingSize = size − mappedSize」），超池即拒、什么都不改
@@ -2333,27 +1607,6 @@ static int svc_mem_impl(int num, uint64_t *regs, uint64_t orig) {
             LOG("【红】UnmapPhysicalMemory %#llx+%#llx 段里有借出中的源（传输内存 / 代码内存 / MapMemory），回 InvalidMemState（Ryujinx 同）", (unsigned long long)a, (unsigned long long)size);   // dbcb99865 新返回路径：真局读数期望 0 次
             regs[0] = 0xD401; return 1;
         }
-#if (defined(__ANDROID__) || defined(__OHOS__))
-        // 预检后可能有另一条改表先占了这个宿主页/邻居（0x2C），或解除的页被别名引用了（0x2D）。串行仍在本线程手里，映射尚未动：
-        // 撤销只串行 epoch，按原来的全体停顿路径重做；升级失败终止，绝不继续改表。
-        if (g_phys_fast && !(mapping ? physical_growth_empty_locked(a, size) : physical_release_unshared_locked(a, size))) {
-            GMU_UNLOCK();
-            int error = s2a_android_guest_writers_quiesce();
-            if (error) {
-                if (error == ECANCELED && s2a_svc_stopping()) s2a_android_guest_park_forever();
-                // 升级到期时映射一处都没改（quiesce 失败已撤销 serial/epoch），这是可重试的宿主协调
-                // 问题，不是客体地址错误：回 2 让 svc_mem 重新准入再做一轮（第 2 轮起直接走全体停稳），
-                // 超过上限才回 InvalidMemState。以前这里 die()，一次 2 s 到期就把整局 abort 掉。
-                if (g_phys_retry < S2A_PHYS_RETRY_MAX) return 2;
-                LOG("【红】%sPhysicalMemory 停世界升级 %d 轮都到期 errno=%d，回 InvalidMemState（映射未修改，不 abort）",
-                    mapping ? "Map" : "Unmap", S2A_PHYS_RETRY_MAX + 1, error);
-                regs[0] = 0xD401; return 1;
-            }
-            GMU_LOCK();
-            g_phys_fast = 0;
-        }
-#endif
-#if !defined(__ANDROID__) && !defined(__OHOS__)
         // 换页事务只包窗口内那段 [lo, wl)：远端页不进写跟踪（影子页由 far.c 管）
         if (wl > lo && backing_begin_locked(lo, wl - lo, 0)) { GMU_UNLOCK(); regs[0] = 0xD401; return 1; }
         if (num == 0x2C) {
@@ -2390,78 +1643,10 @@ static int svc_mem_impl(int num, uint64_t *regs, uint64_t orig) {
             perm_set(a, a + size, -1);
         }
         if (wl > lo) backing_end_locked(lo, wl - lo, num == 0x2C, 1);
-#endif
-#if (defined(__ANDROID__) || defined(__OHOS__))
-        // 先校验所有将改变的连续段，未覆盖完整实际宿主页的请求零修改拒绝。
-        // 原HPG位图仍记录4K guest子页；4K宿主不再把邻居一并改保护/清零。
-        size_t page = plat_page_size();
-        for (uint64_t cursor = a, end = a + size; cursor < end;) {
-            if (!physical_changes(cursor, mapping)) { cursor += 0x1000; continue; }
-            uint64_t first = cursor;
-            do { cursor += 0x1000; } while (cursor < end && physical_changes(cursor, mapping));
-            if (!page || first % page || (cursor - first) % page) {
-                GMU_UNLOCK(); regs[0] = 0xD401; return 1;
-            }
-            // 复用保护（任何映射之前）：这段页仍被 NVN 长寿别名引用时不能拿到新页。
-            if (mapping && backing_refs_checked(first, cursor - first, "物理映射复用")) {
-                GMU_UNLOCK();
-                backing_reuse_denied("MapPhysicalMemory 复用", first, cursor - first, &g_backing_reuse_denied);
-                regs[0] = 0xD401; return 1;
-            }
-        }
-        int committed = 0;
-        for (uint64_t cursor = a, end = a + size; cursor < end;) {
-            if (!physical_changes(cursor, mapping)) { cursor += 0x1000; continue; }
-            uint64_t first = cursor;
-            do { cursor += 0x1000; } while (cursor < end && physical_changes(cursor, mapping));
-            uint64_t length = cursor - first;
-            if (backing_begin_locked(first, length, 0)) {
-                if (committed) die("Android物理页部分提交后无法启动下一事务，拒绝继续");
-                GMU_UNLOCK(); regs[0] = 0xD401; return 1;
-            }
-            // 只串行的解除：backing_begin_locked 放锁窗口里别名引用进来了（引用在 g_mu 下取，这页此刻还活着）。
-            // 本段一处未改，回滚后回 2 让 svc_mem 按全体停稳重做；解除幂等，已提交的段 physical_changes 会跳过。
-            if (!mapping && g_phys_fast && plat_backing_refs(first, length)) {
-                backing_end_locked(first, length, 0, 0);
-                GMU_UNLOCK();
-                return 2;
-            }
-            if (mapping) {
-                int pe = backing_prepare_locked(first, length);
-                if (pe == EAGAIN) {   // 放锁窗口里 NVN ref 进来：回滚本段，回 0xD401
-                    backing_end_locked(first, length, 0, 0);
-                    if (committed) die("Android物理页部分提交后遇到放锁窗口 ref，拒绝继续");
-                    GMU_UNLOCK();
-                    backing_reuse_denied("MapPhysicalMemory 复用（放锁窗口）", first, length, &g_backing_reuse_denied);
-                    regs[0] = 0xD401; return 1;
-                }
-                if (pe) die("MapPhysicalMemory 提交前打洞失败 errno=%d（%#llx+%#llx）", pe, (unsigned long long)first, (unsigned long long)length);
-            }
-            replace_pages_locked(first, length, mapping);
-            for (uint64_t address = first; address < cursor; address += 0x1000) {
-                uint8_t *mask = amask_at(address), bit = (uint8_t)(1u << ((address & (HPG - 1)) >> 12));
-                if (mapping) { *mask |= bit; g_phys += 0x1000; }
-                else { *mask &= (uint8_t)~bit; g_phys -= 0x1000; }
-            }
-            perm_set(first, cursor, -1);
-            mem_peak_note();
-            // 解除的页已死（掩码已清）：仍在本段事务里打洞还内存，有别名引用的页由 refs 挡住。
-            if (!mapping) backing_release_locked(first, length, BACKING_PUNCH_RELEASE);
-            backing_end_locked(first, length, mapping, 1);
-            committed = 1;
-        }
-        (void)lo; (void)hi;
-        if (mapping && a + size - L.alias_base > g_pk_alias_end) g_pk_alias_end = a + size - L.alias_base;
-        if (mapping) alias_in_note(a, size);
-#endif
-#if !defined(__ANDROID__) && !defined(__OHOS__)
         if (t_unmap0 && !clock_gettime(CLOCK_MONOTONIC, &t_unmap_ts)) { uint64_t dt = (uint64_t)t_unmap_ts.tv_sec * 1000000000ull + (uint64_t)t_unmap_ts.tv_nsec - t_unmap0; g_unmap_n++; g_unmap_ns += dt; if (dt > g_unmap_max_ns) g_unmap_max_ns = dt; static int said; if (dt >= 200000000 && said < 20) { said++; LOG("#258 解除物理映射 %#llx +%llu MB 持锁 %llu ms", (unsigned long long)a, (unsigned long long)(size >> 20), (unsigned long long)(dt / 1000000)); } }
-#endif
         GMU_UNLOCK();
-#if !defined(__ANDROID__) && !defined(__OHOS__)
         if (rel_hi > we) rel_hi = we;
         if (rel_hi > rel_lo) backing_changed(rel_lo, rel_hi - rel_lo);
-#endif
         if (num == 0x2D) unmap_ring_note(a, size);
         regs[0] = 0; return 1;
     }
@@ -2548,57 +1733,26 @@ static int svc_mem_impl(int num, uint64_t *regs, uint64_t orig) {
         if (op <= 1) {
             // 代码内存的源已经由 0x4B 的借出校验保证是活页；这里再按背板区整段 ref，
             // 防止映射存活期间源页被释放后打洞清掉。ref 与 e 分开，失败撤销不掩盖主错误。
-#if (defined(__ANDROID__) || defined(__OHOS__))
-            int refd = 0;
-#endif
             int transaction = 0;
             if ((op == 0 ? c->map_rw : c->map_ro)) e = 0xFA01;   // InvalidState：已映射
             if (!e) e = map_target_ok(a, n);
-#if (defined(__ANDROID__) || defined(__OHOS__))
-            // 16K 宿主上源只按 4K 对齐：旧 alias_map 在 mremap 前回 0xD401，这里提前保持同一语义，
-            // 不能因为 ref 的 EINVAL 走到 die。
-            if (!e) { size_t pg = plat_page_size(); if (!pg || ((c->addr | n) & (pg - 1))) e = 0xD401; }
-            if (!e) {
-                int r = backing_alias_ref_locked(c->addr, n);
-                if (r < 0) die("代码内存背板引用失败 errno=%d", -r);
-                refd = r;
-            }
-#endif
             if (!e) { transaction = !backing_begin_locked(a, n, c->addr); if (!transaction) e = 0xD401; }
             if (!e) e = alias_map(a, c->addr, n, op == 0 ? (PROT_READ | PROT_WRITE) : PROT_READ);
             if (!e) { map_add(a, n, c->addr, op == 0 ? ST_CODE_RW : ST_CODE_RO, (uint32_t)regs[0]); g_map[g_nmap - 1].perm = op == 0 ? 3 : pm;
-#if defined(__ANDROID__) || defined(__OHOS__)
-                g_map_flags[g_nmap - 1] = refd ? MAPF_BACKING_REF : 0;
-#endif
                 if (op == 0) c->map_rw = a; else c->map_ro = a; }
             if (transaction) backing_end_locked(a, n, !e, !e);
-#if defined(__ANDROID__) || defined(__OHOS__)
-            if (e && refd) backing_alias_unref_locked(c->addr, n);
-#endif
             if (!e && op == 1 && pm == 5) { static int said; if (!said++) LOG("【红】ControlCodeMemory 映成读执行：苹果上游戏运行时生成的代码不能执行，按只读映射（执行到会出错）"); }
         } else {
             uint64_t want = op == 2 ? c->map_rw : c->map_ro; int k = map_find(a, n);
-#if defined(__ANDROID__) || defined(__OHOS__)
-            uint64_t src = 0; int refd = 0;
-#endif
             if (!want || want != a || !k || g_map[k - 1].base != a) e = 0xD401;
             else if (backing_begin_locked(a, n, 0)) e = 0xD401;
             else {
-#if defined(__ANDROID__) || defined(__OHOS__)
-                src = g_map[k - 1].src; refd = g_map_flags[k - 1] == MAPF_BACKING_REF;
-#endif
                 e = alias_unmap(a, n, c->addr, op == 2 ? PROT_READ | PROT_WRITE : PROT_READ);
                 if (!e) { map_del(k - 1); if (op == 2) c->map_rw = 0; else c->map_ro = 0; }
                 backing_end_locked(a, n, !!e, !e);
             }
-#if defined(__ANDROID__) || defined(__OHOS__)
-            if (!e && refd) backing_alias_unref_locked(src, n);
-#endif
         }
         GMU_UNLOCK();
-#if defined(__ANDROID__) || defined(__OHOS__)
-        if (!e) prot_changed(a, n);   // 苹果：记账重算在换页事务 end 里（backing_end_locked）
-#endif
         regs[0] = e; return 1; }
     case 0x51: case 0x52: {   // Map / UnmapTransferMemory(w0 句柄, x1 地址, x2 大小[, w3 权限])：校验照 Ryujinx；大小须等于传输内存大小、映射权限须等于建立时的
         uint32_t h = (uint32_t)regs[0]; uint64_t a = regs[1], n = regs[2], e = chk_ars(a, n), ta = 0, tn = 0; uint32_t tp = 0, pm = (uint32_t)regs[3];
@@ -2609,56 +1763,27 @@ static int svc_mem_impl(int num, uint64_t *regs, uint64_t orig) {
         if (num == 0x51) {
             // 传输内存的源由 0x15 借出校验保证是活页（对齐 Ryujinx 的 KTransferMemory.Destroy 后，
             // 映射期间关句柄也不还回）；0x51 的源同样做 ref，防止源页被释放后打洞清掉。
-#if (defined(__ANDROID__) || defined(__OHOS__))
-            int refd = 0;
-#endif
             int transaction = 0;
             if (((n + 0xfff) & ~0xfffull) != ((tn + 0xfff) & ~0xfffull)) e = 0xCA01;
             else if (pm != tp) e = 0xFA01;
             if (!e) e = map_target_ok(a, n);
-#if (defined(__ANDROID__) || defined(__OHOS__))
-            if (!e) { size_t pg = plat_page_size(); if (!pg || ((ta | n) & (pg - 1))) e = 0xD401; }
-            if (!e) {
-                int r = backing_alias_ref_locked(ta, n);
-                if (r < 0) die("传输内存背板引用失败 errno=%d", -r);
-                refd = r;
-            }
-#endif
             if (!e) { transaction = !backing_begin_locked(a, n, ta); if (!transaction) e = 0xD401; }
             if (!e) e = alias_map(a, ta, n, PROT_READ | PROT_WRITE);   // Ryujinx 一律按读写映射（KTransferMemory.MapIntoProcess）
             if (!e) { map_add(a, n, ta, tp ? ST_TMEM : ST_TMEM_ISO, h);
-#if defined(__ANDROID__) || defined(__OHOS__)
-                g_map_flags[g_nmap - 1] = refd ? MAPF_BACKING_REF : 0;
-#endif
             }
             if (transaction) backing_end_locked(a, n, !e, !e);
-#if defined(__ANDROID__) || defined(__OHOS__)
-            if (e && refd) backing_alias_unref_locked(ta, n);
-#endif
         } else {
             int k = map_find(a, n);
-#if defined(__ANDROID__) || defined(__OHOS__)
-            uint64_t src = 0; int refd = 0;
-#endif
             if (!k || g_map[k - 1].base != a || g_map[k - 1].h != h || (g_map[k - 1].state != ST_TMEM && g_map[k - 1].state != ST_TMEM_ISO)) e = 0xD401;
             else if (g_map[k - 1].size != n) e = 0xCA01;
             else if (backing_begin_locked(a, n, 0)) e = 0xD401;
             else {
-#if defined(__ANDROID__) || defined(__OHOS__)
-                src = g_map[k - 1].src; refd = g_map_flags[k - 1] == MAPF_BACKING_REF;
-#endif
                 e = alias_unmap(a, n, ta, PROT_READ | PROT_WRITE);
                 if (!e) map_del(k - 1);
                 backing_end_locked(a, n, !!e, !e);
             }
-#if defined(__ANDROID__) || defined(__OHOS__)
-            if (!e && refd) backing_alias_unref_locked(src, n);
-#endif
         }
         GMU_UNLOCK();
-#if defined(__ANDROID__) || defined(__OHOS__)
-        if (!e) prot_changed(a, n);   // 苹果：记账重算在换页事务 end 里（backing_end_locked）
-#endif
         regs[0] = e; return 1; }
     case 0x5f: regs[0] = 0; return 1;   // FlushProcessDataCache(w0 进程, x1 地址, x2 大小)：Ryujinx 直接回成功（苹果 CPU 与显卡缓存一致）
     case 0x6f: {   // GetSystemInfo(→x1; w1 类型, w2 句柄, x3 子号)：照 Ryujinx——类型 > 2 InvalidEnumValue、句柄须 0；
@@ -2751,19 +1876,11 @@ static int svc_mem_impl(int num, uint64_t *regs, uint64_t orig) {
             int core = s2a_thread_cur_core(); int64_t sub = (int64_t)regs[3];
             if ((uint32_t)regs[2]) { regs[0] = 0xE401; regs[1] = 0; return 1; }
             if (sub != -1 && sub != core) { regs[0] = 0xE801; regs[1] = 0; return 1; }
-#if (defined(__ANDROID__) || defined(__OHOS__))
-            // 应用读不到逐核计时（/proc/stat 被 SELinux 拒）：累计空闲 = 系统计数 − 本进程用掉的处理器时间按客体核数均摊，只增不减。
-            //   原先回 0xF001，0100E67012924000 拿它当随机种子、拿到错误就自行中止（#3148）
-            static _Atomic uint64_t last; struct timespec cpu;
-            clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cpu);
-            v = s2a_idle_tick_est(guest_tick(), s2a_ns_to_tick((uint64_t)cpu.tv_sec * 1000000000ull + (uint64_t)cpu.tv_nsec), (unsigned)s2a_thread_hw_cores(), &last); break;
-#else
             natural_t nc = 0; processor_info_array_t info; mach_msg_type_number_t cnt; uint64_t idle = 0;
             if (host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &nc, &info, &cnt) == KERN_SUCCESS) {
                 if (core < (int)nc) idle = ((processor_cpu_load_info_t)info)[core].cpu_ticks[CPU_STATE_IDLE];
                 vm_deallocate(mach_task_self(), (vm_address_t)info, cnt * sizeof(integer_t)); }
             v = idle * (s2a_guest_tick_hz() / 100); break;
-#endif
         }
         case I_IsSvcPermitted: v = g_svc_perm[0x36 >> 6] >> (0x36 & 63) & 1; break;   // NPDM 许可位
         case I_ThreadTickCount: case I_ThreadTickCountOld: {   // 子号 -1 = 线程累计运行时间；其他核 → 0；子号 = 当前核：真机回「距上次切换」，
@@ -2828,23 +1945,8 @@ void s2a_det_tlr_region(uint64_t *b, uint64_t *n) { GMU_LOCK(); *b = L.tlsio_bas
 
 // 全部读写者退出后调用；窗口所有者整体替换客体页，保留地址归属。
 void s2a_mem_session_reset(void) {
-#if (defined(__ANDROID__) || defined(__OHOS__))
-    // 0x4C/0x51 的映射在会话复位时可能还活着：先按并行标志把它们的背板 ref 还掉（映射本身随地址空间一起消失）。
-    // NVN vpool 的记录不在这里，必须先于本函数拆完；剩余 refs 让 plat_backing_reset 回 EBUSY 并 die。
     GMU_LOCK();
-    for (int i = 0; i < g_nmap; i++) {
-        if (g_map_flags[i] != MAPF_BACKING_REF) continue;
-        int error = plat_backing_unref(g_map[i].src, (size_t)g_map[i].size);
-        g_map_flags[i] = 0;
-        if (error) { GMU_UNLOCK(); die("会话复位时 0x4C/0x51 背板引用下溢 errno=%d", error); }
-    }
-    GMU_UNLOCK();
-    { int be = plat_backing_reset(); if (be) die("会话复位时背板引用未清空 errno=%d（NVN vpool 拆除顺序违约 / 0x4C-0x51 ref 未清）", be); }
-#endif
-    GMU_LOCK();
-#if !defined(__ANDROID__) && !defined(__OHOS__)
     punch_reset_locked();
-#endif
     free(g_amask); g_amask = NULL;
     L = (s2a_layout){0}; g_npdm_core = g_npdm_prio = 0;
     g_program_id = g_core_mask = g_prio_mask = 0;
@@ -2898,80 +2000,14 @@ static void stack_map_audit(int num, uint64_t dst, uint64_t src, uint64_t size, 
 }
 int svc_mem(int num, uint64_t *regs, uint64_t orig) {
     const uint64_t a0 = regs[0], a1 = regs[1], a2 = regs[2];
-#if (defined(__ANDROID__) || defined(__OHOS__))
-    // 0x02 SetMemoryPermission 也改表（宿主保护 + 权限账，审计 P1-10）：要与换页串行，但不替页，只取串行 epoch、不停全体
-    int backing = num == 0x01 || num == 0x02 || num == 0x2C || num == 0x2D || num == 0x04 || num == 0x05 || num == 0x13 || num == 0x14 || num == 0x4c || num == 0x51 || num == 0x52;
-    atomic_store_explicit(&g_mem_svc_live, 1, memory_order_relaxed);   // 游戏线程已在跑：此后改表要在 VM epoch 里（vm_mutation_check）
-    int fast = (num == 0x2C && physical_growth_empty(regs[0], regs[1])) || (num == 0x2D && physical_release_unshared(regs[0], regs[1]));
-    g_phys_retry = 0;
-    int handled = 0;
-    for (;;) {
-    // 停世界/名册协调超时（errno=110 ETIMEDOUT）不限次重试，不 die：
-    //   到期时映射一字未改，begin 到期已撤销 epoch、全体恢复运行（android_vm_release），重来是安全的；
-    //   卡住的线程无论在等什么（托管等待、阻塞套接字、等某条客体线程），间隙里世界都在跑，有限时长的阻塞总会过去。
-    //   原先 4 轮 × 2 s 到期 die：映射没改、die 不保护任何东西，只把「再等几秒就过」变成闪退（真机 11-06 编译高峰、
-    //   #2817 联机 SSL 握手卡在宿主回调里）。永久不回来的线程只让本次内存调用的这条客体线程一直等，其余照跑，红字持续点名卡在谁。
-    //   间隙登记宿主安全等待：本线程不碰客体内存，别的线程的内存调用此刻发起全体停稳不必等它（否则两条同时重试的线程互相拖到期）。
-    int writer_error = 0;
-    //   只串行准入（等别的事务的串行锁）到期同理：持锁的那笔自己也在不限次重试，等它的线程不能先 die。
-    if (backing) {
-        for (unsigned attempt = 1;; ++attempt) {
-            writer_error = fast || num == 0x02 ? s2a_android_guest_writers_begin_serial() : s2a_android_guest_writers_begin();
-            if (writer_error != ETIMEDOUT) break;
-            if (s2a_svc_stopping()) { writer_error = ECANCELED; break; }
-            if (attempt == 1 || attempt % 10 == 0)
-                LOG("【黄】writer 协调超时 errno=110，映射未改：第 %u 轮到期，放开全体后重试（不限次，卡住的线程见上面的未停稳行）", attempt);
-            struct timespec pause = {0, (long)(attempt < 4 ? 50u * attempt : 200u) * 1000000L};
-            s2a_android_guest_host_wait_begin();
-            nanosleep(&pause, NULL);
-            s2a_android_guest_host_wait_end();
-        }
-    }
-    if (writer_error) {
-        if (writer_error == ECANCELED && s2a_svc_stopping()) s2a_android_guest_park_forever();
-        // 宿主停车/锁协议失败不是客体地址错误；不能伪造D401让游戏继续使用未完成映射。
-        if (num == 0x04 && map_failure_claim()) {
-            map_failure f = map_failure_new(regs[0], regs[1], regs[2], 0, orig, writer_error, "writer-admission-fatal");
-            map_failure_log(&f);  // writer 准入失败时不尝试获取 g_mu。
-        }
-        die("Android memory SVC %#x宿主writer协调失败 errno=%d（尚未修改映射）", num, writer_error);
-    }
-    if (backing && s2a_svc_stopping()) {
-        s2a_android_guest_writers_end();
-        s2a_android_guest_park_forever();
-    }
-    g_phys_fast = fast && !writer_error;
-    handled = svc_mem_impl(num, regs, orig);
-    g_phys_fast = 0;
-    if (backing) {
-        if (s2a_android_guest_writers_revoked()) {
-            // 调用栈里已经把本线程的事务撤销了（升级停世界到期）：epoch 不在，正常收尾会撞
-            // “end 没有同线程 begin”。这次映射按未完成处理，重新准入后再做一遍。
-            handled = 2;
-        } else {
-            s2a_android_guest_writers_end();
-        }
-    }
-    if (handled != 2) break;
-    // 0x2C 全空宿主页 / 0x2D 无引用解除的快路在落锁后条件变了（升级全停稳又到期，或解除放锁窗口里进了引用）：映射未改，重来一轮。
-    // 第二轮起 fast=0，直接取全体停稳 epoch（预算重新计一份），不再依赖只串行通道。
-    LOG("writer 只串行快路未完成（停世界升级到期 / 解除放锁窗口进了引用）：按全体停稳重取 epoch 重试（第 %d/%d 轮）", g_phys_retry + 1, S2A_PHYS_RETRY_MAX);
-    fast = 0;
-    ++g_phys_retry;
-    }
-    if (handled && (num == 0x04 || num == 0x05)) stack_map_audit(num, a0, a1, a2, regs[0]);
-    return handled;
-#else
     int backing = num == 0x01 || num == 0x02 || num == 0x2C || num == 0x2D || num == 0x04 || num == 0x05 || num == 0x13 || num == 0x14 || num == 0x4c || num == 0x51 || num == 0x52;   // 同安卓那张表
     if (backing) pthread_mutex_lock(&g_vm_writer);
     int handled = svc_mem_impl(num, regs, orig);
     if (backing) pthread_mutex_unlock(&g_vm_writer);
     if (handled && (num == 0x04 || num == 0x05)) stack_map_audit(num, a0, a1, a2, regs[0]);
     return handled;
-#endif
 }
 
-#if !defined(__ANDROID__) && !defined(__OHOS__)   // 即时存档只在苹果平台（安卓不编 snapshot.c，开关恒关：runtime/src/snapsw.c）
 // ---------- 即时存档：内存账导出 ----------
 // 冻结后调（全部游戏线程已停在安全点）。把 svc_mem 的全部账写成一块：布局 L、堆、物理映射掩码（只写非零字节）、映射表、跨度表、权限 / 属性账、TLR / 确定性 arena。
 //   内容（页数据）由 snapshot.c 按窗口逐段另存；这里只给「重建映射要知道的结构」。恢复（阶段 2）按同一顺序读回
@@ -3144,4 +2180,3 @@ void s2a_snap_scratch_unmap(uint64_t a, uint64_t n) {
     GMU_LOCK(); int i = map_find(a, n); if (i) map_del(i - 1);
     memset((void *)(uintptr_t)a, 0, (size_t)n); mprotect((void *)(uintptr_t)a, (size_t)n, PROT_NONE); GMU_UNLOCK();
 }
-#endif

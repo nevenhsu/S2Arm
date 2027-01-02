@@ -197,9 +197,9 @@ def msbuild_implicit(repo, rows):
 
 
 # 出壳（iOS，clang）这一侧的宏：值 0 = 没定义，非 0 = 定义成该值。不在表里的宏 → 条件判不了、两边都算（宁宽不漏）
-#   平台宏；S2A_CV_NO_VT 只在单测 runtime/tests/mk/nvn2_codec_avc.mk 里 -D；SPIRV_CROSS_C_API_* 只有 graphics/dsx/Makefile 给 MSL / GLSL 两档
+#   平台宏；SPIRV_CROSS_C_API_* 只有 graphics/dsx/Makefile 给 MSL / GLSL 两档
 #   表若与真出壳不符，门禁「iOS 全量编译」的出壳闭包（check）照样兜住，只是晚一步
-SHELL_MACROS = {'__APPLE__': 1, '__ANDROID__': 0, '__OHOS__': 0, '_WIN32': 0, '_MSC_VER': 0, '__linux__': 0, 'S2A_CV_NO_VT': 0,
+SHELL_MACROS = {'__APPLE__': 1, '__ANDROID__': 0, '__OHOS__': 0, '_WIN32': 0, '_MSC_VER': 0, '__linux__': 0,
                 'SPIRV_CROSS_C_API_MSL': 1, 'SPIRV_CROSS_C_API_GLSL': 1, 'SPIRV_CROSS_C_API_HLSL': 0, 'SPIRV_CROSS_C_API_CPP': 0, 'SPIRV_CROSS_C_API_REFLECT': 0}
 SHELL_MACROS['S2A_LINUX_HOST'] = 0   # runtime/include/s2a_linux_host.h：苹果为 0
 

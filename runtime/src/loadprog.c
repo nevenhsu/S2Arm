@@ -29,11 +29,7 @@ static double env_s(const char *k, double d) { const char *e = getenv(k); double
 //   缺省：苹果端 12 秒（11-27 定：只等开局那一小段 + 后台编）；Vulkan 直连宿主 60 秒——那边首帧前等的是直连层首帧门
 //   （android/native/nvn/nvn_warm.c nvk_warm_gate_wait：程序、计算配方、前排图形管线），产品定首次进游戏最多等 60 秒（nvk_warm_gate_ms），
 //   加载页不另按 12 秒提前放行（「先开始玩」照旧随时可点）
-#if defined(__ANDROID__) || defined(__OHOS__)
-#define S2A_LOAD_FIRST_S_DEFAULT 60
-#else
 #define S2A_LOAD_FIRST_S_DEFAULT 12
-#endif
 static double first_s(void) { return env_s("S2A_LOAD_FIRST_S", S2A_LOAD_FIRST_S_DEFAULT); }
 
 void s2a_load_begin(uint64_t now, int first_run) {

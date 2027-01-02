@@ -6,20 +6,12 @@
 #define PAR_IDENT_H
 #include <stdio.h>
 #include "dmsh_chain.h"
-#if defined(__APPLE__)
 #include <sys/sysctl.h>
-#else
-#include <sys/utsname.h>
-#endif
 #define PAR_SCHEMA 2   // 归档格式号：键或文件格式改了就 +1（2 = 12-10 渲染 / 网格键带深度模式）
 static inline void par_ident_lite(char *out, size_t n) {
     char v[64] = "?", b[64] = "?";
-#if defined(__APPLE__)
     size_t l = sizeof v; if (sysctlbyname("kern.osproductversion", v, &l, NULL, 0)) snprintf(v, sizeof v, "?");
     l = sizeof b; if (sysctlbyname("kern.osversion", b, &l, NULL, 0)) snprintf(b, sizeof b, "?");
-#else
-    struct utsname u; if (!uname(&u)) { snprintf(v, sizeof v, "%s", u.release); snprintf(b, sizeof b, "%s", u.version); }
-#endif
     snprintf(out, n, "s%d/%s/%s(%s)", PAR_SCHEMA, DMSH_CHAIN, v, b);
 }
 #endif

@@ -19,7 +19,6 @@ import redact  # noqa: E402
 
 # (源文件, 格式串所在行里唯一的锚点, 改名后的字段)
 SITES = [
-    ('graphics/nvn/gfx/nvn/hle_nvn.c', 'LOG("source %s: slot=%d stage=%d', 'shader'),
     ('graphics/nvn/gfx/nvn/nvn_mtl.m', 'PD("K %llu st%d', 'shader'),
     ('graphics/nvn/gfx/nvn/nvn_mtl.m', 'xv reader seen during probation', 'tag'),
     ('android/native/gfx_plat/nvk_shader.c', '"sep_fact_reject reason=', 'shader'),
