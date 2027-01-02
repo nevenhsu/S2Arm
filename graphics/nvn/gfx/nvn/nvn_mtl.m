@@ -9695,7 +9695,7 @@ static void noload_witness(int i, int wwhy, int prec) {   // see g_nlw
 // draw whose program samples one, the pass of a draw that does not attach it (before that pass opens), and any operation other than targets, clears, state, uniform updates and buffer
 // copies or fills, and the end of a command list (not of a sub-list it calls). A newer clear of the same subresource replaces an older one. Also on in TBDR mode (see ubd_on): hoisting takes the clear-only passes it proves, the rest wait here.
 // DM_NVN_LAZY_CLEAR=0 turns it off
-typedef struct { p_set_rt rt; uint8_t clear_c[8]; MTLClearColor cc[8]; uint8_t clear_d, clear_s; double cd; uint32_t cs; } lc_group;
+typedef struct { p_set_rt rt; uint8_t clear_c[8]; MTLClearColor cc[8]; uint8_t clear_d, clear_s; double cd; uint32_t cs; uint8_t tex; } lc_group;   // tex：整張貼圖清除（lc_push_tex）
 enum { LC_MAX = 8 };
 static lc_group g_lc[LC_MAX]; static int g_nlc;
 static uint64_t g_lc_taken, g_lc_landed;   // clears a later pass took as its load action / clear-only passes still opened for them (the residency set line)
@@ -9706,6 +9706,16 @@ static int lc_same(const p_set_rt *a, int ka, const p_set_rt *b, int kb) {   // 
     if (!s1 || s1 != s2 || l1 != l2 || x1 != x2) return 0;
     int h1 = ka == 8 ? a->has_dview : a->has_cview[ka], h2 = kb == 8 ? b->has_dview : b->has_cview[kb];
     return h1 == h2 && (!h1 || !memcmp(ka == 8 ? &a->dview : &a->cview[ka], kb == 8 ? &b->dview : &b->cview[kb], sizeof(view_t)));
+}
+// 等著的貼圖清除（lc_group.tex）能不能當附件 kb 的載入動作。普通 2D 貼圖只看同一級、同樣的格式（清除多半不帶視圖，附件帶了寫明同一格式的視圖也算）；其餘照 lc_same
+static int lc_same_g(const lc_group *g, int ka, const p_set_rt *b, int kb) {
+    if (lc_same(&g->rt, ka, b, kb)) return 1;
+    if (!g->tex || kb > 7 || !g->rt.color[ka] || !b->color[kb] || b->color[kb]->d.target != NVN_TEXTURE_TARGET_2D) return 0;
+    uint64_t s1, s2; int l1, l2, x1, x2; rt_sub(&g->rt, ka, &s1, &l1, &x1); rt_sub(b, kb, &s2, &l2, &x2);
+    if (!s1 || s1 != s2 || l1 != l2 || x1 != x2) return 0;
+    const view_t *v1 = &g->rt.cview[ka], *v2 = &b->cview[kb]; int h1 = g->rt.has_cview[ka], h2 = b->has_cview[kb], f = b->color[kb]->d.format;
+    if (h2 && (v2->set_swizzle || v2->set_dsmode || (v2->set_target && v2->target != NVN_TEXTURE_TARGET_2D))) return 0;
+    return (h1 && v1->set_format ? (int)v1->format : f) == (h2 && v2->set_format ? (int)v2->format : f);
 }
 // Land every waiting clear, oldest first, each group in a pass of its own (rp_flush's way)
 static void lc_land(void) {
@@ -9723,7 +9733,7 @@ static void lc_land(void) {
 // SetRenderTargets with clears pending and no draw since: the clears wait instead of opening a pass
 static void lc_push(void) {
     if (g_nlc == LC_MAX) lc_land();
-    lc_group *g = &g_lc[g_nlc];
+    lc_group *g = &g_lc[g_nlc]; g->tex = 0;
     g->rt = R.rt; memcpy(g->clear_c, R.clear_c, sizeof g->clear_c); memcpy(g->cc, R.cc, sizeof g->cc); g->clear_d = R.clear_d; g->clear_s = R.clear_s; g->cd = R.cd; g->cs = R.cs;
     for (int gi = 0; gi < g_nlc; gi++) { lc_group *o = &g_lc[gi];   // older clears of the same subresources are overwritten
         for (int i = 0; i < 8; i++) if (o->clear_c[i]) for (int j = 0; j < 8; j++) if (g->clear_c[j]) { uint64_t s1, s2; int l1, l2, x1, x2; rt_sub(&o->rt, i, &s1, &l1, &x1); rt_sub(&g->rt, j, &s2, &l2, &x2);
@@ -9743,6 +9753,7 @@ static int lc_sampled(NvProg *pr) {
             uint64_t ser = h ? h_ser(h) : 0; if (!ser) continue;
             for (int gi = 0; gi < g_nlc; gi++) { const lc_group *g = &g_lc[gi];
                 for (int k = 0; k < 8; k++) if (g->clear_c[k] && g->rt.color[k] && g->rt.color[k]->serial == ser) return 1;
+                if (g->tex && g->clear_c[0]) { __unsafe_unretained id o = tex_get(ser); if (o && o == tex_get(g->rt.color[0]->serial)) return 1; }   // 同一塊儲存的另一個貼圖物件
                 if ((g->clear_d || g->clear_s) && g->rt.depth && g->rt.depth->serial == ser) return 1; } } }
     return 0;
 }
@@ -9751,7 +9762,7 @@ static void lc_take(NvProg *pr) {
     if (lc_sampled(pr)) { lc_land(); return; }
     for (int gi = g_nlc - 1; gi >= 0; gi--) { lc_group *g = &g_lc[gi];
         for (int i = 0; i < 8; i++) if (g->clear_c[i])
-            for (int j = 0; j < R.rt.n && j < 8; j++) if (R.rt.color[j] && !rt_dup_slot(&R.rt, j) && !nvn_fmt_bc(R.rt.color[j]->d.format) && lc_same(&g->rt, i, &R.rt, j)) {
+            for (int j = 0; j < R.rt.n && j < 8; j++) if (R.rt.color[j] && !rt_dup_slot(&R.rt, j) && !nvn_fmt_bc(R.rt.color[j]->d.format) && lc_same_g(g, i, &R.rt, j)) {
                 if (!R.clear_c[j]) { R.clear_c[j] = 1; R.cc[j] = g->cc[i]; }
                 g->clear_c[i] = 0; g_lc_taken++; break; }
         if ((g->clear_d || g->clear_s) && R.rt.depth && lc_same(&g->rt, 8, &R.rt, 8)) {
@@ -9759,6 +9770,46 @@ static void lc_take(NvProg *pr) {
             if (g->clear_s) { if (!R.clear_s) { R.clear_s = 1; R.cs = g->cs; } g->clear_s = 0; }
             g_lc_taken++; } }
     lc_land();
+}
+// 貼圖清除併進延後清除（DM_NVN_CLEAR_TEX_FOLD，缺省關；參考 nxnative 02ecfc7be，MIT）。整級、全通道、單層、可當顏色附件的 ClearTexture 原本自己開一遍寫滿整張，
+//   下一遍掛上它時又整張讀回來。改成和目標清除一樣等著：下一遍掛同一張就當載入動作；別的情況照 lc_land 的規則，在任何可能看到它的操作之前落地。
+//   → 1 已收下；0 不符合，由 clear_tex 照舊做。寬屏加寬與 TBDR 組有自己的帳，不收
+static uint64_t g_lc_tex;
+static unsigned mtl_pf_chmask(MTLPixelFormat pf);
+static int lc_fold_on(void) { return s2a_port_sw(S2A_SW_CLEAR_TEX_FOLD) && lc_on() && !tbdr_on(); }
+static int lc_push_tex(const p_clear_tex *c) {
+    const tex_t *t = c->tex; const view_t *v = c->has_view ? &c->view : NULL;
+    if (!lc_fold_on() || !g_cb || g_wd > 0 || !t || !t->serial || (g_fold_any && tex_fold_k(t))) return 0;
+    int layered = t->d.target == NVN_TEXTURE_TARGET_2D_ARRAY || t->d.target == NVN_TEXTURE_TARGET_CUBEMAP || t->d.target == NVN_TEXTURE_TARGET_CUBEMAP_ARRAY;
+    if ((!layered && t->d.target != NVN_TEXTURE_TARGET_2D) || t->d.samples > 1 || nvn_fmt_bc(t->d.format)) return 0;
+    if (v && (v->set_swizzle || v->set_dsmode || (v->set_target && v->target != t->d.target))) return 0;
+    unsigned lv = v && v->set_levels ? v->base_level : 0, layer = (v && v->set_layers ? v->min_layer : 0) + (unsigned)c->r.zoffset;
+    if (c->r.xoffset || c->r.yoffset || c->r.zoffset < 0 || c->r.depth > 1 || c->r.depth < 0 || (!layered && layer)) return 0;
+    if (c->r.width <= 0 || c->r.height <= 0 || (NSUInteger)c->r.width != mip_extent(t->d.width, lv) || (NSUInteger)c->r.height != mip_extent(t->d.height, lv)) return 0;
+    uint32_t pf = 0; uint8_t swz[4];
+    if (!nvn_fmt_to_mtl(v && v->set_format ? v->format : t->d.format, &pf, swz) || !pf) return 0;
+    if (mtl_fmt_depth((MTLPixelFormat)pf) || mtl_fmt_block((MTLPixelFormat)pf) || pf == MTLPixelFormatStencil8 || pf == MTLPixelFormatA8Unorm || pf == MTLPixelFormatRGB9E5Float) return 0;
+    unsigned ch = mtl_pf_chmask((MTLPixelFormat)pf); if (((unsigned)c->mask & ch) != ch) return 0;
+    for (int gi = 0; gi < g_nlc; gi++) { const lc_group *g = &g_lc[gi];   // 同一張還有目標清除等著：它可能一次清多層，照舊先落地
+        if (!g->tex) for (int k = 0; k < 8; k++) if (g->clear_c[k] && g->rt.color[k] && g->rt.color[k]->serial == t->serial) return 0; }
+    id<MTLTexture> m = tex_mtl(t);
+    if (!m || m.sampleCount != 1 || lv >= m.mipmapLevelCount || !(m.usage & MTLTextureUsageRenderTarget) || !mtl_pfv_compatible(m.pixelFormat, (MTLPixelFormat)pf)) return 0;
+    if (mtl_fmt_depth(m.pixelFormat) || mtl_fmt_block(m.pixelFormat)) return 0;
+    if (layer >= m.arrayLength * (m.textureType == MTLTextureTypeCube || m.textureType == MTLTextureTypeCubeArray ? 6 : 1)) return 0;
+    if (g_enc) rp_end();
+    else { int pend = R.clear_d || R.clear_s, same = 0; for (int i = 0; i < 8; i++) if (R.clear_c[i]) { pend = 1; same |= R.rt.color[i] && R.rt.color[i]->serial == t->serial; }
+        if (pend) { lc_push(); if (same) lc_land(); } }   // 比它早的目標清除排在前面
+    zskip_del(t->serial); pkg_gpu_wrote(t, lv, layer, 1, 0, 0, (uint32_t)c->r.width, (uint32_t)c->r.height);
+    p_set_rt save = R.rt; memset(&R.rt, 0, sizeof R.rt);
+    R.rt.n = 1; R.rt.color[0] = t; if (v) { R.rt.cview[0] = *v; R.rt.has_cview[0] = 1; }
+    if (layered) { R.rt.has_cview[0] = 1; R.rt.cview[0].set_layers = 1; R.rt.cview[0].min_layer = (uint16_t)layer; R.rt.cview[0].nlayers = 1; }
+    R.clear_c[0] = 1;
+    R.cc[0] = c->value_type == CLEAR_TEX_UINT ? MTLClearColorMake(c->c.u[0], c->c.u[1], c->c.u[2], c->c.u[3]) :
+              c->value_type == CLEAR_TEX_INT ? MTLClearColorMake(c->c.i[0], c->c.i[1], c->c.i[2], c->c.i[3]) : MTLClearColorMake(c->c.f[0], c->c.f[1], c->c.f[2], c->c.f[3]);
+    lc_push(); g_lc[g_nlc - 1].tex = 1; R.rt = save;
+    if (!g_lc_tex++) MLOG("texture clear held for the next pass: first case ser=%llu %dx%d", (unsigned long long)t->serial, c->r.width, c->r.height);
+    PD("X ser=%llu whole level %u layer %u held for the next pass", (unsigned long long)t->serial, lv, layer);
+    return 1;
 }
 // The operations a waiting clear can wait across: they neither read nor write textures
 static int unb_keeps(uint32_t op) {   // pure state an open pass carries over to the targets set again (see unb_on); anything else lands a held unbind first
@@ -9778,6 +9829,7 @@ static int lc_keeps(uint32_t op) {
         case OP_POLY_OFFSET: case OP_VIEWPORTS: case OP_DEPTH_RANGE: case OP_DEPTH_CLAMP: case OP_VP_SWIZZLE: case OP_BLEND_COLOR:
         case OP_TF_BIND: case OP_TF_STATE: case OP_RAST_DISCARD: case OP_PRIM_RESTART: case OP_SET_PATCH_SIZE: case OP_ALPHA_REF: case OP_BARRIER: case OP_SET_TEX_POOL: case OP_SET_SAMP_POOL: case OP_RENDER_COND:
         case OP_UPDATE_UB: case OP_COPY_B2B: case OP_CLEAR_BUF: return 1;
+        case OP_CLEAR_TEX: return lc_fold_on();   // 收不下的由執行處先落地
         default: return 0;
     }
 }
@@ -12567,7 +12619,7 @@ void nvn_be_exec(const uint8_t *p) {
             case OP_COPY_T2T: dsnap_stale_tex(((const p_copy_t2t *)a)->dst); ds_fresh_drop(((const p_copy_t2t *)a)->dst); copy_t2t(a); break;
             case OP_DLSS: dsnap_stale(); dlss_eval(a, h.size); break;   // NVN2 EvaluateDlss → MetalFX temporal upscale (nvn_dlss.inc)；写出贴图可能与深度同存储，按改过算（同 OP_DISPATCH）
             case OP_PUSH_CONST: case OP_PUSH_CONST_PTR: state_op(h.op, a, h.size); break;
-            case OP_CLEAR_TEX: dsnap_stale_tex_mode(((const p_clear_tex *)a)->tex, 1, 1, 2); ds_fresh_drop(((const p_clear_tex *)a)->tex); clear_tex(a); break;   // it may clear the depth texture the copy was taken from (audit P2-247)
+            case OP_CLEAR_TEX: dsnap_stale_tex_mode(((const p_clear_tex *)a)->tex, 1, 1, 2); ds_fresh_drop(((const p_clear_tex *)a)->tex); if (lc_push_tex(a)) break; if (g_nlc) lc_land(); clear_tex(a); break;   // it may clear the depth texture the copy was taken from (audit P2-247)
             case OP_DISPATCH: dispatch(a); break;   // 精确失效：由 dispatch -> dsnap_stale_dispatch 按写图像与首次写入地址判是否重叠 g_dsnap
             case OP_BARRIER: { int32_t bits; memcpy(&bits, a, 4);   // ordered at the next draw pass (enc_r_begin_pass); inside a pass with shader writes, the pass ends first (swrite_note)
                 int split = g_enc && g_pass_swrite && (bits & (NVN_BARRIER_ORDER_FRAGMENTS_BIT | NVN_BARRIER_ORDER_FRAGMENTS_TILED_BIT));

@@ -12,5 +12,6 @@ $(BUILD)/tests/t_nvn_lc_order: graphics/nvn/tests/t_nvn_lc_order.m $(NVN_MTL_DEP
 .PHONY: native-test-nvn_lc_order
 native-test-nvn_lc_order: $(BUILD)/tests/t_nvn_lc_order
 	$(BUILD)/tests/t_nvn_lc_order
+	DM_NVN_CLEAR_TEX_FOLD=1 $(BUILD)/tests/t_nvn_lc_order
 TEST_TARGETS += native-test-nvn_lc_order
 endif

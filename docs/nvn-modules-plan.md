@@ -20,6 +20,7 @@
 | 11 | 反覆重建的小張隨包貼圖重用回收堆（`DM_NVN_PKG_RECYCLE`，**缺省關**） | 寫完，**還沒編譯過** | 形狀表單測 8 項；語法比對只剩替身的假差異 | `make native-test-nvn_churn native-test-nvn_pkg_recycle native-test-nvn_rt_recycle`；記憶體讀數行看 `recycled texture heaps` 的新建數不再一直漲 |
 | 12 | 整遍沒用到的深度、模板不載入也不寫回；整張深度清除當成這一遍的結尾（`DM_NVN_NOLOAD_DS`，**缺省關**） | 寫完，**還沒編譯過** | `nvn_cover_core` 的清除規則 11 項；語法比對只剩替身的假差異 | `make native-test-nvn_noload native-test-nvn_noload_geo native-test-nvn_cover_core`；日誌不能出現 `lookahead wrong` |
 | 13 | 換繪製目標先扣住，中間沒畫就換回來時同一遍接著畫（`DM_NVN_RT_DEFER`，**缺省關**） | 寫完，**還沒編譯過** | 語法比對只剩替身的假差異。順帶修正：`DM_NVN_UNBIND_DEFER` 扣住空目標時，免載入前瞻不知道同一遍還會接著畫，會漏載入後面才寫的附件 | `make native-test-nvn_noload`；日誌不能出現 `lookahead wrong` |
+| 14 | 整張貼圖清除併進延後清除，下一遍掛上它時當載入動作（`DM_NVN_CLEAR_TEX_FOLD`，**缺省關**） | 寫完，**還沒編譯過** | 語法比對只剩替身的假差異 | `make native-test-nvn_lc_order native-test-nvn_clear_tex native-test-nvn_dispatch_clear` |
 
 ## 接手步驟（Mac）
 
@@ -90,6 +91,7 @@ python3 tools/port_ab.py judge DM_NVN_PRIM_LATE --off off1 off2 off3 off4 --on o
 | `DM_NVN_PKG_RECYCLE` | 每幀重建貼圖物件的遊戲（駐留統計行 `removed N` 每 300 幀數百次以上）；缺省關 | 未運行 | 未判 |
 | `DM_NVN_NOLOAD_DS` | 掛著深度卻不測試的遍很多、畫完才整張清深度的遊戲；缺省關。看 `depth / stencil not loaded` 的張數與 MB，有省才量時間 | 未運行（nxnative 一款遊戲 −9.8 MB/幀） | 未判 |
 | `DM_NVN_RT_DEFER` | 每幀遍數多、常常換目標又換回來的遊戲；缺省關。日誌先看有沒有 `held target switch`，再看每幀遍數 | 未運行 | 未判 |
+| `DM_NVN_CLEAR_TEX_FOLD` | 每幀用 ClearTexture 清渲染目標的遊戲；缺省關。日誌先看有沒有 `texture clear held` | 未運行 | 未判 |
 | `S2A_YIELD_PRI` | 整機 CPU 被其他程式占滿 | 未運行 | 未判 |
 | `S2A_LOCK_SPIN` | 多執行緒爭鎖；數值 0 / 20 | 未運行 | 未判 |
 | `S2A_DSH_HALF2` | 改值後要重譯著色器；只能用 `judge` | 未運行 | 未判 |

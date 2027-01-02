@@ -83,5 +83,23 @@ int main(void) { @autoreleasepool {
     g_on=0; put(OP_CLEAR_COLOR,&c0,sizeof c0); put(OP_SET_RT,rtrec,rtn); put(OP_DRAW,&d,sizeof d); put(OP_END,NULL,0);
     run(a);
     CHECK(all(a,0,8,0.5f),"③ 对照 [清 0][设目标][绘制 0.5]：读回 %.2f … %.2f（期望全 0.50，绘制开遍收等着的清除）",a[0],a[7]);
+    // 貼圖清除併進延後清除（DM_NVN_CLEAR_TEX_FOLD，缺省關）：畫面結果開關都一樣，差別只在有沒有被下一遍收成載入動作（g_lc_taken）
+    {
+        const char *e=getenv("DM_NVN_CLEAR_TEX_FOLD"); const int on=e&&!strcmp(e,"1");
+        p_clear_tex t75={.tex=&A,.r={0,0,0,8,1,1},.mask=0xf}, t12=t75, half=t75; for (int i=0;i<4;i++) { t75.c.f[i]=half.c.f[i]=0.75f; t12.c.f[i]=0.125f; } half.r.width=4;
+        p_clear_tex lay=t75; lay.has_view=1; lay.view.set_format=1; lay.view.format=NVN_FORMAT_RGBA32F;
+        struct { const char *why; const p_clear_tex *first, *second; int color, draw, taken, landed; float l, r; } c[]={
+            {"貼圖清除後只畫左半",&t75,NULL,0,1,on,0,0.5f,0.75f}, {"清除沒人接，結束時落地",&t75,NULL,0,0,0,on,0.75f,0.75f},
+            {"連清兩次，後一次算數",&t12,&t75,0,1,on,0,0.5f,0.75f}, {"先有目標清除，再貼圖清除",&t75,NULL,1,1,on,-1,0.5f,0.75f},
+            {"寫明同一格式的視圖也接得上",&lay,NULL,0,1,on,0,0.5f,0.75f}, {"只清左半：不收",&half,NULL,0,0,0,0,0.75f,0.25f}};
+        for (size_t k=0;k<sizeof c/sizeof *c;k++) {
+            g_on=0; if (c[k].color) put(OP_CLEAR_COLOR,&c0,sizeof c0);
+            put(OP_CLEAR_TEX,c[k].first,sizeof t75); if (c[k].second) put(OP_CLEAR_TEX,c[k].second,sizeof t75);
+            put(OP_SET_RT,rtrec,rtn); if (c[k].draw) { put(OP_SCISSOR,&left,sizeof left); put(OP_DRAW,&d,sizeof d); } put(OP_END,NULL,0);
+            uint64_t t0=g_lc_taken; l0=g_lc_landed; run(a);
+            CHECK(all(a,0,4,c[k].l) && all(a,4,8,c[k].r),"④ %s：左 %.3f 右 %.3f（期望 %.3f %.3f）",c[k].why,a[0],a[7],c[k].l,c[k].r);
+            CHECK((int)(g_lc_taken-t0)==c[k].taken && (c[k].landed<0 || (int)(g_lc_landed-l0)==c[k].landed),"④ %s：收成載入動作 +%d（期望 +%d），自己落地 +%d",c[k].why,(int)(g_lc_taken-t0),c[k].taken,(int)(g_lc_landed-l0));
+        }
+    }
     unlink(map); unlink(user);
 } printf("%s t_nvn_lc_order：%u 项，失败 %u\n",failures?"✗":"✓",checks,failures); return failures?1:0; }

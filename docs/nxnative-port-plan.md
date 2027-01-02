@@ -94,7 +94,7 @@ git -C <NXNATIVE_DIR> log --oneline b70d5eefa..HEAD -- \
 | `61b000a36` / `e227582a5` | 12-10 / 12-01 | `nvn/present`: ProMotion 全螢幕 60/30 fps 繞過 `CAMetalDisplayLink`；GPU 降頻拉升 | `DEFER` | 對照 `s2arm` `nvn_backend.h` 平台層節拍源。 |
 | `409be941` (#1466) | 11-15 | `host/thread`: 釋放全域鎖 `G` 後再喚醒 condvar | `SKIP` | 已有等效：`wake_flush` 在放掉 `G` 之後才發宿主喚醒。 |
 | `c409041e` / `43e816d8` / `736a2ecb` | 11-13 ~ 11-19 | `chain/translator`: shared-load fence 收窄、raw global 查表復用與縮短 | `DEFER` | 需先比對 `s2arm` `GlobalToStorage.cs` 及 `#3418`/`#3449`。 |
-| `02ecfc7be` | 12-31 | `gfx/nvn`: ClearTexture 折疊、延後未用的目標切換、回放 CPU | `DEFER` | `s2arm` 已有延後清除（`DM_NVN_LAZY_CLEAR`）與空目標切換延後（`DM_NVN_UNBIND_DEFER`，預設關）。剩 ClearTexture 折疊與非空切換延後，未移。 |
+| `02ecfc7be` | 12-31 | `gfx/nvn`: ClearTexture 折疊、延後未用的目標切換、回放 CPU | `DONE*` | `DM_NVN_RT_DEFER`、`DM_NVN_CLEAR_TEX_FOLD`，都**缺省關**，未編譯未量測。回放 CPU 的部分見 D6 第 6 項。沒移：把連續幾張互不相干的清除合成一遍，只省開遍、不省附件流量 |
 | `14aae4560` | 12-31 | `xlate`: raw gmem 基底 value-number 與區域內共用查表 | `DEFER` | 增量掃描新增。依賴 `UnifiedGmem`（見 D3 `a7d528c76`），須先決定是否移植該目錄。 |
 | `5c583ffc0` | 12-31 | `gfx/gl`: 補齊 ASTC 尺寸與 GL 能力查詢 | `DEFER` | 增量掃描新增。只影響走 GL 的遊戲，需對照 `s2arm` 自己的 GL 層。 |
 | `a6d34a0d8` | 12-31 | prewarm 清單 | `SKIP` | 增量掃描新增。來源專屬的預熱資料。 |
@@ -171,7 +171,7 @@ git -C <NXNATIVE_DIR> log --oneline b70d5eefa..HEAD -- \
 | --- | --- | --- | --- | --- | --- |
 | 1 | `83a74d7dd`（PR #2715）、後續 `5f0c79dd1` | 駐留集由每個命令緩衝指名，不掛在佇列上 | M4 16 GB：掛佇列時 20 次啟動有 10 次掉進慢狀態（其中 9 次 22.8–36.1 fps），逐個指名時 0/20（54.1–56.0 fps）；M2：5/5 對 0/4。每次指名約 0.7 µs。原因不明 | `DONE*`（開關 `DM_NVN_RES_CB`，**缺省關**） | 覆蓋全部 Metal 4 命令緩衝、舊佇列、稀疏上傳、MetalFX 佇列、上屏與補幀。Metal 3 不變。單測 `nvn_res_cb`。Mac 上先過單測再量，判法見下 |
 | 2 | `76d0dcd35`、`5a2455986`（貼圖回收池部分）、`e238f9e64` | 減少貼圖上傳造成的駐留集進出 | 駐留集 commit 每 300 幀 1,685.9 → 9.9–15.5 ms；回收池讓 commit 600 → 0–2 次 | 短命緩衝的獨立駐留集 `DONE*`（`DM_NVN_RES_TMP`，**缺省關**）；回收池 `DONE*`（`DM_NVN_PKG_RECYCLE`，**缺省關**） | 本倉庫每次從大池上傳貼圖都建一個零拷貝緩衝、加進駐留集、之後再移出（`nvn_texture.inc`）。「貼圖上傳後那一下卡頓來自這裡」只是推理。先用 `DM_NVN_RC_LOG=1` 跑一段會卡的路線：卡頓幀沒有對上長的 commit，這兩個開關就不用開、也不留。來源的回收池直接把退役的貼圖物件給下一個序號，靠它的擁有者登記證明沒人還拿著；本倉庫沒有那份登記，改成只重用底下的堆（`rh_place_cap`），舊貼圖最後一個引用消失才放回。`76d0dcd35` 改的是回寫路徑，不能直接搬 |
-| 3 | `5a2455986`（深度部分）、`02ecfc7be` | 減少繪製遍切換與附件讀回 | 整張清掉時省深度讀回 −9.8 MB/幀；清除合併加延後切換 599 → 409 MB/幀，GPU 8.53 → 8.01 ms（含同批其他改動） | `TODO` | 深度部分 `DONE*`（`DM_NVN_NOLOAD_DS`，**缺省關**）：原本只有顏色會免載入，`ds_scan` 又只在 `DM_NVN_TBDR=1` 時跑，所以把深度、模板併進 `pass_color_unwritten`。`DM_NVN_UNBIND_DEFER` 已有、缺省關，之前兩款的回放沒有差別，因為都沒用到那種寫法。先量每幀附件流量，再選場景 |
+| 3 | `5a2455986`（深度部分）、`02ecfc7be` | 減少繪製遍切換與附件讀回 | 整張清掉時省深度讀回 −9.8 MB/幀；清除合併加延後切換 599 → 409 MB/幀，GPU 8.53 → 8.01 ms（含同批其他改動） | `DONE*` | 深度部分 `DONE*`（`DM_NVN_NOLOAD_DS`，**缺省關**）：原本只有顏色會免載入，`ds_scan` 又只在 `DM_NVN_TBDR=1` 時跑，所以把深度、模板併進 `pass_color_unwritten`。延後換目標（`DM_NVN_RT_DEFER`）和貼圖清除併入下一遍（`DM_NVN_CLEAR_TEX_FOLD`）也寫好了，**缺省關**。三個都沒編譯、沒量。`DM_NVN_UNBIND_DEFER` 已有、缺省關，之前兩款的回放沒有差別，因為都沒用到那種寫法。先量每幀附件流量，再選場景 |
 | 4 | `e3e0bac65` | 影片類神經放大的卷積改用 Winograd | M2 MacBook Air 播片 50 → 60 fps | `DEFER` | NVN 後端裡按名字沒找到對應的東西，而且只影響特定作品 |
 
 **`DM_NVN_RES_CB` 怎麼判**：慢狀態在啟動時就決定，同一局裡切換看不出來，每次都要重開遊戲。關、開交替，各至少 10 次，**逐次看幀率有沒有分成兩群，不要只比平均**。
