@@ -1484,10 +1484,10 @@ static void fb_prepare_draw(NvProg *pr, uint8_t prep, int prim, int omit_depth) 
     id<MTLTexture> cbase[4] = {nil}, csnap[4] = {nil}; NSUInteger ckey[4][4]; int ncopy = 0, settled = 0;   // ④ copies of this draw by real subresource (base, levels, slices); clears landed
     // Bindless textures in a uniform buffer are absent from the slot table.
     // Resolve the same IDs encode_args will bind, and isolate the pass depth.
-    if (want_texu) for (int i = 0; i < fs->rf.nb && g_fb_n < 4; i++) {
+    if (want_texu) for (int i = 0; i < fs->rf.nb && g_fb_n < FB_SUB_MAX; i++) {
         const nvn_rbind *b = &fs->rf.b[i]; if (b->kind != NVN_RB_TEXU) continue;
         int n = b->n ? b->n : 1;
-        for (int k = 0; k < n && g_fb_n < 4; k++) {
+        for (int k = 0; k < n && g_fb_n < FB_SUB_MAX; k++) {
             uint32_t h = b->n ? ubo_handle(1, b->reg, 8 * k) : ubo_packed(1, b);
             if (g_handle_read_failed) break;
             int tid = ubo_tex_id(h); uint64_t ser = 0; alias_key sampled; int ok = 0;
@@ -1499,17 +1499,17 @@ static void fb_prepare_draw(NvProg *pr, uint8_t prep, int prim, int omit_depth) 
     }
     // 贴图槽表是 0..NTEX-1（256）：原先只查 128 号以下，从 128 号以上读自己附件的绘制（#839：一款动作游戏的 FXAA 从 128 号槽读正在写的场景图）不换快照、原地边读边写，
     //   Metal 下读到写到一半的块，NaN / Inf 进场景，经泛光扩散、色调映射查表后整屏发绿带黑块
-    for (int hi = 0; hi < nhits && g_fb_n < 4; hi++) { const nvn_rbind *b = &fs->rf.b[hits[hi].idx];
+    for (int hi = 0; hi < nhits && g_fb_n < FB_SUB_MAX; hi++) { const nvn_rbind *b = &fs->rf.b[hits[hi].idx];
         int tid = hits[hi].tid; uint64_t ser = hits[hi].ser; alias_key sampled = hits[hi].sampled;
         // #387 the pass's own depth attachment sampled in the same pass. NVN reads the depth buffer as it is in memory (legal, and unchanged while depth writes are off);
         //   Metal leaves sampling a texture that is an attachment of the open pass undefined: a long pass stores tiles back mid-pass (partial renders) while later draws read them.
         //   The colour checks below never looked at the depth attachment, so these draws read it in place (Diablo III's street-lamp halos, 1600x900 Depth32Float_Stencil8:
         //   tile-shaped black blocks that moved between replays, gone once the pass was split). Same as a colour attachment's snapshot: end the pass, copy the sampled view, read the copy
-        if (datt && g_fb_n < 4 && fb_depth_alias_match(tid, ser, &sampled)) {
+        if (datt && g_fb_n < FB_SUB_MAX && fb_depth_alias_match(tid, ser, &sampled)) {
             fb_prepare_depth_tid(pr, tid, ser, fs, b->reg, 0, &settled);
             continue;
         }
-        for (int k = 0; k < R.rt.n && k < 8 && g_fb_n < 4; k++) {
+        for (int k = 0; k < R.rt.n && k < 8 && g_fb_n < FB_SUB_MAX; k++) {
             const tex_t *attachment = R.rt.color[k]; if (!attachment) continue;
             int alias = attachment->serial != ser; id<MTLTexture> attachment_storage = nil;
             if (alias) {
@@ -1618,6 +1618,7 @@ static void fb_prepare_draw(NvProg *pr, uint8_t prep, int prim, int omit_depth) 
             // The snapshot is always 2D / 2D array storage, as every cube texture is (tex_desc): a cube / cube array view is made from it by fb_narrow_view
             int q = 0; while (q < ncopy && !(cbase[q] == base && ckey[q][0] == tl && ckey[q][1] == nl && ckey[q][2] == ts && ckey[q][3] == nsh)) q++;   // views of one real subresource share one copy
             id<MTLTexture> snap = q < ncopy ? csnap[q] : nil; int fresh = !snap;
+            if (!snap && ncopy == 4) { RED_ONCE(222, "same-pass feedback sampling: a draw samples more than 4 of the subresources it writes (shader %s); the rest are left as is", fs->key); continue; }   // fb_snap_shape 只有 4 格
             if (!snap) {   // first view of this subresource in the draw: copy it (copies of other subresources go to other slots)
                 snap = fb_snap_shape(tt == MTLTextureType2D ? MTLTextureType2D : MTLTextureType2DArray, base.pixelFormat, base.width, base.height, tl, nl, nsh, ncopy); if (!snap) continue;
                 if (g_enc) rp_end();
@@ -1637,5 +1638,6 @@ static void fb_prepare_draw(NvProg *pr, uint8_t prep, int prim, int omit_depth) 
                      fs->key, b->reg, k, (unsigned long long)ser, (unsigned long)mip_extent(base.width, tl), (unsigned long)mip_extent(base.height, tl), (unsigned long)nl, (unsigned long)nsh, (unsigned long)base.pixelFormat);
             PD("N %llu same-pass feedback sampling: attachment %d ser=%llu level %d layer %d copied into a snapshot; this draw samples the snapshot", g_stat_pass + !g_enc, k, (unsigned long long)ser, lv, sl);
         } }
+    if (g_fb_n == FB_SUB_MAX) RED_ONCE(223, "same-pass feedback sampling: a draw used all %d substitutions (shader %s); any further binding is left as is", FB_SUB_MAX, fs->key);
     if (g_fb_n) { g_fb_seq = g_draw_seq; args_dirty_all(); g_fb_rebind = 1; }
 }

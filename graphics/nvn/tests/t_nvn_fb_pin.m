@@ -70,6 +70,27 @@ int main(void) {
                   "⑦ 贴图在 128 号槽、画第 0 级、钉第 1 级：只含第 1 级（换了 %d 个视图）", g_fb_n);
             if (g_enc) rp_end();
         }
+        {   // ⑧ 一筆繪製讀同一條鏈的 5 個不同視圖、畫最後一級：5 個都要換。原先只有 4 格，第 5 個原樣讀
+            enum { N = 5 };
+            static tex_t deep; memset(&deep, 0, sizeof deep); deep.magic = MAGIC('T', 'E', 'X', 0); deep.serial = nvn_new_serial();
+            deep.d = (nvn_texdesc){.target = NVN_TEXTURE_TARGET_2D, .format = NVN_FORMAT_RGBA8, .width = 32, .height = 32, .depth = 1, .levels = N + 1, .samples = 1};
+            deep.pool = pool; deep.off = 262144; deep.mem = mem + 262144; nvn_tex_layout(&deep.d, &deep.L); nvn_be_tex_init(&deep);
+            id<MTLTexture> root = tex_mtl(&deep); REQUIRE(root && root.mipmapLevelCount == N + 1);
+            NvShader *ms = [NvShader new]; ms->stage = 1; strlcpy(ms->key, "cccccccccccccccc_c", sizeof ms->key); ms->rf.pos_attr = -1;
+            ms->rf.nb = 2 * N; ms->rf.b = calloc(2 * N, sizeof *ms->rf.b); REQUIRE(ms->rf.b);
+            samp_par sp = {.minf = 5, .magf = 1, .ws = 2, .wt = 2, .wr = 2, .lod_min = -1000, .lod_max = 1000, .aniso = 1}; nvn_be_reg_samp(SID, &sp);
+            state_reset();
+            for (int i = 0; i < N; i++) {
+                view_t v = {.set_levels = 1, .base_level = (uint8_t)i, .nlevels = (uint8_t)(N + 1 - i)}; nvn_be_reg_tex(TID + 10 + i, &deep, &v);
+                ms->rf.b[2 * i] = (nvn_rbind){.kind = NVN_RB_TEX, .reg = i, .aid = 2 * i, .dtt = MTLTextureType2D}; ms->rf.b[2 * i + 1] = (nvn_rbind){.kind = NVN_RB_SAMPT, .reg = i, .aid = 2 * i + 1};
+                S.tex[1][i] = (uint64_t)(TID + 10 + i) | (uint64_t)SID << 20; }
+            NvProg *mp = [NvProg new]; mp->sh[1] = ms;
+            memset(&R.rt, 0, sizeof R.rt); R.has_rt = 1; R.rt.n = 1; R.rt.color[0] = &deep; R.rt.has_cview[0] = 1; R.rt.cview[0] = (view_t){.set_levels = 1, .base_level = N, .nlevels = 1};
+            fb_prepare(mp, draw_prep(mp));
+            int good = g_fb_n == N; for (int i = 0; i < N && good; i++) good = g_fb_use[i].parentTexture == root && (int)g_fb_use[i].parentRelativeLevel == i && (int)g_fb_use[i].mipmapLevelCount == N - i;
+            CHECK(good, "⑧ 一筆繪製 5 個回讀視圖全部收窄到被畫的那級以下（換了 %d 個）", g_fb_n);
+            if (g_enc) rp_end();
+        }
         uint64_t f = nvn_be_sub_commit(); REQUIRE(nvn_be_wait(f, 10000000000ull));
         printf("%s t_nvn_fb_pin: %u checks %u failures; backend Metal%d\n", failures ? "✗" : "✓", checks, failures, g_m3 ? 3 : 4);
         return failures != 0;
