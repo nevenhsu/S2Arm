@@ -1,6 +1,6 @@
 # NVN Metal 後端整理計畫與 Mac 交接
 
-> 換機器時從這份開始讀。分支 `dev/nvn-modules`，從 `origin/main` @ `655df3298` 開出。上游 S2Arm 已不再維護，一切以 `nevenhsu/S2Arm` 為準。
+> 換機器時從這份開始讀。這裡的 1–8 段已在 2027-01-02 併入 `main`；接著做的第 9 段在分支 `dev/nvn-residency`。上游 S2Arm 已不再維護，一切以 `nevenhsu/S2Arm` 為準。
 > nxnative 移植項的來龍去脈在 [nxnative-port-plan.md](nxnative-port-plan.md)，這裡不重複。
 
 ## 進度
@@ -15,11 +15,12 @@
 | 6 | MetalFX 時域放大走獨立佇列（`DM_NVN_DLSS_QUEUE`，**缺省關**） | 單測通過（2027-01-01，M1 Pro：開 / 關 × 編碼執行緒有無，加 Metal 3，共 5 組各 15 項），效能未知 | 登記表單測 55 項；語法比對只剩替身的假差異；Metal 4 直接使用處維持 245 | 量效能，見「效能 A/B」 |
 | 7 | 效能 A/B 腳本 `tools/port_ab.py` | 完成 | 單測 9 項 | 逐項跑，見「效能 A/B」 |
 | 8 | 第一性原理拆解、剃刀審計 | 結論寫好，只刪了 `android-vk` 的每日定時；**其餘刪除與合併還沒動手**，要先由倉庫主人點頭 | 數字都是 2027-01-01 在本倉庫數的 | — |
+| 9 | 駐留集由命令緩衝指名（`DM_NVN_RES_CB`，**缺省關**） | 寫完，**還沒編譯過** | 登記表單測 66 項；`nvn_src_test` 查沒有路徑繞過；語法比對只剩替身的假差異；Metal 4 直接使用處維持 245 | `make native-test-nvn_res_cb`（5 組）、`avail_ratchet`；再量效能，判法見 [移植計畫 D6](nxnative-port-plan.md) |
 
 ## 接手步驟（Mac）
 
 ```sh
-git fetch origin && git checkout dev/nvn-modules && git pull --ff-only
+git fetch origin && git checkout dev/nvn-residency && git pull --ff-only
 brew install bash coreutils          # 已有就跳過
 
 # 1. 基準：在重構前的提交上跑一次，記下哪些單測本來就紅
@@ -80,6 +81,7 @@ python3 tools/port_ab.py judge DM_NVN_PRIM_LATE --off off1 off2 off3 off4 --on o
 | `DM_NVN_MDI_ICB` | 間接計數繪製很多 | 未運行 | 未判 |
 | `DM_NVN_FDPOS` | 全螢幕後處理多、記憶體頻寬緊 | 未運行 | 未判 |
 | `DM_NVN_DLSS_QUEUE` | 第二代主機的遊戲、有用時域超分的場景；缺省關，「開」組是 1 | 未運行（nxnative 在 M5 Max 讀到同步提交佔 1.1–1.6 ms） | 未判 |
+| `DM_NVN_RES_CB` | 16 GB 以下的機器、記憶體吃緊的遊戲；缺省關，「開」組是 1。每次都重開遊戲，各至少 10 次，逐次看，不只比平均 | 未運行（nxnative 在 M4 16 GB：慢啟動 10/20 → 0/20） | 未判 |
 | `S2A_YIELD_PRI` | 整機 CPU 被其他程式占滿 | 未運行 | 未判 |
 | `S2A_LOCK_SPIN` | 多執行緒爭鎖；數值 0 / 20 | 未運行 | 未判 |
 | `S2A_DSH_HALF2` | 改值後要重譯著色器；只能用 `judge` | 未運行 | 未判 |

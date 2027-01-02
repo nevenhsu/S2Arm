@@ -11,8 +11,8 @@
 | 來源 `nxnative` 倉庫 | `https://github.com/seedds/nxnative` | 另一台電腦可自行 clone 到 `<NXNATIVE_DIR>` |
 | 本次掃描起點（同源分叉點） | `86d9ba123967cfe520e556e882dcd4e0ef7ba272`（2026-10-23） | 記載於 `graphics/nvn/SOURCE.sha256` |
 | 本次掃描終點（Watermark） | **`b70d5eefa`**（2027-01-01） | 已掃 10/23→11/27（2,166 筆）＋ 11/27→12/31（2,264 筆）＋ `28ae8bfb8`→`a6d34a0d8` 增量（4 筆相關，見 C 區末）＋至 `7e2b0d48e`（3 筆：崩潰紀錄、測試、OpenGL 混合，皆非效能項，未移）＋ `7e2b0d48e`→`155bc624b`（僅遊戲設定，無通用 Mac 優化）＋ `155bc624b`→`b70d5eefa`（11 筆，見第 5 節末列） |
-| `s2arm` 基準提交 | `origin/main` @ `655df3298`（2027-01-01） | 已含 `self-pack/nxnative-opt` 的全部移植項 |
-| 目前開發分支 | **`dev/nvn-modules`** | 從 `origin/main` 開出；舊分支 `self-pack/nxnative-opt` 已併入 `main`，不再使用 |
+| `s2arm` 基準提交 | `origin/main` @ `0189f653b`（2027-01-02） | 已含 `dev/nvn-modules` 的全部移植項 |
+| 目前開發分支 | **`dev/nvn-residency`** | 從 `origin/main` @ `0189f653b` 開出；`dev/nvn-modules`、`self-pack/nxnative-opt` 都已併入 `main`，不再使用 |
 
 **下次增量掃描指令**（不必從頭掃，只看 Watermark 之後的新提交）：
 
@@ -163,6 +163,29 @@ git -C <NXNATIVE_DIR> log --oneline b70d5eefa..HEAD -- \
 
 **只讀過提交說明、未逐行對照**：`c3fb27969`、`83493e948`、`c4c63f588`、`8653238e8`、`6ad97d093`、`209da1545`、`b199ddb26`、`ffb06d603`、`992245621`、`3ace3df33`、`50f80dc40`、`d78add2f3`、`b57b457cf`、`9164462f1`，以及呈現節拍類 `650aeb8f4`、`972f59a95`、`4d207f338`、`61e97458d`、`60284e790`。
 
+#### D6. 2027-01-02 新增：按「現在卡在哪」排的四項
+
+來自 `b70d5eefa` 之後的 55 筆新提交，**只讀了其中一部分，Watermark 不前移**，下次仍從 `b70d5eefa` 掃。表裡的讀數都是 nxnative 在別的機型、別的遊戲上量的，本倉庫還沒量。
+
+| 順序 | `nxnative` 提交 | 做什麼 | 來源讀數 | 狀態 | 本倉庫的情況與下一步 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `83a74d7dd`（PR #2715）、後續 `5f0c79dd1` | 駐留集由每個命令緩衝指名，不掛在佇列上 | M4 16 GB：掛佇列時 20 次啟動有 10 次掉進慢狀態（其中 9 次 22.8–36.1 fps），逐個指名時 0/20（54.1–56.0 fps）；M2：5/5 對 0/4。每次指名約 0.7 µs。原因不明 | `DONE*`（開關 `DM_NVN_RES_CB`，**缺省關**） | 覆蓋全部 Metal 4 命令緩衝、舊佇列、稀疏上傳、MetalFX 佇列、上屏與補幀。Metal 3 不變。單測 `nvn_res_cb`。Mac 上先過單測再量，判法見下 |
+| 2 | `76d0dcd35`、`5a2455986`（貼圖回收池部分）、`e238f9e64` | 減少貼圖上傳造成的駐留集進出 | 駐留集 commit 每 300 幀 1,685.9 → 9.9–15.5 ms；回收池讓 commit 600 → 0–2 次 | `TODO`，先量 | 本倉庫每次從大池上傳貼圖都建一個零拷貝緩衝、加進駐留集、之後再移出（`nvn_texture.inc`）。「貼圖上傳後那一下卡頓來自這裡」只是推理。先用 `DM_NVN_RC_LOG=1` 跑一段會卡的路線：卡頓幀沒有對上長的 commit，這一項就不做。`76d0dcd35` 改的是回寫路徑，不能直接搬 |
+| 3 | `5a2455986`（深度部分）、`02ecfc7be` | 減少繪製遍切換與附件讀回 | 整張清掉時省深度讀回 −9.8 MB/幀；清除合併加延後切換 599 → 409 MB/幀，GPU 8.53 → 8.01 ms（含同批其他改動） | `TODO` | `nvn_lookahead.inc` 的 `ds_scan` 遇到 `OP_CLEAR_DS` 一律當成有用到，可以改成「整張清」算沒用到。`DM_NVN_UNBIND_DEFER` 已有、缺省關，之前兩款的回放沒有差別，因為都沒用到那種寫法。先量每幀附件流量，再選場景 |
+| 4 | `e3e0bac65` | 影片類神經放大的卷積改用 Winograd | M2 MacBook Air 播片 50 → 60 fps | `DEFER` | NVN 後端裡按名字沒找到對應的東西，而且只影響特定作品 |
+
+**`DM_NVN_RES_CB` 怎麼判**：慢狀態在啟動時就決定，同一局裡切換看不出來，每次都要重開遊戲。關、開交替，各至少 10 次，**逐次看幀率有沒有分成兩群，不要只比平均**。
+
+- 「關」組從沒掉進慢狀態：這台機器重現不了，只能判代價，不能說它有用。
+- 代價看駐留統計行的 `named on N command buffers in X ms, longest Y ms`。
+- 可以同時用 `sample` 或 Instruments 看慢的那幾次有沒有 `IOGPUScheduler::freeToWireSysMemory`、`IOGPUMemory::prepare_memory_slow`。
+
+**其他會影響每幀工作量的項目（2、3）反過來**：整局對整局的差可以到 4 ms，約 1 ms 的效果要在同一局裡交替才量得出來（見 [性能测量口径.md](性能测量口径.md)）。`tools/port_ab.py` 目前只做整局比較，量這兩項之前要先補上。
+
+還沒解釋的讀數：幀間隔約 19.6–19.8 ms，GPU p50 只有 15.55 ms，差的約 4 ms 不知道花在哪。這個差比上面任何單項都大，Mac 上錄一次 Metal System Trace 就能分出是等上屏、等提交，還是 CPU。
+
+還沒讀、下次掃描先看：`fd263e30c`、`b5bb344c9`（限時的替身著色器、閒置時鐘夾限）、`3a0739906`、`063621120`、`1aed85e06`、`a0ee91f5e`、`184fbe4c6` 的著色器部分（迴圈上界、池讀取外提）。
+
 ### E. 已排除項目（`s2arm` 已有等效或不適用，無需重查）
 
 | `nxnative` 提交 | 日期 | 主題 | 排除原因 |
@@ -183,7 +206,7 @@ git -C <NXNATIVE_DIR> log --oneline b70d5eefa..HEAD -- \
    ```sh
    # ① S2Arm repo（origin 是唯一來源）
    git -C <S2ARM_DIR> fetch origin
-   git -C <S2ARM_DIR> checkout dev/nvn-modules
+   git -C <S2ARM_DIR> checkout dev/nvn-residency
    git -C <S2ARM_DIR> pull --ff-only
 
    # ② nxnative repo（若尚未 clone，先 git clone https://github.com/seedds/nxnative <NXNATIVE_DIR>）
@@ -191,7 +214,7 @@ git -C <NXNATIVE_DIR> log --oneline b70d5eefa..HEAD -- \
    git -C <NXNATIVE_DIR> log -n 3 --oneline
    ```
    若 `nxnative` 已超過目前 Watermark（`b70d5eefa`），先用第 1 節指令補掃新增提交並更新本檔。
-2. **依序實作待辦項目（依 D5 的建議順序，以及 `ad0445be2` 的上屏佇列）**：
+2. **依序實作待辦項目（先 D6，再依 D5 的建議順序，以及 `ad0445be2` 的上屏佇列）**：
    - 用 `git -C <NXNATIVE_DIR> show <sha>` 核對完整 diff，解決與 `s2arm` 的架構差異與衝突。
    - 每項一個乾淨的邏輯 commit（遵守不含遊戲名／商標字樣規範）。
 3. **若有改動 `compat/tree/src/Ryujinx.Graphics.Shader/`，重出翻譯器預編產物**：
@@ -228,3 +251,4 @@ git -C <NXNATIVE_DIR> log --oneline b70d5eefa..HEAD -- \
 | 2026-12-31 | 實機 A/B 驗證與 `pool_mark_off` 修正 | 實機固定路線測得 `nvn_be_reg_tex` 每幀例行貼圖重註冊（~73 次/幀）會讓 `pool_mark_warm(2)` 鎖死 `pool_mark_off()` 永遠回傳 0。修正 `nvn_mtl.m`（`cc2671262`）：移除 `nvn_be_reg_tex` `!same` 的無條件 `pool_mark_warm(2)` 與 `pool_mark_off()` 對未排空 `g_pdirty` 的預檢（保留 `g_pleft`、回收／首遇未建圖 `pool_mark_warm(2)` 與每 30 幀探測），`t_nvn_pool_tex` 54/54 通過。同宿主（`109af1d409f1`）重測 7 支重譯池貼圖片元著色器（同視角 96 draws 含 3 筆）：`PSO_FC_PM_OFF` 實際建出 22 條管線並於第 1408 幀啟用，OFF→ON 穩態幀時間 p50 **21.02–21.25 ms → 19.57–19.82 ms**（46.0–46.7 → 49.2–50.8 FPS，+3.8 FPS）、GPU p50 **16.97 → 15.55 ms**（-1.42 ms / -8.4%）、GPU p95 **19.85 → 16.53 ms**（-3.3 ms / -16.7%），跑動與轉鏡截圖畫面均無異常。 | `cc2671262` | `155bc624b` |
 | 2026-12-31 | 兩項開關預設開啟並驗證 | `S2A_DSH_HALF2=1` 補齊 `Dsh.cs` `IntOutputs` `half` 辨識，通過 `ampere_isa_test.sh` 336/336、M1 Pro GPU 針對 `HADD2`/`HMUL2`/`HFMA2`/`HMNMX2`（含 sat/max/zero/NaN）讀回逐位元一致（MSL -900 B），以及 205/205 真實著色器零錯翻譯。已將 `DM_NVN_POOL_MARK_SKIP`（Mac）與 `S2A_DSH_HALF2`（MSL）改為預設開啟（皆留 `=0` 退路，`eea01b1ac`），重出翻譯器鎖檔與受影響表（指紋 `958a48b11a7c6b11`，`cd2d770ec`），通過 `dmsh_pool_arrays_test` 12/12 與 `xlate_affected_test` 並推上 `origin/self-pack/nxnative-opt`。 | `cd2d770ec` | `155bc624b` |
 | 2027-01-01 | 增量掃描（Windows，**宿主改動未編譯**） | `155bc624b`→`b70d5eefa` 11 筆。移植 1 筆：`f89d14ef6` 裡 MetalFX 獨立佇列那一部分，重寫成兩個事件、整份駐留集，開關 `DM_NVN_DLSS_QUEUE` 缺省關；同一筆裡參數區塊與預掃描的加速未移（改的是 nxnative 自己的結構，要先在 Mac 取得本倉庫的熱點讀數）。不移 2 筆：`e6854355a`（空訊息佇列輪詢退避等，收益與本倉庫的讓步改動重疊）、`efd836dfc`（依賴 nxnative 的池緩衝生命週期）。遊戲設定 3 筆、`nvn_mtl.m` 拆檔 5 筆（`2b815c3ac`、`617dbe466`、`d2cddd60b`、`68b727879`、`b70d5eefa`）無行為改動；之後掃描要先把純搬移和行為改動分開看。**待 Mac 確認**：nxnative 記載「只有屏障、沒有工作的編碼器排不了次序」，本倉庫 `dlss_eval` 走原路時前側正是空的拷貝編碼器；單測 `nvn_dlss_queue` 在開關關著時若紅，就是這個問題。 | 分支 `dev/nvn-modules` | `b70d5eefa` |
+| 2027-01-02 | 研究與移植（Windows，**宿主改動未編譯、效能未量**） | 新增 D6 四項；做完第 1 項 `DM_NVN_RES_CB`（缺省關）。語法比對沒有新的實質錯誤；登記表單測、原文檢查、聲明視圖產生都過；Metal 4 直接使用處維持 245。**待 Mac**：編譯、`native-test-nvn_res_cb`、`avail_ratchet` | 分支 `dev/nvn-residency` | `b70d5eefa`（之後 55 筆只讀了一部分） |
