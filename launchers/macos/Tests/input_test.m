@@ -339,14 +339,16 @@ static void test_pad_wait_banner(void) {
 static void test_diag_pads(void) {
     char tmpl[] = "/tmp/s2a_diag_pad_XXXXXX"; int fd = mkstemp(tmpl); expect(fd >= 0, "diag pad temp file"); close(fd);
     const char *path = tmpl;
+    sample_input(); const uint32_t idle = s2a_vpad_player_mask();   // 本机连着真手柄时它们先占前几位，诊断手柄排在后面
+    const int real = (int)GCController.controllers.count; uint32_t (^players)(int) = ^(int k) { return (1u << (real + k)) - 1; };
     void (^put)(const char *) = ^(const char *v) { FILE *f = fopen(path, "w"); fputs(v, f); fclose(f); diag_pad_poll(); sample_input(); };
-    unsetenv("S2A_DIAG_PAD_FILE"); put("2"); expect(s2a_vpad_player_mask() == 1, "diag pads off without the switch");
+    unsetenv("S2A_DIAG_PAD_FILE"); put("2"); expect(s2a_vpad_player_mask() == idle, "diag pads off without the switch");
     setenv("S2A_DIAG_PAD_FILE", path, 1);
-    put("2"); expect(s2a_vpad_player_mask() == 3, "two diag pads fill players 1 and 2");
-    put("1"); expect(s2a_vpad_player_mask() == 1, "drop player 2");
-    put("2"); expect(s2a_vpad_player_mask() == 3, "player 2 back");
+    put("2"); expect(s2a_vpad_player_mask() == players(2), "two diag pads fill the next two players");
+    put("1"); expect(s2a_vpad_player_mask() == players(1), "drop the second one");
+    put("2"); expect(s2a_vpad_player_mask() == players(2), "the second one is back");
     put("0"); unsetenv("S2A_DIAG_PAD_FILE"); unlink(path); sample_input();
-    expect(s2a_vpad_player_mask() == 1, "diag pads cleared");
+    expect(s2a_vpad_player_mask() == idle, "diag pads cleared");
     puts("Mac diag pads: drop / reconnect player 2 through the slot table passed");
 }
 // #3180 诊断手柄文件写「1 c」= 替玩家点一次横幅「取消」（期望手算）：没开开关不点；开着、横幅为第 11 次等待亮着 → 按代号 11 取消，
