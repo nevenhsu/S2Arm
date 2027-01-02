@@ -399,7 +399,7 @@ static int fi_commit(NvPresentFI *f, int s, id<CAMetalDrawable> dr, int (^enc)(i
     if (dr) [g_q4 waitForDrawable:dr];
     id cb = f->cb[s]; m4_begin_on(cb, f->alloc[s]);
     int ok = enc(cb);
-    [cb endCommandBuffer];
+    cb_end(cb, layer_res(dr));
     if (!ok) { if (dr) [g_q4 signalDrawable:dr]; pthread_mutex_unlock(&g_fi_enc_mu); dispatch_semaphore_signal(f->slot_free[s]); return 0; }
     dispatch_semaphore_t fr = f->slot_free[s];
     id o = fb_new(); fb_add(o, ^(id fbk) { NSError *fe = [fbk error]; int good = !fe;

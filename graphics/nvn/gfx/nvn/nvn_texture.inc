@@ -1620,7 +1620,7 @@ static void up_flush(void) {
     }); }
     res_commit();
     if (g_m3) rec_commit_m3(cb, o, nil, 0, 0);
-    else { [cb endCommandBuffer]; rec_commit_upload(cb, o); xq2_up_committed(); }
+    else { cb_end(cb, nil); rec_commit_upload(cb, o); xq2_up_committed(); }
     g_up_cb = nil; g_up_block = nil; g_up_block_off = g_up_block_size = 0;   // the block and the kept staging are retired by the upload's completion above
     g_up_pblock = nil; g_up_pblock_off = 0;   // the next batch starts on its slot's parameter block
     [g_up_keep removeAllObjects]; g_up_keep_bytes = 0;

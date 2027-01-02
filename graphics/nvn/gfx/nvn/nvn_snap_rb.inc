@@ -91,7 +91,7 @@ static void fr_rb_read(fr_rb *v, int n) {
         if (FR_READ_STOPPED) { fr_rb_drop(r); continue; }
         id<MTLBuffer> b = (__bridge id<MTLBuffer>)r->buf;
         if (r->hd.kind == FR_TK_MS) { if (fr_ms_read(r->t, b)) r->st = 1; else fr_rb_drop(r); continue; }
-        if (!cb) { cb = [g_q commandBuffer]; be = [cb blitCommandEncoder]; }
+        if (!cb) { cb = cl_cb(g_q); be = [cb blitCommandEncoder]; }
         fr_blit_planes_enc(be, r->t, &r->hd, b, 1); }
     int ok = 0;
     if (cb) { [be endEncoding]; ok = !FR_READ_STOPPED && fr_cb_read(cb); }   // 这一批里已有读不成的（多重采样那条路）：不交了，同逐张时「第一次没读成后不再读回」

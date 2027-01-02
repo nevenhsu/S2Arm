@@ -128,7 +128,7 @@ static void snap_put_pkg_flush(NSMutableArray *keep, snap_pend_t *pv, int *np, i
         if (!*synced) { snap_up_sync(); *synced = 1; }
         int ok = 1; uint64_t inflight = 0; id<MTLCommandBuffer> cb = nil; id<MTLBlitCommandEncoder> be = nil;
         for (int i = 0; i < *np && ok; i++) {
-            if (!cb) { cb = [g_q commandBuffer]; be = [cb blitCommandEncoder]; }
+            if (!cb) { cb = cl_cb(g_q); be = [cb blitCommandEncoder]; }
             fr_blit_planes_enc(be, pv[i].mt, &pv[i].hd, pv[i].b, 0); inflight += pv[i].hd.bytes;
             if (inflight >= (128ull << 20) || i == *np - 1) { [be endEncoding]; ok = cb_run(cb) && !cb.error; cb = nil; be = nil; inflight = 0; }
         }
@@ -376,7 +376,7 @@ static int snap_ghost_put(NvPkg *pk, id<MTLTexture> src) {
     id<MTLTexture> mt = pk ? pk->tex : nil;
     if (!mt || mt.width != src.width || mt.height != src.height || mt.pixelFormat != src.pixelFormat || mt.mipmapLevelCount != src.mipmapLevelCount || mt.arrayLength != src.arrayLength || mt.textureType != src.textureType) return 0;
     snap_up_sync();
-    id<MTLCommandBuffer> cb = [g_q commandBuffer]; id<MTLBlitCommandEncoder> be = [cb blitCommandEncoder];
+    id<MTLCommandBuffer> cb = cl_cb(g_q); id<MTLBlitCommandEncoder> be = [cb blitCommandEncoder];
     [be copyFromTexture:src toTexture:mt]; [be endEncoding];
     if (!cb_run(cb) || cb.error) return 0;
     if (pk->nph) { if (!pk->pgpu) pk->pgpu = calloc(pk->nph, sizeof *pk->pgpu); uint64_t now = nvn_dirty_now(); for (uint32_t q = 0; pk->pgpu && q < pk->nph; q++) pk->pgpu[q] = now; }

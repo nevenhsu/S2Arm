@@ -157,7 +157,7 @@ static void rec_exec(const rec_t *r) {
     switch (r->op) {
     case RO_CB_NEW: g_rx_cb = g_m3 ? m3_cb() : [g_dev newCommandBuffer]; break;   // Metal 3: m3_cb
     case RO_CB_BEGIN: if (!g_m3) [(id<MTL4CommandBuffer>)g_rx_cb beginCommandBufferWithAllocator:rec_id(a[0])]; break;   // Metal 3: the old command buffer has no allocator
-    case RO_CB_END: if (!g_m3) [(id<MTL4CommandBuffer>)g_rx_cb endCommandBuffer]; break;   // Metal 3: m3_commit takes a buffer without endCommandBuffer, as on the submit thread
+    case RO_CB_END: if (!g_m3) { res_name(g_rx_cb, nil); [(id<MTL4CommandBuffer>)g_rx_cb endCommandBuffer]; } break;   // Metal 3: m3_commit takes a buffer without endCommandBuffer, as on the submit thread
     case RO_COMMIT: case RO_COMMIT_REAL: {
         if (r->op == RO_COMMIT) ubc_wait(a[2]);   // the uniform shadows this command buffer reads
         id<MTL4CommandBuffer> buffers[] = {r->op == RO_COMMIT ? g_rx_cb : rec_id(a[1])}; MTL4CommitOptions *o = rec_id(a[0]);
