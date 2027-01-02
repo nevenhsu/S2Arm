@@ -259,6 +259,17 @@ static NSString *par_bundle_dir(NSString *base, NSString *os, long major) {
     BOOL dir = NO;
     return [NSFileManager.defaultManager fileExistsAtPath:v isDirectory:&dir] && dir ? v : [base stringByAppendingPathComponent:@"pipelines"];
 }
+// batches.tsv → 键 → 批文件名：后写的行为准，文件不在的行跳过（开局读索引、pc_clean_batches（nvn_warm.inc）判哪些批还有用，同一套规则）
+static NSMutableDictionary<NSString *, NSString *> *par_index_load(NSString *dir) {
+    NSMutableDictionary *m = [NSMutableDictionary dictionary]; NSMutableSet *there = [NSMutableSet set];
+    NSString *idx = [NSString stringWithContentsOfFile:[dir stringByAppendingPathComponent:@"batches.tsv"] encoding:NSUTF8StringEncoding error:nil];
+    for (NSString *ln in [idx componentsSeparatedByString:@"\n"]) {
+        NSArray *c = [ln componentsSeparatedByString:@"\t"]; if (c.count != 2 || ![c[1] hasPrefix:@"batch-"]) continue;
+        if (![there containsObject:c[1]]) { if (![NSFileManager.defaultManager fileExistsAtPath:[dir stringByAppendingPathComponent:c[1]]]) continue; [there addObject:c[1]]; }
+        m[c[0]] = c[1];
+    }
+    return m;
+}
 static void par_open_dir(void) {
     static dispatch_once_t once;
     // 身份（par_identity）要 GPU 名：设备没建好就开，身份里 GPU 写成「?」，和存着的不符 → 整个归档删掉、再写一份「?」，
@@ -341,14 +352,8 @@ static void par_open_dir(void) {
             bytes += [[fm attributesOfItemAtPath:[g_par_dir stringByAppendingPathComponent:name] error:nil] fileSize];
         }
         // Batch files (par_write_archive): batches.tsv holds key → file, later lines win (a key written again after a miss); a line whose file is gone is skipped
-        g_par_bmap = [NSMutableDictionary dictionary]; NSUInteger nb = 0;
-        NSString *idx = [NSString stringWithContentsOfFile:[g_par_dir stringByAppendingPathComponent:@"batches.tsv"] encoding:NSUTF8StringEncoding error:nil];
-        NSMutableSet *bfiles = [NSMutableSet set];
-        for (NSString *ln in [idx componentsSeparatedByString:@"\n"]) {
-            NSArray *c = [ln componentsSeparatedByString:@"\t"]; if (c.count != 2 || ![c[1] hasPrefix:@"batch-"]) continue;
-            if (![bfiles containsObject:c[1]]) { if (![fm fileExistsAtPath:[g_par_dir stringByAppendingPathComponent:c[1]]]) continue; [bfiles addObject:c[1]]; }
-            g_par_bmap[c[0]] = c[1]; [g_par_have addObject:c[0]];
-        }
+        g_par_bmap = par_index_load(g_par_dir); NSUInteger nb = 0; [g_par_have addObjectsFromArray:g_par_bmap.allKeys];
+        NSSet *bfiles = [NSSet setWithArray:g_par_bmap.allValues];
         for (NSString *f in bfiles) { bytes += [[fm attributesOfItemAtPath:[g_par_dir stringByAppendingPathComponent:f] error:nil] fileSize]; nb++; }
         par_global_init();
         par_check_dead_write();

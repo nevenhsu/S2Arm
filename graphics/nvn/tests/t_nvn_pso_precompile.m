@@ -9,6 +9,7 @@
 //   ⑦ 编完之后本机清单又录了新的一行：开局只编这一行，记下清单的新大小
 //   ⑧ 没有 fn 的旧记录（归档里没存特化函数）：不算编完，这一局照旧跑整张，跑完补上 fn
 //   ⑨ 特化函数、从源码现编的库：第一个进程编、存，第二个进程直接取；库内容换了、键没换：不取旧的
+//   ⑩ 编完之后删掉每个键都已被更新的批取代的批文件；还有键在用的、收到停的那次、索引空着的都不删
 //   ⑤ 系统 / 清单换了（seed 对不上）：从 0 数，深度模式照旧记着
 #include "nvn_mtl_view.h"
 #include <spawn.h>
@@ -135,6 +136,23 @@ int main(int argc, char **argv) { @autoreleasepool {
     for (NSString *f in [fm contentsOfDirectoryAtPath:pl error:nil]) if (![f isEqual:@"identity.json"]) REQUIRE([fm removeItemAtPath:[pl stringByAppendingPathComponent:f] error:nil]);
     rc = run(argv[0], root, "compile"); s = state(root);
     VERIFY(rc == 1 && is(s, "done", 4, 4, 1, "zero") && !s[@"next"], "④b 从上次停的那条接着编：回码 %d（期望 1），%s", rc, s.description.UTF8String);
+    {   // ⑩
+        NSString *ix = [pl stringByAppendingPathComponent:@"batches.tsv"], *idx = [NSString stringWithContentsOfFile:ix encoding:NSUTF8StringEncoding error:nil];
+        NSArray *c = [[idx componentsSeparatedByString:@"\n"].firstObject componentsSeparatedByString:@"\t"]; REQUIRE(c.count == 2);
+        NSString *(^at)(NSString *) = ^(NSString *f) { return [pl stringByAppendingPathComponent:f]; };
+        NSString *old = @"batch-0-1.metalarchive", *mixed = @"batch-0-2.metalarchive", *orphan = @"batch-0-3.metalarchive";
+        for (NSString *f in @[old, mixed, orphan]) REQUIRE([fm copyItemAtPath:at(c[1]) toPath:at(f) error:nil]);
+        NSString *full = [NSString stringWithFormat:@"%@\t%@\n%@\t%@\nother\t%@\n%@", c[0], old, c[0], mixed, mixed, idx];
+        int (^has)(NSString *) = ^(NSString *f) { return (int)[fm fileExistsAtPath:at(f)]; };
+        REQUIRE([full writeToFile:ix atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        rc = run(argv[0], root, "stop"); VERIFY(rc == 32 && has(old) && has(mixed) && has(orphan), "⑩ 收到停：一份都不删，回码 %d", rc);
+        REQUIRE([@"" writeToFile:ix atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        m = [state(root) mutableCopy]; m[@"next"] = @4; m[@"phase"] = @"paused"; REQUIRE([[NSJSONSerialization dataWithJSONObject:m options:0 error:nil] writeToFile:rec atomically:YES]);   // 一条都不编：索引保持空
+        rc = run(argv[0], root, "compile"); VERIFY(rc == 0 && has(old) && has(mixed) && has(orphan) && has(c[1]), "⑩ 索引是空的：一份都不删，回码 %d", rc);
+        REQUIRE([full writeToFile:ix atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        rc = run(argv[0], root, "compile"); VERIFY(!has(old) && !has(orphan) && has(mixed) && has(c[1]), "⑩ 编完：被取代的、没人指的删掉，还有键在用的留着，回码 %d", rc);
+        rc = run(argv[0], root, "compile"); VERIFY(rc == 0 && is(state(root), "done", 4, 4, 1, "zero"), "⑩ 删完再来一遍：全从归档取，真现编 %d（期望 0）", rc);
+    }
     REQUIRE([seed_of(2) writeToFile:seed atomically:YES encoding:NSUTF8StringEncoding error:nil]);
     rc = run(argv[0], root, "stop"); s = state(root);
     VERIFY([s[@"done"] longValue] == 0 && [s[@"phase"] isEqual:@"paused"] && [s[@"depth"] isEqual:@"zero"], "⑤ 清单换了从 0 数：回码 %d，%s", rc, s.description.UTF8String);

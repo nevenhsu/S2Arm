@@ -1470,6 +1470,20 @@ static void pc_tiny(void) {
     if (!f) { MLOG("precompile: the empty pipeline failed to build: %s", e.localizedDescription.UTF8String); return; }
     MTLComputePipelineDescriptor *d = [MTLComputePipelineDescriptor new]; d.computeFunction = f; g_par_tiny = d;
 }
+// 整张编完之后删掉没用的批文件：里面每个键都已在更新的批里重写过（游戏更新、着色器变了），只占盘（01-02 实测一款 2.75 GB）。还有一个键在用的整份留着。
+//   索引从盘上重读，不用内存那份（par_drop 去掉、没重编成的键，盘上仍算在用）；索引读不到 / 是空的、拿不到跨进程锁（别的宿主可能正在写批）就一份都不删
+static void pc_clean_batches(void) {
+    NSFileManager *fm = NSFileManager.defaultManager; NSUInteger n = 0; unsigned long long bytes = 0; uint64_t t0 = bp_now();
+    hl_mutex_lock(&g_par_wmu); int lk = par_ga_lock();
+    NSSet *live = lk < 0 ? nil : [NSSet setWithArray:par_index_load(g_par_dir).allValues];
+    if (live.count) for (NSString *f in [fm contentsOfDirectoryAtPath:g_par_dir error:nil]) {
+        if (![f hasPrefix:@"batch-"] || ![f hasSuffix:@".metalarchive"] || [live containsObject:f]) continue;
+        NSString *p = [g_par_dir stringByAppendingPathComponent:f]; unsigned long long sz = [fm attributesOfItemAtPath:p error:nil].fileSize;
+        if ([fm removeItemAtPath:p error:nil]) { n++; bytes += sz; }
+    }
+    par_ga_unlock(lk); pthread_mutex_unlock(&g_par_wmu);
+    if (n) MLOG("precompile: %lu replaced batch files removed (%.1f MB, %.2f s), %lu still in use", (unsigned long)n, bytes / 1048576.0, (bp_now() - t0) / 1e9, (unsigned long)live.count);
+}
 // 回 0 = 编完；2 = 收到停，编好的都落盘了；1 = 做不了（原因已进日志）
 #define PC_PROBE_ROWS 48
 int nvn_pso_precompile(void) {
@@ -1507,7 +1521,7 @@ int nvn_pso_precompile(void) {
             uint64_t b = (uint64_t)atomic_load(&g_warm_done) / 4096; if (b != rel) { rel = b; sh_release_unused(); } });
     }
     par_seal_all(0);   // 内存批都落盘才算数
-    if (done) atomic_store(&g_pc_done, lines * modes);
+    if (done) { pc_clean_batches(); atomic_store(&g_pc_done, lines * modes); }   // 清理算在任务里：清完才报编完，中途被结束下次再来
     pc_report(); pc_state_write(done ? "done" : "paused");
     MLOG("precompile %s: %ld of %ld, %llu compiled, %llu taken from the archive, %llu written, %llu failed to write, %.1f s", done ? "done" : "stopped", atomic_load(&g_pc_done), lines * modes,
          (unsigned long long)atomic_load(&g_par_compiled), (unsigned long long)atomic_load(&g_par_hits), (unsigned long long)atomic_load(&g_par_written), (unsigned long long)atomic_load(&g_par_write_failed), (bp_now() - t0) / 1e9);
